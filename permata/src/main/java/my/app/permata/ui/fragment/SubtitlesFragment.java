@@ -19,6 +19,7 @@ import my.app.utils.text.SharedTextBuilder;
  * @author sklchan77
  */
 public class SubtitlesFragment extends MainActivityFragment {
+	private boolean started;
 
 	@Override
 	public int getFragmentId() {
@@ -61,15 +62,19 @@ public class SubtitlesFragment extends MainActivityFragment {
 	@Override
 	public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
 		var lp = view.getLayoutParams();
-		lp.width = MATCH_PARENT;
-		lp.height = MATCH_PARENT;
-		view.setLayoutParams(lp);
+		if (lp == null) {
+			view.setLayoutParams(new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+		} else {
+			lp.width = MATCH_PARENT;
+			lp.height = MATCH_PARENT;
+			view.setLayoutParams(lp);
+		}
 	}
 
 	@Override
 	public void onStart() {
 		super.onStart();
-		start();
+		if (!isHidden()) start();
 	}
 
 	@Override
@@ -93,20 +98,27 @@ public class SubtitlesFragment extends MainActivityFragment {
 
 	public void restart() {
 		stop();
-		start();
+		if (!isHidden()) start();
 		getActivityDelegate().fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
 	}
 
 	private void start() {
+		if (isHidden() || !isAdded()) return;
 		var a = getActivityDelegate();
 		var eng = a.getMediaSessionCallback().getEngine();
 		var src = (eng == null) ? null : eng.getSource();
 
 		if (src == null) {
-			onBackPressed();
+			a.post(() -> {
+				if (!isHidden() && isAdded() && (a.getActiveFragment() == this)) {
+					onBackPressed();
+				}
+			});
 		} else {
+			started = true;
 			a.keepScreenOn(true);
 			eng.getCurrentSubtitles().main().onSuccess(sg -> {
+				if (isHidden() || !isAdded()) return;
 				var v = (SubtitlesView) getView();
 				if ((v == null) || (eng.getSource() != src)) return;
 				v.setSubtitles(sg);
@@ -116,6 +128,8 @@ public class SubtitlesFragment extends MainActivityFragment {
 	}
 
 	private void stop() {
+		if (!started) return;
+		started = false;
 		var a = getActivityDelegate();
 		if (!a.isVideoMode()) a.keepScreenOn(false);
 		var v = (SubtitlesView) getView();
