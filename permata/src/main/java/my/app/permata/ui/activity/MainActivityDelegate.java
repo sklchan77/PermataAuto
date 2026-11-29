@@ -97,10 +97,10 @@ import my.app.permata.R;
 import my.app.permata.action.Action;
 import my.app.permata.action.Key;
 import my.app.permata.addon.AddonManager;
+import my.app.permata.addon.MediaLibAddon;
 import my.app.permata.addon.PermataActivityAddon;
 import my.app.permata.addon.PermataAddon;
 import my.app.permata.addon.PermataFragmentAddon;
-import my.app.permata.addon.MediaLibAddon;
 import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.engine.MediaEngineManager;
 import my.app.permata.media.lib.AtvInterface;
@@ -115,9 +115,9 @@ import my.app.permata.media.lib.MediaLib.PlayableItem;
 import my.app.permata.media.lib.MediaLib.Playlist;
 import my.app.permata.media.lib.SearchFolder;
 import my.app.permata.media.pref.PlaybackControlPrefs;
-import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.media.service.MediaSessionCallback;
 import my.app.permata.media.service.MediaSessionCallbackAssistant;
+import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.ui.fragment.AudioEffectsFragment;
 import my.app.permata.ui.fragment.FavoritesFragment;
 import my.app.permata.ui.fragment.FoldersFragment;
@@ -712,6 +712,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			setSystemUiVisibility();
 			keepScreenOn(false);
 			if (cp != null) cp.disableVideoMode();
+			setBarsHidden(false);
 		}
 
 		if (!checkMirroringMode(false)) {
@@ -826,8 +827,8 @@ public class MainActivityDelegate extends ActivityDelegate
 					+ (canSplit ? "SWITCH_BODY_TO_BOTH" : "SWITCH_BODY_TO_FRAME"));
 			b.setMode(targetMode);
 		}
-		if (b != null && !b.isVideoMode() && !b.isBothMode() && isVideoMode()) {
-			setVideoMode(false, null);
+		if (b != null && !b.isVideoMode() && !b.isBothMode()) {
+			if (isVideoMode()) setVideoMode(false, null);
 			setBarsHidden(false);
 		}
 		ActivityFragment frag = super.showFragment(id, input);
