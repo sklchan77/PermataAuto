@@ -70,7 +70,7 @@ public class LauncherActivity extends AppCompatActivity {
 	private static final Pref<Supplier<String[]>> AA_LAUNCHER_APPS = Pref.sa("AA_LAUNCHER_APPS",
 			() -> new String[]{PermataApplication.get().getPackageName(), "com.android.chrome",
 					"com.google.android.gm", "com.google.android.apps.maps", "com.google.android.youtube"});
-	private static LauncherActivity activeInstance;
+	private static volatile LauncherActivity activeInstance;
 
 	static LauncherActivity getActiveInstance() {
 		return activeInstance;
@@ -91,6 +91,7 @@ public class LauncherActivity extends AppCompatActivity {
 			return;
 		}
 
+		activeInstance = this;
 		MainActivityDelegate.setTheme(this, true);
 		setRequestedOrientation();
 		var v = new AppListView(this);
@@ -140,9 +141,11 @@ public class LauncherActivity extends AppCompatActivity {
 	}
 
 	@Override
-	protected void onPause() {
-		super.onPause();
-		activeInstance = null;
+	protected void onDestroy() {
+		if (activeInstance == this) {
+			activeInstance = null;
+		}
+		super.onDestroy();
 	}
 
 	private void setRequestedOrientation() {
