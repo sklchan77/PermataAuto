@@ -358,12 +358,18 @@ public class KeyEventHandler {
 
         if (isUiDead) {
             if (my.app.permata.auto.MainCarActivity.activeInstance != null) {
-                MainActivityDelegate carDelegate = my.app.permata.auto.MainCarActivity.activeInstance.getActivityDelegate().peek();
-                if (carDelegate != null) targetActivity = carDelegate;
+                var f = my.app.permata.auto.MainCarActivity.activeInstance.getActivityDelegate();
+                if (f.isDone() && !f.isFailed()) {
+                    MainActivityDelegate carDelegate = f.peek();
+                    if (carDelegate != null) targetActivity = carDelegate;
+                }
             }
             if (targetActivity == null && my.app.permata.ui.activity.MainActivity.getActiveInstance() != null) {
-                MainActivityDelegate phoneDelegate = my.app.permata.ui.activity.MainActivity.getActiveInstance().getActivityDelegate().peek();
-                if (phoneDelegate != null) targetActivity = phoneDelegate;
+                var f = my.app.permata.ui.activity.MainActivity.getActiveInstance().getActivityDelegate();
+                if (f.isDone() && !f.isFailed()) {
+                    MainActivityDelegate phoneDelegate = f.peek();
+                    if (phoneDelegate != null) targetActivity = phoneDelegate;
+                }
             }
         }
 
