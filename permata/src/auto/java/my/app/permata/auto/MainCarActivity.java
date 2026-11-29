@@ -27,22 +27,28 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.LocaleList;
+import android.os.Looper;
 import android.os.OperationCanceledException;
 import android.os.SystemClock;
 import android.text.TextWatcher;
+import android.view.Choreographer;
 import android.view.ContextThemeWrapper;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.TextView.OnEditorActionListener;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.appcompat.widget.AppCompatImageView;
 import androidx.constraintlayout.widget.ConstraintLayout;
@@ -53,6 +59,8 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.apps.auto.sdk.CarActivity;
 import com.google.android.apps.auto.sdk.CarUiController;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Locale;
 
 import my.app.permata.PermataApplication;
@@ -87,6 +95,63 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 			(FutureSupplier<MainActivityDelegate>) NO_DELEGATE;
 	private CarEditText editText;
 	private TextWatcher textWatcher;
+
+	// CarActivity ViewRootImpl layout-stall watchdog & fallback pump (post onPause -> onResume)
+	private final Handler layoutGuardHandler = new Handler(Looper.getMainLooper());
+	private boolean resumed = false;
+	private boolean hasPausedOnce = false;
+	private boolean viewRootLayoutStalled = false;
+	private boolean forcingLayout = false;
+	private boolean stallCheckScheduled = false;
+	private boolean layoutPumpScheduled = false;
+	private boolean loggedStallDiagnostics = false;
+	private int stallConfirmFrames = 0;
+	@Nullable private View hookedDecorView;
+	@Nullable private ViewTreeObserver.OnPreDrawListener preDrawLayoutGuard;
+
+	private final Choreographer.FrameCallback stallCheckCallback = frameTimeNanos -> {
+		stallCheckScheduled = false;
+		if (!resumed) return;
+		View decor = getDecorViewSafe();
+		if (decor == null || !decor.isAttachedToWindow() || decor.getWidth() <= 0 || decor.getHeight() <= 0) {
+			return;
+		}
+		if (!isAnyLayoutPending(decor)) {
+			stallConfirmFrames = 0;
+			return;
+		}
+		stallConfirmFrames++;
+		if (stallConfirmFrames == 1) {
+			// Give ViewRootImpl one more normal vsync before attempting recovery
+			scheduleStallCheck();
+			return;
+		}
+		if (stallConfirmFrames == 2) {
+			boolean unstickCalled = tryUnstickViewRoot(decor);
+			if (!loggedStallDiagnostics) {
+				loggedStallDiagnostics = true;
+				Log.w("[CAR][UI_DIAG] ViewRootImpl layout stalled after resume | unstickCalled="
+						+ unstickCalled + ", " + describeViewRootState(decor));
+			}
+			scheduleStallCheck();
+			return;
+		}
+		// Still pending after native unstick attempt -> engage fallback DecorView layout pump
+		viewRootLayoutStalled = true;
+		stallConfirmFrames = 0;
+		forceFullWindowLayout(decor);
+		startLayoutPump();
+	};
+
+	private final Choreographer.FrameCallback layoutPumpCallback = frameTimeNanos -> {
+		layoutPumpScheduled = false;
+		if (!resumed || !viewRootLayoutStalled) return;
+		View decor = getDecorViewSafe();
+		if (decor != null && decor.isAttachedToWindow() && isAnyLayoutPending(decor)) {
+			forceFullWindowLayout(decor);
+		}
+		startLayoutPump();
+	};
 
 	@NonNull
 	@Override
@@ -209,8 +274,19 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	public void onResume() {
 		super.onResume();
 		activeInstance = this;
+		resumed = true;
 		Log.i("[CAR][LIFECYCLE] MainCarActivity.onResume");
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
+		ensurePreDrawLayoutGuard();
+		if (viewRootLayoutStalled) {
+			startLayoutPump();
+		} else if (hasPausedOnce) {
+			stallConfirmFrames = 0;
+			scheduleStallCheck();
+			layoutGuardHandler.postDelayed(() -> {
+				if (resumed && !viewRootLayoutStalled) scheduleStallCheck();
+			}, 180L);
+		}
 
 		try {
 			Intent focusIntent = new Intent(this, my.app.permata.media.service.PermataMediaService.class);
@@ -222,6 +298,9 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	@Override
 	public void onPause() {
 		super.onPause();
+		resumed = false;
+		hasPausedOnce = true;
+		stopLayoutWatchdogs();
 		Log.i("[CAR][LIFECYCLE] MainCarActivity.onPause");
 		if (activeInstance == this) activeInstance = null;
 	}
@@ -230,6 +309,10 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	@SuppressWarnings("unchecked")
 	public void onDestroy() {
 		Log.i("[CAR][LIFECYCLE] MainCarActivity.onDestroy");
+		resumed = false;
+		viewRootLayoutStalled = false;
+		stopLayoutWatchdogs();
+		removePreDrawLayoutGuard();
 		super.onDestroy();
 		if (activeInstance == this) activeInstance = null;
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityDestroy)
@@ -238,6 +321,144 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 					Log.i("[CAR][DECISION] Scoped ContextToDelegate Hook Cleared");
 				});
 		delegate = (FutureSupplier<MainActivityDelegate>) NO_DELEGATE;
+	}
+
+	@Nullable
+	private View getDecorViewSafe() {
+		try {
+			Window w = getWindow();
+			return (w != null) ? w.getDecorView() : null;
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	private void ensurePreDrawLayoutGuard() {
+		View decor = getDecorViewSafe();
+		if (decor == null || decor == hookedDecorView) return;
+		removePreDrawLayoutGuard();
+		hookedDecorView = decor;
+		preDrawLayoutGuard = () -> {
+			if (!resumed || forcingLayout) return true;
+			if (!isAnyLayoutPending(decor)) return true;
+			if (viewRootLayoutStalled) {
+				forceFullWindowLayout(decor);
+			} else if (hasPausedOnce && !stallCheckScheduled) {
+				scheduleStallCheck();
+			}
+			return true;
+		};
+		decor.getViewTreeObserver().addOnPreDrawListener(preDrawLayoutGuard);
+	}
+
+	private void removePreDrawLayoutGuard() {
+		if (hookedDecorView != null && preDrawLayoutGuard != null) {
+			try {
+				ViewTreeObserver vto = hookedDecorView.getViewTreeObserver();
+				if (vto.isAlive()) vto.removeOnPreDrawListener(preDrawLayoutGuard);
+			} catch (Throwable ignored) {}
+		}
+		hookedDecorView = null;
+		preDrawLayoutGuard = null;
+	}
+
+	private void scheduleStallCheck() {
+		if (!resumed || stallCheckScheduled) return;
+		stallCheckScheduled = true;
+		Choreographer.getInstance().postFrameCallback(stallCheckCallback);
+	}
+
+	private void startLayoutPump() {
+		if (!resumed || !viewRootLayoutStalled || layoutPumpScheduled) return;
+		layoutPumpScheduled = true;
+		Choreographer.getInstance().postFrameCallback(layoutPumpCallback);
+	}
+
+	private void stopLayoutWatchdogs() {
+		layoutGuardHandler.removeCallbacksAndMessages(null);
+		if (stallCheckScheduled) {
+			Choreographer.getInstance().removeFrameCallback(stallCheckCallback);
+			stallCheckScheduled = false;
+		}
+		if (layoutPumpScheduled) {
+			Choreographer.getInstance().removeFrameCallback(layoutPumpCallback);
+			layoutPumpScheduled = false;
+		}
+		stallConfirmFrames = 0;
+	}
+
+	private boolean isAnyLayoutPending(@NonNull View decor) {
+		if (decor.isLayoutRequested()) return true;
+		View root = findViewById(R.id.main_activity);
+		if (root != null && root.isLayoutRequested()) return true;
+		View srl = findViewById(R.id.swiperefresh);
+		if (srl != null && srl.isLayoutRequested()) return true;
+		View frame = findViewById(R.id.frame_layout);
+		return frame != null && frame.isLayoutRequested();
+	}
+
+	private boolean tryUnstickViewRoot(@NonNull View decor) {
+		ViewParent vp = decor.getParent();
+		if (vp == null) return false;
+		boolean unstopped = false;
+		try {
+			Method m = vp.getClass().getDeclaredMethod("setWindowStopped", boolean.class);
+			m.setAccessible(true);
+			m.invoke(vp, false);
+			unstopped = true;
+		} catch (Throwable ignored) {}
+		try {
+			vp.requestLayout();
+		} catch (Throwable ignored) {}
+		return unstopped;
+	}
+
+	private String describeViewRootState(@NonNull View decor) {
+		ViewParent vp = decor.getParent();
+		String mStopped = "n/a";
+		String mInLayout = "n/a";
+		if (vp != null) {
+			try {
+				Field f = vp.getClass().getDeclaredField("mStopped");
+				f.setAccessible(true);
+				mStopped = String.valueOf(f.get(vp));
+			} catch (Throwable t) {
+				mStopped = "blocked";
+			}
+			try {
+				Field f = vp.getClass().getDeclaredField("mInLayout");
+				f.setAccessible(true);
+				mInLayout = String.valueOf(f.get(vp));
+			} catch (Throwable t) {
+				mInLayout = "blocked";
+			}
+		}
+		View root = findViewById(R.id.main_activity);
+		return "decor=" + decor.getWidth() + "x" + decor.getHeight()
+				+ "(vis=" + decor.getVisibility() + ",req=" + decor.isLayoutRequested() + ")"
+				+ ", rootReq=" + (root != null && root.isLayoutRequested())
+				+ ", vp=" + (vp != null ? vp.getClass().getSimpleName() : "null")
+				+ "(req=" + (vp != null && vp.isLayoutRequested())
+				+ ",mStopped=" + mStopped + ",mInLayout=" + mInLayout + ")";
+	}
+
+	private void forceFullWindowLayout(@NonNull View decor) {
+		if (forcingLayout || decor.isInLayout()) return;
+		int w = decor.getWidth();
+		int h = decor.getHeight();
+		if (w <= 0 || h <= 0) return;
+		forcingLayout = true;
+		try {
+			int wSpec = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY);
+			int hSpec = View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY);
+			decor.measure(wSpec, hSpec);
+			decor.layout(decor.getLeft(), decor.getTop(), decor.getRight(), decor.getBottom());
+			decor.invalidate();
+		} catch (Throwable t) {
+			Log.w(t, "[CAR][UI_DIAG] forceFullWindowLayout failed");
+		} finally {
+			forcingLayout = false;
+		}
 	}
 
 	@Override
