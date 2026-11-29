@@ -204,6 +204,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (isHidden()) return;
 		PermataWebView v = getWebView();
 		if (v == null) return;
+		if (!(this instanceof YoutubeFragment)) {
+			if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
+		}
 		v.onResume();
 		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
 		fullScreenOnResume = false;
@@ -238,15 +241,23 @@ public class WebBrowserFragment extends MainActivityFragment
 						chrome.forceExitFullScreen();
 					}
 				}
+				// Explicitly release Chromium's hardware SurfaceControl video overlay while hidden
+				v.onPause();
+				if (v.getVisibility() != View.GONE) {
+					v.setVisibility(View.GONE);
+				}
 			}
 			if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) {
 				PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
 			}
 		} else {
 			if (v == null) return;
+			if (v.getVisibility() != View.VISIBLE) {
+				v.setVisibility(View.VISIBLE);
+			}
 			v.onResume();
-			v.setVisibility(View.VISIBLE);
 			v.invalidate();
+			v.requestLayout();
 			if (BuildConfig.AUTO && fullScreenOnResume) {
 				fullScreenOnResume = false;
 				MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
