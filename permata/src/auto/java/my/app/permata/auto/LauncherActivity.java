@@ -99,7 +99,7 @@ public class LauncherActivity extends AppCompatActivity {
 		w.addFlags(
 				FLAG_KEEP_SCREEN_ON | FLAG_TURN_SCREEN_ON | FLAG_DISMISS_KEYGUARD | FLAG_SHOW_WHEN_LOCKED);
 		w.getDecorView().setSystemUiVisibility(FULLSCREEN_FLAGS);
-		
+
 		getOnBackPressedDispatcher().addCallback(new OnBackPressedCallback(true) {
 			@Override
 			public void handleOnBackPressed() {
@@ -110,13 +110,15 @@ public class LauncherActivity extends AppCompatActivity {
 				}
 			}
 		});
-		
+
 		PermataApplication.get().getHandler()
 				.postDelayed(() -> v.configure(this, getResources().getConfiguration()), 1000);
 	}
-	
+
 	private void executeNuclearExit() {
 		Log.i("[SHUTDOWN] Nuclear exit triggered from LauncherActivity.");
+		MirrorActivity.onManualShutdown();
+		MirrorServiceFS.onManualShutdown();
 		MirrorDisplay.close();
 		Intent shutdownIntent = new Intent(this, PermataMediaService.class);
 		shutdownIntent.setAction(PermataMediaService.ACTION_FORCE_SHUTDOWN);
