@@ -130,6 +130,7 @@ public class ProjectionService extends Service {
 		}
 		if (ACTION_STOP_PROJECTION.equals(intent.getAction())) {
 			Log.i("Emergency kill switch activated. Stopping projection and closing MirrorDisplay.");
+			MirrorActivity.onManualShutdown();
 			MirrorServiceFS.onManualShutdown();
 			MirrorDisplay.close();
 			stop();
