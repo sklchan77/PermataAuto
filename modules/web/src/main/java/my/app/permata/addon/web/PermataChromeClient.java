@@ -13,6 +13,7 @@ import android.content.Context;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.webkit.ConsoleMessage;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JsPromptResult;
@@ -171,6 +172,8 @@ public class PermataChromeClient extends WebChromeClient {
 		if (cv != null) removeCustomView(cv);
 		else if (fullScreenView != null) fullScreenView.setVisibility(GONE);
 		getWebView().setVisibility(VISIBLE);
+		getWebView().requestLayout();
+		getWebView().invalidate();
 		if (a != null) setFullScreen(a, false);
 		if (cb != null) {
 			try {
@@ -238,6 +241,23 @@ public class PermataChromeClient extends WebChromeClient {
 		}
 		fs.addView(view, new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 		fs.setVisibility(VISIBLE);
+		fs.bringToFront();
+		fs.requestLayout();
+		fs.post(() -> {
+			if (customView != view || !fs.isAttachedToWindow()) return;
+			if (view.getWidth() > 0 && view.getHeight() > 0) return;
+			ViewParent parent = fs.getParent();
+			if (parent instanceof View pv && pv.getWidth() > 0 && pv.getHeight() > 0) {
+				Log.w("[WEB][UI_DIAG] Fullscreen customView stayed 0x0 -> forcing direct measure/layout ("
+						+ pv.getWidth() + "x" + pv.getHeight() + ")");
+				int wSpec = View.MeasureSpec.makeMeasureSpec(pv.getWidth(), View.MeasureSpec.EXACTLY);
+				int hSpec = View.MeasureSpec.makeMeasureSpec(pv.getHeight(), View.MeasureSpec.EXACTLY);
+				fs.forceLayout();
+				fs.measure(wSpec, hSpec);
+				fs.layout(0, 0, pv.getWidth(), pv.getHeight());
+				fs.invalidate();
+			}
+		});
 	}
 
 	protected void removeCustomView(View view) {
