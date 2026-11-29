@@ -412,17 +412,28 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						+ " -> action=CANCEL_TEARDOWN_TIMERS");
 			}
 			clearTeardownTimers();
-		} else if (hasEstablishedSession) {
-			lifecycleHandler.removeCallbacks(unbindRecheckRunnable);
-			lifecycleHandler.postDelayed(unbindRecheckRunnable, 500L);
+		} else {
+			PermataApplication app = PermataApplication.get();
+			if (app != null && app.isMirroringMode()) {
+				Log.w("[CAR][DECISION] Car Connection Lost During Mirroring | action=FORCE_CLOSE_MIRROR_DISPLAY");
+				try {
+					MirrorDisplay.close();
+				} catch (Exception ignored) {}
+			}
+			if (hasEstablishedSession) {
+				lifecycleHandler.removeCallbacks(unbindRecheckRunnable);
+				lifecycleHandler.postDelayed(unbindRecheckRunnable, 500L);
+			}
 		}
 	}
 
-	// [ABSOLUTE ZERO] Evaluates if the phone has an active Car UI / Mirror / CarConnection / BT link
+	// [ABSOLUTE ZERO] Evaluates if the phone has an active Car UI / Mirror Surface / CarConnection / BT link
 	private boolean isCarOrBluetoothActive() {
 		boolean active = false;
 		PermataApplication app = PermataApplication.get();
-		if (app != null && (app.isMirroringMode() || app.isConnectedToAuto())) {
+		if (app != null && app.isConnectedToAuto()) {
+			active = true;
+		} else if (MirrorDisplay.hasActiveSurface()) {
 			active = true;
 		} else if (callback != null && callback.isCarConnected()) {
 			active = true;
