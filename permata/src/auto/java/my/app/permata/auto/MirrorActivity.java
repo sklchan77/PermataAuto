@@ -102,9 +102,21 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onDestroy");
 		isForeground = false;
 		mainHandler.removeCallbacks(handoffToFsRunnable);
+		SurfaceContainer oldSc = sc;
+		sc = null;
 		if (md != null) {
-			md.release();
+			if (oldSc != null) {
+				md.releaseSurface(oldSc);
+			}
+			if (!MirrorServiceFS.isScreenResumed && MirrorServiceFS.sc == null) {
+				MirrorDisplay.close();
+			} else {
+				md.release();
+			}
 			md = null;
+		} else if (!MirrorServiceFS.isScreenResumed && MirrorServiceFS.sc == null
+				&& MirrorDisplay.getActiveInstance() != null) {
+			MirrorDisplay.close();
 		}
 		super.onDestroy();
 	}
@@ -165,7 +177,8 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		}
 
 		mainHandler.postDelayed(() -> {
-			if (!PermataApplication.get().isConnectedToAuto() && MirrorServiceFS.sc == null) {
+			if (!isForeground && !PermataApplication.get().isConnectedToAuto()
+					&& !MirrorServiceFS.isScreenResumed && MirrorServiceFS.sc == null) {
 				Log.i("[MIRROR][DECISION] 5s Post-Destroy Check | autoConnected=false, fsSurface=null -> action=CLOSE_MIRROR");
 				MirrorDisplay.close();
 			}
@@ -203,6 +216,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 	static void onExitButtonClick() {
 		Log.i("[MIRROR][INPUT] Toolbar Button Pressed | button=SHUTDOWN");
+		MirrorServiceFS.onManualShutdown();
 		MirrorDisplay.close();
 
 		var ctx = PermataApplication.get();
@@ -390,7 +404,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 			for (int i = 0; i < getChildCount(); i++) {
 				View child = getChildAt(i);
 				if (localX >= child.getLeft() && localX <= child.getRight() &&
-					localY >= child.getTop() && localY <= child.getBottom()) {
+						localY >= child.getTop() && localY <= child.getBottom()) {
 					return i;
 				}
 			}
