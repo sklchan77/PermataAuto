@@ -55,9 +55,9 @@ public class ProjectionService extends Service {
 					if (SDK_INT >= VERSION_CODES.S && startErr instanceof ForegroundServiceStartNotAllowedException) {
 						Log.e(startErr, "Foreground restriction blocked projection. App must be in foreground.");
 						new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-							android.widget.Toast.makeText(PermataApplication.get(), 
-								"Please open the Permata app on your phone to start mirroring", 
-								android.widget.Toast.LENGTH_LONG).show();
+							android.widget.Toast.makeText(PermataApplication.get(),
+									"Please open the Permata app on your phone to start mirroring",
+									android.widget.Toast.LENGTH_LONG).show();
 						});
 					} else {
 						Log.e(startErr, "Failed to start ProjectionService");
@@ -108,7 +108,7 @@ public class ProjectionService extends Service {
 							NotificationCompat.VISIBILITY_PUBLIC).setSmallIcon(R.drawable.notification)
 					.setContentTitle(name).setColorized(true).setPriority(NotificationCompat.PRIORITY_HIGH)
 					.setShowWhen(false).setOnlyAlertOnce(true).setSilent(true)
-					.addAction(R.drawable.shutdown, "Stop Mirroring", stopPendingIntent) 
+					.addAction(R.drawable.shutdown, "Stop Mirroring", stopPendingIntent)
 					.build();
 			if (SDK_INT >= VERSION_CODES.Q) {
 				startForeground(2, notif, FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
@@ -125,8 +125,13 @@ public class ProjectionService extends Service {
 
 	@Override
 	public int onStartCommand(Intent intent, int flags, int startId) {
-		if (intent != null && ACTION_STOP_PROJECTION.equals(intent.getAction())) {
-			Log.i("Emergency kill switch activated. Stopping projection.");
+		if (intent == null) {
+			return START_NOT_STICKY;
+		}
+		if (ACTION_STOP_PROJECTION.equals(intent.getAction())) {
+			Log.i("Emergency kill switch activated. Stopping projection and closing MirrorDisplay.");
+			MirrorServiceFS.onManualShutdown();
+			MirrorDisplay.close();
 			stop();
 			stopSelf();
 			return START_NOT_STICKY;
@@ -136,19 +141,20 @@ public class ProjectionService extends Service {
 		if (p != null) {
 			promise = null;
 			var ex = intent.getExtras();
+			Intent i = null;
 			if (ex != null) {
-				Intent i;
 				if (SDK_INT >= VERSION_CODES.TIRAMISU) i = ex.getParcelable(CAPTURE_INTENT, Intent.class);
 				else i = (Intent) ex.get(CAPTURE_INTENT);
-				if (i != null) {
-					Log.i("Creating MediaProjection: ", i);
-					var mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-					p.complete(mpm.getMediaProjection(Activity.RESULT_OK, i));
-				}
 			}
-			p.complete(null);
+			if (i != null) {
+				Log.i("Creating MediaProjection: ", i);
+				var mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+				p.complete(mpm != null ? mpm.getMediaProjection(Activity.RESULT_OK, i) : null);
+			} else {
+				p.complete(null);
+			}
 		}
-		return super.onStartCommand(intent, flags, startId);
+		return START_NOT_STICKY;
 	}
 
 	@Override
@@ -162,17 +168,22 @@ public class ProjectionService extends Service {
 
 	@Override
 	public void onTaskRemoved(Intent rootIntent) {
-        if (PermataApplication.get().isConnectedToAuto() || PermataApplication.get().isMirroringMode()) {
-            Log.i("[LIFECYCLE_TELEMETRY] App swiped away from Recents, but Android Auto is ACTIVE. Enforcing survival.");
-            // CRITICAL: Return immediately. Do not call stop(), stopSelf(), or super.onTaskRemoved()
-            return;
-        }
-        
-        Log.i("[LIFECYCLE_TELEMETRY] App swiped away. Stopping ProjectionService.");
-        stop();
-        stopSelf();
-        super.onTaskRemoved(rootIntent);
-    }
+		var app = PermataApplication.get();
+		boolean activeCarOrMirrorSurface = (app != null && app.isConnectedToAuto())
+				|| MirrorDisplay.hasActiveSurface()
+				|| MirrorActivity.isForeground
+				|| MirrorServiceFS.isScreenResumed;
+		if (activeCarOrMirrorSurface) {
+			Log.i("[LIFECYCLE_TELEMETRY] App swiped away from Recents, but Android Auto / Mirror surface is ACTIVE. Enforcing survival.");
+			return;
+		}
+
+		Log.i("[LIFECYCLE_TELEMETRY] App swiped away with no active car surface. Closing MirrorDisplay and stopping ProjectionService.");
+		MirrorDisplay.close();
+		stop();
+		stopSelf();
+		super.onTaskRemoved(rootIntent);
+	}
 
 	@Nullable
 	@Override
