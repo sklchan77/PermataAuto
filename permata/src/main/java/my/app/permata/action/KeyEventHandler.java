@@ -803,7 +803,8 @@ public class KeyEventHandler {
 
     private static void executeMirrorSwipe(boolean up, MainActivityDelegate finalTargetActivity) {
         try {
-            my.app.permata.auto.MirrorDisplay md = my.app.permata.auto.MirrorDisplay.get();
+            // Never call MirrorDisplay.get() here: get() increments refCounter and leaks the session!
+            my.app.permata.auto.MirrorDisplay md = my.app.permata.auto.MirrorDisplay.getActiveInstance();
             if (md != null && !md.isDestroyed()) {
                 int width = 1000;
                 int height = 1000;
@@ -835,7 +836,7 @@ public class KeyEventHandler {
                     
                     mainThreadHandler.postDelayed(() -> {
                         try {
-                            my.app.permata.auto.MirrorDisplay currentMd = my.app.permata.auto.MirrorDisplay.get();
+                            my.app.permata.auto.MirrorDisplay currentMd = my.app.permata.auto.MirrorDisplay.getActiveInstance();
                             if (currentMd != null && !currentMd.isDestroyed()) {
                                 currentMd.motionEvent(startTime, android.os.SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, actionX, currentY);
                             }
@@ -845,7 +846,7 @@ public class KeyEventHandler {
                 
                 mainThreadHandler.postDelayed(() -> {
                     try {
-                        my.app.permata.auto.MirrorDisplay currentMd = my.app.permata.auto.MirrorDisplay.get();
+                        my.app.permata.auto.MirrorDisplay currentMd = my.app.permata.auto.MirrorDisplay.getActiveInstance();
                         if (currentMd != null && !currentMd.isDestroyed()) {
                             currentMd.motionEvent(startTime, android.os.SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, actionX, yEnd);
                         }
