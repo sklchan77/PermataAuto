@@ -24,12 +24,15 @@ import my.app.permata.media.lib.MediaLib;
 import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.media.service.MediaSessionCallback;
 import my.app.permata.ui.activity.MainActivityDelegate;
+import my.app.permata.ui.view.BodyLayout;
 import my.app.permata.ui.view.VideoView;
+import my.app.utils.async.FutureSupplier;
 import my.app.utils.function.LongSupplier;
 import my.app.utils.log.Log;
 import my.app.utils.pref.PreferenceStore;
 import my.app.utils.pref.PreferenceStore.Pref;
 import my.app.utils.pref.SharedPreferenceStore;
+import my.app.utils.ui.fragment.ActivityFragment;
 import my.app.utils.ui.view.ToolBarView;
 
 /**
@@ -66,8 +69,11 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		long pos = ps.getLongPref(RESUME_POS);
 		ps.removePref(RESUME_POS);
 		MainActivityDelegate.getActivityDelegate(view.getContext()).onSuccess(a -> {
-			YoutubeWebView webView = a.findViewById(R.id.ytWebView);
-			VideoView videoView = a.findViewById(R.id.ytVideoView);
+			YoutubeWebView webView = view.findViewById(R.id.ytWebView);
+			VideoView videoView = view.findViewById(R.id.ytVideoView);
+			if (webView == null) webView = a.findViewById(R.id.ytWebView);
+			if (videoView == null) videoView = a.findViewById(R.id.ytVideoView);
+			if (webView == null) return;
 			YoutubeWebClient webClient = new YoutubeWebClient();
 			YoutubeChromeClient chromeClient = new YoutubeChromeClient(webView, videoView);
 			webView.init(addon, webClient, chromeClient);
@@ -84,6 +90,13 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		});
 	}
 
+	@Nullable
+	private MainActivityDelegate peekActivityDelegate() {
+		if (getContext() == null) return null;
+		FutureSupplier<MainActivityDelegate> f = MainActivityDelegate.getActivityDelegate(getContext());
+		return (f.isDone() && !f.isFailed()) ? f.peek() : null;
+	}
+
 	@Override
 	public void onSaveInstanceState(@NonNull Bundle state) {
 		super.onSaveInstanceState(state);
@@ -91,7 +104,7 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		if (url != null) state.putString("url", url);
 		WebBrowserAddon addon = getAddon();
 		if (addon == null) return;
-		MainActivityDelegate a = MainActivityDelegate.getActivityDelegate(getContext()).peek();
+		MainActivityDelegate a = peekActivityDelegate();
 		if (a == null) return;
 
 		SharedPreferenceStore ps = addon.getPreferenceStore();
@@ -108,7 +121,8 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 
 	@Override
 	public void onDestroyView() {
-		MainActivityDelegate a = MainActivityDelegate.getActivityDelegate(getContext()).peek();
+		exitFullScreenIfNeeded();
+		MainActivityDelegate a = peekActivityDelegate();
 		if (a != null) {
 			PermataServiceUiBinder b = a.getMediaServiceBinder();
 			if (b != null && YoutubeMediaEngine.isYoutubeItem(b.getCurrentItem())) {
@@ -132,10 +146,27 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 
 	private void exitFullScreenIfNeeded() {
 		PermataWebView v = getWebView();
-		if (v == null) return;
-		PermataChromeClient chrome = v.getWebChromeClient();
-		if (chrome != null && chrome.isFullScreen()) {
-			chrome.exitFullScreen();
+		if (v != null) {
+			PermataChromeClient chrome = v.getWebChromeClient();
+			if (chrome != null) {
+				chrome.forceExitFullScreen();
+			}
+			v.setVisibility(View.VISIBLE);
+		}
+		View root = getView();
+		if (root != null) {
+			View videoView = root.findViewById(R.id.ytVideoView);
+			if (videoView != null && videoView.getVisibility() != View.GONE) {
+				videoView.setVisibility(View.GONE);
+			}
+		}
+		MainActivityDelegate a = peekActivityDelegate();
+		if (a != null && a.isVideoMode()) {
+			BodyLayout body = a.getBody();
+			if (body == null || (!body.isVideoMode() && !body.isBothMode())) {
+				a.setVideoMode(false, null);
+				a.setBarsHidden(false);
+			}
 		}
 	}
 
@@ -153,7 +184,16 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 					videoView.setVisibility(View.GONE);
 				}
 			}
+			v.invalidate();
+			v.requestLayout();
 		}
+	}
+
+	@Override
+	public void switchingTo(ActivityFragment to) {
+		super.switchingTo(to);
+		// Synchronously tear down fullscreen BEFORE FragmentTransaction.hide() hides the WebView
+		exitFullScreenIfNeeded();
 	}
 
 	@Override
@@ -284,12 +324,12 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 
 		if (YoutubeMediaEngine.isYoutubeItem(newItem)) {
 			PermataWebView v = getWebView();
-			if (v == null) return;
+			if (v == null || !v.isShown()) return;
 
 			PermataChromeClient chrome = v.getWebChromeClient();
 			if (chrome == null) return;
 
-			// Only while on screen: off screen, full screen would hide the page and pause the video
+			// Only while visibly on screen: off screen, full screen would hide the page and pause the video
 			if (isResumed() && !DEFAULT_URLS.contains(getUrl())) chrome.enterFullScreen();
 		}
 	}
