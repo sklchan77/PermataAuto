@@ -570,6 +570,14 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 	}
 
+	@Override
+	public void setFullScreen(boolean fullScreen) {
+		if (getAppActivity().isCarActivity()) {
+			return;
+		}
+		super.setFullScreen(fullScreen);
+	}
+
 	public boolean isGridView() {
 		ActivityFragment f = getActiveFragment();
 
