@@ -23,6 +23,8 @@ import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
+import androidx.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -31,6 +33,7 @@ import java.util.Map;
 
 import my.app.permata.BuildConfig;
 import my.app.permata.ui.activity.MainActivityDelegate;
+import my.app.permata.ui.view.BodyLayout;
 import my.app.utils.app.App;
 import my.app.utils.async.FutureSupplier;
 import my.app.utils.async.Promise;
@@ -56,6 +59,13 @@ public class PermataChromeClient extends WebChromeClient {
 
 	public PermataWebView getWebView() {
 		return web;
+	}
+
+	@Nullable
+	private MainActivityDelegate peekDelegate(@Nullable Context ctx) {
+		if (ctx == null) return null;
+		FutureSupplier<MainActivityDelegate> f = MainActivityDelegate.getActivityDelegate(ctx);
+		return (f.isDone() && !f.isFailed()) ? f.peek() : null;
 	}
 
 	@Override
@@ -101,6 +111,24 @@ public class PermataChromeClient extends WebChromeClient {
 
 	@Override
 	public void onShowCustomView(View view, CustomViewCallback callback) {
+		// Reject late fullscreen callbacks if the hosting WebView/fragment is already hidden or detached
+		if (!web.isAttachedToWindow() || !web.isShown()) {
+			Log.w("[WEB][DECISION] Ignored onShowCustomView while WebView hidden/detached");
+			if (fullScreenReq != null) {
+				Promise<Void> req = fullScreenReq;
+				fullScreenReq = null;
+				req.cancel();
+			}
+			try {
+				callback.onCustomViewHidden();
+			} catch (Exception ignored) {}
+			return;
+		}
+
+		if (customView != null) {
+			onHideCustomView();
+		}
+
 		if (view instanceof ViewGroup g) {
 			View focus = g.getFocusedChild();
 
@@ -116,8 +144,9 @@ public class PermataChromeClient extends WebChromeClient {
 		customView = view;
 		customViewCallback = callback;
 		addCustomView(view);
-		MainActivityDelegate a = MainActivityDelegate.get(view.getContext());
-		setFullScreen(a, true);
+		MainActivityDelegate a = peekDelegate(view.getContext());
+		if (a == null) a = peekDelegate(web.getContext());
+		if (a != null) setFullScreen(a, true);
 
 		if (fullScreenReq != null) {
 			Promise<Void> req = fullScreenReq;
@@ -125,20 +154,29 @@ public class PermataChromeClient extends WebChromeClient {
 			req.complete(null);
 		}
 
-		a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
+		if (a != null) a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
 	}
 
 	@Override
 	public void onHideCustomView() {
-		if (customViewCallback == null) return;
+		if (customViewCallback == null && customView == null) return;
 		touchStamp = 0;
-		MainActivityDelegate a = MainActivityDelegate.get(customView.getContext());
-		removeCustomView(customView);
-		getWebView().setVisibility(VISIBLE);
-		setFullScreen(a, false);
-		customViewCallback.onCustomViewHidden();
+		View cv = customView;
+		CustomViewCallback cb = customViewCallback;
 		customView = null;
 		customViewCallback = null;
+
+		MainActivityDelegate a = peekDelegate(cv != null ? cv.getContext() : web.getContext());
+		if (a == null) a = peekDelegate(web.getContext());
+		if (cv != null) removeCustomView(cv);
+		else if (fullScreenView != null) fullScreenView.setVisibility(GONE);
+		getWebView().setVisibility(VISIBLE);
+		if (a != null) setFullScreen(a, false);
+		if (cb != null) {
+			try {
+				cb.onCustomViewHidden();
+			} catch (Exception ignored) {}
+		}
 
 		if (fullScreenReq != null) {
 			Promise<Void> req = fullScreenReq;
@@ -146,7 +184,42 @@ public class PermataChromeClient extends WebChromeClient {
 			req.complete(null);
 		}
 
-		a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
+		if (a != null) a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
+	}
+
+	/**
+	 * Synchronously tears down any HTML5 fullscreen overlay and restores non-video UI state,
+	 * even if a subclass overrides exitFullScreen() with an asynchronous JS call.
+	 */
+	public void forceExitFullScreen() {
+		if (fullScreenReq != null) {
+			Promise<Void> req = fullScreenReq;
+			fullScreenReq = null;
+			req.cancel();
+		}
+		if (customViewCallback != null || customView != null) {
+			onHideCustomView();
+		}
+		ViewGroup fs = getFullScreenView();
+		if (fs != null) {
+			if (customView != null) {
+				fs.removeView(customView);
+				customView = null;
+			}
+			if (fs.getVisibility() != GONE) {
+				fs.setVisibility(GONE);
+			}
+		}
+		if (web.getVisibility() != VISIBLE) {
+			web.setVisibility(VISIBLE);
+		}
+		MainActivityDelegate a = peekDelegate(web.getContext());
+		if (a != null && a.isVideoMode()) {
+			BodyLayout body = a.getBody();
+			if (body == null || (!body.isVideoMode() && !body.isBothMode())) {
+				setFullScreen(a, false);
+			}
+		}
 	}
 
 	public boolean isFullScreen() {
@@ -159,19 +232,25 @@ public class PermataChromeClient extends WebChromeClient {
 
 	protected void addCustomView(View view) {
 		ViewGroup fs = getFullScreenView();
+		if (fs == null) return;
+		if (view.getParent() instanceof ViewGroup oldParent) {
+			oldParent.removeView(view);
+		}
 		fs.addView(view, new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 		fs.setVisibility(VISIBLE);
 	}
 
 	protected void removeCustomView(View view) {
 		ViewGroup fs = getFullScreenView();
-		fs.removeView(view);
+		if (fs == null) return;
+		if (view != null) fs.removeView(view);
 		fs.setVisibility(GONE);
 	}
 
 	protected void setFullScreen(MainActivityDelegate a, boolean fullScreen) {
 		a.setVideoMode(fullScreen, null);
-		a.getFloatingButton().setVisibility(fullScreen ? GONE : VISIBLE);
+		FloatingButton fb = a.getFloatingButton();
+		if (fb != null) fb.setVisibility(fullScreen ? GONE : VISIBLE);
 	}
 
 	public boolean canEnterFullScreen() {
@@ -180,7 +259,7 @@ public class PermataChromeClient extends WebChromeClient {
 
 	@SuppressWarnings("UnusedReturnValue")
 	public FutureSupplier<Void> enterFullScreen() {
-		if (isFullScreen()) return completedVoid();
+		if (isFullScreen() || !web.isAttachedToWindow() || !web.isShown()) return completedVoid();
 
 		Promise<Void> req;
 
@@ -218,8 +297,10 @@ public class PermataChromeClient extends WebChromeClient {
 	protected boolean onTouchEvent(View v, MotionEvent event) {
 		if (!isFullScreen() || (event.getAction() != ACTION_DOWN)) return false;
 
-		MainActivityDelegate a = MainActivityDelegate.get(v.getContext());
+		MainActivityDelegate a = peekDelegate(v.getContext());
+		if (a == null) return false;
 		FloatingButton fb = a.getFloatingButton();
+		if (fb == null) return false;
 		long st = touchStamp = System.currentTimeMillis();
 
 		fb.setVisibility(VISIBLE);
@@ -277,7 +358,11 @@ public class PermataChromeClient extends WebChromeClient {
 			return;
 		}
 
-		MainActivityDelegate a = MainActivityDelegate.get(getWebView().getContext());
+		MainActivityDelegate a = peekDelegate(getWebView().getContext());
+		if (a == null) {
+			request.deny();
+			return;
+		}
 
 		if (BuildConfig.AUTO && a.isCarActivityNotMirror()) {
 			// Activity.checkPermissions() is not supported by AA
