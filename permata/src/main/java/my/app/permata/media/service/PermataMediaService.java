@@ -155,6 +155,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	// === [ABSOLUTE ZERO TIMERS & BT SINK MONITOR] ===
 	private final Handler lifecycleHandler = new Handler(Looper.getMainLooper());
 	private volatile boolean hasEstablishedSession = false;
+	private boolean wasCarConnected = false;
 	private boolean isHardwareDropCountdownActive = false;
 	private boolean lastKnownBtSinkState = false;
 	private BroadcastReceiver disconnectReceiver;
@@ -311,6 +312,10 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	@Override
 	public void onCreate() {
 		super.onCreate();
+		PermataApplication app = PermataApplication.get();
+		if (app != null && app.isConnectedToAuto()) {
+			wasCarConnected = true;
+		}
 		isCarOrBluetoothActive();
 		Log.i(sessionTag() + "[LIFECYCLE] PermataMediaService.onCreate | " + connectionSnapshot());
 		Context ctx = this;
@@ -406,6 +411,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	void onCarConnectionChanged(boolean connected) {
 		if (isTeardownActive) return;
 		if (connected) {
+			wasCarConnected = true;
 			hasEstablishedSession = true;
 			if (isHardwareDropCountdownActive) {
 				Log.i("[CAR][DECISION] Car Connection Active | " + connectionSnapshot()
@@ -413,12 +419,16 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			}
 			clearTeardownTimers();
 		} else {
+			boolean realDisconnect = wasCarConnected;
+			wasCarConnected = false;
 			PermataApplication app = PermataApplication.get();
-			if (app != null && app.isMirroringMode()) {
+			if (realDisconnect && app != null && app.isMirroringMode()) {
 				Log.w("[CAR][DECISION] Car Connection Lost During Mirroring | action=FORCE_CLOSE_MIRROR_DISPLAY");
 				try {
 					MirrorDisplay.close();
 				} catch (Exception ignored) {}
+			} else if (!realDisconnect && app != null && app.isMirroringMode()) {
+				Log.i("[CAR][DECISION] Cold-Start CarConnection=false Ignored During Active Mirroring");
 			}
 			if (hasEstablishedSession) {
 				lifecycleHandler.removeCallbacks(unbindRecheckRunnable);
@@ -480,6 +490,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private void executeNuclearTeardown() {
 		if (isTeardownActive) return;
 		isTeardownActive = true;
+		wasCarConnected = false;
 		anchorDesired = false;
 		resumeAnchorOnFocusGain = false;
 		anchorGeneration.incrementAndGet();
