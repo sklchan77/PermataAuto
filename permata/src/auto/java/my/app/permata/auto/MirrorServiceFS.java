@@ -40,11 +40,17 @@ import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
+	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
+	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 4000L;
 
 	private MirrorDisplay md;
 	static SurfaceContainer sc;
 	static volatile boolean isScreenResumed = false;
 	@Nullable private static volatile MirrorScreen activeScreen;
+
+	private static volatile boolean manualShutdownActive = false;
+	private static volatile boolean pausedAfterManualShutdown = false;
+	private static volatile long manualShutdownUptime = 0L;
 
 	static void onMirrorClosed() {
 		MirrorScreen screen = activeScreen;
@@ -54,6 +60,9 @@ public class MirrorServiceFS extends CarAppService {
 	}
 
 	static void onManualShutdown() {
+		manualShutdownActive = true;
+		pausedAfterManualShutdown = false;
+		manualShutdownUptime = uptimeMillis();
 		isScreenResumed = false;
 		MirrorScreen screen = activeScreen;
 		if (screen != null) {
@@ -61,11 +70,20 @@ public class MirrorServiceFS extends CarAppService {
 		}
 	}
 
+	private static boolean isOtherCarActivityForeground() {
+		return MainCarActivity.activeInstance != null || MirrorActivity.isForeground;
+	}
+
 	@Override
 	public void onCreate() {
 		super.onCreate();
-		Log.i("[MIRROR_FS][LIFECYCLE] MirrorServiceFS.onCreate | type=FULLSCREEN_CAR_APP_SERVICE");
-		md = MirrorDisplay.get();
+		if (manualShutdownActive
+				&& (uptimeMillis() - manualShutdownUptime) >= MANUAL_SHUTDOWN_COOLDOWN_MS) {
+			manualShutdownActive = false;
+			pausedAfterManualShutdown = false;
+		}
+		Log.i("[MIRROR_FS][LIFECYCLE] MirrorServiceFS.onCreate | type=FULLSCREEN_CAR_APP_SERVICE, manualShutdown="
+				+ manualShutdownActive);
 	}
 
 	@Override
@@ -96,7 +114,8 @@ public class MirrorServiceFS extends CarAppService {
 	@Override
 	public void onTaskRemoved(Intent rootIntent) {
 		super.onTaskRemoved(rootIntent);
-		boolean hasActiveSurface = MirrorDisplay.hasActiveSurface() || isScreenResumed || MirrorActivity.isForeground;
+		boolean hasActiveSurface = !manualShutdownActive
+				&& (MirrorDisplay.hasActiveSurface() || isScreenResumed || MirrorActivity.isForeground);
 		boolean autoConnected = PermataApplication.get().isConnectedToAuto();
 		Log.i("[MIRROR_FS][LIFECYCLE] MirrorServiceFS.onTaskRemoved | hasActiveSurface=" + hasActiveSurface
 				+ ", autoConnected=" + autoConnected);
@@ -182,6 +201,19 @@ public class MirrorServiceFS extends CarAppService {
 				public void onResume(@NonNull LifecycleOwner owner) {
 					activeScreen = MirrorScreen.this;
 					isScreenResumed = true;
+					if (manualShutdownActive) {
+						long elapsed = uptimeMillis() - manualShutdownUptime;
+						if (pausedAfterManualShutdown
+								&& elapsed >= MANUAL_SHUTDOWN_COOLDOWN_MS
+								&& !isOtherCarActivityForeground()) {
+							manualShutdownActive = false;
+							pausedAfterManualShutdown = false;
+							Log.i("[MIRROR_FS][LIFECYCLE] MirrorScreen.onResume | clearing manual shutdown after re-entry");
+						} else {
+							Log.i("[MIRROR_FS][DECISION] MirrorScreen.onResume skipped | reason=MANUAL_SHUTDOWN_ACTIVE");
+							return;
+						}
+					}
 					Log.i("[MIRROR_FS][LIFECYCLE] MirrorScreen.onResume | scPresent=" + (MirrorServiceFS.sc != null));
 					scheduleResumeRebind();
 				}
@@ -190,6 +222,10 @@ public class MirrorServiceFS extends CarAppService {
 				public void onPause(@NonNull LifecycleOwner owner) {
 					isScreenResumed = false;
 					cancelPendingResumeRebind();
+					if (manualShutdownActive
+							&& (uptimeMillis() - manualShutdownUptime) >= SHUTDOWN_REARM_TOUCH_MS) {
+						pausedAfterManualShutdown = true;
+					}
 					Log.i("[MIRROR_FS][LIFECYCLE] MirrorScreen.onPause");
 				}
 
@@ -231,6 +267,7 @@ public class MirrorServiceFS extends CarAppService {
 				}
 				isAnchoredDrag = false;
 				AccessibilityEventDispatcherService.abortActiveGesture();
+				md = null;
 				try {
 					getCarContext().finishCarApp();
 				} catch (Exception ignored) {}
@@ -247,8 +284,8 @@ public class MirrorServiceFS extends CarAppService {
 			pendingResumeRebind = handler.schedule(() -> {
 				pendingResumeRebind = null;
 				SurfaceContainer curSc = MirrorServiceFS.sc;
-				if (!isScreenResumed || curSc == null) return;
-				if (MainCarActivity.activeInstance != null || MirrorActivity.isForeground) return;
+				if (manualShutdownActive || !isScreenResumed || curSc == null) return;
+				if (isOtherCarActivityForeground()) return;
 				Log.i("[MIRROR_FS][LIFECYCLE] MirrorScreen.onResume (" + RESUME_REBIND_DELAY_MS
 						+ "ms rebind) | action=REATTACH_AND_ANCHOR");
 				md();
@@ -269,6 +306,19 @@ public class MirrorServiceFS extends CarAppService {
 			Log.i("[MIRROR_FS][SURFACE] onSurfaceAvailable | size=" + localSc.getWidth() + "x" + localSc.getHeight()
 					+ ", dpi=" + localSc.getDpi());
 			MirrorServiceFS.sc = localSc;
+			scrollStartX = localSc.getWidth() / 2f;
+			scrollStartY = localSc.getHeight() / 2f;
+			clearAnchor();
+			invalidate();
+
+			if (manualShutdownActive) {
+				Log.i("[MIRROR_FS][DECISION] onSurfaceAvailable deferred | reason=MANUAL_SHUTDOWN_ACTIVE");
+				return;
+			}
+			if (isOtherCarActivityForeground()) {
+				Log.i("[MIRROR_FS][DECISION] onSurfaceAvailable deferred | reason=OTHER_CAR_ACTIVITY_FOREGROUND");
+				return;
+			}
 
 			if (md == null || md.isDestroyed()) {
 				if (md != null) md.release();
@@ -276,11 +326,6 @@ public class MirrorServiceFS extends CarAppService {
 			}
 
 			if (md != null) md.setSurface(localSc);
-
-			scrollStartX = localSc.getWidth() / 2f;
-			scrollStartY = localSc.getHeight() / 2f;
-			clearAnchor();
-			invalidate();
 		}
 
 		@Override
@@ -296,6 +341,20 @@ public class MirrorServiceFS extends CarAppService {
 
 		@Override
 		public void onClick(float x, float y) {
+			if (manualShutdownActive) {
+				if ((uptimeMillis() - manualShutdownUptime) >= SHUTDOWN_REARM_TOUCH_MS
+						&& !MirrorActivity.isForeground
+						&& MirrorServiceFS.sc != null) {
+					manualShutdownActive = false;
+					pausedAfterManualShutdown = false;
+					isScreenResumed = true;
+					Log.i("[MIRROR_FS][DECISION] Resuming Mirroring on Explicit Screen Tap");
+					md();
+					PermataMediaService.requestFocusAndAnchor(MirrorServiceFS.this);
+				}
+				return;
+			}
+
 			cancelPendingScale();
 			if (scrollUp != null) {
 				scrollUp.cancel();
@@ -314,7 +373,7 @@ public class MirrorServiceFS extends CarAppService {
 		@Override
 		public void onScroll(float distanceX, float distanceY) {
 			SurfaceContainer curSc = MirrorServiceFS.sc;
-			if (!isScreenResumed || curSc == null) return;
+			if (manualShutdownActive || !isScreenResumed || curSc == null) return;
 
 			// Continuing an active drag must never resurrect a closed MirrorDisplay
 			var mDisp = (scrollUp == null) ? md() : MirrorDisplay.getActiveInstance();
@@ -405,7 +464,7 @@ public class MirrorServiceFS extends CarAppService {
 
 		@Override
 		public void onScale(float focusX, float focusY, float scaleFactor) {
-			if (scrollUp != null || !isScreenResumed) return;
+			if (manualShutdownActive || scrollUp != null || !isScreenResumed) return;
 
 			if (pendingScale == null) {
 				scaleBurstStartX = focusX;
@@ -428,6 +487,7 @@ public class MirrorServiceFS extends CarAppService {
 			pendingScale = handler.schedule(() -> {
 				if (pendingScale == null) return;
 				pendingScale = null;
+				if (manualShutdownActive) return;
 				float delta = Math.abs(scaleBurstCumulative - 1.0f);
 				boolean isHostDoubleTap = (scaleBurstCount == 1) || (Math.abs(scaleBurstFirstFactor - 2.0f) < 0.05f);
 				boolean isTwoFingerPinch = !isHostDoubleTap
@@ -523,6 +583,7 @@ public class MirrorServiceFS extends CarAppService {
 		}
 
 		private MirrorDisplay md() {
+			if (manualShutdownActive) return null;
 			if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 			if (md != null && sc != null) md.setSurface(sc);
 			return md;
