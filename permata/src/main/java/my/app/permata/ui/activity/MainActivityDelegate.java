@@ -66,6 +66,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 
 import androidx.annotation.LayoutRes;
@@ -79,6 +80,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.ContentLoadingProgressBar;
 import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.textview.MaterialTextView;
 
@@ -830,9 +832,113 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 		ActivityFragment frag = super.showFragment(id, input);
 		if (frag != null) {
+			final int targetId = id;
 			post(() -> CustomThemeManager.applyIfCustom(this));
+			postDelayed(() -> logTabRenderSnapshot(targetId), 250L);
 		}
 		return frag;
+	}
+
+	private void logTabRenderSnapshot(int expectedFragId) {
+		try {
+			if (getActiveFragmentId() != expectedFragId) return;
+			View srl = findViewById(R.id.swiperefresh);
+			View frame = findViewById(R.id.frame_layout);
+			ActivityFragment active = getActiveFragment();
+			View fv = (active != null) ? active.getView() : null;
+			BodyLayout b = getBody();
+			VideoView vv = (b != null) ? b.getVideoView() : null;
+
+			StringBuilder sb = new StringBuilder();
+			sb.append(sessionTag()).append("[UI_DIAG] tab=").append(resolveFragmentName(expectedFragId))
+					.append(" | fmSaved=").append(getSupportFragmentManager().isStateSaved())
+					.append(", videoMode=").append(videoMode)
+					.append(", barsHidden=").append(barsHidden)
+					.append(", body=").append(b != null ? (b.isVideoMode() ? "VIDEO" : b.isBothMode() ? "BOTH" : "FRAME") : "null")
+					.append(", vvVis=").append(vv != null ? vv.getVisibility() : -1);
+
+			if (srl != null) {
+				sb.append(" | srl=").append(srl.getWidth()).append("x").append(srl.getHeight())
+						.append("(vis=").append(srl.getVisibility())
+						.append(",req=").append(srl.isLayoutRequested()).append(")");
+			}
+
+			if (frame instanceof ViewGroup fg) {
+				sb.append(" | frame=").append(fg.getWidth()).append("x").append(fg.getHeight())
+						.append("(vis=").append(fg.getVisibility())
+						.append(",a=").append(fg.getAlpha())
+						.append(",req=").append(fg.isLayoutRequested())
+						.append(",n=").append(fg.getChildCount()).append(") children=[");
+				for (int i = 0; i < fg.getChildCount(); i++) {
+					View c = fg.getChildAt(i);
+					if (i > 0) sb.append("; ");
+					sb.append(c.getClass().getSimpleName())
+							.append("(vis=").append(c.getVisibility())
+							.append(",sz=").append(c.getWidth()).append("x").append(c.getHeight())
+							.append(",a=").append(c.getAlpha())
+							.append(",z=").append(c.getZ()).append(")");
+				}
+				sb.append("]");
+			}
+
+			if (fv != null) {
+				sb.append(" | activeView=").append(fv.getWidth()).append("x").append(fv.getHeight())
+						.append("(vis=").append(fv.getVisibility())
+						.append(",shown=").append(fv.isShown())
+						.append(",a=").append(fv.getAlpha())
+						.append(",req=").append(fv.isLayoutRequested())
+						.append(",hidden=").append(active.isHidden()).append(")");
+				RecyclerView rv = findFirstRecyclerView(fv);
+				if (rv != null) {
+					int adapterCnt = (rv.getAdapter() != null) ? rv.getAdapter().getItemCount() : -1;
+					sb.append(" | rv=").append(rv.getWidth()).append("x").append(rv.getHeight())
+							.append("(vis=").append(rv.getVisibility())
+							.append(",rows=").append(rv.getChildCount())
+							.append(",items=").append(adapterCnt)
+							.append(",suppressed=").append(rv.isLayoutSuppressed()).append(")");
+				}
+			} else {
+				sb.append(" | activeView=null");
+			}
+			Log.i(sb.toString());
+
+			// Self-heal if active fragment view was added to a sized frame_layout but stayed 0x0 or hidden
+			if (fv != null && active != null && !active.isHidden()
+					&& frame instanceof ViewGroup fg
+					&& fg.getWidth() > 0 && fg.getHeight() > 0
+					&& (fv.getWidth() == 0 || fv.getHeight() == 0 || fv.getVisibility() != VISIBLE || fv.getAlpha() < 0.99f)) {
+				Log.w(sessionTag() + "[UI_DIAG] SELF_HEAL triggered for " + resolveFragmentName(expectedFragId)
+						+ " | fv=" + fv.getWidth() + "x" + fv.getHeight()
+						+ ", vis=" + fv.getVisibility() + ", a=" + fv.getAlpha());
+				fv.animate().cancel();
+				fv.setAlpha(1f);
+				if (fv.getVisibility() != VISIBLE) fv.setVisibility(VISIBLE);
+				int wSpec = View.MeasureSpec.makeMeasureSpec(fg.getWidth(), View.MeasureSpec.EXACTLY);
+				int hSpec = View.MeasureSpec.makeMeasureSpec(fg.getHeight(), View.MeasureSpec.EXACTLY);
+				fv.measure(wSpec, hSpec);
+				fv.layout(0, 0, fg.getWidth(), fg.getHeight());
+				fv.invalidate();
+				fg.invalidate();
+				if (srl != null) {
+					srl.forceLayout();
+					srl.requestLayout();
+				}
+			}
+		} catch (Exception e) {
+			Log.w(e, "[UI_DIAG] snapshot failed");
+		}
+	}
+
+	@Nullable
+	private static RecyclerView findFirstRecyclerView(@Nullable View root) {
+		if (root instanceof RecyclerView rv) return rv;
+		if (root instanceof ViewGroup vg) {
+			for (int i = 0; i < vg.getChildCount(); i++) {
+				RecyclerView res = findFirstRecyclerView(vg.getChildAt(i));
+				if (res != null) return res;
+			}
+		}
+		return null;
 	}
 
 	protected ActivityFragment createFragment(int id) {
