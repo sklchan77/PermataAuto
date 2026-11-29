@@ -824,6 +824,10 @@ public class MainActivityDelegate extends ActivityDelegate
 					+ (canSplit ? "SWITCH_BODY_TO_BOTH" : "SWITCH_BODY_TO_FRAME"));
 			b.setMode(targetMode);
 		}
+		if (b != null && !b.isVideoMode() && !b.isBothMode() && isVideoMode()) {
+			setVideoMode(false, null);
+			setBarsHidden(false);
+		}
 		ActivityFragment frag = super.showFragment(id, input);
 		if (frag != null) {
 			post(() -> CustomThemeManager.applyIfCustom(this));
