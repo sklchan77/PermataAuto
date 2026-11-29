@@ -363,31 +363,90 @@ public class YoutubeWebView extends PermataWebView {
 	}
 
 	protected boolean requestFullScreen() {
-		// With YouTube's controls, its own button lets YouTube switch to its full screen layout. Without the
-		// button (e.g. Shorts) the player goes full screen, and without the player the bare video, as without
-		// the option. A refused request falls back to the next one. Only the click can't tell, so whether
-		// full screen started is checked after a while.
-		loadUrl("javascript:(function() {\n" +
-				"  var v = document.querySelector('video');\n" +
-				"  if (!v) return;\n" +
-				"  var p = " + getAddon().youtubePlayerControls() + " && v.closest('#player-container-id');\n" +
-				"  var b = p && p.querySelector('button.fullscreen-icon');\n" +
-				"  function fs(e) {\n" +
-				"    if ('requestFullscreen' in e) return e.requestFullscreen();\n" +
-				"    if ('webkitRequestFullscreen' in e) return Promise.resolve(e.webkitRequestFullscreen());\n" +
-				"    return Promise.reject('Method requestFullscreen not found in ' + e);\n" +
-				"  }\n" +
-				"  function video() {\n" +
-				"    fs(v).catch(function(err) { " + JS_EVENT + "(" + JS_ERR + ", '' + err); });\n" +
-				"  }\n" +
-				"  function player() { fs(p).catch(video); }\n" +
-				"  if (!p) video();\n" +
-				"  else if (!b) player();\n" +
-				"  else {\n" +
-				"    b.click();\n" +
-				"    setTimeout(function() { if (!document.fullscreenElement) player(); }, 1500);\n" +
-				"  }\n" +
-				"})();");
+		if (!isAttachedToWindow()) return true;
+		// With YouTube's controls, its own button lets YouTube switch to its full screen layout.
+		// Without transient user activation (e.g. auto-resumed video), defer cleanly until the
+		// first tap on the video surface instead of triggering Chromium's Permissions check error.
+		evaluateJavascript("""
+				(function() {
+				  var v = document.querySelector('video');
+				  if (!v || document.fullscreenElement) return;
+				  var useControls = %s;
+
+				  function clearPending() {
+				    if (window.__permataFsTap) {
+				      document.removeEventListener('click', window.__permataFsTap, true);
+				      window.__permataFsTap = null;
+				    }
+				  }
+
+				  function isGestureErr(err) {
+				    var msg = String(err || '');
+				    return /Permissions check failed|not granted|user gesture|NotAllowedError/i.test(msg);
+				  }
+
+				  function fs(el) {
+				    if (!el) return Promise.reject('Missing element');
+				    if ('requestFullscreen' in el) return el.requestFullscreen();
+				    if ('webkitRequestFullscreen' in el) return Promise.resolve(el.webkitRequestFullscreen());
+				    return Promise.reject('Method requestFullscreen not found in ' + el);
+				  }
+
+				  function runFs() {
+				    clearPending();
+				    if (document.fullscreenElement) return;
+				    var curV = document.querySelector('video');
+				    if (!curV) return;
+				    var p = useControls && curV.closest('#player-container-id');
+				    var b = p && p.querySelector('button.fullscreen-icon');
+
+				    function video() {
+				      fs(curV).catch(function(err) {
+				        if (!isGestureErr(err)) %s(%s, '' + err);
+				      });
+				    }
+
+				    function player() {
+				      fs(p).catch(function(err) {
+				        if (isGestureErr(err)) return;
+				        video();
+				      });
+				    }
+
+				    if (!p) video();
+				    else if (!b) player();
+				    else {
+				      b.click();
+				      setTimeout(function() {
+				        if (!document.fullscreenElement
+				            && (!navigator.userActivation || navigator.userActivation.isActive)) {
+				          player();
+				        }
+				      }, 1500);
+				    }
+				  }
+
+				  if (!navigator.userActivation || navigator.userActivation.isActive) {
+				    runFs();
+				    return;
+				  }
+
+				  clearPending();
+				  window.__permataFsTap = function(e) {
+				    clearPending();
+				    if (document.fullscreenElement || document.hidden) return;
+				    if (!/^\\/(watch|shorts|live|embed)/.test(location.pathname)) return;
+				    var t = e && e.target;
+				    if (t && t.closest && t.closest('button, a[href], input, textarea, ytm-search-box, header')) {
+				      return;
+				    }
+				    var curV = document.querySelector('video');
+				    if (!curV || curV.ended) return;
+				    runFs();
+				  };
+				  document.addEventListener('click', window.__permataFsTap, true);
+				})();
+				""".formatted(getAddon().youtubePlayerControls(), JS_EVENT, JS_ERR), null);
 		return true;
 	}
 
