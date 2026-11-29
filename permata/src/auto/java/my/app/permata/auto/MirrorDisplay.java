@@ -242,6 +242,12 @@ public class MirrorDisplay {
 		}
 	}
 
+	public static boolean hasActiveSurface() {
+		synchronized (lifecycleLock) {
+			return instance != null && !instance.isDestroyed && isSurfaceUsable(instance.sc);
+		}
+	}
+
 	public static void close() {
 		synchronized (lifecycleLock) {
 			if (instance == null) return;
@@ -826,6 +832,7 @@ public class MirrorDisplay {
 		Log.i("[MIRROR][LIFECYCLE] Mirroring Session Closing | action=FULL_CLEANUP");
 
 		cancelPendingRetryLocked();
+		MirrorServiceFS.onMirrorClosed();
 		AccessibilityEventDispatcherService.abortActiveGesture();
 		noSession();
 		var app = PermataApplication.get();
