@@ -44,10 +44,13 @@ import my.app.utils.log.Log;
 
 public class MirrorActivity extends CarActivity implements SurfaceHolder.Callback {
 	private static final long FS_HANDOFF_DELAY_MS = 150L;
+	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	static volatile boolean isForeground = false;
 	@Nullable
 	private static volatile MirrorActivity activeInstance;
 	private static volatile boolean manualShutdownActive = false;
+	private static volatile boolean pausedAfterManualShutdown = false;
+	private static volatile long manualShutdownUptime = 0L;
 
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private MirrorDisplay md;
@@ -56,14 +59,13 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 	static void onManualShutdown() {
 		manualShutdownActive = true;
+		pausedAfterManualShutdown = false;
+		manualShutdownUptime = uptimeMillis();
 		isForeground = false;
 		MirrorActivity a = activeInstance;
 		if (a != null) {
-			a.mainHandler.post(() -> {
-				try {
-					a.finish();
-				} catch (Exception ignored) {}
-			});
+			a.mainHandler.removeCallbacks(a.handoffToFsRunnable);
+			a.md = null;
 		}
 	}
 
@@ -84,6 +86,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
 		manualShutdownActive = false;
+		pausedAfterManualShutdown = false;
 		activeInstance = this;
 		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onCreate | type=SPLIT_SCREEN_CAR_ACTIVITY");
 		md = MirrorDisplay.get();
@@ -94,8 +97,19 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 			@SuppressLint("ClickableViewAccessibility")
 			@Override
 			public boolean onTouchEvent(MotionEvent e) {
-				if (manualShutdownActive) return false;
-				if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+				int action = e.getActionMasked();
+				if (manualShutdownActive) {
+					if (action == MotionEvent.ACTION_DOWN
+							&& (uptimeMillis() - manualShutdownUptime) >= SHUTDOWN_REARM_TOUCH_MS) {
+						manualShutdownActive = false;
+						pausedAfterManualShutdown = false;
+						isForeground = true;
+						Log.i("[MIRROR][DECISION] Resuming Mirroring on Explicit Screen Tap");
+					} else {
+						return false;
+					}
+				}
+				if (action == MotionEvent.ACTION_DOWN) {
 					Log.i("[MIRROR][INPUT] Mirror Screen Touched | x=" + (int) e.getX() + ", y=" + (int) e.getY());
 				}
 
@@ -104,7 +118,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 				tb.show();
 
 				boolean handled = md != null && md.motionEvent(e);
-				if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+				if (action == MotionEvent.ACTION_DOWN) {
 					return true;
 				}
 				return handled;
@@ -146,12 +160,18 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	@Override
 	public void onResume() {
 		super.onResume();
+		mainHandler.removeCallbacks(handoffToFsRunnable);
 		if (manualShutdownActive) {
-			finish();
-			return;
+			if (pausedAfterManualShutdown) {
+				manualShutdownActive = false;
+				pausedAfterManualShutdown = false;
+				Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume | clearing manual shutdown after re-entry");
+			} else {
+				Log.i("[MIRROR][DECISION] MirrorActivity.onResume skipped | reason=MANUAL_SHUTDOWN_ACTIVE");
+				return;
+			}
 		}
 		isForeground = true;
-		mainHandler.removeCallbacks(handoffToFsRunnable);
 		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume");
 		PermataMediaService.requestFocusAndAnchor(this);
 
@@ -164,6 +184,9 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	public void onPause() {
 		super.onPause();
 		isForeground = false;
+		if (manualShutdownActive) {
+			pausedAfterManualShutdown = true;
+		}
 		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onPause | deferring FS handoff check (" + FS_HANDOFF_DELAY_MS + "ms)");
 		mainHandler.removeCallbacks(handoffToFsRunnable);
 		mainHandler.postDelayed(handoffToFsRunnable, FS_HANDOFF_DELAY_MS);
@@ -171,14 +194,14 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 	@Override
 	public void surfaceCreated(@NonNull SurfaceHolder h) {
-		if (manualShutdownActive) {
-			finish();
-			return;
-		}
 		var r = h.getSurfaceFrame();
 		int dpi = getResources().getDisplayMetrics().densityDpi;
 		Log.i("[MIRROR][SURFACE] MirrorActivity.surfaceCreated | size=" + r.width() + "x" + r.height() + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), r.width(), r.height(), dpi);
+		if (manualShutdownActive) {
+			Log.i("[MIRROR][DECISION] MirrorActivity.surfaceCreated deferred | reason=MANUAL_SHUTDOWN_ACTIVE");
+			return;
+		}
 
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 		if (md != null) {
@@ -188,13 +211,10 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 	@Override
 	public void surfaceChanged(@NonNull SurfaceHolder h, int format, int width, int height) {
-		if (manualShutdownActive) {
-			finish();
-			return;
-		}
 		int dpi = getResources().getDisplayMetrics().densityDpi;
 		Log.i("[MIRROR][SURFACE] MirrorActivity.surfaceChanged | size=" + width + "x" + height + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), width, height, dpi);
+		if (manualShutdownActive) return;
 
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 		if (md != null) md.setSurface(sc);
