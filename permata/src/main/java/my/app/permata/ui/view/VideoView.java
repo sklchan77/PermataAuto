@@ -109,13 +109,21 @@ public class VideoView extends FrameLayout
 		return (a != null && a.isCarActivity()) ? "[CAR]" : "[PHONE]";
 	}
 
+	@Nullable
+	private MainActivityDelegate peekActivity() {
+		FutureSupplier<MainActivityDelegate> f = getActivity();
+		return (f.isDone() && !f.isFailed()) ? f.peek() : null;
+	}
+
 	protected void init(Context context) {
 		setBackgroundColor(Color.BLACK);
+		int initVis = getVisibility();
 		addView(new SurfaceView(getContext()) {
 			{
 				FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT);
 				lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL;
 				setLayoutParams(lp);
+				setVisibility(initVis);
 				getHolder().addCallback(VideoView.this);
 			}
 		});
@@ -127,6 +135,7 @@ public class VideoView extends FrameLayout
 				setZOrderMediaOverlay(true);
 				setZOrderOnTop(true);
 				getHolder().setFormat(PixelFormat.TRANSLUCENT);
+				setVisibility(initVis);
 				getHolder().addCallback(VideoView.this);
 			}
 		});
@@ -135,6 +144,19 @@ public class VideoView extends FrameLayout
 		addOnLayoutChangeListener(this);
 		setLayoutParams(new CircularRevealFrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 		setFocusable(true);
+	}
+
+	@Override
+	public void setVisibility(int visibility) {
+		super.setVisibility(visibility);
+		for (int i = 0, n = getChildCount(); i < n; i++) {
+			View child = getChildAt(i);
+			if (child instanceof SurfaceView) {
+				if (child.getVisibility() != visibility) {
+					child.setVisibility(visibility);
+				}
+			}
+		}
 	}
 
 	protected void addInfoView(Context context) {
@@ -149,17 +171,20 @@ public class VideoView extends FrameLayout
 	protected void onConfigurationChanged(Configuration newConfig) {
 		super.onConfigurationChanged(newConfig);
 		if (subDrawer == null) return;
-		var a = getActivity().peek();
+		var a = peekActivity();
 		if (a != null) a.post(this::drawSubtitles);
 	}
 
+	@Nullable
 	public SurfaceView getVideoSurface() {
-		return (SurfaceView) getChildAt(0);
+		View v = (getChildCount() > 0) ? getChildAt(0) : null;
+		return (v instanceof SurfaceView sv) ? sv : null;
 	}
 
 	@Nullable
 	public SurfaceView getSubtitleSurface() {
-		return (SurfaceView) getChildAt(1);
+		View v = (getChildCount() > 1) ? getChildAt(1) : null;
+		return (v instanceof SurfaceView sv) ? sv : null;
 	}
 
 	public void setClockPos(int pos) {
@@ -168,7 +193,7 @@ public class VideoView extends FrameLayout
 
 		switch (pos) {
 			case MainActivityPrefs.CLOCK_POS_NONE -> {
-				if (getChildAt(idx) instanceof TextClock) removeViewAt(idx);
+				if (idx >= 0 && getChildAt(idx) instanceof TextClock) removeViewAt(idx);
 				return;
 			}
 			case MainActivityPrefs.CLOCK_POS_LEFT -> gravity |= Gravity.START;
@@ -176,7 +201,7 @@ public class VideoView extends FrameLayout
 			case MainActivityPrefs.CLOCK_POS_CENTER -> gravity |= Gravity.CENTER;
 		}
 
-		View clock = getChildAt(idx);
+		View clock = (idx >= 0) ? getChildAt(idx) : null;
 		FrameLayout.LayoutParams lp;
 
 		if (clock instanceof TextClock) {
@@ -207,12 +232,15 @@ public class VideoView extends FrameLayout
 
 	@Nullable
 	public VideoInfoView getVideoInfoView() {
-		return (VideoInfoView) getChildAt(2);
+		for (int i = 0, n = getChildCount(); i < n; i++) {
+			if (getChildAt(i) instanceof VideoInfoView info) return info;
+		}
+		return null;
 	}
 
 	public void showVideo(boolean hideTitle) {
 		createSurface.onSuccess(v -> {
-			MainActivityDelegate a = getActivity().peek();
+			MainActivityDelegate a = peekActivity();
 			if (a == null) return;
 			MediaSessionCallback cb = a.getMediaSessionCallback();
 			MediaEngine eng = cb.getEngine();
@@ -223,7 +251,7 @@ public class VideoView extends FrameLayout
 	}
 
 	public void prepareSubDrawer(boolean dbl) {
-		MainActivityDelegate a = getActivity().peek();
+		MainActivityDelegate a = peekActivity();
 		if (a == null) return;
 		var src = a.getMediaSessionCallback().getCurrentItem();
 		var ps = (src != null) ? src.getPrefs() : a.getLib().getPrefs();
@@ -320,14 +348,17 @@ public class VideoView extends FrameLayout
 		if (item == null) return;
 
 		SurfaceView surface = getVideoSurface();
+		if (surface == null) return;
 		ViewGroup.LayoutParams lp = surface.getLayoutParams();
 
 		float videoWidth = eng.getVideoWidth();
 		float videoHeight = eng.getVideoHeight();
+		if (videoWidth <= 0 || videoHeight <= 0) return;
 		float videoRatio = videoWidth / videoHeight;
 
 		float screenWidth = getWidth();
 		float screenHeight = getHeight();
+		if (screenWidth <= 0 || screenHeight <= 0) return;
 
 		int width;
 		int height;
@@ -376,8 +407,10 @@ public class VideoView extends FrameLayout
 	@Override
 	public void onLayoutChange(View v, int left, int top, int right, int bottom, int oldLeft,
 														 int oldTop, int oldRight, int oldBottom) {
+		if (getVisibility() != VISIBLE) return;
 		PermataApplication.get().getHandler().post(() -> createSurface.onSuccess(s -> {
-			MainActivityDelegate a = getActivity().peek();
+			if (getVisibility() != VISIBLE) return;
+			MainActivityDelegate a = peekActivity();
 			if (a == null) return;
 			MediaEngine eng = a.getMediaServiceBinder().getCurrentEngine();
 			if (eng == null) return;
@@ -389,6 +422,10 @@ public class VideoView extends FrameLayout
 
 	@Override
 	public void surfaceCreated(@NonNull SurfaceHolder holder) {
+		if (getVisibility() != VISIBLE) {
+			setVisibility(getVisibility());
+			return;
+		}
 		SurfaceView videoSv = getVideoSurface();
 		if ((videoSv == null) || (holder != videoSv.getHolder())) {
 			SurfaceView subSv = getSubtitleSurface();
@@ -400,7 +437,7 @@ public class VideoView extends FrameLayout
 		if (!holder.getSurface().isValid()) return;
 		SurfaceView subSv = getSubtitleSurface();
 		boolean subValid = (subSv != null) && subSv.getHolder().getSurface().isValid();
-		Log.i(sessionTag(getActivity().peek()) + "[SURFACE] VideoView.surfaceCreated | videoValid=true, subValid=" + subValid);
+		Log.i(sessionTag(peekActivity()) + "[SURFACE] VideoView.surfaceCreated | videoValid=true, subValid=" + subValid);
 		getActivity().onSuccess(
 				a -> a.getMediaSessionCallback().addVideoView(this, a.isCarActivityNotMirror() ? 0 : 1));
 		if (createSurface instanceof Promise<?> p) {
@@ -413,13 +450,13 @@ public class VideoView extends FrameLayout
 	public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
 		SurfaceView videoSv = getVideoSurface();
 		if ((videoSv != null) && (holder != videoSv.getHolder())) return;
-		Log.i(sessionTag(getActivity().peek()) + "[SURFACE] VideoView.surfaceDestroyed");
+		Log.i(sessionTag(peekActivity()) + "[SURFACE] VideoView.surfaceDestroyed");
 		createSurface = new Promise<>();
 		getActivity().onSuccess(a -> a.getMediaSessionCallback().removeVideoView(this));
 	}
 
 	public boolean isSurfaceCreated() {
-		return createSurface.isDone();
+		return createSurface.isDone() && (getVisibility() == VISIBLE);
 	}
 
 	public void onSurfaceCreated(Runnable run) {
@@ -433,7 +470,7 @@ public class VideoView extends FrameLayout
 	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public boolean onTouchEvent(@NonNull MotionEvent e) {
-		MainActivityDelegate a = getActivity().peek();
+		MainActivityDelegate a = peekActivity();
 		return (a != null) && a.interceptTouchEvent(e, this::onTouch);
 	}
 
@@ -445,11 +482,11 @@ public class VideoView extends FrameLayout
 
 		switch (keyCode) {
 			case KEYCODE_ENTER, KEYCODE_DPAD_CENTER -> {
-				if ((a = getActivity().peek()) == null) break;
+				if ((a = peekActivity()) == null) break;
 				return a.getControlPanel().onTouch(this);
 			}
 			case KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT -> {
-				if ((a = getActivity().peek()) == null) break;
+				if ((a = peekActivity()) == null) break;
 				p = a.getControlPanel();
 				if (!p.isVideoSeekMode() && !a.getBody().isVideoMode()) {
 					View v = focusSearch(this, (keyCode == KEYCODE_DPAD_LEFT) ? FOCUS_LEFT : FOCUS_RIGHT);
@@ -466,14 +503,14 @@ public class VideoView extends FrameLayout
 				return true;
 			}
 			case KEYCODE_DPAD_UP -> {
-				if ((a = getActivity().peek()) == null) break;
+				if ((a = peekActivity()) == null) break;
 				b = a.getMediaServiceBinder();
 				b.onRwFfButtonLongClick(true);
 				a.getControlPanel().onVideoSeek();
 				return true;
 			}
 			case KEYCODE_DPAD_DOWN -> {
-				if ((a = getActivity().peek()) == null) break;
+				if ((a = peekActivity()) == null) break;
 				p = a.getControlPanel();
 				if (!p.isVideoSeekMode() && isVisible(p)) {
 					View v = p.focusSearch();
@@ -495,7 +532,7 @@ public class VideoView extends FrameLayout
 	}
 
 	private boolean onTouch(@NonNull MotionEvent e) {
-		MainActivityDelegate a = getActivity().peek();
+		MainActivityDelegate a = peekActivity();
 		if (a == null) return false;
 		a.getControlPanel().onVideoViewTouch(this, e);
 		return true;
@@ -504,7 +541,7 @@ public class VideoView extends FrameLayout
 	@Override
 	public void onPreferenceChanged(PreferenceStore store, List<PreferenceStore.Pref<?>> prefs) {
 		if (createSurface.isDone() && !Collections.disjoint(prefChange, prefs)) {
-			MainActivityDelegate a = getActivity().peek();
+			MainActivityDelegate a = peekActivity();
 			if (a == null) return;
 			MediaEngine eng = a.getMediaSessionCallback().getEngine();
 			if (eng == null) return;
@@ -533,7 +570,7 @@ public class VideoView extends FrameLayout
 
 	@Override
 	public View focusSearch(View focused, int direction) {
-		MainActivityDelegate a = getActivity().peek();
+		MainActivityDelegate a = peekActivity();
 		if ((a == null) || !a.getBody().isBothMode()) return focused;
 
 		if (direction == FOCUS_LEFT) {
