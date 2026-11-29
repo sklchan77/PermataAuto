@@ -106,7 +106,6 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	private boolean layoutPumpScheduled = false;
 	private boolean loggedCurrentStall = false;
 	private int stallConfirmFrames = 0;
-	private int consecutiveCleanPumpFrames = 0;
 	@Nullable private View hookedDecorView;
 	@Nullable private ViewTreeObserver.OnPreDrawListener preDrawLayoutGuard;
 
@@ -161,10 +160,12 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		// Still dirty after native unstick attempt -> engage fallback DecorView layout pump
 		viewRootLayoutStalled = true;
 		stallConfirmFrames = 0;
-		consecutiveCleanPumpFrames = 0;
-		Log.w("[CAR][UI_DIAG] Engaging fallback DecorView layout pump | firstDirty="
-				+ dirty.getClass().getSimpleName() + ", " + describeViewRootState(decor));
 		forceFullWindowLayout(decor);
+		View afterDirty = findFirstDirtyVisibleView(decor);
+		Log.w("[CAR][UI_DIAG] Fallback DecorView layout pump engaged | before="
+				+ dirty.getClass().getSimpleName()
+				+ ", after=" + (afterDirty != null ? afterDirty.getClass().getSimpleName() : "CLEAN")
+				+ ", " + describeViewRootState(decor));
 		startLayoutPump();
 	};
 
@@ -174,10 +175,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		View decor = getDecorViewSafe();
 		if (decor != null && decor.isAttachedToWindow() && decor.getWidth() > 0 && decor.getHeight() > 0) {
 			if (findFirstDirtyVisibleView(decor) != null) {
-				consecutiveCleanPumpFrames = 0;
 				forceFullWindowLayout(decor);
-			} else {
-				consecutiveCleanPumpFrames++;
 			}
 		}
 		startLayoutPump();
@@ -418,7 +416,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 
 	@Nullable
 	private static View findFirstDirtyVisibleView(@NonNull View v) {
-		if (v.getVisibility() == View.GONE) return null;
+		if (v.getVisibility() != View.VISIBLE) return null;
 		if (v.isLayoutRequested()) return v;
 		if (v instanceof ViewGroup vg) {
 			for (int i = 0, n = vg.getChildCount(); i < n; i++) {
@@ -430,7 +428,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	}
 
 	private static boolean markDirtyPathsForForceLayout(@NonNull View v) {
-		if (v.getVisibility() == View.GONE) return false;
+		if (v.getVisibility() != View.VISIBLE) return false;
 		boolean dirty = v.isLayoutRequested();
 		if (v instanceof ViewGroup vg) {
 			for (int i = 0, n = vg.getChildCount(); i < n; i++) {
