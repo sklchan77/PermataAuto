@@ -42,6 +42,7 @@ import my.app.utils.pref.BasicPreferenceStore;
 import my.app.utils.pref.PreferenceSet;
 import my.app.utils.pref.PreferenceStore;
 import my.app.utils.ui.UiUtils;
+import my.app.utils.ui.fragment.ActivityFragment;
 import my.app.utils.ui.menu.OverlayMenu;
 import my.app.utils.ui.menu.OverlayMenuItem;
 import my.app.utils.ui.view.ToolBarView;
@@ -107,7 +108,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		Context ctx = view.getContext();
 		PermataWebView webView = view.findViewById(R.id.browserWebView);
 		ViewGroup fullScreenView = view.findViewById(R.id.browserFullScreenView);
-		
+
 		webView.addJavascriptInterface(new UniversalMediaBridge(ctx, webView), "AndroidMediaBridge");
 
 		PermataWebClient webClient = new PermataWebClient();
@@ -120,15 +121,18 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void onDestroyView() {
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
-		
+
 		PermataWebView v = getWebView();
 		if (v != null) {
+			PermataChromeClient chrome = v.getWebChromeClient();
+			if (chrome != null) chrome.forceExitFullScreen();
+
 			Log.i("Safely detaching and destroying PermataWebView to prevent render thread freeze.");
 			v.stopLoading();
 			v.onPause();
 			v.loadUrl("about:blank");
 			v.clearHistory();
-			
+
 			// Detach from parent view hierarchy to prevent Chromium C++ deadlock
 			if (v.getParent() instanceof ViewGroup parent) {
 				parent.removeView(v);
@@ -136,7 +140,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			v.removeAllViews();
 			v.destroy();
 		}
-		
+
 		super.onDestroyView();
 	}
 
@@ -153,10 +157,25 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	@Override
+	public void switchingTo(ActivityFragment to) {
+		super.switchingTo(to);
+		if (this instanceof YoutubeFragment) return;
+
+		PermataWebView v = getWebView();
+		if (v != null) {
+			PermataChromeClient chrome = v.getWebChromeClient();
+			if (chrome != null && chrome.isFullScreen()) {
+				fullScreenOnResume = BuildConfig.AUTO;
+				chrome.forceExitFullScreen();
+			}
+		}
+	}
+
+	@Override
 	public void onPause() {
 		super.onPause();
 		if (isHidden()) return;
-		
+
 		PermataWebView v = getWebView();
 		if (v != null) {
 			// Pause all active HTML5 media tags before Chromium suspends to release audio focus cleanly.
@@ -167,15 +186,13 @@ public class WebBrowserFragment extends MainActivityFragment
 				"  }); " +
 				"})();", null);
 
-			if (BuildConfig.AUTO) {
-				PermataChromeClient chrome = v.getWebChromeClient();
-				if (chrome != null) {
-					if (chrome.isFullScreen()) {
-						chrome.exitFullScreen();
-						fullScreenOnResume = true;
-					} else {
-						fullScreenOnResume = false;
-					}
+			PermataChromeClient chrome = v.getWebChromeClient();
+			if (chrome != null) {
+				if (chrome.isFullScreen()) {
+					chrome.forceExitFullScreen();
+					fullScreenOnResume = BuildConfig.AUTO;
+				} else {
+					fullScreenOnResume = false;
 				}
 			}
 		}
@@ -184,13 +201,14 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void onResume() {
 		super.onResume();
-		if (isHidden() || !BuildConfig.AUTO || !fullScreenOnResume) return;
-		fullScreenOnResume = false;
+		if (isHidden()) return;
 		PermataWebView v = getWebView();
 		if (v == null) return;
 		v.onResume();
+		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
+		fullScreenOnResume = false;
 		MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
-			if (isHidden() || !isResumed()) return;
+			if (isHidden() || !isResumed() || !v.isShown()) return;
 			PermataChromeClient chrome = v.getWebChromeClient();
 			if (chrome != null) chrome.enterFullScreen();
 		}));
@@ -211,29 +229,32 @@ public class WebBrowserFragment extends MainActivityFragment
 					"  }); " +
 					"})();", null);
 
-				if (BuildConfig.AUTO) {
-					PermataChromeClient chrome = v.getWebChromeClient();
-					if (chrome != null) {
-						if (chrome.isFullScreen()) {
-							chrome.exitFullScreen();
-							fullScreenOnResume = true;
-						} else {
-							fullScreenOnResume = false;
-						}
+				PermataChromeClient chrome = v.getWebChromeClient();
+				if (chrome != null) {
+					if (chrome.isFullScreen()) {
+						chrome.forceExitFullScreen();
+						fullScreenOnResume = BuildConfig.AUTO;
+					} else {
+						chrome.forceExitFullScreen();
 					}
 				}
 			}
 			if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) {
 				PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
 			}
-		} else if (BuildConfig.AUTO && fullScreenOnResume) {
-			fullScreenOnResume = false;
+		} else {
 			if (v == null) return;
-			MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
-				if (isHidden() || !isResumed()) return;
-				PermataChromeClient chrome = v.getWebChromeClient();
-				if (chrome != null) chrome.enterFullScreen();
-			}));
+			v.onResume();
+			v.setVisibility(View.VISIBLE);
+			v.invalidate();
+			if (BuildConfig.AUTO && fullScreenOnResume) {
+				fullScreenOnResume = false;
+				MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
+					if (isHidden() || !isResumed() || !v.isShown()) return;
+					PermataChromeClient chrome = v.getWebChromeClient();
+					if (chrome != null) chrome.enterFullScreen();
+				}));
+			}
 		}
 	}
 
@@ -302,7 +323,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		PermataChromeClient chrome = v.getWebChromeClient();
 
 		if ((chrome != null) && chrome.isFullScreen()) {
-			chrome.exitFullScreen();
+			chrome.forceExitFullScreen();
 			return true;
 		}
 
@@ -392,7 +413,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			PermataChromeClient chrome = v.getWebChromeClient();
 			if (chrome == null) return false;
 			if (id == R.id.fullscreen) chrome.enterFullScreen();
-			else chrome.exitFullScreen();
+			else chrome.forceExitFullScreen();
 			return true;
 		}
 
