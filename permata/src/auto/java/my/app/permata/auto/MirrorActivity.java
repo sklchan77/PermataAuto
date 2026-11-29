@@ -29,6 +29,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.AppCompatImageView;
 import androidx.car.app.SurfaceContainer;
 
@@ -44,15 +45,32 @@ import my.app.utils.log.Log;
 public class MirrorActivity extends CarActivity implements SurfaceHolder.Callback {
 	private static final long FS_HANDOFF_DELAY_MS = 150L;
 	static volatile boolean isForeground = false;
+	@Nullable
+	private static volatile MirrorActivity activeInstance;
+	private static volatile boolean manualShutdownActive = false;
 
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private MirrorDisplay md;
 	private SurfaceContainer sc;
 	private ToolBar tb;
 
+	static void onManualShutdown() {
+		manualShutdownActive = true;
+		isForeground = false;
+		MirrorActivity a = activeInstance;
+		if (a != null) {
+			a.mainHandler.post(() -> {
+				try {
+					a.finish();
+				} catch (Exception ignored) {}
+			});
+		}
+	}
+
 	private final Runnable handoffToFsRunnable = () -> {
 		SurfaceContainer fsSc = MirrorServiceFS.sc;
-		boolean handoffToFs = !isForeground
+		boolean handoffToFs = !manualShutdownActive
+				&& !isForeground
 				&& MainCarActivity.activeInstance == null
 				&& MirrorServiceFS.isScreenResumed
 				&& fsSc != null
@@ -65,6 +83,8 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
+		manualShutdownActive = false;
+		activeInstance = this;
 		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onCreate | type=SPLIT_SCREEN_CAR_ACTIVITY");
 		md = MirrorDisplay.get();
 		MainActivityDelegate.setTheme(this, true);
@@ -74,6 +94,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 			@SuppressLint("ClickableViewAccessibility")
 			@Override
 			public boolean onTouchEvent(MotionEvent e) {
+				if (manualShutdownActive) return false;
 				if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
 					Log.i("[MIRROR][INPUT] Mirror Screen Touched | x=" + (int) e.getX() + ", y=" + (int) e.getY());
 				}
@@ -101,6 +122,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	public void onDestroy() {
 		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onDestroy");
 		isForeground = false;
+		if (activeInstance == this) activeInstance = null;
 		mainHandler.removeCallbacks(handoffToFsRunnable);
 		SurfaceContainer oldSc = sc;
 		sc = null;
@@ -124,6 +146,10 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	@Override
 	public void onResume() {
 		super.onResume();
+		if (manualShutdownActive) {
+			finish();
+			return;
+		}
 		isForeground = true;
 		mainHandler.removeCallbacks(handoffToFsRunnable);
 		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume");
@@ -145,6 +171,10 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 	@Override
 	public void surfaceCreated(@NonNull SurfaceHolder h) {
+		if (manualShutdownActive) {
+			finish();
+			return;
+		}
 		var r = h.getSurfaceFrame();
 		int dpi = getResources().getDisplayMetrics().densityDpi;
 		Log.i("[MIRROR][SURFACE] MirrorActivity.surfaceCreated | size=" + r.width() + "x" + r.height() + ", dpi=" + dpi);
@@ -158,6 +188,10 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 	@Override
 	public void surfaceChanged(@NonNull SurfaceHolder h, int format, int width, int height) {
+		if (manualShutdownActive) {
+			finish();
+			return;
+		}
 		int dpi = getResources().getDisplayMetrics().densityDpi;
 		Log.i("[MIRROR][SURFACE] MirrorActivity.surfaceChanged | size=" + width + "x" + height + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), width, height, dpi);
@@ -216,6 +250,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 	static void onExitButtonClick() {
 		Log.i("[MIRROR][INPUT] Toolbar Button Pressed | button=SHUTDOWN");
+		MirrorActivity.onManualShutdown();
 		MirrorServiceFS.onManualShutdown();
 		MirrorDisplay.close();
 
