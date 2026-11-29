@@ -21,8 +21,8 @@ import my.app.permata.addon.web.WebBrowserAddon;
 import my.app.permata.addon.web.WebBrowserFragment;
 import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.lib.MediaLib;
-import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.media.service.MediaSessionCallback;
+import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.view.BodyLayout;
 import my.app.permata.ui.view.VideoView;
@@ -228,6 +228,7 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 				"})();", null);
 		}
 
+		exitFullScreenIfNeeded();
 		super.onPause();
 	}
 
