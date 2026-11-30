@@ -17,12 +17,14 @@ import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.constraintlayout.widget.Guideline;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
+import java.util.Objects;
+
 import my.app.permata.R;
 import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.engine.SubtitleStreamInfo;
 import my.app.permata.media.lib.MediaLib;
-import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.media.service.MediaSessionCallback;
+import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.activity.MainActivityListener;
 import my.app.permata.ui.fragment.MainActivityFragment;
@@ -45,6 +47,10 @@ public class BodyLayout extends SplitLayout
 	private FutureSupplier<?> startingPlayback = completedVoid();
 	private long pendingPlaySeq;
 
+	@Nullable private Mode pendingAudioEffectsRestoreMode;
+	@Nullable private MediaLib.PlayableItem pendingAudioEffectsRestoreItem;
+	private boolean audioEffectsReturnArmed;
+
 	public BodyLayout(@NonNull Context ctx, @Nullable AttributeSet attrs) {
 		super(ctx, attrs);
 
@@ -65,6 +71,12 @@ public class BodyLayout extends SplitLayout
 
 	private String sessionTag(@Nullable MainActivityDelegate a) {
 		return (a != null && a.isCarActivity()) ? "[CAR]" : "[PHONE]";
+	}
+
+	private void clearAudioEffectsRestoreState() {
+		pendingAudioEffectsRestoreMode = null;
+		pendingAudioEffectsRestoreItem = null;
+		audioEffectsReturnArmed = false;
 	}
 
 	@Override
@@ -102,11 +114,26 @@ public class BodyLayout extends SplitLayout
 		Mode oldMode = this.mode;
 		if (!force && (oldMode == mode)) return;
 
+		MainActivityDelegate a = getActivity();
+		if (mode == Mode.FRAME && (oldMode == Mode.VIDEO || oldMode == Mode.BOTH)) {
+			MediaSessionCallback cb = a.getMediaSessionCallback();
+			MediaEngine eng = (cb != null) ? cb.getEngine() : null;
+			MediaLib.PlayableItem src = (eng != null) ? eng.getSource() : null;
+			if (src != null && src.isVideo() && eng.isSplitModeSupported()) {
+				pendingAudioEffectsRestoreMode = oldMode;
+				pendingAudioEffectsRestoreItem = src;
+				audioEffectsReturnArmed = false;
+			} else {
+				clearAudioEffectsRestoreState();
+			}
+		} else if (mode == Mode.VIDEO || mode == Mode.BOTH) {
+			clearAudioEffectsRestoreState();
+		}
+
 		this.mode = mode;
 		if (mode == Mode.FRAME) pendingPlaySeq++;
 		Guideline gl = getGuideline();
 		ConstraintLayout.LayoutParams lp = (ConstraintLayout.LayoutParams) gl.getLayoutParams();
-		MainActivityDelegate a = getActivity();
 		VideoView vv = getVideoView();
 
 		if (oldMode != mode) {
@@ -166,6 +193,7 @@ public class BodyLayout extends SplitLayout
 	@Override
 	public void onActivityEvent(MainActivityDelegate a, long e) {
 		if (handleActivityDestroyEvent(a, e)) {
+			clearAudioEffectsRestoreState();
 			pendingPlaySeq++;
 			startingPlayback.cancel();
 			PermataServiceUiBinder b = a.getMediaServiceBinder();
@@ -173,12 +201,20 @@ public class BodyLayout extends SplitLayout
 			b.getMediaSessionCallback().removeBroadcastListener(this);
 		} else if (e == FRAGMENT_CHANGED) {
 			if (a.getActiveMediaLibFragment() == null) {
+				if (a.getActiveFragmentId() == R.id.audio_effects_fragment) {
+					if (pendingAudioEffectsRestoreMode != null && pendingAudioEffectsRestoreItem != null) {
+						audioEffectsReturnArmed = true;
+					}
+				} else {
+					clearAudioEffectsRestoreState();
+				}
 				setMode(Mode.FRAME);
 			} else {
 				MediaSessionCallback cb = a.getMediaSessionCallback();
 				MediaEngine eng = cb.getEngine();
 
 				if (eng == null) {
+					clearAudioEffectsRestoreState();
 					setMode(Mode.FRAME);
 					return;
 				}
@@ -186,6 +222,17 @@ public class BodyLayout extends SplitLayout
 				MediaLib.PlayableItem i = eng.getSource();
 				boolean isVideo = (i != null) && i.isVideo();
 				boolean splitSupported = eng.isSplitModeSupported();
+
+				if (audioEffectsReturnArmed && pendingAudioEffectsRestoreMode != null
+						&& isVideo && splitSupported && Objects.equals(i, pendingAudioEffectsRestoreItem)) {
+					Mode restoreTarget = pendingAudioEffectsRestoreMode;
+					clearAudioEffectsRestoreState();
+					Log.i(sessionTag(a) + "[DECISION] BodyLayout.onFragmentChanged | source=AUDIO_EFFECTS_RETURN -> mode=" + restoreTarget);
+					setMode(restoreTarget);
+					return;
+				}
+				clearAudioEffectsRestoreState();
+
 				boolean ownsSurface = (cb.getVideoView() == getVideoView());
 				Mode target = (isVideo && splitSupported && ownsSurface) ? Mode.BOTH : Mode.FRAME;
 
@@ -199,6 +246,7 @@ public class BodyLayout extends SplitLayout
 	}
 
 	public void playItem(MediaLib.PlayableItem i) {
+		clearAudioEffectsRestoreState();
 		final long seq = ++pendingPlaySeq;
 		startingPlayback.cancel();
 		MainActivityDelegate a = getActivity();
@@ -229,6 +277,17 @@ public class BodyLayout extends SplitLayout
 		startingPlayback.cancel();
 		MainActivityDelegate a = getActivity();
 		if (!(a.getActiveFragment() instanceof MainActivityFragment f)) return;
+
+		if (audioEffectsReturnArmed && a.getActiveFragmentId() == R.id.audio_effects_fragment) {
+			MediaEngine activeEng = a.getMediaServiceBinder().getCurrentEngine();
+			if (newItem != null && newItem.isVideo() && activeEng != null && activeEng.isSplitModeSupported()) {
+				pendingAudioEffectsRestoreItem = newItem;
+			} else {
+				clearAudioEffectsRestoreState();
+			}
+			return;
+		}
+
 		if (f instanceof SubtitlesFragment) a.goToCurrent();
 		else if (!f.isVideoModeSupported()) return;
 		MediaEngine eng = a.getMediaServiceBinder().getCurrentEngine();
@@ -281,6 +340,7 @@ public class BodyLayout extends SplitLayout
 
 	@Override
 	public void onPlaybackStopped() {
+		clearAudioEffectsRestoreState();
 		pendingPlaySeq++;
 		startingPlayback.cancel();
 		var a = getActivity();
