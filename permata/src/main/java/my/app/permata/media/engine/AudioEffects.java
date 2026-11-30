@@ -1,6 +1,7 @@
 package my.app.permata.media.engine;
 
 import static android.os.Build.VERSION.SDK_INT;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.media.audiofx.AudioEffect;
@@ -8,13 +9,18 @@ import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
 import android.media.audiofx.Virtualizer;
+import android.os.Looper;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
+
 import my.app.utils.log.Log;
 
 /**
@@ -58,8 +64,11 @@ public final class AudioEffects {
     private volatile boolean bassBoostEnabled;
     private volatile boolean loudnessEnhancerEnabled;
     private volatile boolean is150PercentBoostActive;
+    private volatile boolean released = false;
 
+    private final AtomicLong syncSeq = new AtomicLong(0L);
     @Nullable private String activeChannelId = null;
+
     static {
         byte s = 0;
         try {
@@ -85,11 +94,16 @@ public final class AudioEffects {
     private static boolean supported(byte type) {
         return (supported & type) != 0;
     }
+
     @Nullable
     private static <T extends AudioEffect> T safeCreate(@NonNull AudioEffectFactory<T> factory, @NonNull String effectName) {
         try {
             return factory.create();
         } catch (Exception ex) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Log.w("Permata AudioEngine: " + effectName + " init failed on main thread; skipping blocking sleep.", ex);
+                return null;
+            }
             Log.w("Permata AudioEngine: " + effectName + " initialization failed. Running HAL recovery routine...", ex);
             try {
                 Thread.sleep(250);
@@ -104,6 +118,7 @@ public final class AudioEffects {
             }
         }
     }
+
     @Nullable
     public static AudioEffects create(int priority, int audioSessionId) {
         if (supported == 0 || audioSessionId <= 0) {
@@ -123,6 +138,11 @@ public final class AudioEffects {
 
     @Nullable
     public static AudioEffects create(@NonNull Context context, int priority, int audioSessionId) {
+        return create(context, priority, audioSessionId, null);
+    }
+
+    @Nullable
+    public static AudioEffects create(@NonNull Context context, int priority, int audioSessionId, @Nullable String initialChannelId) {
         if (supported == 0 || audioSessionId <= 0) {
             return null;
         }
@@ -135,23 +155,30 @@ public final class AudioEffects {
                 return null;
             }
             final Context appContext = context.getApplicationContext();
+            final long seq = instance.syncSeq.incrementAndGet();
             ASYNC_WORKER.execute(() -> {
                 synchronized (ALLOCATION_LOCK) {
+                    if (instance.released || seq != instance.syncSeq.get()) return;
+                    instance.activeChannelId = initialChannelId;
                     instance.loadAndApplyPersistedSettings(appContext);
                 }
             });
             return instance;
         }
     }
+
     @Nullable public Equalizer getEqualizer() { return equalizer; }
     @Nullable public Virtualizer getVirtualizer() { return virtualizer; }
     @Nullable public BassBoost getBassBoost() { return bassBoost; }
     @Nullable public LoudnessEnhancer getLoudnessEnhancer() { return loudnessEnhancer; }
 
     public void loadAndApplyPersistedSettingsForChannel(@NonNull Context context, @NonNull String channelId) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
+        final long seq = syncSeq.incrementAndGet();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released || seq != syncSeq.get()) return;
                 this.activeChannelId = channelId;
                 loadAndApplyPersistedSettings(appContext);
             }
@@ -159,9 +186,12 @@ public final class AudioEffects {
     }
 
     public void resetToGlobalSettings(@NonNull Context context) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
+        final long seq = syncSeq.incrementAndGet();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released || seq != syncSeq.get()) return;
                 this.activeChannelId = null;
                 loadAndApplyPersistedSettings(appContext);
             }
@@ -183,6 +213,8 @@ public final class AudioEffects {
     }
 
     private void loadAndApplyPersistedSettings(@NonNull Context context) {
+        if (released) return;
+        if (equalizer == null && virtualizer == null && bassBoost == null && loudnessEnhancer == null) return;
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             final String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
@@ -232,48 +264,60 @@ public final class AudioEffects {
             Log.e(ex, "Permata AudioEngine: Error loading structural data out of storage mapping components.");
         }
     }
+
     private void persistState(@NonNull Context context, String key, boolean value) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
-            try {
-                String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
-                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                       .edit()
-                       .putBoolean(pfx + key, value)
-                       .apply();
-            } catch (Exception ex) {
-                Log.e(ex, "Permata AudioEngine: Error updating persistent boolean flag configurations.");
+            synchronized (ALLOCATION_LOCK) {
+                if (released) return;
+                try {
+                    String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
+                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(pfx + key, value)
+                            .apply();
+                } catch (Exception ex) {
+                    Log.e(ex, "Permata AudioEngine: Error updating persistent boolean flag configurations.");
+                }
             }
         });
     }
 
     private void persistState(@NonNull Context context, String key, int value) {
-        final Context appContext = context.getApplicationContext();
-        ASYNC_WORKER.execute(() -> {
-            try {
-                String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
-                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                       .edit()
-                       .putInt(pfx + key, value)
-                       .apply();
-            } catch (Exception ex) {
-                Log.e(ex, "Permata AudioEngine: Error updating persistent integer mapping metrics.");
-            }
-        });
-    }
-    public void apply150PercentVolumeBoost(@NonNull Context context) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
+                try {
+                    String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
+                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putInt(pfx + key, value)
+                            .apply();
+                } catch (Exception ex) {
+                    Log.e(ex, "Permata AudioEngine: Error updating persistent integer mapping metrics.");
+                }
+            }
+        });
+    }
+
+    public void apply150PercentVolumeBoost(@NonNull Context context) {
+        if (released) return;
+        final Context appContext = context.getApplicationContext();
+        ASYNC_WORKER.execute(() -> {
+            synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 if (apply150PercentVolumeBoostInternal()) {
                     try {
                         String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                               .edit()
-                               .putInt(pfx + KEY_LOUD_GAIN, GAIN_150_PERCENT_MB)
-                               .putBoolean(pfx + KEY_LOUD_ENABLED, true)
-                               .putBoolean(pfx + KEY_VOLUME_BOOST_ACTIVE, true)
-                               .apply();
+                                .edit()
+                                .putInt(pfx + KEY_LOUD_GAIN, GAIN_150_PERCENT_MB)
+                                .putBoolean(pfx + KEY_LOUD_ENABLED, true)
+                                .putBoolean(pfx + KEY_VOLUME_BOOST_ACTIVE, true)
+                                .apply();
                     } catch (Exception ex) {
                         Log.e(ex, "Permata AudioEngine: Failed to serialize volume boost transaction payload.");
                     }
@@ -295,11 +339,13 @@ public final class AudioEffects {
         }
         return active;
     }
+
     public void disableVolumeBoost(@NonNull Context context) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
-                if (loudnessEnhancer == null) return;
+                if (released || loudnessEnhancer == null) return;
                 setLoudnessEnhancementGainInternal(0);
                 safeToggleEffect(loudnessEnhancer, false);
                 this.loudnessEnhancerEnabled = false;
@@ -308,11 +354,11 @@ public final class AudioEffects {
                 try {
                     String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                     appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                           .edit()
-                           .putInt(pfx + KEY_LOUD_GAIN, 0)
-                           .putBoolean(pfx + KEY_LOUD_ENABLED, false)
-                           .putBoolean(pfx + KEY_VOLUME_BOOST_ACTIVE, false)
-                           .apply();
+                            .edit()
+                            .putInt(pfx + KEY_LOUD_GAIN, 0)
+                            .putBoolean(pfx + KEY_LOUD_ENABLED, false)
+                            .putBoolean(pfx + KEY_VOLUME_BOOST_ACTIVE, false)
+                            .apply();
                 } catch (Exception ex) {
                     Log.e(ex, "Permata AudioEngine: Failed to serialize volume boost disable payload.");
                 }
@@ -320,18 +366,20 @@ public final class AudioEffects {
         });
     }
 
-    public boolean is150PercentBoostActive() { 
-        return is150PercentBoostActive; 
+    public boolean is150PercentBoostActive() {
+        return is150PercentBoostActive;
     }
+
     public void setEffectsEnabled(@NonNull Context context, boolean enabled) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 setEqualizerEnabledBackground(appContext, enabled);
                 setVirtualizerEnabledBackground(appContext, enabled);
                 setBassBoostEnabledBackground(appContext, enabled);
                 if (!enabled && is150PercentBoostActive) {
-                    // Force clean background execution bypassing additional worker hops
                     if (loudnessEnhancer != null) {
                         setLoudnessEnhancementGainInternal(0);
                         safeToggleEffect(loudnessEnhancer, false);
@@ -340,11 +388,11 @@ public final class AudioEffects {
 
                         String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                               .edit()
-                               .putInt(pfx + KEY_LOUD_GAIN, 0)
-                               .putBoolean(pfx + KEY_LOUD_ENABLED, false)
-                               .putBoolean(pfx + KEY_VOLUME_BOOST_ACTIVE, false)
-                               .apply();
+                                .edit()
+                                .putInt(pfx + KEY_LOUD_GAIN, 0)
+                                .putBoolean(pfx + KEY_LOUD_ENABLED, false)
+                                .putBoolean(pfx + KEY_VOLUME_BOOST_ACTIVE, false)
+                                .apply();
                     }
                 } else {
                     setLoudnessEnhancerEnabledBackground(appContext, enabled);
@@ -352,10 +400,13 @@ public final class AudioEffects {
             }
         });
     }
+
     public void setEqualizerEnabled(@NonNull Context context, boolean enabled) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 setEqualizerEnabledBackground(appContext, enabled);
             }
         });
@@ -366,9 +417,9 @@ public final class AudioEffects {
             try {
                 String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                       .edit()
-                       .putBoolean(pfx + KEY_EQ_ENABLED, enabled)
-                       .apply();
+                        .edit()
+                        .putBoolean(pfx + KEY_EQ_ENABLED, enabled)
+                        .apply();
             } catch (Exception ex) {
                 Log.e(ex, "Permata AudioEngine: Error serializing equalizer toggle update.");
             }
@@ -381,10 +432,13 @@ public final class AudioEffects {
         if (success) this.equalizerEnabled = enabled;
         return success;
     }
+
     public void setVirtualizerEnabled(@NonNull Context context, boolean enabled) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 setVirtualizerEnabledBackground(appContext, enabled);
             }
         });
@@ -395,9 +449,9 @@ public final class AudioEffects {
             try {
                 String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                       .edit()
-                       .putBoolean(pfx + KEY_VIRT_ENABLED, enabled)
-                       .apply();
+                        .edit()
+                        .putBoolean(pfx + KEY_VIRT_ENABLED, enabled)
+                        .apply();
             } catch (Exception ex) {
                 Log.e(ex, "Permata AudioEngine: Error serializing virtualizer toggle update.");
             }
@@ -410,10 +464,13 @@ public final class AudioEffects {
         if (success) this.virtualizerEnabled = enabled;
         return success;
     }
+
     public void setBassBoostEnabled(@NonNull Context context, boolean enabled) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 setBassBoostEnabledBackground(appContext, enabled);
             }
         });
@@ -424,9 +481,9 @@ public final class AudioEffects {
             try {
                 String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                       .edit()
-                       .putBoolean(pfx + KEY_BASS_ENABLED, enabled)
-                       .apply();
+                        .edit()
+                        .putBoolean(pfx + KEY_BASS_ENABLED, enabled)
+                        .apply();
             } catch (Exception ex) {
                 Log.e(ex, "Permata AudioEngine: Error serializing bass boost toggle update.");
             }
@@ -439,10 +496,13 @@ public final class AudioEffects {
         if (success) this.bassBoostEnabled = enabled;
         return success;
     }
+
     public void setLoudnessEnhancerEnabled(@NonNull Context context, boolean enabled) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 setLoudnessEnhancerEnabledBackground(appContext, enabled);
             }
         });
@@ -471,6 +531,7 @@ public final class AudioEffects {
         if (success) this.loudnessEnhancerEnabled = enabled;
         return success;
     }
+
     private static boolean safeToggleEffect(@NonNull AudioEffect effect, boolean enabled) {
         try {
             if (effect.getEnabled() != enabled) {
@@ -482,17 +543,20 @@ public final class AudioEffects {
             return false;
         }
     }
+
     public void setEqualizerBandGain(@NonNull Context context, short band, short gainmB) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 if (setEqualizerBandGainInternal(band, gainmB)) {
                     try {
                         String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                               .edit()
-                               .putInt(pfx + KEY_EQ_BAND_PREFIX + band, (int) gainmB)
-                               .apply();
+                                .edit()
+                                .putInt(pfx + KEY_EQ_BAND_PREFIX + band, (int) gainmB)
+                                .apply();
                     } catch (Exception ex) {
                         Log.e(ex, "Permata AudioEngine: Error serializing equalizer band gain tweak.");
                     }
@@ -516,17 +580,20 @@ public final class AudioEffects {
         }
         return false;
     }
+
     public void setBassBoostStrength(@NonNull Context context, short strength) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 if (setBassBoostStrengthInternal(strength)) {
                     try {
                         String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                               .edit()
-                               .putInt(pfx + KEY_BASS_STRENGTH, (int) strength)
-                               .apply();
+                                .edit()
+                                .putInt(pfx + KEY_BASS_STRENGTH, (int) strength)
+                                .apply();
                     } catch (Exception ex) {
                         Log.e(ex, "Permata AudioEngine: Error serializing bass boost strength tweak.");
                     }
@@ -549,17 +616,20 @@ public final class AudioEffects {
         }
         return false;
     }
+
     public void setVirtualizerStrength(@NonNull Context context, short strength) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 if (setVirtualizerStrengthInternal(strength)) {
                     try {
                         String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                               .edit()
-                               .putInt(pfx + KEY_VIRT_STRENGTH, (int) strength)
-                               .apply();
+                                .edit()
+                                .putInt(pfx + KEY_VIRT_STRENGTH, (int) strength)
+                                .apply();
                     } catch (Exception ex) {
                         Log.e(ex, "Permata AudioEngine: Error serializing virtualizer strength tweak.");
                     }
@@ -582,10 +652,13 @@ public final class AudioEffects {
         }
         return false;
     }
+
     public void setLoudnessEnhancementGain(@NonNull Context context, int gainmB) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 if (setLoudnessEnhancementGainInternal(gainmB)) {
                     try {
                         String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
@@ -615,10 +688,13 @@ public final class AudioEffects {
             return false;
         }
     }
+
     public void applySerializedPreset(@NonNull Context context, @NonNull EqualizerPreset preset) {
+        if (released) return;
         final Context appContext = context.getApplicationContext();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
+                if (released) return;
                 setEqualizerEnabledInternal(preset.masterSwitchEnabled);
                 setVirtualizerEnabledInternal(preset.masterSwitchEnabled);
                 setBassBoostEnabledInternal(preset.masterSwitchEnabled);
@@ -631,7 +707,7 @@ public final class AudioEffects {
                 try {
                     String pfx = (activeChannelId == null) ? "" : activeChannelId + "_";
                     SharedPreferences.Editor editor = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
-                    
+
                     editor.putBoolean(pfx + KEY_EQ_ENABLED, preset.masterSwitchEnabled);
                     editor.putBoolean(pfx + KEY_VIRT_ENABLED, preset.masterSwitchEnabled);
                     editor.putBoolean(pfx + KEY_BASS_ENABLED, preset.masterSwitchEnabled);
@@ -659,8 +735,11 @@ public final class AudioEffects {
             }
         });
     }
+
     public void release() {
         synchronized (ALLOCATION_LOCK) {
+            released = true;
+            syncSeq.incrementAndGet();
             safeRelease(equalizer); equalizer = null; equalizerEnabled = false;
             safeRelease(virtualizer); virtualizer = null; virtualizerEnabled = false;
             safeRelease(bassBoost); bassBoost = null; bassBoostEnabled = false;
@@ -680,6 +759,7 @@ public final class AudioEffects {
             }
         }
     }
+
     @FunctionalInterface
     private interface AudioEffectFactory<T extends AudioEffect> {
         T create() throws Exception;
