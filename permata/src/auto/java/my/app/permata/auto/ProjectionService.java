@@ -120,6 +120,7 @@ public class ProjectionService extends Service {
 			var p = promise;
 			promise = null;
 			if (p != null) p.completeExceptionally(err);
+			stopSelf();
 		}
 	}
 
@@ -150,7 +151,13 @@ public class ProjectionService extends Service {
 			if (i != null) {
 				Log.i("Creating MediaProjection: ", i);
 				var mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-				p.complete(mpm != null ? mpm.getMediaProjection(Activity.RESULT_OK, i) : null);
+				try {
+					p.complete(mpm != null ? mpm.getMediaProjection(Activity.RESULT_OK, i) : null);
+				} catch (Exception err) {
+					Log.e(err, "Failed to obtain MediaProjection");
+					p.completeExceptionally(err);
+					stopSelf();
+				}
 			} else {
 				p.complete(null);
 			}
