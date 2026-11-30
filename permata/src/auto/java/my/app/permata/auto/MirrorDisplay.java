@@ -92,6 +92,7 @@ public class MirrorDisplay {
 	private static volatile boolean isFillModeFS = false;
 	private static volatile boolean isFillModeActivity = false;
 	private static int originalAccelState = -1;
+	private static int lockedOrientation = -1;
 
 	private volatile long lastInjectedTouchTime = 0;
 	private final Object touchLock = new Object();
@@ -311,7 +312,7 @@ public class MirrorDisplay {
 					+ ", sessionActive=" + session.isDoneNotFailed());
 
 			dimScreen(PermataApplication.get());
-			disableAccelRotation(PermataApplication.get());
+			disableAccelRotation(PermataApplication.get(), false);
 
 			if (session.isDoneNotFailed()) {
 				try {
@@ -645,34 +646,41 @@ public class MirrorDisplay {
 
 	public static void disableAccelRotation() {
 		var app = PermataApplication.get();
-		app.getHandler().postDelayed(() -> disableAccelRotation(app), 0);
+		app.getHandler().postDelayed(() -> disableAccelRotation(app, true), 0);
 	}
 
-	private static void disableAccelRotation(Context ctx) {
+	private static void disableAccelRotation(Context ctx, boolean force) {
 		boolean land;
 		synchronized (lifecycleLock) {
 			if (instance == null || instance.sc == null || instance.isDestroyed) return;
 			land = instance.isTargetLandscape();
 		}
 
+		int desiredMode = land ? 1 : 2;
 		var a = EventDispatcher.get().getActivity();
 		if (a != null) {
 			a.setRequestedOrientation(land ? SCREEN_ORIENTATION_LANDSCAPE : SCREEN_ORIENTATION_PORTRAIT);
 		}
 
-		try {
-			android.content.ContentResolver cr = ctx.getContentResolver();
-			if (originalAccelState == -1) {
-				int v = android.provider.Settings.System.getInt(cr, android.provider.Settings.System.ACCELEROMETER_ROTATION, -1);
-				if (v != -1) originalAccelState = v;
+		synchronized (settingsLock) {
+			if (!force && originalAccelState != -1 && lockedOrientation == desiredMode) {
+				return;
 			}
-			android.provider.Settings.System.putInt(cr, android.provider.Settings.System.ACCELEROMETER_ROTATION, 0);
-			android.provider.Settings.System.putInt(cr, android.provider.Settings.System.USER_ROTATION,
-					land ? android.view.Surface.ROTATION_90 : android.view.Surface.ROTATION_0);
-			Log.i("[MIRROR][DECISION] Rotation Lock Engaged | orientation=" + (land ? "LANDSCAPE" : "PORTRAIT")
-					+ ", savedAccel=" + originalAccelState);
-		} catch (Exception err) {
-			Log.e(err, "[ROTATION_LOCK] Failed to write system settings.");
+			try {
+				android.content.ContentResolver cr = ctx.getContentResolver();
+				if (originalAccelState == -1) {
+					int v = android.provider.Settings.System.getInt(cr, android.provider.Settings.System.ACCELEROMETER_ROTATION, -1);
+					if (v != -1) originalAccelState = v;
+				}
+				android.provider.Settings.System.putInt(cr, android.provider.Settings.System.ACCELEROMETER_ROTATION, 0);
+				android.provider.Settings.System.putInt(cr, android.provider.Settings.System.USER_ROTATION,
+						land ? android.view.Surface.ROTATION_90 : android.view.Surface.ROTATION_0);
+				lockedOrientation = desiredMode;
+				Log.i("[MIRROR][DECISION] Rotation Lock Engaged | orientation=" + (land ? "LANDSCAPE" : "PORTRAIT")
+						+ ", savedAccel=" + originalAccelState);
+			} catch (Exception err) {
+				Log.e(err, "[ROTATION_LOCK] Failed to write system settings.");
+			}
 		}
 	}
 
@@ -680,13 +688,16 @@ public class MirrorDisplay {
 		var a = EventDispatcher.get().getActivity();
 		if (a != null) a.setRequestedOrientation(SCREEN_ORIENTATION_UNSPECIFIED);
 
-		if (originalAccelState != -1) {
-			try {
-				android.provider.Settings.System.putInt(ctx.getContentResolver(),
-						android.provider.Settings.System.ACCELEROMETER_ROTATION, originalAccelState);
-				Log.i("[MIRROR][DECISION] Rotation Lock Released | restoredAccel=" + originalAccelState);
-			} catch (Exception err) {}
-			originalAccelState = -1;
+		synchronized (settingsLock) {
+			lockedOrientation = -1;
+			if (originalAccelState != -1) {
+				try {
+					android.provider.Settings.System.putInt(ctx.getContentResolver(),
+							android.provider.Settings.System.ACCELEROMETER_ROTATION, originalAccelState);
+					Log.i("[MIRROR][DECISION] Rotation Lock Released | restoredAccel=" + originalAccelState);
+				} catch (Exception err) {}
+				originalAccelState = -1;
+			}
 		}
 	}
 
@@ -698,7 +709,7 @@ public class MirrorDisplay {
 			Log.i("[MIRROR][DECISION] Screen Dimmed | brightness=0.0");
 			mainHandler.post(() -> {
 				updateOverlayAttributes(true);
-				disableAccelRotation(PermataApplication.get());
+				disableAccelRotation(PermataApplication.get(), false);
 			});
 		}
 	}
@@ -723,6 +734,7 @@ public class MirrorDisplay {
 	@SuppressLint("UnspecifiedRegisterReceiverFlag")
 	private void started() {
 		if (!isSurfaceUsable(sc) || isDestroyed) return;
+		MirrorActivity.clearManualShutdown();
 		var app = PermataApplication.get();
 		var mode = sc.getWidth() >= sc.getHeight() ? 1 : 2;
 		String layoutType = (mode == 1) ? "LANDSCAPE" : "PORTRAIT";
@@ -738,7 +750,7 @@ public class MirrorDisplay {
 		Log.i("[MIRROR][LIFECYCLE] Mirroring Session Started | size=" + sc.getWidth() + "x" + sc.getHeight()
 				+ ", dpi=" + sc.getDpi() + ", orientation=" + layoutType);
 
-		disableAccelRotation(app);
+		disableAccelRotation(app, false);
 		resetIdleTimer();
 
 		if (unlockReceiver == null) {
@@ -754,7 +766,7 @@ public class MirrorDisplay {
 								isDimmed = true;
 							}
 							updateOverlayAttributes(true);
-							disableAccelRotation(PermataApplication.get());
+							disableAccelRotation(PermataApplication.get(), true);
 						}, 300);
 					}
 				}
@@ -809,7 +821,7 @@ public class MirrorDisplay {
 					}
 					overlay = new Overlay(app);
 					wm.addView(overlay, overlayLp);
-					disableAccelRotation(app);
+					disableAccelRotation(app, false);
 				}
 			} catch (Exception err) {
 				Log.e(err, "Failed to inject overlay hierarchy");
