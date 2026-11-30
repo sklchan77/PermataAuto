@@ -116,8 +116,6 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private static final int NOTIF_ID = 1;
 	private static final String NOTIF_CHANNEL_ID = "Permata";
 	private static final long AGGRESSIVE_RECLAIM_COOLDOWN_MS = 2500L;
-	private static final long AGGRESSIVE_DUCK_HOLD_MS = 1500L;
-	private static final long POST_DUCK_SETTLE_DELAY_MS = 350L;
 
 	private DefaultMediaLib lib;
 	private MediaSessionCompat session;
@@ -146,6 +144,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private final Object audioLock = new Object();
 	private volatile boolean anchorDesired = false;
 	private volatile boolean resumeAnchorOnFocusGain = false;
+	private volatile boolean audioFocusHeldByMirroredApp = false;
 	private volatile boolean isTeardownActive = false;
 	private volatile boolean isForYouBrowseSession = false;
 
@@ -182,33 +181,6 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (!isTeardownActive) {
 			evaluateConnectionState();
 		}
-	};
-
-	private final Runnable postDuckSettleRunnable = () -> {
-		if (isTeardownActive || session == null) return;
-		if (!isCarOrBluetoothActive() || isCallOrRingtoneActive()) return;
-		if (!AccessibilityEventDispatcherService.isStubbornAppStrictlyVisible()) return;
-		if (!isWebAnchorMetadataActive()) return;
-		if (audioHardwareExecutor == null || audioHardwareExecutor.isShutdown()) return;
-
-		anchorDesired = true;
-		resumeAnchorOnFocusGain = false;
-		final long gen = anchorGeneration.incrementAndGet();
-		try {
-			audioHardwareExecutor.execute(() -> {
-				if (isTeardownActive || !anchorDesired || anchorGeneration.get() != gen) return;
-				startSilentAudioAnchorInternal(gen);
-				lifecycleHandler.post(() -> {
-					if (isTeardownActive || session == null || anchorGeneration.get() != gen) return;
-					if (!isCarOrBluetoothActive() || isCallOrRingtoneActive()) return;
-					if (!AccessibilityEventDispatcherService.isStubbornAppStrictlyVisible()) return;
-					if (!isWebAnchorMetadataActive()) return;
-					session.setActive(true);
-					updatePlaybackState(STATE_PLAYING);
-					Log.i(sessionTag() + "[AUDIO] Aggressive Reclaim Settle | action=POST_DUCK_SILENT_REANCHOR");
-				});
-			});
-		} catch (Exception ignored) {}
 	};
 	// ================================================
 
@@ -421,6 +393,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		} else {
 			boolean realDisconnect = wasCarConnected;
 			wasCarConnected = false;
+			audioFocusHeldByMirroredApp = false;
 			PermataApplication app = PermataApplication.get();
 			if (realDisconnect && app != null && app.isMirroringMode()) {
 				Log.w("[CAR][DECISION] Car Connection Lost During Mirroring | action=FORCE_CLOSE_MIRROR_DISPLAY");
@@ -493,6 +466,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		wasCarConnected = false;
 		anchorDesired = false;
 		resumeAnchorOnFocusGain = false;
+		audioFocusHeldByMirroredApp = false;
 		anchorGeneration.incrementAndGet();
 		lifecycleHandler.removeCallbacksAndMessages(null);
 		isHardwareDropCountdownActive = false;
@@ -704,9 +678,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	 */
 	void pauseSilentAudioAnchorForNativePlayback() {
 		if (isTeardownActive) return;
-		lifecycleHandler.removeCallbacks(postDuckSettleRunnable);
 		anchorDesired = false;
 		resumeAnchorOnFocusGain = false;
+		audioFocusHeldByMirroredApp = false;
 		final long gen = anchorGeneration.incrementAndGet();
 		AudioTrack existing = silentAudioTrackRef.get();
 		if (existing == null) return;
@@ -722,7 +696,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 	/**
 	 * Starts or keeps the 16kHz Silent AudioTrack alive off the main thread WITHOUT requesting
-	 * OS AUDIOFOCUS_GAIN, so Chromium WebView playback is never muted or paused.
+	 * OS AUDIOFOCUS_GAIN, so active WebView or mirrored-app playback is never muted or ducked.
 	 */
 	private void ensureSilentAudioAnchorRunning() {
 		if (isTeardownActive) return;
@@ -754,6 +728,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		} catch (Exception ignored) {}
 	}
 
+	/**
+	 * Keeps Android Auto latched onto the USAGE_MEDIA bus and preserves steering-wheel
+	 * MediaSession routing for stubborn mirrored apps (e.g. TikTok) WITHOUT pulsing
+	 * AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, which causes IHU volume controls to treat
+	 * audio as Navigation/Guidance or duck playback.
+	 */
 	private void forceAggressiveReclaim() {
 		if (audioHardwareExecutor == null || audioHardwareExecutor.isShutdown()) return;
 		if (isTeardownActive) return;
@@ -763,21 +743,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		long elapsed = now - prev;
 		if (elapsed < AGGRESSIVE_RECLAIM_COOLDOWN_MS) {
 			Log.i(sessionTag() + "[AUDIO] Aggressive Reclaim Skipped | reason=COOLDOWN_ACTIVE(" + elapsed + "ms)");
-			if (elapsed >= 600L) {
-				long settleDelay = Math.max(
-						POST_DUCK_SETTLE_DELAY_MS,
-						(AGGRESSIVE_DUCK_HOLD_MS - elapsed) + POST_DUCK_SETTLE_DELAY_MS
-				);
-				lifecycleHandler.removeCallbacks(postDuckSettleRunnable);
-				lifecycleHandler.postDelayed(postDuckSettleRunnable, settleDelay);
-			}
 			return;
 		}
 		if (!lastAggressiveReclaimTime.compareAndSet(prev, now)) {
 			return;
 		}
 
-		lifecycleHandler.removeCallbacks(postDuckSettleRunnable);
 		anchorDesired = true;
 		resumeAnchorOnFocusGain = false;
 		final long gen = anchorGeneration.incrementAndGet();
@@ -785,54 +756,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		try {
 			audioHardwareExecutor.execute(() -> {
 				if (isTeardownActive || !anchorDesired || anchorGeneration.get() != gen) return;
-				try {
-					AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-					if (audioManager != null) {
-
-						AudioManager.OnAudioFocusChangeListener pulseListener = focusChange -> {};
-						AudioFocusRequest duckRequest = null;
-
-						if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-							AudioAttributes playbackAttributes = new AudioAttributes.Builder()
-									.setUsage(AudioAttributes.USAGE_MEDIA)
-									.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-									.build();
-
-							duckRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-									.setAudioAttributes(playbackAttributes)
-									.setAcceptsDelayedFocusGain(false)
-									.setWillPauseWhenDucked(false)
-									.setOnAudioFocusChangeListener(pulseListener)
-									.build();
-							audioManager.requestAudioFocus(duckRequest);
-						} else {
-							//noinspection deprecation
-							audioManager.requestAudioFocus(pulseListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
-						}
-						Log.i(sessionTag() + "[AUDIO] Aggressive Reclaim | action=TRANSIENT_DUCK_AND_SILENT_ANCHOR");
-
-						startSilentAudioAnchorInternal(gen);
-
-						final AudioFocusRequest finalDuckReq = duckRequest;
-						lifecycleHandler.postDelayed(() -> {
-							try {
-								if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && finalDuckReq != null) {
-									audioManager.abandonAudioFocusRequest(finalDuckReq);
-								} else {
-									//noinspection deprecation
-									audioManager.abandonAudioFocus(pulseListener);
-								}
-								Log.i(sessionTag() + "[AUDIO] Aggressive Reclaim Complete | action=FOCUS_RELEASED");
-								if (!isTeardownActive && anchorDesired) {
-									lifecycleHandler.removeCallbacks(postDuckSettleRunnable);
-									lifecycleHandler.postDelayed(postDuckSettleRunnable, POST_DUCK_SETTLE_DELAY_MS);
-								}
-							} catch (Exception ignored) {}
-						}, AGGRESSIVE_DUCK_HOLD_MS);
-					}
-				} catch (Exception e) {
-					Log.e(e, "Aggressive reclaim failed.");
-				}
+				Log.i(sessionTag() + "[AUDIO] Aggressive Reclaim | action=ENSURE_MEDIA_ANCHOR_NO_DUCK");
+				startSilentAudioAnchorInternal(gen);
 			});
 		} catch (Exception rejectedExecution) {
 			Log.e(rejectedExecution, "Aggressive execution queue rejected task.");
@@ -857,7 +782,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			return;
 		}
 
-		lifecycleHandler.removeCallbacks(postDuckSettleRunnable);
+		audioFocusHeldByMirroredApp = false;
 
 		// Enforce single active in-app audio producer: stop any background ExoPlayer or YouTube
 		// engine cleanly without deactivating MediaSessionCompat.
@@ -927,6 +852,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		PermataApplication app = PermataApplication.get();
 		boolean mirroring = (app != null) && app.isMirroringMode();
+		if (!mirroring) {
+			audioFocusHeldByMirroredApp = false;
+		}
 
 		// Protect a paused native/YouTube engine when returning to Car UI (not WebBrowser)
 		if (!mirroring && isCarUiForeground() && (callback != null) && (callback.getEngine() != null)
@@ -950,6 +878,15 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			updatePlaybackState(STATE_PLAYING);
 		}
 
+		// Prevent permanent auto-ducking during FS <-> Split mirror handoffs when a mirrored app
+		// is already playing: keep the USAGE_MEDIA silent anchor alive without stealing OS focus.
+		if (mirroring && !isCarUiForeground() && audioFocusHeldByMirroredApp && MirrorDisplay.hasActiveSurface()) {
+			Log.i(sessionTag() + "[DECISION] Focus Request Skipped | reason=MIRRORED_APP_PLAYING_PREVENT_DUCK"
+					+ " -> action=KEEP_MEDIA_ANCHOR_ONLY");
+			ensureSilentAudioAnchorRunning();
+			return;
+		}
+
 		anchorDesired = true;
 		resumeAnchorOnFocusGain = false;
 		final long gen = anchorGeneration.incrementAndGet();
@@ -964,14 +901,29 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 							focusChangeListener = focusChange -> {
 								if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
 									resumeAnchorOnFocusGain = false;
+									PermataApplication currentApp = PermataApplication.get();
+									if (currentApp != null && currentApp.isMirroringMode() && !isCarUiForeground()) {
+										audioFocusHeldByMirroredApp = true;
+									}
 									Log.w(sessionTag() + "[AUDIO] Focus Changed | state=LOSS");
 								} else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-									Log.i(sessionTag() + "[AUDIO] Focus Changed | state=LOSS_TRANSIENT -> action=PAUSE_SILENT_ANCHOR");
-									resumeAnchorOnFocusGain = anchorDesired;
-									stopSilentAudioAnchorAsync();
+									PermataApplication currentApp = PermataApplication.get();
+									boolean keepForStubbornMirror = !isCallOrRingtoneActive()
+											&& currentApp != null && currentApp.isMirroringMode()
+											&& AccessibilityEventDispatcherService.isStubbornAppStrictlyVisible();
+									if (keepForStubbornMirror) {
+										Log.i(sessionTag() + "[AUDIO] Focus Changed | state=LOSS_TRANSIENT"
+												+ " -> action=KEEP_MEDIA_ANCHOR_FOR_STUBBORN_APP");
+									} else {
+										Log.i(sessionTag() + "[AUDIO] Focus Changed | state=LOSS_TRANSIENT"
+												+ " -> action=PAUSE_SILENT_ANCHOR");
+										resumeAnchorOnFocusGain = anchorDesired;
+										stopSilentAudioAnchorAsync();
+									}
 								} else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
 									Log.i(sessionTag() + "[AUDIO] Focus Changed | state=LOSS_TRANSIENT_CAN_DUCK");
 								} else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+									audioFocusHeldByMirroredApp = false;
 									if (isTeardownActive || isCallOrRingtoneActive()) return;
 									if (isActiveEnginePlayingForCar()) {
 										resumeAnchorOnFocusGain = false;
@@ -1041,13 +993,22 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			int sampleRate = 16000;
 			int bufferSize = sampleRate * 2; // 16-bit mono = 2 bytes/frame (32 KB)
 
+			AudioAttributes attrs = new AudioAttributes.Builder()
+					.setUsage(AudioAttributes.USAGE_MEDIA)
+					.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+					.build();
+			AudioFormat format = new AudioFormat.Builder()
+					.setSampleRate(sampleRate)
+					.setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+					.setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+					.build();
+
 			AudioTrack newTrack = new AudioTrack(
-					AudioManager.STREAM_MUSIC,
-					sampleRate,
-					AudioFormat.CHANNEL_OUT_MONO,
-					AudioFormat.ENCODING_PCM_16BIT,
+					attrs,
+					format,
 					bufferSize,
-					AudioTrack.MODE_STATIC
+					AudioTrack.MODE_STATIC,
+					AudioManager.AUDIO_SESSION_ID_GENERATE
 			);
 
 			byte[] silentBuffer = new byte[bufferSize];
@@ -1072,12 +1033,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					try { oldTrack.stop(); } catch (Exception ignored) {}
 					try { oldTrack.release(); } catch (Exception ignored) {}
 				}
-				Log.i(sessionTag() + "[AUDIO] Silent AudioTrack Started (16kHz Mono)");
+				Log.i(sessionTag() + "[AUDIO] Silent AudioTrack Started (16kHz Mono USAGE_MEDIA)");
 			}
 		} catch (Exception ignored) {}
 	}
 
 	private void releaseAudioFocus() {
+		audioFocusHeldByMirroredApp = false;
 		if (focusChangeListener != null) {
 			try {
 				AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
