@@ -1857,23 +1857,35 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	private Runnable timer;
+	private long timerGeneration;
 
 	private void startTimer(PlayableItem i, long pos, float speed) {
+		stopTimer();
+		final long gen = timerGeneration;
 		i.getDuration().main().onSuccess(dur -> {
-			timer = new Runnable() {
+			if ((gen != timerGeneration) || !isPlaying() || (getCurrentItem() != i)) return;
+			if ((dur == null) || (dur <= 0) || (speed <= 0f)) return;
+			Runnable t = new Runnable() {
 				@Override
 				public void run() {
-					if (timer == this) onSkipToNext();
+					if (timer == this) {
+						timer = null;
+						onSkipToNext();
+					}
 				}
 			};
-
-			long delay = (long) ((dur - pos) / speed);
-			handler.postDelayed(timer, delay);
+			timer = t;
+			long delay = Math.max(0L, (long) ((dur - pos) / speed));
+			handler.postDelayed(t, delay);
 		});
 	}
 
 	private void stopTimer() {
-		timer = null;
+		timerGeneration++;
+		if (timer != null) {
+			handler.removeCallbacks(timer);
+			timer = null;
+		}
 	}
 
 	private Bitmap defaultImage;
@@ -1943,10 +1955,12 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	public void setPlaybackTimer(int time) {
-		if (time == 0) {
+		if (playbackTimer != null) {
+			handler.removeCallbacks(playbackTimer);
 			playbackTimer = null;
-		} else {
-			int delay = time * 1000;
+		}
+		if (time > 0) {
+			long delay = time * 1000L;
 			PlaybackTimer timer =
 					this.playbackTimer = new PlaybackTimer(delay + System.currentTimeMillis());
 			handler.postDelayed(timer, delay);
