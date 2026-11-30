@@ -121,7 +121,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     
     private ExoPlayer player;
     private AudioEffects audioEffects;
-    private final Object engineLock = new Object();
+    private int activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET;
     private final DefaultMediaSourceFactory mediaSourceFactory;
     private final Context appCtx;
     private final DefaultBandwidthMeter bandwidthMeter;
@@ -343,10 +343,12 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private void handleAudioSessionInitialization(int audioSessionId) {
         synchronized (engineLock) {
             if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return;
+            if (audioEffects != null && audioSessionId == activeAudioSessionId) return;
             if (audioEffects != null) {
                 audioEffects.release();
             }
             audioEffects = AudioEffects.create(appCtx, 1, audioSessionId);
+            activeAudioSessionId = (audioEffects != null) ? audioSessionId : C.AUDIO_SESSION_ID_UNSET;
             Log.i("ExoPlayerEngine", "Audio Effects pipeline re-anchored successfully to audio session: " + audioSessionId);
             syncAudioEffectsForSource(source, activeStreamId.get());
         }
@@ -368,7 +370,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         // Handle P2P proxy routing
         if (scheme.equals("p2p") || scheme.equals("p3p")) {
-            applyMediaSource(sourceItem, uri, androidx.media3.common.MimeTypes.APPLICATION_M3U8);
+            applyMediaSource(sourceItem, uri, androidx.media3.common.MimeTypes.APPLICATION_M3U8, generation);
             return;
         }
 
@@ -376,18 +378,18 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         if (scheme.equals("file") || scheme.equals("content")) {
             String path = uri.getPath() != null ? uri.getPath().toLowerCase() : "";
             if (path.contains(".m3u8")) {
-                applyMediaSource(sourceItem, uri, androidx.media3.common.MimeTypes.APPLICATION_M3U8);
+                applyMediaSource(sourceItem, uri, androidx.media3.common.MimeTypes.APPLICATION_M3U8, generation);
             } else if (path.contains(".mpd")) {
-                applyMediaSource(sourceItem, uri, androidx.media3.common.MimeTypes.APPLICATION_MPD);
+                applyMediaSource(sourceItem, uri, androidx.media3.common.MimeTypes.APPLICATION_MPD, generation);
             } else {
-                applyMediaSource(sourceItem, uri, null);
+                applyMediaSource(sourceItem, uri, null, generation);
             }
             return;
         }
 
         // Handle RTSP/RTMP normally
         if (scheme.equals("rtsp") || scheme.equals("rtmp")) {
-            applyMediaSource(sourceItem, uri, androidx.media3.common.MimeTypes.APPLICATION_RTSP);
+            applyMediaSource(sourceItem, uri, androidx.media3.common.MimeTypes.APPLICATION_RTSP, generation);
             return;
         }
 
@@ -396,7 +398,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         // when shorteners (like jmp2.uk) redirect from .m3u8 to raw .ts pipes!
         my.app.utils.app.App.get().run(() -> {
             if (generation == activeStreamId.get()) {
-                applyMediaSource(sourceItem, uri, null);
+                applyMediaSource(sourceItem, uri, null, generation);
             }
         });
     }
@@ -405,12 +407,13 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     @Override
     public void prepare(@NonNull PlayableItem source) {
         final long currentGeneration = activeStreamId.incrementAndGet();
-        
-        if (player != null) {
-            player.stop(); 
-        }
 
         synchronized (engineLock) {
+            if (player != null) {
+                player.setPlayWhenReady(false);
+                player.stop();
+                player.setVolume(1f);
+            }
             this.source = source;
             accessor.sourceChanged(source);
             this.preparing = true;
@@ -442,8 +445,10 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     @Override
     public void stop() {
         synchronized (engineLock) {
+            activeStreamId.incrementAndGet();
             stopped(false);
             if (player != null) {
+                player.setPlayWhenReady(false);
                 player.stop();
             }
             this.source = null;
@@ -759,6 +764,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             this.source = null;
             Optional.ofNullable(audioEffects).ifPresent(AudioEffects::release);
             audioEffects = null;
+            activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET;
         }
     }
 
@@ -796,14 +802,17 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     accessor.setSubGenTimeOffset(this);
                     Optional.ofNullable(listener).ifPresent(l -> l.onEnginePrepared(this));
 
-                    var prefs = source.getPrefs();
-                    MediaEngine.selectMediaStream(
-                            prefs::getAudioIdPref,
-                            prefs::getAudioLangPref,
-                            prefs::getAudioKeyPref,
-                            () -> completed(getAudioStreamInfo()),
-                            this::setCurrentAudioStream
-                    );
+                    PlayableItem srcAfterPrepare = source;
+                    if (srcAfterPrepare != null) {
+                        var prefs = srcAfterPrepare.getPrefs();
+                        MediaEngine.selectMediaStream(
+                                prefs::getAudioIdPref,
+                                prefs::getAudioLangPref,
+                                prefs::getAudioKeyPref,
+                                () -> completed(getAudioStreamInfo()),
+                                this::setCurrentAudioStream
+                        );
+                    }
                 }
             } else if (playbackState == Player.STATE_ENDED) {
                 stopped(false);
@@ -1176,10 +1185,10 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         }
     }
 
-    private void applyMediaSource(@NonNull PlayableItem sourceItem, @NonNull Uri uri, @androidx.annotation.Nullable String mimeType) {
+    private void applyMediaSource(@NonNull PlayableItem sourceItem, @NonNull Uri uri, @androidx.annotation.Nullable String mimeType, final long generation) {
         my.app.utils.app.App.get().run(() -> {
             synchronized (engineLock) {
-                if (player == null) return;
+                if ((player == null) || (generation != activeStreamId.get()) || (this.source != sourceItem)) return;
                 
                 androidx.media3.common.MediaItem.Builder mediaItemBuilder = new androidx.media3.common.MediaItem.Builder()
                         .setUri(uri);
