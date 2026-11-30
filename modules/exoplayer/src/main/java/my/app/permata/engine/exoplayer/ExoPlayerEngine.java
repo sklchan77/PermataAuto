@@ -10,6 +10,7 @@ import static my.app.utils.misc.Assert.assertMainThread;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.net.Uri;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -28,10 +29,8 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.cronet.CronetDataSource;
 import androidx.media3.datasource.cronet.CronetUtil;
-import androidx.media3.extractor.DefaultExtractorsFactory;
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
-import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.ExoTimeoutException;
@@ -41,6 +40,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
+import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 
 import org.chromium.net.CronetEngine;
 
@@ -55,8 +56,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import my.app.permata.BuildConfig;
 import my.app.permata.PermataApplication;
@@ -84,9 +86,10 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         return 1;
     }
 
+    private static final long SUB_DRAIN_COALESCE_MS = 100L;
     private static final DataSource.Factory httpDsFactory;
     private static final ExecutorService asyncIoExecutor = Executors.newFixedThreadPool(2);
-    
+
     static {
         // VLC Spoofing User-Agent to bypass strict IPTV anti-scraping firewalls
         String standardUserAgent = "VLC/3.0.16 LibVLC/3.0.16 PermataAuto/" + BuildConfig.VERSION_NAME;
@@ -100,9 +103,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         if (cre != null) {
             java.util.Map<String, String> defaultHeaders = new java.util.HashMap<>();
             defaultHeaders.put("User-Agent", standardUserAgent);
-            defaultHeaders.put("Accept", "*/*"); 
+            defaultHeaders.put("Accept", "*/*");
             defaultHeaders.put("Connection", "keep-alive");
-            
+
             httpDsFactory = new CronetDataSource.Factory(cre, asyncIoExecutor)
                     .setDefaultRequestProperties(defaultHeaders);
         } else {
@@ -114,19 +117,20 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     .setAllowCrossProtocolRedirects(true);
         }
     }
-    
+
     private final Accessor accessor = new Accessor(this);
     private final Timeline.Period period = new Timeline.Period();
     private final PendingLoadAudioProcessor audioProc = new PendingLoadAudioProcessor(accessor);
-    
+
     private ExoPlayer player;
     private AudioEffects audioEffects;
     private int activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET;
+    @Nullable private String lastSyncedAudioChannelId;
     private final DefaultMediaSourceFactory mediaSourceFactory;
     private final Context appCtx;
     private final DefaultBandwidthMeter bandwidthMeter;
     private final DefaultDataSource.Factory dsFactory;
-    
+
     private volatile PlayableItem source;
     private volatile boolean preparing;
     private volatile boolean buffering;
@@ -134,13 +138,16 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private volatile boolean hasSuccessfullyRendered;
     private volatile boolean hasVideoView;
     private volatile boolean detachRecovered;
+    private volatile boolean subSyncNeeded;
     private volatile Runnable drainBuffer;
 
     private final AtomicLong activeStreamId = new AtomicLong(0);
-    
-    // Lipsync Core Correction Controls
+
+    // Lock-free lipsync and subtitle drain controls (never acquire engineLock on ExoPlayer playback thread)
     private final AtomicInteger audioDelayMs = new AtomicInteger(0);
-    private long pendingDelayBytes = 0;
+    private final AtomicLong pendingDelayBytes = new AtomicLong(0L);
+    private final AtomicBoolean drainScheduled = new AtomicBoolean(false);
+    private volatile long lastDrainUptimeMs = 0L;
 
     public ExoPlayerEngine(@NonNull Context ctx, @NonNull Listener listener) {
         super(listener);
@@ -169,19 +176,19 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         );
 
         this.dsFactory = new DefaultDataSource.Factory(appCtx, wrappingFactory);
-        
+
         // Use Standard Error Policy to prevent infinite retry loops on dead chunks
         LoadErrorHandlingPolicy standardErrorPolicy = new DefaultLoadErrorHandlingPolicy();
 
         // EXTRACTOR UPGRADES: Stripped out ConstantBitrateSeeking (breaks IPTV timelines)
         DefaultExtractorsFactory extractorsFactory = new DefaultExtractorsFactory()
-                .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS 
+                .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
                         | DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
                         | DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM);
 
         // RAM buffering only, ensuring time-travel cache trap doesn't hit live streams
         this.mediaSourceFactory = new DefaultMediaSourceFactory(appCtx, extractorsFactory)
-                .setDataSourceFactory(this.dsFactory) 
+                .setDataSourceFactory(this.dsFactory)
                 .setLoadErrorHandlingPolicy(standardErrorPolicy);
 
         // RENDERER UPGRADES: Hardware Fallbacks & Audio Advances
@@ -193,16 +200,16 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     boolean enableDecoderFallback, @NonNull android.os.Handler eventHandler,
                     @NonNull androidx.media3.exoplayer.video.VideoRendererEventListener eventListener,
                     long allowedVideoJoiningTimeMs, @NonNull ArrayList<androidx.media3.exoplayer.Renderer> out) {
-                
-                super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, 
+
+                super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector,
                         enableDecoderFallback, eventHandler, eventListener, 5000L, out);
-                
+
                 for (int i = 0; i < out.size(); i++) {
                     if (out.get(i).getClass() == androidx.media3.exoplayer.video.MediaCodecVideoRenderer.class) {
                         out.set(i, new androidx.media3.exoplayer.video.MediaCodecVideoRenderer(
                                 context, mediaCodecSelector, allowedVideoJoiningTimeMs,
                                 enableDecoderFallback, eventHandler, eventListener, 50) {
-                            
+
                             @Override
                             protected boolean processOutputBuffer(
                                     long positionUs, long elapsedRealtimeUs, @Nullable androidx.media3.exoplayer.mediacodec.MediaCodecAdapter codec,
@@ -210,21 +217,21 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                                     int sampleCount, long bufferPresentationTimeUs,
                                     boolean isDecodeOnlyBuffer, boolean isLastBuffer,
                                     @NonNull Format format) throws androidx.media3.exoplayer.ExoPlaybackException {
-                                
+
                                 long adjustedPositionUs = positionUs;
                                 int currentDelayMs = audioDelayMs.get();
-                                
+
                                 if (currentDelayMs < 0) {
                                     adjustedPositionUs = positionUs - (Math.abs(currentDelayMs) * 1000L);
                                 }
-                                
+
                                 return super.processOutputBuffer(
                                         adjustedPositionUs, elapsedRealtimeUs, codec, buffer, bufferIndex,
                                         bufferFlags, sampleCount, bufferPresentationTimeUs,
                                         isDecodeOnlyBuffer, isLastBuffer, format);
                             }
                         });
-                        break; 
+                        break;
                     }
                 }
             }
@@ -258,7 +265,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         // Adaptive Buffer Control
         int minBufferMs = isMetered ? 2500 : 5000;
-        int maxBufferMs = isMetered ? 25000 : 50000; 
+        int maxBufferMs = isMetered ? 25000 : 50000;
         int bufferForPlaybackMs = isMetered ? 1000 : 2500;
         int bufferForPlaybackAfterRebufferMs = isMetered ? 2500 : 5000;
 
@@ -273,14 +280,14 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 .build();
 
         // Cellular Data Saver
-        androidx.media3.exoplayer.trackselection.DefaultTrackSelector trackSelector = 
+        androidx.media3.exoplayer.trackselection.DefaultTrackSelector trackSelector =
                 new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(appCtx);
-        
+
         if (isMetered) {
             trackSelector.setParameters(
-                trackSelector.buildUponParameters()
-                    .setMaxVideoBitrate(2_500_000) 
-                    .setForceHighestSupportedBitrate(false)
+                    trackSelector.buildUponParameters()
+                            .setMaxVideoBitrate(2_500_000)
+                            .setForceHighestSupportedBitrate(false)
             );
         }
 
@@ -295,9 +302,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 .setLoadControl(loadControl)
                 .setLivePlaybackSpeedControl(liveSpeedControl)
                 .setBandwidthMeter(bandwidthMeter)
-                .setTrackSelector(trackSelector) 
-                .setAudioAttributes(audioAttributes, false) 
-                .setHandleAudioBecomingNoisy(true) 
+                .setTrackSelector(trackSelector)
+                .setAudioAttributes(audioAttributes, false)
+                .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
 
@@ -313,7 +320,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     Field fq = internal.getClass().getDeclaredField("handler");
                     fq.setAccessible(true);
                     HandlerWrapper handler = (HandlerWrapper) requireNonNull(fq.get(internal));
-                    
+
                     this.drainBuffer = () -> {
                         try {
                             handler.sendEmptyMessage(2);
@@ -329,28 +336,34 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     }
 
     private void syncAudioEffectsForSource(@Nullable PlayableItem currentSrc, final long currentGeneration) {
-        if (currentSrc == null) return;
+        if (currentSrc == null || currentSrc.getLocation() == null) return;
         final String channelIdentifier = currentSrc.getLocation().toString();
+        final AudioEffects fx;
+        synchronized (engineLock) {
+            fx = audioEffects;
+            if (fx == null || channelIdentifier.equals(lastSyncedAudioChannelId)) return;
+            lastSyncedAudioChannelId = channelIdentifier;
+        }
         asyncIoExecutor.execute(() -> {
             if (currentGeneration != activeStreamId.get()) return;
-            AudioEffects fx = getAudioEffects();
-            if (fx != null) {
-                fx.loadAndApplyPersistedSettingsForChannel(my.app.utils.app.App.get(), channelIdentifier);
-            }
+            fx.loadAndApplyPersistedSettingsForChannel(my.app.utils.app.App.get(), channelIdentifier);
         });
     }
 
     private void handleAudioSessionInitialization(int audioSessionId) {
         synchronized (engineLock) {
-            if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return;
+            if (player == null || audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return;
             if (audioEffects != null && audioSessionId == activeAudioSessionId) return;
             if (audioEffects != null) {
                 audioEffects.release();
             }
-            audioEffects = AudioEffects.create(appCtx, 1, audioSessionId);
+            PlayableItem curSrc = source;
+            String initialChannelId = (curSrc != null && curSrc.getLocation() != null)
+                    ? curSrc.getLocation().toString() : null;
+            audioEffects = AudioEffects.create(appCtx, 1, audioSessionId, initialChannelId);
             activeAudioSessionId = (audioEffects != null) ? audioSessionId : C.AUDIO_SESSION_ID_UNSET;
+            lastSyncedAudioChannelId = initialChannelId;
             Log.i("ExoPlayerEngine", "Audio Effects pipeline re-anchored successfully to audio session: " + audioSessionId);
-            syncAudioEffectsForSource(source, activeStreamId.get());
         }
     }
 
@@ -393,7 +406,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             return;
         }
 
-        // BYPASS TRAP: Pass NULL MIME-type for all external HTTP/HTTPS streams. 
+        // BYPASS TRAP: Pass NULL MIME-type for all external HTTP/HTTPS streams.
         // This allows ExoPlayer to dynamically sniff the bytes, preventing errors
         // when shorteners (like jmp2.uk) redirect from .m3u8 to raw .ts pipes!
         my.app.utils.app.App.get().run(() -> {
@@ -420,8 +433,10 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             this.buffering = false;
             this.hasSuccessfullyRendered = false;
             this.detachRecovered = false;
-            
-            this.pendingDelayBytes = 0;
+            this.subSyncNeeded = source.getPrefs().getBooleanPref(SubGenAddon.ENABLED);
+
+            this.pendingDelayBytes.set(0L);
+            this.drainScheduled.set(false);
 
             Uri uri = source.getLocation();
             this.isHls = Util.inferContentType(uri) == C.CONTENT_TYPE_HLS;
@@ -452,6 +467,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 player.stop();
             }
             this.source = null;
+            this.subSyncNeeded = false;
+            this.pendingDelayBytes.set(0L);
+            this.drainScheduled.set(false);
             accessor.sourceChanged(null);
         }
     }
@@ -678,6 +696,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         if (!ps.getBooleanPref(SubGenAddon.ENABLED)) {
             return super.selectSubtitleStream();
         }
+        this.subSyncNeeded = true;
         setCurrentSubtitleStream(new SubtitleStreamInfo.Generated(ps.getStringPref(SubGenAddon.LANG)));
         if (BuildConfig.AUTO && !src.isVideo() && (listener instanceof MediaSessionCallback)) {
             MediaSessionCallback cb = (MediaSessionCallback) listener;
@@ -694,6 +713,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         if (src == null) return cur;
         var ps = src.getPrefs();
         if (!ps.getBooleanPref(SubGenAddon.ENABLED)) return cur;
+        this.subSyncNeeded = true;
         setCurrentSubtitleStream(new SubtitleStreamInfo.Generated(ps.getStringPref(SubGenAddon.LANG)));
         return super.getCurrentSubtitles();
     }
@@ -737,12 +757,14 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     long bytesPerMs = audioProc.getEstimatedBytesPerMs();
                     int positiveDelta = milliseconds - Math.max(0, currentDelay);
                     if (positiveDelta > 0) {
-                        this.pendingDelayBytes += positiveDelta * bytesPerMs;
+                        this.pendingDelayBytes.addAndGet(positiveDelta * bytesPerMs);
                     }
+                } else {
+                    this.pendingDelayBytes.set(0L);
                 }
-                
+
                 long currentPosition = player.getCurrentPosition();
-                player.seekTo(currentPosition); 
+                player.seekTo(currentPosition);
             }
         }
     }
@@ -754,6 +776,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             super.close();
             this.hasVideoView = false;
             this.detachRecovered = false;
+            this.subSyncNeeded = false;
             this.drainBuffer = null;
             accessor.releasePlayerEngineReference();
             if (player != null) {
@@ -765,6 +788,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             Optional.ofNullable(audioEffects).ifPresent(AudioEffects::release);
             audioEffects = null;
             activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET;
+            lastSyncedAudioChannelId = null;
         }
     }
 
@@ -815,11 +839,16 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     }
                 }
             } else if (playbackState == Player.STATE_ENDED) {
+                final long endedGen = activeStreamId.get();
                 stopped(false);
-                asyncIoExecutor.execute(() -> {
-                    AudioEffects fx = getAudioEffects();
-                    if (fx != null) fx.resetToGlobalSettings(my.app.utils.app.App.get());
-                });
+                AudioEffects fx = audioEffects;
+                lastSyncedAudioChannelId = null;
+                if (fx != null) {
+                    asyncIoExecutor.execute(() -> {
+                        if (endedGen != activeStreamId.get()) return;
+                        fx.resetToGlobalSettings(my.app.utils.app.App.get());
+                    });
+                }
                 Optional.ofNullable(listener).ifPresent(l -> l.onEngineEnded(this));
             }
         }
@@ -888,6 +917,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
     @Override
     protected SubGrid createSubStreamGrid() {
+        this.subSyncNeeded = true;
         return accessor.createSubStreamGrid();
     }
 
@@ -950,7 +980,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 if (transLang == null) return;
                 var src = getSource();
                 if (src == null) return;
-                
+
                 final String targetLang = transLang;
                 if (translator.isDone() && translator.peek() == null) {
                     translator = TranslateAddon.get().then(a -> {
@@ -958,7 +988,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                         return a.getTranslator(src.getPrefs(), lang, transLang);
                     });
                 }
-                
+
                 translator.main().onSuccess(tr -> {
                     if (tr == null || !targetLang.equals(transLang)) return;
                     if (useBatchTranslate && tr.supportsBatch()) {
@@ -1059,7 +1089,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             if (subStream == null) subStream = new Subtitles.Stream();
             if (transLang == null) return new SubGrid(subStream);
             if (subTransStream == null) subTransStream = new Subtitles.Stream();
-            
+
             java.util.Map<SubGrid.Position, Subtitles> m = new EnumMap<>(SubGrid.Position.class);
             m.put(SubGrid.Position.BOTTOM_LEFT, subStream);
             m.put(SubGrid.Position.BOTTOM_RIGHT, subTransStream);
@@ -1074,7 +1104,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         private java.nio.ByteBuffer buffer;
         private java.nio.ByteBuffer outputBuffer;
         private boolean inputEnded;
-        private long bytesPerMs = 192; 
+        private volatile long bytesPerMs = 192L;
 
         public PendingLoadAudioProcessor(Accessor accessor) {
             this.accessor = accessor;
@@ -1094,16 +1124,19 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 throws androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException {
             this.inputAudioFormat = inputAudioFormat;
             this.outputAudioFormat = inputAudioFormat;
-            
+
             if (inputAudioFormat != androidx.media3.common.audio.AudioProcessor.AudioFormat.NOT_SET) {
                 int bytesPerFrame = Util.getPcmFrameSize(inputAudioFormat.encoding, inputAudioFormat.channelCount);
-                long computedBytesPerMs = (inputAudioFormat.sampleRate * bytesPerFrame) / 1000;
-                synchronized (engineLock) {
-                    if (this.bytesPerMs > 0 && computedBytesPerMs != this.bytesPerMs) {
-                        pendingDelayBytes = (pendingDelayBytes / this.bytesPerMs) * computedBytesPerMs;
+                long computedBytesPerMs = (inputAudioFormat.sampleRate * (long) bytesPerFrame) / 1000L;
+                long prevBpm = this.bytesPerMs;
+                long newBpm = computedBytesPerMs > 0 ? computedBytesPerMs : 192L;
+                if (prevBpm > 0 && newBpm != prevBpm) {
+                    long curPending = pendingDelayBytes.get();
+                    if (curPending > 0) {
+                        pendingDelayBytes.set((curPending / prevBpm) * newBpm);
                     }
-                    this.bytesPerMs = computedBytesPerMs > 0 ? computedBytesPerMs : 192;
                 }
+                this.bytesPerMs = newBpm;
             }
             return inputAudioFormat;
         }
@@ -1118,24 +1151,23 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             int remaining = inputBuffer.remaining();
             if (remaining == 0) return;
 
-            synchronized (engineLock) {
-                if (pendingDelayBytes > 0) {
-                    int bytesToInject = (int) Math.min(4096, pendingDelayBytes);
-                    if (buffer.capacity() < bytesToInject) {
-                        buffer = java.nio.ByteBuffer.allocateDirect(bytesToInject).order(java.nio.ByteOrder.nativeOrder());
-                    } else {
-                        buffer.clear();
-                    }
-
-                    for (int i = 0; i < bytesToInject; i++) {
-                        buffer.put((byte) 0);
-                    }
-                    buffer.flip();
-                    outputBuffer = buffer;
-                    pendingDelayBytes -= bytesToInject;
-
-                    return;
+            // Completely lock-free: never acquire engineLock on ExoPlayer's playback thread
+            long curPending = pendingDelayBytes.get();
+            if (curPending > 0) {
+                int bytesToInject = (int) Math.min(4096L, curPending);
+                if (buffer.capacity() < bytesToInject) {
+                    buffer = java.nio.ByteBuffer.allocateDirect(bytesToInject).order(java.nio.ByteOrder.nativeOrder());
+                } else {
+                    buffer.clear();
                 }
+
+                for (int i = 0; i < bytesToInject; i++) {
+                    buffer.put((byte) 0);
+                }
+                buffer.flip();
+                outputBuffer = buffer;
+                pendingDelayBytes.addAndGet(-bytesToInject);
+                return;
             }
 
             if (buffer.capacity() < remaining) {
@@ -1148,8 +1180,15 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             buffer.flip();
             outputBuffer = buffer;
 
-            if (remaining >= 1024 && accessor != null && accessor.getSource() != null) {
-                 my.app.utils.app.App.get().run(accessor::drainBuffer);
+            if (subSyncNeeded && remaining >= 1024 && accessor != null && accessor.getSource() != null) {
+                long now = SystemClock.uptimeMillis();
+                if ((now - lastDrainUptimeMs) >= SUB_DRAIN_COALESCE_MS && drainScheduled.compareAndSet(false, true)) {
+                    lastDrainUptimeMs = now;
+                    my.app.utils.app.App.get().run(() -> {
+                        drainScheduled.set(false);
+                        accessor.drainBuffer();
+                    });
+                }
             }
         }
 
@@ -1189,19 +1228,19 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         my.app.utils.app.App.get().run(() -> {
             synchronized (engineLock) {
                 if ((player == null) || (generation != activeStreamId.get()) || (this.source != sourceItem)) return;
-                
+
                 androidx.media3.common.MediaItem.Builder mediaItemBuilder = new androidx.media3.common.MediaItem.Builder()
                         .setUri(uri);
-                        
+
                 if (mimeType != null) {
                     mediaItemBuilder.setMimeType(mimeType);
                 }
 
                 androidx.media3.common.MediaItem mediaItem = mediaItemBuilder.build();
-                
-                androidx.media3.exoplayer.source.MediaSource mediaSource = 
+
+                androidx.media3.exoplayer.source.MediaSource mediaSource =
                         this.mediaSourceFactory.createMediaSource(mediaItem);
-                
+
                 this.player.setMediaSource(mediaSource);
                 this.player.prepare();
             }
