@@ -1068,9 +1068,12 @@ public class MirrorDisplay {
 		final MediaProjection mp;
 		final VirtualDisplay vd;
 		final GlMirrorRenderer renderer;
+		final java.lang.ref.WeakReference<MirrorDisplay> ownerRef;
+		private boolean closed;
 
 		Session(MediaProjection mp, MirrorDisplay md) {
 			this.mp = mp;
+			this.ownerRef = new java.lang.ref.WeakReference<>(md);
 			var sc = md.sc;
 			if (!isSurfaceUsable(sc)) {
 				throw new IllegalStateException("Mirror surface is null or invalid");
@@ -1108,16 +1111,27 @@ public class MirrorDisplay {
 
 		@Override
 		public void onStop() {
-			Log.i("[MIRROR][LIFECYCLE] MediaProjection.Callback.onStop() | action=CLEANUP");
-			close();
 			synchronized (lifecycleLock) {
 				MirrorDisplay md = MirrorDisplay.instance;
-				if (md == null) return;
+				boolean isCurrent = false;
+				if ((md != null) && (md == ownerRef.get()) && !md.isDestroyed && md.session.isDoneNotFailed()) {
+					try {
+						isCurrent = (md.session.getOrThrow() == this);
+					} catch (Exception ignored) {}
+				}
+				if (!isCurrent) {
+					Log.i("[MIRROR][LIFECYCLE] Ignoring stale MediaProjection.Callback.onStop()");
+					close();
+					return;
+				}
+				Log.i("[MIRROR][LIFECYCLE] MediaProjection.Callback.onStop() | action=CLEANUP");
 				md.cleanUpLocked();
 			}
 		}
 
 		void close() {
+			if (closed) return;
+			closed = true;
 			try { mp.unregisterCallback(this); } catch (Exception ignored) {}
 			if (vd != null) {
 				try { vd.release(); } catch (Exception ignored) {}
