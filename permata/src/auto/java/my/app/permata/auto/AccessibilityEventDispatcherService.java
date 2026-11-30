@@ -52,6 +52,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import my.app.permata.PermataApplication;
@@ -63,12 +64,10 @@ public class AccessibilityEventDispatcherService extends AccessibilityService {
     private static AccessibilityEventDispatcherService instance;
 
     private static volatile String lastActivePackage = null;
-    private static volatile String lastStubbornReclaimPkg = null;
-    private static volatile long lastStubbornReclaimUptime = 0L;
-    private static final long STUBBORN_RECLAIM_COOLDOWN_MS = 5000L;
     public static volatile boolean isInjectingBack = false;
 
     private static long lastActiveBtTime = 0;
+    private static final long STUBBORN_RECLAIM_MIN_INTERVAL_MS = 10_000L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Set<Integer> windowIds =
@@ -76,6 +75,10 @@ public class AccessibilityEventDispatcherService extends AccessibilityService {
     private final Path path = new Path();
     private GestureDescription.Builder gb;
     private Pointer[] pointers = new Pointer[]{new Pointer()};
+
+    private String lastWatchdogForegroundPkg = null;
+    private String lastReclaimedStubbornPkg = null;
+    private long lastReclaimedStubbornTimeMs = 0L;
 
     private static final Set<String> SCROLLER_APPS = new HashSet<>(Arrays.asList(
             "com.ss.android.ugc.trill",
@@ -139,11 +142,10 @@ public class AccessibilityEventDispatcherService extends AccessibilityService {
         String visibleStubbornPkg = resolveStrictlyVisibleStubbornApp();
         if (visibleStubbornPkg != null) {
             lastActivePackage = visibleStubbornPkg;
-            lastStubbornReclaimPkg = visibleStubbornPkg;
-            lastStubbornReclaimUptime = SystemClock.uptimeMillis();
+            lastWatchdogForegroundPkg = visibleStubbornPkg;
             Log.w("[WATCHDOG_TELEMETRY] Active Stubborn App on BT/Unlock: "
                     + visibleStubbornPkg + ". Firing Aggressive Reclaim!");
-            fireAggressiveReclaimIntent();
+            fireAggressiveReclaimIntent(visibleStubbornPkg);
         }
     };
 
@@ -391,7 +393,15 @@ public class AccessibilityEventDispatcherService extends AccessibilityService {
         }
     }
 
-    private void fireAggressiveReclaimIntent() {
+    private void fireAggressiveReclaimIntent(@Nullable String pkgName) {
+        long now = SystemClock.uptimeMillis();
+        if (pkgName != null && pkgName.equals(lastReclaimedStubbornPkg)
+                && (now - lastReclaimedStubbornTimeMs) < STUBBORN_RECLAIM_MIN_INTERVAL_MS) {
+            return;
+        }
+        lastReclaimedStubbornPkg = pkgName;
+        lastReclaimedStubbornTimeMs = now;
+
         Intent reclaimIntent = new Intent(this, my.app.permata.media.service.PermataMediaService.class);
         reclaimIntent.setAction("my.app.permata.action.AGGRESSIVE_RECLAIM");
         try {
@@ -555,4 +565,694 @@ public class AccessibilityEventDispatcherService extends AccessibilityService {
             ds.addStroke(new StrokeDescription(path, 0L, dur, false));
             path.reset();
             path.moveTo(x - diff + 10, y);
-            path.lineTo(x + 10
+            path.lineTo(x + 10, y);
+            ds.addStroke(new StrokeDescription(path, 0L, dur, false));
+        }
+        return ds.dispatch();
+    }
+
+    static boolean dispatchMotionEvent(MotionEvent e) {
+        var ds = instance;
+        if ((VERSION.SDK_INT < VERSION_CODES.O) || (ds == null) || (e == null)) return false;
+
+        // Full-Screen Mirroring (MirrorServiceFS) tagged stream -> serialized continuous drag engine
+        int edgeFlags = e.getEdgeFlags();
+        if ((edgeFlags & MirrorDisplay.EDGE_FLAG_FS_STREAM) != 0) {
+            final int fsAction = e.getActionMasked();
+            final float fsX = e.getX(0);
+            final float fsY = e.getY(0);
+            final boolean fsAnchored = (edgeFlags & MirrorDisplay.EDGE_FLAG_FS_ANCHORED) != 0;
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return ds.handleSerializedDragEvent(fsAction, fsX, fsY, fsAnchored);
+            } else {
+                ds.mainHandler.post(() -> ds.handleSerializedDragEvent(fsAction, fsX, fsY, fsAnchored));
+                return true;
+            }
+        }
+
+        // Split-Screen Mirroring (MirrorActivity) -> 100% original multi-pointer gesture builder
+        var pointers = ds.pointers;
+        var cnt = e.getPointerCount();
+        var action = e.getActionMasked();
+        boolean completePrev;
+
+        if ((cnt > 1) && (action == ACTION_MOVE)) {
+            long timeDiff = e.getEventTime() - ds.pointers[0].time;
+            if (timeDiff < 30L) {
+                if (timeDiff < 0) ds.pointers[0].time = e.getEventTime();
+                completePrev = false;
+            } else {
+                completePrev = true;
+            }
+        } else {
+            completePrev = false;
+        }
+
+        if (cnt > pointers.length) {
+            ds.pointers = pointers = Arrays.copyOf(pointers, cnt);
+            for (int i = 0; i < cnt; i++) {
+                if (pointers[i] == null) pointers[i] = new Pointer();
+            }
+        }
+
+        var downTime = e.getDownTime();
+        var eventTime = e.getEventTime();
+        int idx;
+
+        if ((action == ACTION_POINTER_DOWN) || (action == ACTION_POINTER_UP)) {
+            action = (action == ACTION_POINTER_DOWN) ? ACTION_DOWN : ACTION_UP;
+            idx = e.getActionIndex();
+            cnt = idx + 1;
+        } else {
+            idx = 0;
+        }
+
+        for (; idx < cnt; idx++) {
+            var x = e.getX(idx);
+            var y = e.getY(idx);
+            if ((x < 0f) || (y < 0f)) continue;
+            var p = pointers[idx];
+            if (!ds.buildGesture(p, downTime, eventTime, action, x, y, completePrev)) return false;
+        }
+
+        return (ds.gb == null) || ds.dispatch();
+    }
+
+    static boolean dispatchMotionEvent(long downTime, long eventTime, int action, float x, float y) {
+        var ds = instance;
+        if ((VERSION.SDK_INT < VERSION_CODES.O) || (ds == null)) return false;
+        if ((x < 0f) || (y < 0f)) return true;
+
+        final boolean anchored = nextDragAnchored;
+        if (action == ACTION_DOWN) {
+            nextDragAnchored = false;
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return ds.handleSerializedDragEvent(action, x, y, anchored);
+        } else {
+            ds.mainHandler.post(() -> ds.handleSerializedDragEvent(action, x, y, anchored));
+            return true;
+        }
+    }
+
+    private float[] clampToDisplay(float x, float y) {
+        float maxW = 8192f;
+        float maxH = 8192f;
+        try {
+            DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            Display d = (dm != null) ? dm.getDisplay(DEFAULT_DISPLAY) : null;
+            if (d != null) {
+                Point realSize = new Point();
+                d.getRealSize(realSize);
+                if (realSize.x > 2 && realSize.y > 2) {
+                    maxW = realSize.x;
+                    maxH = realSize.y;
+                }
+            }
+            PermataApplication app = PermataApplication.get();
+            if (app != null && app.isMirroringMode()) {
+                boolean land = app.isMirroringLandscape();
+                if (land && maxW < maxH) {
+                    float tmp = maxW;
+                    maxW = maxH;
+                    maxH = tmp;
+                } else if (!land && maxW > maxH) {
+                    float tmp = maxW;
+                    maxW = maxH;
+                    maxH = tmp;
+                }
+            }
+        } catch (Exception ignored) {}
+        return new float[]{
+                Math.max(1f, Math.min(maxW - 2f, x)),
+                Math.max(1f, Math.min(maxH - 2f, y))
+        };
+    }
+
+    @RequiresApi(api = VERSION_CODES.O)
+    private boolean handleSerializedDragEvent(int action, float rawX, float rawY, boolean anchored) {
+        float[] pt = clampToDisplay(rawX, rawY);
+        float x = pt[0];
+        float y = pt[1];
+
+        switch (action) {
+            case ACTION_DOWN -> {
+                if (activeDragStroke != null) {
+                    forceLiftActiveDrag("PREEMPTED_BY_NEW_DOWN");
+                }
+                final long sessionId = ++dragSessionId;
+                currentDragAnchored = anchored;
+
+                lastDragX = x;
+                lastDragY = y;
+                hasPendingMove = false;
+                pendingUp = false;
+                isDragDispatching = true;
+
+                long holdMs = currentDragAnchored ? DRAG_ANCHORED_HOLD_MS : DRAG_CENTER_HOLD_MS;
+                Path p = new Path();
+                p.moveTo(x, y);
+                p.lineTo(x, y);
+                StrokeDescription initial = new StrokeDescription(p, 0L, holdMs, true);
+                activeDragStroke = initial;
+                resetDragWatchdog();
+
+                boolean ok = dispatchGesture(
+                        new GestureDescription.Builder().addStroke(initial).build(),
+                        new GestureResultCallback() {
+                            @Override
+                            public void onCompleted(GestureDescription gestureDescription) {
+                                if (sessionId != dragSessionId) return;
+                                isDragDispatching = false;
+                                pumpNextDragSegment(sessionId);
+                            }
+
+                            @Override
+                            public void onCancelled(GestureDescription gestureDescription) {
+                                if (sessionId != dragSessionId) return;
+                                Log.w("[MIRROR_FS][DRAG] Initial stroke cancelled | anchored=" + currentDragAnchored);
+                                resetDragState();
+                            }
+                        },
+                        mainHandler
+                );
+                if (!ok) {
+                    resetDragState();
+                }
+                return ok;
+            }
+            case ACTION_MOVE -> {
+                if (activeDragStroke == null && !isDragDispatching) return false;
+                pendingMoveX = x;
+                pendingMoveY = y;
+                hasPendingMove = true;
+                resetDragWatchdog();
+                if (!isDragDispatching) {
+                    pumpNextDragSegment(dragSessionId);
+                }
+                return true;
+            }
+            case ACTION_UP, ACTION_CANCEL -> {
+                if (activeDragStroke == null && !isDragDispatching) return true;
+                pendingMoveX = x;
+                pendingMoveY = y;
+                pendingUp = true;
+                if (!isDragDispatching) {
+                    pumpNextDragSegment(dragSessionId);
+                }
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    @RequiresApi(api = VERSION_CODES.O)
+    private void pumpNextDragSegment(final long sessionId) {
+        if (sessionId != dragSessionId || activeDragStroke == null || isDragDispatching) return;
+
+        float dist = (float) Math.hypot(pendingMoveX - lastDragX, pendingMoveY - lastDragY);
+
+        // Complete pending travel first so overlay windows and chat bubbles park cleanly at destination
+        if (hasPendingMove && dist > 1.5f) {
+            hasPendingMove = false;
+            Path p = new Path();
+            p.moveTo(lastDragX, lastDragY);
+            p.lineTo(pendingMoveX, pendingMoveY);
+
+            long segMs = currentDragAnchored
+                    ? Math.max(50L, Math.min(DRAG_MAX_SEGMENT_MS, Math.round(dist * 0.32f)))
+                    : DRAG_MIN_SEGMENT_MS;
+
+            StrokeDescription next = activeDragStroke.continueStroke(p, 0L, segMs, true);
+            lastDragX = pendingMoveX;
+            lastDragY = pendingMoveY;
+            activeDragStroke = next;
+            isDragDispatching = true;
+            resetDragWatchdog();
+
+            boolean ok = dispatchGesture(
+                    new GestureDescription.Builder().addStroke(next).build(),
+                    new GestureResultCallback() {
+                        @Override
+                        public void onCompleted(GestureDescription gestureDescription) {
+                            if (sessionId != dragSessionId) return;
+                            isDragDispatching = false;
+                            pumpNextDragSegment(sessionId);
+                        }
+
+                        @Override
+                        public void onCancelled(GestureDescription gestureDescription) {
+                            if (sessionId != dragSessionId) return;
+                            Log.w("[MIRROR_FS][DRAG] Move stroke cancelled | anchored=" + currentDragAnchored);
+                            resetDragState();
+                        }
+                    },
+                    mainHandler
+            );
+            if (!ok) {
+                resetDragState();
+            }
+            return;
+        }
+
+        if (pendingUp) {
+            hasPendingMove = false;
+            mainHandler.removeCallbacks(dragIdleWatchdog);
+            Path p = new Path();
+            p.moveTo(lastDragX, lastDragY);
+            p.lineTo(pendingMoveX, pendingMoveY);
+
+            long liftMs = currentDragAnchored ? DRAG_ANCHORED_SETTLE_LIFT_MS : DRAG_CENTER_LIFT_MS;
+            StrokeDescription lift = activeDragStroke.continueStroke(p, 0L, liftMs, false);
+            resetDragState();
+            try {
+                dispatchGesture(new GestureDescription.Builder().addStroke(lift).build(), null, null);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @RequiresApi(api = VERSION_CODES.O)
+    private void forceLiftActiveDrag(String reason) {
+        mainHandler.removeCallbacks(dragIdleWatchdog);
+        StrokeDescription stroke = activeDragStroke;
+        float x = lastDragX;
+        float y = lastDragY;
+        dragSessionId++;
+        resetDragState();
+
+        if (stroke != null) {
+            Log.w("[MIRROR_FS][SAFE_FUSE] Ending active drag stroke | reason=" + reason);
+            try {
+                Path p = new Path();
+                p.moveTo(x, y);
+                p.lineTo(x, y);
+                StrokeDescription lift = stroke.continueStroke(p, 0L, DRAG_CENTER_LIFT_MS, false);
+                dispatchGesture(new GestureDescription.Builder().addStroke(lift).build(), null, null);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void resetDragWatchdog() {
+        mainHandler.removeCallbacks(dragIdleWatchdog);
+        mainHandler.postDelayed(dragIdleWatchdog, DRAG_IDLE_TIMEOUT_MS);
+    }
+
+    private void resetDragState() {
+        mainHandler.removeCallbacks(dragIdleWatchdog);
+        activeDragStroke = null;
+        currentDragAnchored = false;
+        isDragDispatching = false;
+        hasPendingMove = false;
+        pendingUp = false;
+    }
+
+    @RequiresApi(api = VERSION_CODES.O)
+    private boolean buildGesture(Pointer p, long downTime, long eventTime, int action, float x, float y, boolean completePrev) {
+        switch (action) {
+            case ACTION_DOWN -> {
+                p.x = x;
+                p.y = y;
+                p.time = eventTime;
+                path.reset();
+                path.moveTo(x, y);
+                var dur = Math.max(1L, Math.min(eventTime - downTime, getMaxGestureDuration()));
+                p.sd = new StrokeDescription(path, 0L, dur, true);
+                addStroke(p.sd);
+            }
+            case ACTION_UP -> {
+                if (p.sd == null) return true;
+                path.reset();
+                path.moveTo(x, y);
+                var dur = Math.max(1L, Math.min(eventTime - p.time, getMaxGestureDuration()));
+                var sd = p.sd.continueStroke(path, 0L, dur, false);
+                p.sd = null;
+                addStroke(sd);
+            }
+            case ACTION_MOVE -> {
+                path.reset();
+                path.moveTo(p.x, p.y);
+                path.lineTo(x, y);
+                var dur = Math.max(1L, Math.min(eventTime - p.time, getMaxGestureDuration()));
+                p.x = x;
+                p.y = y;
+                p.time = eventTime;
+                StrokeDescription sd;
+                if (p.sd == null) {
+                    p.sd = sd = new StrokeDescription(path, 0L, dur, true);
+                } else if (completePrev) {
+                    sd = p.sd.continueStroke(path, 0L, dur, false);
+                    p.sd = null;
+                } else {
+                    p.sd = sd = p.sd.continueStroke(path, 0L, dur, true);
+                }
+                addStroke(sd);
+            }
+            default -> {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @RequiresApi(api = VERSION_CODES.N)
+    private void addStroke(StrokeDescription sd) {
+        if (gb == null) gb = new GestureDescription.Builder();
+        gb.addStroke(sd);
+    }
+
+    @RequiresApi(api = VERSION_CODES.N)
+    private boolean dispatch() {
+        if (gb == null) return false;
+        var g = gb.build();
+        gb = null;
+        return dispatchGesture(g, null, null);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        if (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
+            windowIds.clear();
+            windowIds.addAll(listWindows());
+        }
+
+        IntentFilter filter = new IntentFilter();
+        filter.addAction("my.app.permata.ACTION_GLOBAL_BACK");
+        filter.addAction("my.app.permata.ACTION_GLOBAL_HOME");
+        filter.addAction("my.app.permata.ACTION_GLOBAL_RECENT");
+        if (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
+            registerReceiver(commandReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(commandReceiver, filter);
+        }
+
+        IntentFilter unlockFilter = new IntentFilter(Intent.ACTION_USER_PRESENT);
+        if (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
+            registerReceiver(userPresentReceiver, unlockFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(userPresentReceiver, unlockFilter);
+        }
+
+        if (VERSION.SDK_INT >= VERSION_CODES.M) {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    wasBtMediaSinkConnected = hasActiveBluetoothMediaSink(am);
+                    btAudioDeviceCallback = new AudioDeviceCallback() {
+                        @Override
+                        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+                            AudioManager mgr = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                            boolean connectedNow = hasActiveBluetoothMediaSink(mgr);
+                            if (connectedNow && !wasBtMediaSinkConnected) {
+                                wasBtMediaSinkConnected = true;
+                                lastActiveBtTime = System.currentTimeMillis();
+                                if (!isCarUiWithoutMirroring()) {
+                                    mainHandler.removeCallbacks(deferredReclaimCheckRunnable);
+                                    mainHandler.postDelayed(deferredReclaimCheckRunnable, 400L);
+                                }
+                            }
+                        }
+
+                        @Override
+                        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                            AudioManager mgr = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                            wasBtMediaSinkConnected = hasActiveBluetoothMediaSink(mgr);
+                            if (!wasBtMediaSinkConnected) {
+                                mainHandler.removeCallbacks(deferredReclaimCheckRunnable);
+                            }
+                        }
+                    };
+                    am.registerAudioDeviceCallback(btAudioDeviceCallback, mainHandler);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (VERSION.SDK_INT >= VERSION_CODES.O) {
+            forceLiftActiveDrag("SERVICE_DESTROY");
+        }
+        mainHandler.removeCallbacks(deferredReclaimCheckRunnable);
+        if (VERSION.SDK_INT >= VERSION_CODES.M && btAudioDeviceCallback != null) {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    am.unregisterAudioDeviceCallback(btAudioDeviceCallback);
+                }
+            } catch (Exception ignored) {}
+            btAudioDeviceCallback = null;
+        }
+        try {
+            unregisterReceiver(userPresentReceiver);
+        } catch (Exception ignored) {}
+        try {
+            unregisterReceiver(commandReceiver);
+        } catch (Exception ignored) {}
+
+        super.onDestroy();
+        instance = null;
+        isConsentGranted = false;
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        var type = event.getEventType();
+        if ((VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) && (type == TYPE_WINDOWS_CHANGED)) {
+            if (event.getDisplayId() != DEFAULT_DISPLAY) return;
+            var change = event.getWindowChanges();
+            if (change == WINDOWS_CHANGE_ADDED) windowIds.add(event.getWindowId());
+            else if (change == WINDOWS_CHANGE_REMOVED) windowIds.remove(event.getWindowId());
+            return;
+        }
+
+        if (type != TYPE_WINDOW_STATE_CHANGED) return;
+
+        CharSequence pkg = event.getPackageName();
+        String pkgName = (pkg != null) ? pkg.toString() : null;
+        CharSequence cls = event.getClassName();
+        String className = (cls != null) ? cls.toString() : null;
+
+        boolean nonTransientAppWindow = pkgName != null
+                && !isTransientWindow(className)
+                && !isCurrentImePackage(pkgName)
+                && !isMirroringHostWindow(pkgName, className);
+
+        if (nonTransientAppWindow && !isIgnoredOverlay(pkgName)) {
+            lastActivePackage = pkgName;
+        }
+
+        // Only trigger stubborn-app reclaim on an actual foreground package transition,
+        // ignoring repeated in-app BACK/comment/dialog window changes inside the same app.
+        if (nonTransientAppWindow && !"android".equals(pkgName) && !pkgName.contains("systemui")) {
+            boolean packageChanged = !Objects.equals(lastWatchdogForegroundPkg, pkgName);
+            lastWatchdogForegroundPkg = pkgName;
+
+            if (packageChanged && isStubbornNativeApp(pkgName)) {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (isCarSessionActive() && !isCarUiWithoutMirroring() && !isCallOrRingtoneActive(am)) {
+                    Log.w("[WATCHDOG_TELEMETRY] Stubborn App Entered Foreground: "
+                            + pkgName + ". Firing Aggressive Reclaim!");
+                    fireAggressiveReclaimIntent(pkgName);
+                }
+            }
+        }
+
+        if (isConsentGranted && clickOnButton == null) return;
+        if (pkgName == null) return;
+
+        var root = getRootInActiveWindow();
+        if (root == null) return;
+
+        try {
+            if (clickOnButton != null) {
+                var btn = root.findAccessibilityNodeInfosByText(clickOnButton);
+                if (btn.isEmpty()) {
+                    btn = root.findAccessibilityNodeInfosByViewId("android:id/button1");
+                }
+                if (!btn.isEmpty()) {
+                    performClickNode(btn.get(0));
+                    clickOnButton = null;
+                    return;
+                }
+            }
+            checkAndClickMediaProjectionConsent(root, pkgName);
+        } finally {
+            root.recycle();
+        }
+    }
+
+    private static final String[] IGNORE_PKG_KEYWORDS = {
+            "gearhead", "permissioncontroller", "packageinstaller",
+            "googlequicksearchbox", "bixby", "keymapper",
+            "systemui", "inputmethod", "launcher", "gboard", "swiftkey", "honeyboard",
+            "biometrics", "keyguard", "lockscreen", "faceid", "fingerprint",
+            "alwaysondisplay", "aod", "overlay", "screenfilter", "bluelight",
+            "twilight", "lux", "smartface", "hidenotch",
+            "rotationcontrol", "snowlife01",
+            "edgepanel", "edge", "sidegesture", "gestural", "threebutton",
+            "whatsapp", "telegram", "messenger", "discord", "wechat", "line",
+            "viber", "sms", "mms", "messaging", "dialer", "incallui", "truecaller",
+            "com.google.android.gm", "gmail", "email", "outlook", "mail", "calendar", "reminder",
+            "tasks", "todo", "keep", "alarm", "clock", "notes",
+            "miui", "xiaomi", "coloros", "oplus", "nexuslauncher", "trebuchet"
+    };
+
+    private boolean isMirroringHostWindow(@Nullable String pkgName, @Nullable String className) {
+        if (pkgName == null || !pkgName.equals(getPackageName())) return false;
+        if (!PermataApplication.get().isMirroringMode()) return false;
+        if (className == null) return true;
+        return !className.contains("MainCarActivity")
+                && !className.contains("LauncherActivity")
+                && !className.contains("MainActivity");
+    }
+
+    private static boolean isTransientWindow(@Nullable String className) {
+        if (className == null) return false;
+        return className.contains("Toast")
+                || className.contains("PopupWindow")
+                || className.contains("VolumeDialog");
+    }
+
+    private boolean isCurrentImePackage(@Nullable String pkgName) {
+        if (pkgName == null) return false;
+        try {
+            String ime = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            if (ime != null) {
+                int slash = ime.indexOf('/');
+                String imePkg = (slash > 0) ? ime.substring(0, slash) : ime;
+                return pkgName.equals(imePkg);
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private static boolean isIgnoredOverlay(String pkgName) {
+        if (pkgName == null || pkgName.equals("android")) return true;
+        String lower = pkgName.toLowerCase();
+        for (String keyword : IGNORE_PKG_KEYWORDS) {
+            if (lower.contains(keyword)) return true;
+        }
+        return false;
+    }
+
+    private boolean isStubbornNativeApp(@Nullable String pkg) {
+        return pkg != null && STUBBORN_APPS.contains(pkg);
+    }
+
+    private boolean isCarSessionActive() {
+        PermataApplication app = PermataApplication.get();
+        if (app != null && (app.isConnectedToAuto() || app.isMirroringMode())) {
+            lastActiveBtTime = System.currentTimeMillis();
+            return true;
+        }
+
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && (hasActiveBluetoothMediaSink(am) || am.isBluetoothScoOn())) {
+                lastActiveBtTime = System.currentTimeMillis();
+                return true;
+            }
+        } catch (Exception ignored) {}
+
+        return (System.currentTimeMillis() - lastActiveBtTime) < 30000L;
+    }
+
+    private void checkAndClickMediaProjectionConsent(AccessibilityNodeInfo root, String pkgName) {
+        if (isConsentGranted) return;
+
+        if ("com.android.systemui".equals(pkgName) || "android".equals(pkgName) || pkgName.contains("systemui")) {
+            String[] targetTexts = new String[]{
+                    "Start now", "Start recording", "Allow", "Start",
+                    "立即开始", "开始录制", "开始", "允许",
+                    "立即開始", "開始錄製", "開始", "允許",
+                    "Mulai sekarang", "Izinkan",
+                    "Mula sekarang", "Benarkan",
+                    "เริ่มเลย", "อนุญาต", "เริ่ม",
+                    "Bắt đầu ngay", "Cho phép", "Bắt đầu",
+                    "Magsimula na", "Simulan ngayon", "Payagan",
+                    "अभी शुरू करें", "अनुमति दें", "शुरू करें",
+                    "இப்போதே தொடங்கு", "அனுமதி",
+                    "البدء الآن", "ابدأ الآن", "السماح", "بدء",
+                    "今すぐ開始", "許可", "開始",
+                    "지금 시작", "허용", "시작",
+                    "Iniciar ahora", "Iniciar grabación", "Permitir",
+                    "Commencer", "Démarrer", "Autoriser",
+                    "Jetzt starten", "Starten", "Zulassen",
+                    "Avvia ora", "Consenti", "Iniciar agora", "Permitir",
+                    "Начать", "Разрешить", "Начать запись",
+                    "Şimdi başlat", "İzin ver",
+                    "Nu starten", "Toestaan", "Rozpocznij teraz", "Zezwól"
+            };
+
+            for (String text : targetTexts) {
+                var nodes = root.findAccessibilityNodeInfosByText(text);
+                if (nodes != null && !nodes.isEmpty()) {
+                    for (var node : nodes) {
+                        if (node != null && performClickNode(node)) {
+                            isConsentGranted = true;
+                            return;
+                        }
+                    }
+                }
+            }
+
+            var btn1 = root.findAccessibilityNodeInfosByViewId("android:id/button1");
+            if (btn1 != null && !btn1.isEmpty()) {
+                for (var node : btn1) {
+                    if (node != null && performClickNode(node)) {
+                        isConsentGranted = true;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean performClickNode(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        if (node.isClickable()) {
+            return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        AccessibilityNodeInfo parent = node.getParent();
+        while (parent != null) {
+            if (parent.isClickable()) {
+                return parent.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+            parent = parent.getParent();
+        }
+        return false;
+    }
+
+    @Override
+    public void onInterrupt() {
+        if (VERSION.SDK_INT >= VERSION_CODES.O) {
+            forceLiftActiveDrag("SERVICE_INTERRUPT");
+        }
+        if (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
+            windowIds.clear();
+        }
+    }
+
+    private List<Integer> listWindows() {
+        var windows = getWindows();
+        var ids = new ArrayList<Integer>(windows.size());
+        for (var w : getWindows()) {
+            if ((VERSION.SDK_INT >= VERSION_CODES.R) && (w.getDisplayId() != DEFAULT_DISPLAY)) continue;
+            var type = w.getType();
+            if ((type == TYPE_APPLICATION) || (type == TYPE_INPUT_METHOD)) ids.add(w.getId());
+        }
+        return ids;
+    }
+
+    private static final class Pointer {
+        float x;
+        float y;
+        long time;
+        StrokeDescription sd;
+    }
+}
