@@ -69,6 +69,11 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		}
 	}
 
+	static void clearManualShutdown() {
+		manualShutdownActive = false;
+		pausedAfterManualShutdown = false;
+	}
+
 	private final Runnable handoffToFsRunnable = () -> {
 		SurfaceContainer fsSc = MirrorServiceFS.sc;
 		boolean handoffToFs = !manualShutdownActive
@@ -85,8 +90,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
-		manualShutdownActive = false;
-		pausedAfterManualShutdown = false;
+		clearManualShutdown();
 		activeInstance = this;
 		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onCreate | type=SPLIT_SCREEN_CAR_ACTIVITY");
 		md = MirrorDisplay.get();
@@ -101,8 +105,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 				if (manualShutdownActive) {
 					if (action == MotionEvent.ACTION_DOWN
 							&& (uptimeMillis() - manualShutdownUptime) >= SHUTDOWN_REARM_TOUCH_MS) {
-						manualShutdownActive = false;
-						pausedAfterManualShutdown = false;
+						clearManualShutdown();
 						isForeground = true;
 						Log.i("[MIRROR][DECISION] Resuming Mirroring on Explicit Screen Tap");
 					} else {
@@ -161,19 +164,27 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	public void onResume() {
 		super.onResume();
 		mainHandler.removeCallbacks(handoffToFsRunnable);
+		PermataApplication app = PermataApplication.get();
+		boolean alreadyMirroring = (app != null) && app.isMirroringMode();
+
 		if (manualShutdownActive) {
-			if (pausedAfterManualShutdown) {
-				manualShutdownActive = false;
-				pausedAfterManualShutdown = false;
-				Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume | clearing manual shutdown after re-entry");
+			if (alreadyMirroring || pausedAfterManualShutdown) {
+				clearManualShutdown();
+				Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume | clearing manual shutdown (alreadyMirroring="
+						+ alreadyMirroring + ")");
 			} else {
 				Log.i("[MIRROR][DECISION] MirrorActivity.onResume skipped | reason=MANUAL_SHUTDOWN_ACTIVE");
 				return;
 			}
 		}
 		isForeground = true;
-		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume");
-		PermataMediaService.requestFocusAndAnchor(this);
+		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume | alreadyMirroring=" + alreadyMirroring);
+
+		// Never re-hijack AUDIOFOCUS_GAIN during an active FS -> Split handoff; stealing focus
+		// mid-playback causes Android to permanently duck the active mirrored app until next video.
+		if (!alreadyMirroring) {
+			PermataMediaService.requestFocusAndAnchor(this);
+		}
 
 		if (tb != null) tb.updateFitFillIcon();
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
@@ -198,10 +209,12 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		int dpi = getResources().getDisplayMetrics().densityDpi;
 		Log.i("[MIRROR][SURFACE] MirrorActivity.surfaceCreated | size=" + r.width() + "x" + r.height() + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), r.width(), r.height(), dpi);
-		if (manualShutdownActive) {
+		PermataApplication app = PermataApplication.get();
+		if (manualShutdownActive && (app == null || !app.isMirroringMode())) {
 			Log.i("[MIRROR][DECISION] MirrorActivity.surfaceCreated deferred | reason=MANUAL_SHUTDOWN_ACTIVE");
 			return;
 		}
+		clearManualShutdown();
 
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 		if (md != null) {
@@ -214,7 +227,9 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		int dpi = getResources().getDisplayMetrics().densityDpi;
 		Log.i("[MIRROR][SURFACE] MirrorActivity.surfaceChanged | size=" + width + "x" + height + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), width, height, dpi);
-		if (manualShutdownActive) return;
+		PermataApplication app = PermataApplication.get();
+		if (manualShutdownActive && (app == null || !app.isMirroringMode())) return;
+		clearManualShutdown();
 
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 		if (md != null) md.setSurface(sc);
