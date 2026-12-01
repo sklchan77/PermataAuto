@@ -428,7 +428,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		Resources res = ctx.getResources();
 		Resources.Theme theme = ctx.getTheme();
 		if (!(this instanceof YoutubeFragment)) {
-			b.addItem(MENU_ID_STANDBY_HOME, "Standby Home").setHandler(this);
+			b.addItem(MENU_ID_STANDBY_HOME,
+					ResourcesCompat.getDrawable(res, R.drawable.standby_home, theme),
+					"Standby Home").setHandler(this);
 		}
 
 		b.addItem(my.app.permata.R.id.refresh,
