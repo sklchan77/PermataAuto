@@ -54,7 +54,10 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
+	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private boolean fullScreenOnResume;
+	@Nullable
+	private String pendingUrl;
 
 	@Override
 	public int getFragmentId() {
@@ -111,10 +114,36 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		webView.addJavascriptInterface(new UniversalMediaBridge(ctx, webView), "AndroidMediaBridge");
 
+		boolean isYoutube = (this instanceof YoutubeFragment);
+		StandbyBridge standbyBridge = null;
+		if (!isYoutube) {
+			standbyBridge = new StandbyBridge(ctx, webView, this);
+			webView.setStandbyBridge(standbyBridge);
+			webView.addJavascriptInterface(standbyBridge, StandbyBridge.JS_NAME);
+		}
+
 		PermataWebClient webClient = new PermataWebClient();
 		PermataChromeClient chromeClient = new PermataChromeClient(webView, fullScreenView);
 		webView.init(addon, webClient, chromeClient);
-		webView.loadUrl(addon.getLastUrl());
+
+		String initialUrl;
+		if (!isYoutube) {
+			if (pendingUrl != null) {
+				initialUrl = pendingUrl;
+				pendingUrl = null;
+			} else if (addon.isStartLastUrl()) {
+				String last = addon.getLastUrl();
+				initialUrl = (last != null && !last.trim().isEmpty()) ? last : StandbyBridge.STANDBY_URL;
+			} else {
+				initialUrl = StandbyBridge.STANDBY_URL;
+			}
+			if (standbyBridge != null) {
+				standbyBridge.onUrlUpdated(initialUrl);
+			}
+		} else {
+			initialUrl = addon.getLastUrl();
+		}
+		webView.loadUrl(initialUrl);
 		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(this::registerListeners);
 	}
 
@@ -128,6 +157,12 @@ public class WebBrowserFragment extends MainActivityFragment
 			if (chrome != null) chrome.forceExitFullScreen();
 
 			Log.i("Safely detaching and destroying PermataWebView to prevent render thread freeze.");
+			if (!(this instanceof YoutubeFragment)) {
+				StandbyBridge sb = v.getStandbyBridge();
+				if (sb != null) sb.stopLocationUpdates();
+				v.removeJavascriptInterface(StandbyBridge.JS_NAME);
+				v.setStandbyBridge(null);
+			}
 			v.stopLoading();
 			v.onPause();
 			v.loadUrl("about:blank");
@@ -178,6 +213,10 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		PermataWebView v = getWebView();
 		if (v != null) {
+			if (!(this instanceof YoutubeFragment)) {
+				StandbyBridge sb = v.getStandbyBridge();
+				if (sb != null) sb.stopLocationUpdates();
+			}
 			// Pause all active HTML5 media tags before Chromium suspends to release audio focus cleanly.
 			v.evaluateJavascript(
 				"(function() { " +
@@ -208,6 +247,12 @@ public class WebBrowserFragment extends MainActivityFragment
 			if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
 		}
 		v.onResume();
+		if (!(this instanceof YoutubeFragment) && StandbyBridge.isStandbyUrl(v.getUrl())) {
+			MainActivityDelegate.getActivityDelegate(getContext())
+					.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(v, a));
+			StandbyBridge sb = v.getStandbyBridge();
+			if (sb != null) sb.startLocationUpdates();
+		}
 		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
 		fullScreenOnResume = false;
 		MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
@@ -225,6 +270,8 @@ public class WebBrowserFragment extends MainActivityFragment
 		PermataWebView v = getWebView();
 		if (hidden) {
 			if (v != null) {
+				StandbyBridge sb = v.getStandbyBridge();
+				if (sb != null) sb.stopLocationUpdates();
 				v.evaluateJavascript(
 					"(function() { " +
 					"  document.querySelectorAll('video, audio').forEach(function(media) { " +
@@ -258,6 +305,12 @@ public class WebBrowserFragment extends MainActivityFragment
 			v.onResume();
 			v.invalidate();
 			v.requestLayout();
+			if (StandbyBridge.isStandbyUrl(v.getUrl())) {
+				MainActivityDelegate.getActivityDelegate(getContext())
+						.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(v, a));
+				StandbyBridge sb = v.getStandbyBridge();
+				if (sb != null) sb.startLocationUpdates();
+			}
 			if (BuildConfig.AUTO && fullScreenOnResume) {
 				fullScreenOnResume = false;
 				MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
@@ -309,8 +362,11 @@ public class WebBrowserFragment extends MainActivityFragment
 				v.loadUrl(url);
 			}
 		} else {
+			if (!(this instanceof YoutubeFragment)) {
+				pendingUrl = url;
+			}
 			WebBrowserAddon addon = AddonManager.get().getAddon(WebBrowserAddon.class);
-			if (addon != null) addon.setLastUrl(url);
+			if (addon != null && !StandbyBridge.isStandbyUrl(url)) addon.setLastUrl(url);
 		}
 	}
 
@@ -371,6 +427,10 @@ public class WebBrowserFragment extends MainActivityFragment
 		Context ctx = dynCtx(requireContext());
 		Resources res = ctx.getResources();
 		Resources.Theme theme = ctx.getTheme();
+		if (!(this instanceof YoutubeFragment)) {
+			b.addItem(MENU_ID_STANDBY_HOME, "Standby Home").setHandler(this);
+		}
+
 		b.addItem(my.app.permata.R.id.refresh,
 				ResourcesCompat.getDrawable(res, my.app.permata.R.drawable.refresh, theme),
 				res.getString(my.app.permata.R.string.refresh)).setHandler(this);
@@ -413,7 +473,10 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		int id = item.getItemId();
 
-		if (id == my.app.permata.R.id.refresh) {
+		if (id == MENU_ID_STANDBY_HOME) {
+			v.loadUrl(StandbyBridge.STANDBY_URL);
+			return true;
+		} else if (id == my.app.permata.R.id.refresh) {
 			v.reload();
 			return true;
 		} else if (id == R.id.desktop_version) {
