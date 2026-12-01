@@ -53,6 +53,7 @@ public class WebBrowserAddon implements PermataFragmentAddon, SharedPreferenceSt
 					"Chrome/{CHROME_VERSION} Safari/{WEBKIT_VERSION}");
 	private static final Pref<BooleanSupplier> DESKTOP_VERSION = Pref.b("DESKTOP_VERSION", false);
 	private static final Pref<BooleanSupplier> WEB_OPEN_ON_START = Pref.b("WEB_OPEN_ON_START", false);
+	private static final Pref<BooleanSupplier> WEB_START_LAST_URL = Pref.b("WEB_START_LAST_URL", false);
 	private static final Pref<Supplier<String[]>> BOOKMARKS = Pref.sa("BOOKMARKS");
 	private final SharedPreferences prefs;
 	private boolean ignorePrefChange;
@@ -100,6 +101,13 @@ public class WebBrowserAddon implements PermataFragmentAddon, SharedPreferenceSt
 				o.store = getPreferenceStore();
 				o.pref = WEB_OPEN_ON_START;
 				o.title = R.string.open_on_start;
+				o.visibility = visibility;
+			});
+			set.addBooleanPref(o -> {
+				o.store = getPreferenceStore();
+				o.pref = WEB_START_LAST_URL;
+				o.title = R.string.start_last_visited_url;
+				o.subtitle = R.string.start_last_visited_url_sub;
 				o.visibility = visibility;
 			});
 			set.addStringPref(o -> {
@@ -255,6 +263,14 @@ public class WebBrowserAddon implements PermataFragmentAddon, SharedPreferenceSt
 		}
 
 		getPreferenceStore().applyStringArrayPref(getBookmarksPref(), p);
+	}
+
+	public Pref<BooleanSupplier> getStartLastUrlPref() {
+		return WEB_START_LAST_URL;
+	}
+
+	public boolean isStartLastUrl() {
+		return getPreferenceStore().getBooleanPref(WEB_START_LAST_URL);
 	}
 
 	String getLastUrl() {
