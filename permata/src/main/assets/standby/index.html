@@ -7,7 +7,7 @@
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
     /* =========================================================================
-       1. DESIGN TOKENS & PERMATA THEME MANAGER VARIABLES
+       1. DESIGN TOKENS, AUTO-SCALING, 8 FONT MULTIPLIERS & PERMATA THEME VARS
        Zero external dependencies, zero <audio>/<video> tags, 100% offline-ready
        ========================================================================= */
     :root {
@@ -16,12 +16,14 @@
       --bg-grad-1: rgba(56, 189, 248, 0.16);
       --bg-grad-2: rgba(99, 102, 241, 0.14);
       --bg-grad-3: rgba(14, 165, 233, 0.08);
-      --bg-card: rgba(14, 21, 36, 0.84);
-      --bg-card-hover: rgba(20, 30, 50, 0.92);
-      --bg-elevated: rgba(22, 32, 54, 0.94);
+      --bg-card-rgb: 14, 21, 36;
+      --card-alpha: 0.72;
+      --bg-card: rgba(var(--bg-card-rgb), var(--card-alpha));
+      --bg-card-hover: rgba(20, 30, 50, 0.88);
+      --bg-elevated: rgba(18, 28, 48, 0.94);
       --bg-pill: rgba(255, 255, 255, 0.06);
-      --border-subtle: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.18);
+      --border-subtle: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.20);
       --text-primary: #f4f7fc;
       --text-secondary: #9aa9c1;
       --text-muted: #65758f;
@@ -38,7 +40,21 @@
       --radius-md: 12px;
       --radius-sm: 8px;
       --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans SC", "Noto Sans Tamil", sans-serif;
-      --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+      /* Dynamic IHU Auto-Scale + 8 Granular User Font Multipliers */
+      --ui-scale: 1;
+      --fs-overall: 1;
+      --fs-titles: 1;
+      --fs-clock: 1;
+      --fs-calendar: 1;
+      --fs-weather: 1;
+      --fs-ethnic: 1;
+      --fs-drive: 1;
+      --fs-shortcuts: 1;
+
+      /* Cockpit Backdrop Opacity */
+      --backdrop-opacity: 0.62;
     }
 
     *, *::before, *::after {
@@ -118,12 +134,7 @@
     }
     body.preview-collapsed .preview-restore { display: inline-flex; }
 
-    .pv-group {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
-    }
+    .pv-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .pv-seg {
       display: inline-flex;
       background: rgba(255, 255, 255, 0.045);
@@ -181,9 +192,7 @@
       border-color: rgba(16, 185, 129, 0.52);
       color: #6ee7b7;
     }
-    @media (max-width: 1020px) {
-      .pv-hide-sm { display: none !important; }
-    }
+    @media (max-width: 1020px) { .pv-hide-sm { display: none !important; } }
 
     /* =========================================================================
        3. VIEWPORT STAGE & DEVICE BEZEL
@@ -241,7 +250,7 @@
     }
 
     /* =========================================================================
-       4. COCKPIT SHELL & TOP STATUS BAR
+       4. COCKPIT SHELL, THEMED AMBIENT BACKDROP & TOP STATUS BAR
        ========================================================================= */
     .cockpit-shell {
       position: relative;
@@ -250,23 +259,61 @@
       display: flex;
       flex-direction: column;
       background:
-        radial-gradient(ellipse 68% 54% at 14% 12%, var(--bg-grad-1), transparent 62%),
-        radial-gradient(ellipse 60% 54% at 88% 88%, var(--bg-grad-2), transparent 62%),
-        radial-gradient(ellipse 46% 36% at 54% 8%, var(--bg-grad-3), transparent 64%),
+        radial-gradient(ellipse 68% 54% at 14% 12%, var(--bg-grad-1), transparent 64%),
+        radial-gradient(ellipse 60% 54% at 88% 88%, var(--bg-grad-2), transparent 64%),
+        radial-gradient(ellipse 46% 36% at 54% 8%, var(--bg-grad-3), transparent 66%),
         var(--bg-base);
       overflow: hidden;
     }
 
+    /* Semi-transparent scenic / geometric backdrop behind the cards */
+    .cockpit-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+      opacity: var(--backdrop-opacity);
+      transition: opacity 0.25s ease;
+    }
+    .backdrop-art {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .backdrop-art svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .backdrop-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    @keyframes backdropDrift {
+      0%, 100% { transform: scale(1.03) translate3d(0, 0, 0); }
+      50% { transform: scale(1.07) translate3d(-1.2%, -0.8%, 0); }
+    }
+    .cockpit-backdrop.motion-on .backdrop-art {
+      animation: backdropDrift 26s ease-in-out infinite;
+    }
+
     .cockpit-topbar {
-      height: 48px;
-      padding: 0 16px;
+      position: relative;
+      height: calc(50px * var(--ui-scale));
+      min-height: 44px;
+      padding: 0 calc(16px * var(--ui-scale));
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.065);
-      background: rgba(6, 10, 18, 0.55);
-      backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(6, 10, 18, 0.52);
+      backdrop-filter: blur(14px);
       flex-shrink: 0;
       z-index: 20;
     }
@@ -274,21 +321,27 @@
     .brand-lockup {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: calc(10px * var(--ui-scale));
       min-width: 0;
     }
     .brand-emblem {
-      width: 28px; height: 28px;
-      border-radius: 8px;
+      width: calc(30px * var(--ui-scale));
+      height: calc(30px * var(--ui-scale));
+      aspect-ratio: 1 / 1;
+      border-radius: calc(9px * var(--ui-scale));
       background: linear-gradient(135deg, var(--accent), var(--accent-2));
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 0 16px var(--accent-glow);
+      box-shadow: 0 0 18px var(--accent-glow);
       flex-shrink: 0;
     }
+    .brand-emblem svg {
+      width: 58%;
+      height: 58%;
+    }
     .brand-name {
-      font-size: 13.5px;
+      font-size: calc(14px * var(--ui-scale) * var(--fs-overall) * var(--fs-titles));
       font-weight: 800;
       letter-spacing: 0.12em;
       color: var(--text-primary);
@@ -298,9 +351,9 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 10px;
+      padding: calc(4px * var(--ui-scale)) calc(11px * var(--ui-scale));
       border-radius: 999px;
-      font-size: 11px;
+      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall));
       font-weight: 700;
       color: var(--accent);
       background: var(--accent-soft);
@@ -308,6 +361,7 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      max-width: 240px;
     }
     .live-dot {
       width: 7px; height: 7px;
@@ -315,33 +369,35 @@
       background: var(--success);
       box-shadow: 0 0 8px var(--success);
       animation: pulseDot 2.2s ease-in-out infinite;
+      flex-shrink: 0;
     }
     @keyframes pulseDot {
       0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.55; transform: scale(0.82); }
+      50% { opacity: 0.50; transform: scale(0.80); }
     }
 
     .topbar-actions {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: calc(8px * var(--ui-scale));
       flex-shrink: 0;
     }
     .tb-btn {
-      height: 34px;
-      padding: 0 12px;
-      border-radius: 10px;
-      font-size: 12px;
+      height: calc(35px * var(--ui-scale));
+      padding: 0 calc(13px * var(--ui-scale));
+      border-radius: calc(10px * var(--ui-scale));
+      font-size: calc(12.5px * var(--ui-scale) * var(--fs-overall));
       font-weight: 700;
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: rgba(255, 255, 255, 0.06);
+      background: rgba(255, 255, 255, 0.07);
       border: 1px solid var(--border-subtle);
       color: var(--text-primary);
       transition: all 0.15s ease;
+      white-space: nowrap;
     }
-    .tb-btn:hover { background: rgba(255, 255, 255, 0.12); border-color: var(--border-strong); }
+    .tb-btn:hover { background: rgba(255, 255, 255, 0.14); border-color: var(--border-strong); }
     .tb-btn.active {
       background: var(--accent-soft);
       border-color: var(--accent-border);
@@ -352,14 +408,20 @@
        5. 12-COLUMN x 4-ROW MATRIX GRID & MODULAR CARDS
        ========================================================================= */
     .matrix-grid {
+      position: relative;
+      z-index: 5;
       flex: 1;
       min-height: 0;
-      padding: 12px 14px 14px;
+      padding: calc(12px * var(--ui-scale)) calc(14px * var(--ui-scale)) calc(14px * var(--ui-scale));
       display: grid;
       grid-template-columns: repeat(12, minmax(0, 1fr));
       grid-template-rows: repeat(4, minmax(0, 1fr));
-      gap: 12px;
+      gap: calc(12px * var(--ui-scale));
       overflow: hidden;
+    }
+    .cockpit-shell.ih-compact .matrix-grid {
+      padding: 8px 10px 10px;
+      gap: 8px;
     }
 
     .stage.mode-phone .matrix-grid {
@@ -371,7 +433,7 @@
       overflow-x: hidden;
     }
     .stage.mode-phone .widget-card {
-      min-height: 220px;
+      min-height: 245px;
       flex-shrink: 0;
     }
     .stage.mode-phone .brand-name { font-size: 12px; letter-spacing: 0.08em; }
@@ -386,8 +448,12 @@
       }
       .stage.mode-full .widget-card,
       body.in-android-bridge .widget-card {
-        min-height: 230px;
+        min-height: 255px;
         flex-shrink: 0;
+      }
+      .stage.mode-full .theme-badge,
+      body.in-android-bridge .theme-badge {
+        max-width: 115px;
       }
     }
 
@@ -396,17 +462,25 @@
       container-type: size;
       background: var(--bg-card);
       border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-xl);
+      border-radius: calc(var(--radius-xl) * var(--ui-scale));
       box-shadow: var(--shadow-card);
-      backdrop-filter: blur(16px);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       display: flex;
       flex-direction: column;
       overflow: hidden;
       transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.15s ease;
     }
-    .widget-card:hover {
-      border-color: rgba(255, 255, 255, 0.15);
+    .widget-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(155deg, rgba(255,255,255,0.05) 0%, transparent 42%, rgba(0,0,0,0.10) 100%);
+      z-index: 0;
     }
+    .widget-card > * { position: relative; z-index: 1; }
+    .widget-card:hover { border-color: rgba(255, 255, 255, 0.18); }
     .widget-card.edit-mode {
       border: 1.5px dashed var(--accent-border);
       cursor: grab;
@@ -422,7 +496,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 10px 14px 6px;
+      padding: calc(10px * var(--ui-scale)) calc(14px * var(--ui-scale)) calc(5px * var(--ui-scale));
       flex-shrink: 0;
       z-index: 3;
     }
@@ -430,7 +504,7 @@
       display: flex;
       align-items: center;
       gap: 6px;
-      font-size: 11px;
+      font-size: calc(12px * var(--ui-scale) * var(--fs-overall) * var(--fs-titles));
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.08em;
@@ -446,20 +520,20 @@
       flex-shrink: 0;
     }
 
-    /* Matching Segmented Pill Toggle (Used for Digital/Analog AND 24H/12H) */
+    /* Matching Segmented Pill Toggle */
     .seg-toggle {
       display: inline-flex;
       align-items: center;
       background: rgba(5, 9, 17, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.11);
       padding: 2.5px;
       border-radius: 999px;
       gap: 2px;
     }
     .seg-opt {
-      padding: 4px 9px;
+      padding: calc(4px * var(--ui-scale)) calc(9px * var(--ui-scale));
       border-radius: 999px;
-      font-size: 10.5px;
+      font-size: calc(11px * var(--ui-scale) * var(--fs-overall));
       font-weight: 700;
       color: var(--text-secondary);
       transition: all 0.15s ease;
@@ -472,19 +546,27 @@
     }
 
     .mini-chip {
-      padding: 4px 8px;
+      padding: calc(3.5px * var(--ui-scale)) calc(9px * var(--ui-scale));
       border-radius: 999px;
-      font-size: 10.5px;
+      font-size: calc(11px * var(--ui-scale) * var(--fs-overall));
       font-weight: 700;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.10);
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.11);
       color: var(--text-secondary);
       white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
     .mini-chip.accent {
       background: var(--accent-soft);
       border-color: var(--accent-border);
       color: var(--accent);
+    }
+    .mini-chip.live-ok {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(52, 211, 153, 0.45);
+      color: #6ee7b7;
     }
 
     /* Edit Mode Overlay Controls & Resize Handle */
@@ -492,7 +574,7 @@
       position: absolute;
       inset: 0;
       z-index: 30;
-      background: rgba(6, 10, 18, 0.56);
+      background: rgba(6, 10, 18, 0.62);
       backdrop-filter: blur(2px);
       display: none;
       flex-direction: column;
@@ -503,10 +585,10 @@
     }
     .widget-card.edit-mode .edit-overlay { display: flex; }
     .edit-badge {
-      font-size: 12px;
+      font-size: calc(12px * var(--ui-scale));
       font-weight: 800;
       color: var(--accent);
-      background: rgba(8, 13, 24, 0.9);
+      background: rgba(8, 13, 24, 0.92);
       border: 1px solid var(--accent-border);
       padding: 4px 10px;
       border-radius: 999px;
@@ -544,19 +626,20 @@
     }
 
     /* =========================================================================
-       6. ELEMENT 1: CLOCK, TIME & CALENDAR SUITE
+       6. ELEMENT 1: CLOCK, TIME & CALENDAR SUITE (STRICT 1:1 ANALOG CIRCLE)
        ========================================================================= */
     .clock-body {
       flex: 1;
       min-height: 0;
-      padding: 2px 14px 12px;
+      padding: 2px calc(14px * var(--ui-scale)) calc(11px * var(--ui-scale));
       display: flex;
       flex-direction: column;
       justify-content: space-between;
+      gap: calc(6px * var(--ui-scale));
       cursor: pointer;
     }
 
-    /* Digital Hero Mode — Uniform HH:MM:SS fully utilizing widget size */
+    /* Digital Hero Mode */
     .clock-digital-wrap {
       flex: 1;
       min-height: 0;
@@ -564,7 +647,7 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      gap: calc(8px * var(--ui-scale));
     }
     .digital-row {
       display: flex;
@@ -574,7 +657,7 @@
       width: 100%;
     }
     .digital-time {
-      font-size: clamp(32px, min(16.5cqw, 44cqh), 92px);
+      font-size: calc(clamp(34px, min(16cqw, 40cqh), 92px) * var(--fs-overall) * var(--fs-clock));
       font-weight: 800;
       line-height: 0.96;
       letter-spacing: -0.03em;
@@ -583,7 +666,7 @@
       white-space: nowrap;
     }
     .digital-ampm {
-      font-size: clamp(12px, 3.8cqw, 20px);
+      font-size: calc(clamp(12px, 3.6cqw, 20px) * var(--fs-overall) * var(--fs-clock));
       font-weight: 800;
       color: var(--accent);
       background: var(--accent-soft);
@@ -592,56 +675,115 @@
       border-radius: 8px;
       letter-spacing: 0.05em;
     }
+    .sec-sweep-track {
+      width: min(82%, 340px);
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .sec-sweep-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 10px var(--accent-glow);
+      transition: width 0.35s linear;
+    }
+    .clock-info-pills {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .clock-meta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: calc(3.5px * var(--ui-scale)) calc(9px * var(--ui-scale));
+      border-radius: 999px;
+      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-clock));
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .clock-meta-pill.hol {
+      background: rgba(244, 63, 94, 0.15);
+      border-color: rgba(251, 113, 133, 0.35);
+      color: #fda4af;
+    }
 
-    /* Analog Hero Mode — Big luxury timepiece dominating 75-85% of widget */
+    /* Analog Hero Mode — Strictly 1:1 circular timepiece */
     .clock-analog-wrap {
       flex: 1;
       min-height: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 14px;
+      gap: calc(16px * var(--ui-scale));
+      padding: 2px 4px;
     }
     .analog-svg-box {
-      height: min(76cqh, 58cqw);
-      width: min(76cqh, 58cqw);
-      min-width: 110px;
-      min-height: 110px;
+      aspect-ratio: 1 / 1;
+      height: min(80cqh, 52cqw);
+      width: auto;
+      max-width: 54cqw;
+      max-height: 82cqh;
+      min-width: 112px;
       flex-shrink: 0;
-      filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.55));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.55));
+    }
+    .analog-svg-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
     }
     .analog-side-info {
       display: flex;
       flex-direction: column;
       justify-content: center;
-      gap: 5px;
+      gap: calc(6px * var(--ui-scale));
       min-width: 0;
+      flex: 1;
     }
     .analog-date-big {
-      font-size: clamp(13px, 3.8cqw, 19px);
-      font-weight: 700;
+      font-size: calc(clamp(15px, 4.2cqw, 22px) * var(--fs-overall) * var(--fs-clock));
+      font-weight: 800;
       color: var(--text-primary);
-      line-height: 1.2;
+      line-height: 1.18;
     }
     .analog-sub-line {
-      font-size: clamp(11px, 2.8cqw, 13.5px);
-      color: var(--text-secondary);
+      font-size: calc(clamp(13px, 3.4cqw, 17px) * var(--fs-overall) * var(--fs-clock));
+      font-weight: 700;
+      color: var(--accent);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .analog-badges {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 2px;
     }
 
     .clock-footer-strip {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding-top: 6px;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      gap: 10px;
+      padding-top: calc(7px * var(--ui-scale));
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
       flex-shrink: 0;
     }
     .clock-date-line {
-      font-size: clamp(11.5px, 3cqw, 14.5px);
+      font-size: calc(clamp(12px, 3cqw, 15.5px) * var(--fs-overall) * var(--fs-clock));
       font-weight: 700;
       color: var(--text-primary);
       white-space: nowrap;
@@ -649,116 +791,251 @@
       text-overflow: ellipsis;
     }
     .clock-ethnic-subtle {
-      font-size: clamp(10.5px, 2.6cqw, 12.5px);
+      font-size: calc(clamp(11px, 2.8cqw, 14px) * var(--fs-overall) * var(--fs-clock));
       font-weight: 600;
       color: var(--accent);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .daylight-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 1;
+      min-width: 0;
+      font-size: calc(11px * var(--ui-scale) * var(--fs-overall) * var(--fs-clock));
+      color: var(--text-secondary);
+    }
+    .daylight-track {
+      flex: 1;
+      min-width: 50px;
+      max-width: 150px;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.10);
+      position: relative;
+      overflow: hidden;
+    }
+    .daylight-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #f59e0b, var(--accent));
+      transition: width 0.5s ease;
+    }
     .dual-tz-pill {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 3px 8px;
-      border-radius: 8px;
-      font-size: 11px;
+      padding: calc(4px * var(--ui-scale)) calc(9px * var(--ui-scale));
+      border-radius: 9px;
+      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-clock));
       font-weight: 700;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.10);
-      color: var(--text-secondary);
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      color: var(--text-primary);
       white-space: nowrap;
       flex-shrink: 0;
     }
 
-    @container (max-width: 310px) {
+    @container (max-width: 320px) {
       .clock-analog-wrap { flex-direction: column; gap: 4px; }
-      .analog-side-info { align-items: center; text-align: center; }
-      .analog-svg-box { height: min(68cqh, 72cqw); width: min(68cqh, 72cqw); }
+      .analog-side-info { align-items: center; text-align: center; flex: 0 1 auto; }
+      .analog-svg-box { height: min(58cqh, 66cqw); max-width: 68cqw; }
+      .analog-badges { display: none; }
     }
 
     /* =========================================================================
-       7. ELEMENT 2: WEATHER & CLIMATE (WITH ANIMATED SVG ICONS)
+       7. ELEMENT 2: WEATHER & CLIMATE (POPULATED WITH MINI HOURLY STRIP)
        ========================================================================= */
     .weather-body {
       flex: 1;
       min-height: 0;
-      padding: 2px 14px 12px;
+      padding: 2px calc(14px * var(--ui-scale)) calc(11px * var(--ui-scale));
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 8px;
+      gap: calc(8px * var(--ui-scale));
       cursor: pointer;
+      position: relative;
+    }
+    .weather-card-aura {
+      position: absolute;
+      top: -20%; right: -10%;
+      width: 65%; height: 65%;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--accent-glow), transparent 70%);
+      opacity: 0.35;
+      pointer-events: none;
+      animation: auraPulse 6s ease-in-out infinite;
+    }
+    @keyframes auraPulse {
+      0%, 100% { transform: scale(1); opacity: 0.28; }
+      50% { transform: scale(1.12); opacity: 0.48; }
     }
     .weather-hero {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      flex: 1;
       min-height: 0;
     }
     .weather-left {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: calc(12px * var(--ui-scale));
       min-width: 0;
     }
     .weather-anim-box {
-      width: clamp(54px, 16cqw, 78px);
-      height: clamp(54px, 16cqw, 78px);
-      border-radius: 18px;
-      background: radial-gradient(circle at 40% 35%, rgba(255,255,255,0.10), rgba(255,255,255,0.02));
-      border: 1px solid rgba(255, 255, 255, 0.10);
+      aspect-ratio: 1 / 1;
+      width: clamp(54px, min(20cqw, 30cqh), 90px);
+      height: auto;
+      border-radius: calc(18px * var(--ui-scale));
+      background: radial-gradient(circle at 40% 35%, rgba(255,255,255,0.12), rgba(255,255,255,0.03));
+      border: 1px solid rgba(255, 255, 255, 0.12);
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
       overflow: hidden;
     }
+    .weather-anim-box svg {
+      width: 82%;
+      height: 82%;
+      display: block;
+    }
     .weather-temp-big {
-      font-size: clamp(32px, 11cqw, 54px);
+      font-size: calc(clamp(34px, 12cqw, 58px) * var(--fs-overall) * var(--fs-weather));
       font-weight: 800;
-      line-height: 0.95;
+      line-height: 0.94;
       letter-spacing: -0.03em;
     }
     .weather-cond-label {
-      font-size: clamp(12px, 3.2cqw, 15px);
+      font-size: calc(clamp(13px, 3.6cqw, 17px) * var(--fs-overall) * var(--fs-weather));
       font-weight: 700;
       color: var(--text-primary);
       margin-top: 3px;
     }
     .weather-feels-label {
-      font-size: 11.5px;
+      font-size: calc(12px * var(--ui-scale) * var(--fs-overall) * var(--fs-weather));
       color: var(--text-secondary);
     }
     .weather-right {
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      gap: 4px;
+      gap: 5px;
       text-align: right;
+      flex-shrink: 0;
     }
+    .w-hilo-pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-weather));
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+    .w-sun-line {
+      font-size: calc(11px * var(--ui-scale) * var(--fs-overall) * var(--fs-weather));
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    /* Middle Mini Hourly Forecast Strip (eliminates blank space on Weather card) */
+    .weather-hourly-mini {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: calc(6px * var(--ui-scale));
+      flex: 1;
+      min-height: 0;
+      align-items: stretch;
+    }
+    .w-hr-item {
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: calc(12px * var(--ui-scale));
+      padding: calc(6px * var(--ui-scale)) 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 3px;
+      text-align: center;
+    }
+    .w-hr-time {
+      font-size: calc(10.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-weather));
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+    .w-hr-icon {
+      width: calc(26px * var(--ui-scale));
+      height: calc(26px * var(--ui-scale));
+      aspect-ratio: 1 / 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .w-hr-icon svg { width: 100%; height: 100%; display: block; }
+    .w-hr-temp {
+      font-size: calc(14px * var(--ui-scale) * var(--fs-overall) * var(--fs-weather));
+      font-weight: 800;
+      color: var(--text-primary);
+    }
+    .w-hr-rainbar {
+      width: 78%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .w-hr-rainfill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #38bdf8, #818cf8);
+    }
+    .w-hr-rainlbl {
+      font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-weather));
+      font-weight: 700;
+      color: #7dd3fc;
+    }
+
     .weather-metrics-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 6px;
+      gap: calc(6px * var(--ui-scale));
       flex-shrink: 0;
     }
     @container (max-width: 340px) {
       .weather-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .weather-right { display: none; }
+    }
+    @container (max-height: 205px) {
+      .weather-hourly-mini { display: none; }
     }
     .w-metric {
-      background: rgba(255, 255, 255, 0.045);
-      border: 1px solid rgba(255, 255, 255, 0.07);
-      border-radius: 10px;
-      padding: 5px 8px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: calc(10px * var(--ui-scale));
+      padding: calc(5px * var(--ui-scale)) calc(8px * var(--ui-scale));
       display: flex;
       flex-direction: column;
       gap: 1px;
     }
-    .w-m-lbl { font-size: 9.5px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
-    .w-m-val { font-size: 12px; font-weight: 700; color: var(--text-primary); white-space: nowrap; }
+    .w-m-lbl {
+      font-size: calc(10px * var(--ui-scale) * var(--fs-overall) * var(--fs-weather));
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+    .w-m-val {
+      font-size: calc(13px * var(--ui-scale) * var(--fs-overall) * var(--fs-weather));
+      font-weight: 800;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
 
     /* Weather Icon Keyframe Animations */
     @keyframes spinSlow { to { transform: rotate(360deg); } }
@@ -792,32 +1069,32 @@
     .anim-mist-2 { animation: mistSlide 4.2s ease-in-out 0.9s infinite; }
 
     /* =========================================================================
-       8. ELEMENT 3: SHORTCUTS & QUICK LAUNCH HUB
+       8. ELEMENT 3: SHORTCUTS & QUICK LAUNCH HUB (PROPORTIONAL TILES & 1:1 ICONS)
        ========================================================================= */
     .shortcuts-body {
       flex: 1;
       min-height: 0;
-      padding: 2px 14px 12px;
+      padding: 2px calc(14px * var(--ui-scale)) calc(11px * var(--ui-scale));
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: calc(8px * var(--ui-scale));
     }
     .sc-cats {
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       overflow-x: auto;
       flex-shrink: 0;
     }
     .sc-cats::-webkit-scrollbar { display: none; }
     .sc-cat-btn {
-      padding: 4px 10px;
+      padding: calc(4.5px * var(--ui-scale)) calc(11px * var(--ui-scale));
       border-radius: 999px;
-      font-size: 11px;
+      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-shortcuts));
       font-weight: 700;
       color: var(--text-secondary);
-      background: rgba(255, 255, 255, 0.045);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.09);
       white-space: nowrap;
       transition: all 0.15s ease;
     }
@@ -830,9 +1107,10 @@
       flex: 1;
       min-height: 0;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
-      grid-auto-rows: minmax(78px, 1fr);
-      gap: 8px;
+      grid-template-columns: repeat(auto-fill, minmax(calc(104px * var(--ui-scale)), 1fr));
+      grid-auto-rows: max-content;
+      align-content: start;
+      gap: calc(9px * var(--ui-scale));
       overflow-y: auto;
       padding: 2px;
     }
@@ -840,126 +1118,165 @@
     .sc-grid::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.28); border-radius: 99px; }
     .sc-tile {
       position: relative;
-      border-radius: 14px;
-      background: radial-gradient(circle at 50% 0%, var(--tile-glow, rgba(56,189,248,0.2)), transparent 70%), rgba(18, 27, 45, 0.9);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      min-height: calc(84px * var(--ui-scale));
+      border-radius: calc(15px * var(--ui-scale));
+      background: radial-gradient(circle at 50% 0%, var(--tile-glow, rgba(56,189,248,0.22)), transparent 72%), rgba(18, 27, 45, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.09);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 6px;
-      padding: 8px 6px;
+      gap: calc(6px * var(--ui-scale));
+      padding: calc(10px * var(--ui-scale)) calc(7px * var(--ui-scale));
       text-align: center;
-      transition: transform 0.14s ease, border-color 0.16s ease;
+      transition: transform 0.15s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      overflow: hidden;
     }
-    .sc-tile:hover { transform: translateY(-2px); border-color: var(--tile-accent, var(--accent)); }
+    .sc-tile:hover {
+      transform: translateY(-2px);
+      border-color: var(--tile-accent, var(--accent));
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    }
     .sc-tile:active { transform: scale(0.96); }
     .sc-icon-box {
-      width: 38px; height: 38px;
-      border-radius: 11px;
+      width: calc(42px * var(--ui-scale));
+      height: calc(42px * var(--ui-scale));
+      aspect-ratio: 1 / 1;
+      flex-shrink: 0;
+      border-radius: calc(12px * var(--ui-scale));
       background: var(--tile-bg, rgba(255,255,255,0.08));
-      border: 1px solid var(--tile-border, rgba(255,255,255,0.15));
+      border: 1px solid var(--tile-border, rgba(255,255,255,0.16));
       display: flex;
       align-items: center;
       justify-content: center;
       color: var(--tile-accent, #fff);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+    }
+    .sc-icon-box svg {
+      width: 54%;
+      height: 54%;
+      display: block;
     }
     .sc-name {
-      font-size: 11.5px;
+      font-size: calc(12.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-shortcuts));
       font-weight: 700;
       color: var(--text-primary);
       max-width: 100%;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      line-height: 1.15;
+    }
+    .sc-sub {
+      font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-shortcuts));
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      line-height: 1;
     }
 
     /* =========================================================================
-       9. ELEMENT 4: DRIVE, 3D COMPASS & TELEMETRY (COMPASS SHOWN OUTSIDE!)
+       9. ELEMENT 4: DRIVE, 3D COMPASS & TELEMETRY (LOCKED 1:1 COMPASS & ARC)
        ========================================================================= */
     .drive-body {
       flex: 1;
       min-height: 0;
-      padding: 2px 14px 12px;
-      display: grid;
-      grid-template-columns: 1.15fr 0.95fr;
-      gap: 10px;
-      align-items: center;
+      padding: 2px calc(14px * var(--ui-scale)) calc(11px * var(--ui-scale));
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: calc(8px * var(--ui-scale));
       cursor: pointer;
     }
-    @container (max-width: 340px) {
-      .drive-body { grid-template-columns: 1fr; }
+    .drive-top-split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: calc(10px * var(--ui-scale));
+      align-items: center;
+    }
+    @container (max-width: 320px) {
+      .drive-top-split { grid-template-columns: 1fr; }
     }
     .drive-speed-col {
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: calc(4px * var(--ui-scale));
       min-width: 0;
+      height: 100%;
     }
     .speed-arc-wrap {
       position: relative;
-      width: min(100%, 175px);
-      aspect-ratio: 1.55 / 1;
+      width: min(100%, calc(225px * var(--ui-scale)), 86cqh);
+      aspect-ratio: 1.62 / 1;
       display: flex;
       align-items: flex-end;
       justify-content: center;
+      flex-shrink: 0;
+    }
+    .speed-arc-wrap svg {
+      width: 100%;
+      height: 100%;
+      display: block;
     }
     .speed-readout {
       position: absolute;
-      bottom: 4px;
+      bottom: 4%;
       display: flex;
       flex-direction: column;
       align-items: center;
     }
     .speed-val {
-      font-size: clamp(28px, 9cqw, 46px);
+      font-size: calc(clamp(32px, 11cqw, 56px) * var(--fs-overall) * var(--fs-drive));
       font-weight: 800;
-      line-height: 0.95;
+      line-height: 0.94;
       letter-spacing: -0.03em;
+      text-shadow: 0 0 22px var(--accent-glow);
     }
     .speed-unit {
-      font-size: 11px;
-      font-weight: 700;
+      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-drive));
+      font-weight: 800;
       color: var(--accent);
       text-transform: uppercase;
       letter-spacing: 0.08em;
     }
-    .drive-mini-stats {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 5px;
-      width: 100%;
+    .drive-road-pill {
+      font-size: calc(11px * var(--ui-scale) * var(--fs-overall) * var(--fs-drive));
+      font-weight: 700;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
     }
-    .d-stat {
-      background: rgba(255, 255, 255, 0.045);
-      border: 1px solid rgba(255, 255, 255, 0.07);
-      border-radius: 9px;
-      padding: 4px 6px;
-      text-align: center;
-    }
-    .d-stat-k { font-size: 9px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
-    .d-stat-v { font-size: 11.5px; font-weight: 700; color: var(--text-primary); }
 
-    /* Live 3D Perspective Compass directly on the Homepage Card */
+    /* Live 3D Perspective Compass (Strict 1:1 circular geometry) */
     .compass-3d-col {
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 6px;
-      perspective: 520px;
+      gap: calc(6px * var(--ui-scale));
+      perspective: 560px;
+      min-width: 0;
+      height: 100%;
     }
     .compass-3d-stage {
-      width: clamp(92px, 28cqw, 142px);
-      height: clamp(92px, 28cqw, 142px);
+      aspect-ratio: 1 / 1;
+      width: min(56cqh, 42cqw, calc(164px * var(--ui-scale)));
+      height: auto;
+      min-width: 96px;
       position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      transform: rotateX(34deg);
+      transform: rotateX(28deg);
       transform-style: preserve-3d;
+      flex-shrink: 0;
     }
     .compass-3d-bezel {
       position: absolute;
@@ -967,14 +1284,15 @@
       border-radius: 50%;
       background: radial-gradient(circle at 50% 45%, rgba(16, 26, 46, 0.95), rgba(6, 10, 20, 0.98));
       border: 2px solid var(--accent-border);
-      box-shadow: 0 14px 26px rgba(0, 0, 0, 0.65), inset 0 0 18px var(--accent-glow);
+      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.65), inset 0 0 20px var(--accent-glow);
     }
     .compass-3d-ring {
       position: absolute;
-      inset: 6px;
+      inset: 6%;
       border-radius: 50%;
       transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
     }
+    .compass-3d-ring svg { width: 100%; height: 100%; display: block; }
     .compass-3d-pointer {
       position: absolute;
       top: -6px;
@@ -991,79 +1309,228 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 3px 10px;
+      padding: calc(3.5px * var(--ui-scale)) calc(11px * var(--ui-scale));
       border-radius: 999px;
-      font-size: 12px;
+      font-size: calc(12.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-drive));
       font-weight: 800;
       background: var(--accent-soft);
       border: 1px solid var(--accent-border);
       color: var(--accent);
+      white-space: nowrap;
+    }
+
+    .drive-mini-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: calc(6px * var(--ui-scale));
+      width: 100%;
+      flex-shrink: 0;
+    }
+    @container (max-width: 340px) {
+      .drive-mini-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .d-stat {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: calc(10px * var(--ui-scale));
+      padding: calc(5px * var(--ui-scale)) calc(6px * var(--ui-scale));
+      text-align: center;
+    }
+    .d-stat-k {
+      font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-drive));
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+    .d-stat-v {
+      font-size: calc(12.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-drive));
+      font-weight: 800;
+      color: var(--text-primary);
+      white-space: nowrap;
     }
 
     /* =========================================================================
-       10. ELEMENT 5: EXCLUSIVE MALAYSIAN ETHNIC HERITAGE CARD
+       10. ELEMENT 5: EXCLUSIVE MALAYSIAN ETHNIC HERITAGE CARD (RICHLY POPULATED)
        ========================================================================= */
     .ethnic-body {
       flex: 1;
       min-height: 0;
-      padding: 2px 14px 12px;
+      padding: 2px calc(14px * var(--ui-scale)) calc(11px * var(--ui-scale));
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 8px;
+      gap: calc(8px * var(--ui-scale));
       cursor: pointer;
     }
     .ethnic-banner {
-      border-radius: 14px;
-      padding: 10px 12px;
+      border-radius: calc(14px * var(--ui-scale));
+      padding: calc(9px * var(--ui-scale)) calc(12px * var(--ui-scale));
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      position: relative;
+      overflow: hidden;
+    }
+    .ethnic-banner::after {
+      content: "";
+      position: absolute;
+      top: 0; left: -120%;
+      width: 65%; height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
+      animation: bannerShimmer 7s ease-in-out infinite;
+      pointer-events: none;
+    }
+    @keyframes bannerShimmer {
+      0%, 70%, 100% { left: -120%; }
+      92% { left: 140%; }
     }
     .ethnic-banner.malay {
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(20, 184, 166, 0.06));
-      border-color: rgba(52, 211, 153, 0.38);
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(20, 184, 166, 0.07));
+      border-color: rgba(52, 211, 153, 0.42);
     }
     .ethnic-banner.chinese {
-      background: linear-gradient(135deg, rgba(244, 63, 94, 0.22), rgba(245, 158, 11, 0.08));
-      border-color: rgba(251, 113, 133, 0.40);
+      background: linear-gradient(135deg, rgba(244, 63, 94, 0.24), rgba(245, 158, 11, 0.09));
+      border-color: rgba(251, 113, 133, 0.44);
     }
     .ethnic-banner.tamil {
-      background: linear-gradient(135deg, rgba(249, 115, 22, 0.22), rgba(234, 179, 8, 0.08));
-      border-color: rgba(251, 146, 60, 0.42);
+      background: linear-gradient(135deg, rgba(249, 115, 22, 0.24), rgba(234, 179, 8, 0.09));
+      border-color: rgba(251, 146, 60, 0.44);
     }
+    .ethnic-banner-kicker {
+      font-size: calc(10.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-ethnic));
+      font-weight: 800;
+    }
+    .ethnic-banner-main {
+      font-size: calc(17px * var(--ui-scale) * var(--fs-overall) * var(--fs-ethnic));
+      font-weight: 800;
+      line-height: 1.2;
+    }
+    .ethnic-banner-badge {
+      font-size: calc(14px * var(--ui-scale) * var(--fs-overall) * var(--fs-ethnic));
+      font-weight: 900;
+      padding: calc(5px * var(--ui-scale)) calc(10px * var(--ui-scale));
+      border-radius: 10px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Rich middle 2x2 grid for Chinese / Tamil / Malay companion facts */
+    .ethnic-facts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: calc(6px * var(--ui-scale));
+      flex: 1;
+      min-height: 0;
+    }
+    .e-fact-box {
+      background: rgba(255, 255, 255, 0.048);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      border-radius: calc(11px * var(--ui-scale));
+      padding: calc(7px * var(--ui-scale)) calc(9px * var(--ui-scale));
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      min-width: 0;
+    }
+    .e-fact-box.highlight {
+      background: rgba(251, 191, 36, 0.12);
+      border-color: rgba(251, 191, 36, 0.34);
+    }
+    .e-fact-k {
+      font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-ethnic));
+      font-weight: 800;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .e-fact-v {
+      font-size: calc(12px * var(--ui-scale) * var(--fs-overall) * var(--fs-ethnic));
+      font-weight: 800;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ethnic-chips-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-ethnic));
+      flex-shrink: 0;
+    }
+    .ethnic-chip {
+      padding: calc(4px * var(--ui-scale)) calc(9px * var(--ui-scale));
+      border-radius: 9px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+    .ethnic-progress-bar {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .ethnic-progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #10b981, #34d399);
+      transition: width 0.5s ease;
+    }
+
     .ethnic-grid-mini {
       display: grid;
       grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 4px;
+      flex-shrink: 0;
     }
     @container (max-width: 340px) {
       .ethnic-grid-mini { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
+    @container (max-height: 185px) {
+      .ethnic-facts-grid { display: none; }
+    }
     .e-cell {
-      background: rgba(255, 255, 255, 0.045);
-      border: 1px solid rgba(255, 255, 255, 0.07);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 9px;
-      padding: 5px 2px;
+      padding: calc(5px * var(--ui-scale)) 2px;
       text-align: center;
     }
     .e-cell.active {
-      background: rgba(16, 185, 129, 0.22);
-      border-color: rgba(52, 211, 153, 0.65);
+      background: rgba(16, 185, 129, 0.24);
+      border-color: rgba(52, 211, 153, 0.68);
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.22);
     }
-    .e-cell-k { font-size: 9.5px; color: var(--text-secondary); font-weight: 600; }
-    .e-cell-v { font-size: 11px; color: var(--text-primary); font-weight: 800; }
+    .e-cell-k {
+      font-size: calc(10px * var(--ui-scale) * var(--fs-overall) * var(--fs-ethnic));
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+    .e-cell-v {
+      font-size: calc(12px * var(--ui-scale) * var(--fs-overall) * var(--fs-ethnic));
+      color: var(--text-primary);
+      font-weight: 800;
+    }
 
     /* =========================================================================
-       11. MODALS, ANIMATED CANVASES & TABS
+       11. MODALS, ANIMATED CANVASES, FONT SLIDERS & TABS
        ========================================================================= */
     .modal-backdrop {
       position: absolute;
       inset: 0;
       z-index: 400;
-      background: rgba(3, 6, 12, 0.82);
+      background: rgba(3, 6, 12, 0.80);
       backdrop-filter: blur(12px);
       display: none;
       align-items: center;
@@ -1086,7 +1553,7 @@
       flex-direction: column;
       overflow: hidden;
     }
-    .modal-box.medium { max-width: 680px; }
+    .modal-box.medium { max-width: 720px; }
     .modal-box.compact { max-width: 460px; }
 
     .modal-bg-canvas {
@@ -1118,8 +1585,16 @@
       flex-shrink: 0;
       flex-wrap: wrap;
     }
-    .modal-title { margin: 0; font-size: 17px; font-weight: 800; }
-    .modal-sub { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+    .modal-title {
+      margin: 0;
+      font-size: calc(17px * var(--ui-scale) * var(--fs-overall) * var(--fs-titles));
+      font-weight: 800;
+    }
+    .modal-sub {
+      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall));
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
     .close-btn {
       width: 36px; height: 36px;
       border-radius: 10px;
@@ -1143,9 +1618,10 @@
       overflow-x: auto;
       flex-shrink: 0;
     }
+    .modal-tabs::-webkit-scrollbar { display: none; }
     .m-tab {
       padding: 9px 14px;
-      font-size: 12.5px;
+      font-size: calc(12.5px * var(--ui-scale) * var(--fs-overall));
       font-weight: 700;
       color: var(--text-secondary);
       border-bottom: 2.5px solid transparent;
@@ -1174,7 +1650,7 @@
       backdrop-filter: blur(10px);
     }
 
-    /* Calendar Modal Grid */
+    /* Calendar Modal Grid (Scaled by --fs-calendar) */
     .cal-grid-7 {
       display: grid;
       grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -1182,7 +1658,7 @@
     }
     .cal-dow {
       text-align: center;
-      font-size: 11px;
+      font-size: calc(11px * var(--ui-scale) * var(--fs-overall) * var(--fs-calendar));
       font-weight: 700;
       color: var(--text-muted);
       text-transform: uppercase;
@@ -1206,10 +1682,18 @@
     .cal-cell.empty { background: transparent; border-color: transparent; cursor: default; }
     .cal-cell.today { background: var(--accent-soft); border-color: var(--accent-border); }
     .cal-cell.selected { border: 2px solid var(--accent); box-shadow: 0 0 14px var(--accent-glow); }
-    .cal-cell-num { font-size: 14.5px; font-weight: 800; }
-    .cal-cell-sub { font-size: 9.5px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .cal-cell-num { font-size: calc(14.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-calendar)); font-weight: 800; }
+    .cal-cell-sub {
+      font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-calendar));
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
     .cal-hol-pill {
-      font-size: 8.5px;
+      font-size: calc(8.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-calendar));
       font-weight: 800;
       padding: 1px 5px;
       border-radius: 4px;
@@ -1220,6 +1704,75 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .cal-inspector-text { font-size: calc(13px * var(--ui-scale) * var(--fs-overall) * var(--fs-calendar)); }
+
+    /* Settings Font Sliders & Backdrop Cards */
+    .font-row {
+      display: grid;
+      grid-template-columns: 1.35fr auto 1.4fr auto;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .font-row-title { font-size: 13px; font-weight: 700; color: var(--text-primary); }
+    .font-row-sub { font-size: 10.5px; color: var(--text-secondary); }
+    .font-step-btn {
+      width: 32px; height: 32px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-primary);
+      font-size: 15px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .font-step-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .font-pct-badge {
+      min-width: 50px;
+      text-align: center;
+      font-size: 12.5px;
+      font-weight: 800;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: 8px;
+      padding: 4px 7px;
+    }
+    .cockpit-range {
+      width: 100%;
+      accent-color: var(--accent);
+      height: 6px;
+      cursor: pointer;
+    }
+    .backdrop-picker-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      gap: 8px;
+    }
+    .bd-card {
+      padding: 10px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: all 0.15s ease;
+    }
+    .bd-card:hover { background: rgba(255, 255, 255, 0.09); }
+    .bd-card.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      box-shadow: 0 0 14px var(--accent-glow);
+    }
+    .bd-card-title { font-size: 12.5px; font-weight: 800; color: var(--text-primary); }
+    .bd-card-desc { font-size: 10px; color: var(--text-secondary); }
 
     /* Form Controls */
     .btn-primary {
@@ -1307,11 +1860,16 @@
     body.theme-light .tb-btn,
     body.theme-light .mini-chip,
     body.theme-light .dual-tz-pill,
+    body.theme-light .clock-meta-pill,
     body.theme-light .w-metric,
+    body.theme-light .w-hr-item,
     body.theme-light .d-stat,
     body.theme-light .e-cell,
+    body.theme-light .e-fact-box,
     body.theme-light .btn-ghost,
-    body.theme-light .sc-cat-btn {
+    body.theme-light .sc-cat-btn,
+    body.theme-light .font-row,
+    body.theme-light .bd-card {
       background: rgba(15, 23, 42, 0.06);
       border-color: rgba(15, 23, 42, 0.12);
     }
@@ -1320,7 +1878,7 @@
       border-color: rgba(15, 23, 42, 0.12);
     }
     body.theme-light .sc-tile {
-      background: radial-gradient(circle at 50% 0%, var(--tile-glow, rgba(56,189,248,0.18)), transparent 70%), rgba(255, 255, 255, 0.72);
+      background: radial-gradient(circle at 50% 0%, var(--tile-glow, rgba(56,189,248,0.18)), transparent 70%), rgba(255, 255, 255, 0.76);
       border-color: rgba(15, 23, 42, 0.10);
     }
     body.theme-light .modal-box {
@@ -1340,9 +1898,7 @@
       background: rgba(255, 255, 255, 0.90);
       border-color: rgba(15, 23, 42, 0.18);
     }
-    body.theme-light .toast {
-      background: rgba(255, 255, 255, 0.96);
-    }
+    body.theme-light .toast { background: rgba(255, 255, 255, 0.96); }
   </style>
 </head>
 <body>
@@ -1374,7 +1930,12 @@
   <div class="stage mode-car" id="stage">
     <div class="device-scaler" id="deviceScaler">
       <div class="device-bezel" id="deviceBezel">
-        <div class="cockpit-shell">
+        <div class="cockpit-shell" id="cockpitShell">
+          <!-- SEMI-TRANSPARENT THEMED BACKDROP & AMBIENT MOTION LAYER -->
+          <div class="cockpit-backdrop motion-on" id="cockpitBackdrop" aria-hidden="true">
+            <div class="backdrop-art" id="backdropArt"></div>
+            <canvas class="backdrop-canvas" id="backdropCanvas"></canvas>
+          </div>
 
           <!-- TOP COCKPIT STATUS BAR -->
           <div class="cockpit-topbar">
@@ -1524,6 +2085,8 @@
                 </div>
                 <div class="modal-tabs" id="settingsTabs">
                   <button type="button" class="m-tab active" data-stab="general">General &amp; Theme</button>
+                  <button type="button" class="m-tab" data-stab="backdrop">🎨 Backdrop</button>
+                  <button type="button" class="m-tab" data-stab="fonts">🔤 Fonts</button>
                   <button type="button" class="m-tab" data-stab="units">Units &amp; Regions</button>
                   <button type="button" class="m-tab" data-stab="modules">Modules &amp; Matrix</button>
                 </div>
@@ -1605,15 +2168,31 @@
 
       let latestAppThemePalette = null;
 
+      let activePaletteRef = PERMATA_THEMES.solar_snow;
+
+      function extractRgbTriple(colorStr, fallbackTriple) {
+        if (!colorStr || typeof colorStr !== 'string') return fallbackTriple;
+        const m = colorStr.match(/rgba?\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        if (m) return `${m[1]}, ${m[2]}, ${m[3]}`;
+        const hm = colorStr.trim().match(/^#([0-9a-f]{6})$/i);
+        if (hm) {
+          const n = parseInt(hm[1], 16);
+          return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+        }
+        return fallbackTriple;
+      }
+
       function applyThemePalette(pal) {
         if (!pal) return;
+        activePaletteRef = pal;
         const r = document.documentElement.style;
         r.setProperty('--bg-base', pal.bg || '#060a13');
         r.setProperty('--bg-grad-1', pal.g1 || 'rgba(56,189,248,0.16)');
         r.setProperty('--bg-grad-2', pal.g2 || 'rgba(99,102,241,0.15)');
         r.setProperty('--bg-grad-3', pal.g3 || 'rgba(14,165,233,0.08)');
-        r.setProperty('--bg-card', pal.card || 'rgba(14, 21, 36, 0.84)');
-        r.setProperty('--bg-card-hover', pal.cardHover || 'rgba(20, 30, 50, 0.92)');
+        const cardRgb = extractRgbTriple(pal.card, pal.isLight ? '248, 250, 252' : '14, 21, 36');
+        r.setProperty('--bg-card-rgb', cardRgb);
+        r.setProperty('--bg-card-hover', pal.cardHover || 'rgba(20, 30, 50, 0.90)');
         r.setProperty('--bg-elevated', pal.elevated || 'rgba(22, 32, 54, 0.94)');
         r.setProperty('--text-primary', pal.textPrimary || '#f4f7fc');
         r.setProperty('--text-secondary', pal.textSecondary || '#9aa9c1');
@@ -1626,6 +2205,9 @@
         document.body.classList.toggle('theme-light', !!pal.isLight);
         const lbl = document.getElementById('topThemeLabel');
         if (lbl) lbl.textContent = pal.short || pal.name || 'Custom Theme';
+        if (typeof applyBackdropVisuals === 'function' && typeof S !== 'undefined') {
+          applyBackdropVisuals();
+        }
       }
 
       window.PermataTheme = {
@@ -2064,6 +2646,20 @@
         weatherRegion2: 'kl',
         driveUnit: 'metric', // 'metric' | 'imperial' | 'nautical'
         scCat: 'All',
+        backdropId: 'auto',
+        backdropOpacity: 62,
+        cardGlassAlpha: 72,
+        backdropMotion: true,
+        fonts: {
+          overall: 100,
+          titles: 100,
+          clock: 100,
+          calendar: 100,
+          weather: 100,
+          ethnic: 100,
+          drive: 100,
+          shortcuts: 100
+        },
         layout: JSON.parse(JSON.stringify(MATRIX_PRESETS[0].layout)),
         shortcuts: JSON.parse(JSON.stringify(DEFAULT_SHORTCUTS)),
         tasks: [
@@ -2086,7 +2682,8 @@
           if (raw) {
             const parsed = JSON.parse(raw);
             return Object.assign({}, defaultState, parsed, {
-              layout: Object.assign({}, defaultState.layout, parsed.layout || {})
+              layout: Object.assign({}, defaultState.layout, parsed.layout || {}),
+              fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {})
             });
           }
         } catch (e) {}
@@ -2221,6 +2818,249 @@
           updateLiveEthnicCard();
           if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
         }
+      }
+
+      const FONT_SCOPES = [
+        { key: 'overall',   label: 'Overall Cockpit Page Fonts', sub: 'Master scale applied across the entire cockpit', cssVar: '--fs-overall' },
+        { key: 'titles',    label: 'Element Page Titles Fonts',  sub: 'Card header kickers, brand bar & modal titles', cssVar: '--fs-titles' },
+        { key: 'clock',     label: 'Digital / Analog Clock Fonts', sub: 'Main time readout, date, daylight & dual-TZ pill', cssVar: '--fs-clock' },
+        { key: 'calendar',  label: 'Calendar Fonts',             sub: 'Calendar modal grid dates, holidays & inspector', cssVar: '--fs-calendar' },
+        { key: 'weather',   label: 'Weather Element Fonts',      sub: 'Temperature, hourly strip, metrics & forecast modal', cssVar: '--fs-weather' },
+        { key: 'ethnic',    label: 'Ethnic Element Page Fonts',  sub: 'Waktu Solat, Tong Shu & Tamil Panchangam card/modal', cssVar: '--fs-ethnic' },
+        { key: 'drive',     label: 'Speedometer & Compass Fonts', sub: 'Speed value, 3D compass heading & trip telemetry', cssVar: '--fs-drive' },
+        { key: 'shortcuts', label: 'Shortcuts Fonts',            sub: 'Quick launch categories, tile titles & tags', cssVar: '--fs-shortcuts' }
+      ];
+
+      const BACKDROP_STYLES = [
+        { id: 'auto',         name: '★ Auto-Match Theme',     desc: 'Adapts automatically to active theme & season' },
+        { id: 'snow_mist',    name: '❄ Ink Mountains & Snow', desc: 'Layered 24 Solar Term peaks + soft snow bokeh' },
+        { id: 'aurora',       name: '🌌 Aurora Ribbons',      desc: 'Luminous polar waves + twilight starlight' },
+        { id: 'horizon_grid', name: '🛣 Highway Horizon',     desc: 'Automotive perspective road & glowing skyline' },
+        { id: 'carbon_sport', name: '🏁 GT Carbon & Radar',   desc: 'Woven carbon fiber texture + telemetry rings' },
+        { id: 'islamic_geo',  name: '✦ Nusantara Arabesque',  desc: 'Fine geometric star lattice + warm sparks' },
+        { id: 'mandala_gold', name: '☀ Golden Kolam Mandala', desc: 'Filigree sacred lotus watermark + gold dust' },
+        { id: 'sakura_bloom', name: '🌸 Twilight Sakura',     desc: 'Soft twilight hills + drifting glowing petals' },
+        { id: 'starfield',    name: '✨ Deep Space Orbit',    desc: 'Constellation arcs + twinkling starfield' },
+        { id: 'none',         name: '◻ Minimal Gradient',     desc: 'Clean backdrop without scenic pattern' }
+      ];
+
+      function applyFontScales() {
+        const r = document.documentElement.style;
+        const f = S.fonts || defaultState.fonts;
+        FONT_SCOPES.forEach(sc => {
+          const pct = Math.max(75, Math.min(160, Number(f[sc.key] || 100)));
+          r.setProperty(sc.cssVar, (pct / 100).toFixed(2));
+        });
+      }
+
+      function resolveEffectiveBackdropId() {
+        if (S.backdropId && S.backdropId !== 'auto') return S.backdropId;
+        const name = String(activePaletteRef?.name || S.themeId || '').toLowerCase();
+        if (name.includes('snow') || name.includes('雪') || name.includes('cold') || name.includes('寒') || name.includes('frost') || name.includes('霜')) return 'snow_mist';
+        if (name.includes('crimson') || name.includes('red') || name.includes('sport') || name.includes('ferrari') || name.includes('carbon')) return 'carbon_sport';
+        if (name.includes('emerald') || name.includes('green') || name.includes('jade') || S.ethnic === 'malay') return 'islamic_geo';
+        if (name.includes('gold') || name.includes('amber') || name.includes('solar') || S.ethnic === 'tamil') return 'mandala_gold';
+        if (name.includes('sakura') || name.includes('pink') || name.includes('rose') || name.includes('purple') || name.includes('violet')) return 'sakura_bloom';
+        if (name.includes('oled') || name.includes('black') || name.includes('star')) return 'starfield';
+        if (name.includes('sapphire') || name.includes('blue') || name.includes('navy')) return 'aurora';
+        return 'horizon_grid';
+      }
+
+      function buildBackdropSvg(id) {
+        if (id === 'none') return '';
+        if (id === 'snow_mist') {
+          return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="bdSky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>
+                <stop offset="55%" stop-color="var(--accent-2)" stop-opacity="0.10"/>
+                <stop offset="100%" stop-color="var(--bg-base)" stop-opacity="0.02"/>
+              </linearGradient>
+              <radialGradient id="bdMoon" cx="76%" cy="22%" r="22%">
+                <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.45"/>
+                <stop offset="45%" stop-color="var(--accent)" stop-opacity="0.14"/>
+                <stop offset="100%" stop-color="transparent"/>
+              </radialGradient>
+            </defs>
+            <rect width="1200" height="800" fill="url(#bdSky)"/>
+            <circle cx="910" cy="175" r="210" fill="url(#bdMoon)"/>
+            <circle cx="910" cy="175" r="46" fill="#f0f9ff" opacity="0.26"/>
+            <path d="M0,520 Q190,340 380,460 T780,410 T1200,480 L1200,800 L0,800 Z" fill="var(--accent-2)" opacity="0.16"/>
+            <path d="M0,590 Q260,420 520,540 T960,470 T1200,560 L1200,800 L0,800 Z" fill="var(--accent)" opacity="0.15"/>
+            <path d="M0,670 Q320,560 660,640 T1200,610 L1200,800 L0,800 Z" fill="#0b1220" opacity="0.55"/>
+          </svg>`;
+        }
+        if (id === 'aurora') {
+          return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="au1" x1="0" y1="0" x2="1" y2="0.6">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0"/>
+                <stop offset="35%" stop-color="var(--accent)" stop-opacity="0.38"/>
+                <stop offset="70%" stop-color="var(--accent-2)" stop-opacity="0.32"/>
+                <stop offset="100%" stop-color="var(--accent-2)" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="au2" x1="1" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#34d399" stop-opacity="0"/>
+                <stop offset="45%" stop-color="var(--accent)" stop-opacity="0.28"/>
+                <stop offset="100%" stop-color="var(--accent-2)" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <path d="M-80,320 C220,120 460,430 780,210 C980,80 1120,240 1280,150 L1280,430 C1020,530 790,330 520,470 C240,610 80,440 -80,520 Z" fill="url(#au1)"/>
+            <path d="M-60,510 C280,330 540,620 880,410 C1060,300 1160,420 1280,360 L1280,680 C980,740 720,560 440,690 C200,790 40,650 -60,720 Z" fill="url(#au2)"/>
+          </svg>`;
+        }
+        if (id === 'horizon_grid') {
+          const vLines = Array.from({length: 13}, (_, i) => {
+            const xTop = 600 + (i - 6) * 42;
+            const xBot = 600 + (i - 6) * 195;
+            return `<line x1="${xTop}" y1="440" x2="${xBot}" y2="820" stroke="var(--accent)" stroke-opacity="0.24" stroke-width="1.4"/>`;
+          }).join('');
+          const hLines = [460, 488, 524, 570, 628, 700, 786].map(y =>
+            `<line x1="0" y1="${y}" x2="1200" y2="${y}" stroke="var(--accent)" stroke-opacity="0.20" stroke-width="1.2"/>`
+          ).join('');
+          return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <radialGradient id="hzGlow" cx="50%" cy="55%" r="48%">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.40"/>
+                <stop offset="50%" stop-color="var(--accent-2)" stop-opacity="0.14"/>
+                <stop offset="100%" stop-color="transparent"/>
+              </radialGradient>
+            </defs>
+            <rect width="1200" height="800" fill="url(#hzGlow)"/>
+            <line x1="0" y1="440" x2="1200" y2="440" stroke="var(--accent)" stroke-opacity="0.55" stroke-width="2"/>
+            ${vLines}${hLines}
+            <circle cx="600" cy="440" r="110" fill="none" stroke="var(--accent)" stroke-opacity="0.22" stroke-width="1.5" stroke-dasharray="6 8"/>
+          </svg>`;
+        }
+        if (id === 'carbon_sport') {
+          return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <pattern id="carbonPat" width="24" height="24" patternUnits="userSpaceOnUse">
+                <rect width="24" height="24" fill="transparent"/>
+                <path d="M0,12 L12,0 L24,12 L12,24 Z" fill="rgba(255,255,255,0.035)"/>
+                <path d="M0,0 L12,12 L0,24 Z" fill="rgba(0,0,0,0.18)"/>
+              </pattern>
+            </defs>
+            <rect width="1200" height="800" fill="url(#carbonPat)"/>
+            <circle cx="960" cy="400" r="320" fill="none" stroke="var(--accent)" stroke-opacity="0.18" stroke-width="2" stroke-dasharray="14 10"/>
+            <circle cx="960" cy="400" r="240" fill="none" stroke="var(--accent-2)" stroke-opacity="0.20" stroke-width="1.5"/>
+            <circle cx="240" cy="420" r="280" fill="none" stroke="var(--accent)" stroke-opacity="0.12" stroke-width="1.5" stroke-dasharray="5 9"/>
+            <path d="M-40,680 L520,120 M120,840 L740,220 M420,840 L1080,180" stroke="var(--accent)" stroke-opacity="0.12" stroke-width="2"/>
+          </svg>`;
+        }
+        if (id === 'islamic_geo') {
+          return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <pattern id="geoStar" width="120" height="120" patternUnits="userSpaceOnUse">
+                <g fill="none" stroke="var(--accent)" stroke-opacity="0.22" stroke-width="1.2">
+                  <polygon points="60,8 74,46 112,60 74,74 60,112 46,74 8,60 46,46"/>
+                  <rect x="26" y="26" width="68" height="68" transform="rotate(45 60 60)"/>
+                  <circle cx="60" cy="60" r="16"/>
+                </g>
+              </pattern>
+              <radialGradient id="geoGlow" cx="50%" cy="45%" r="60%">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.20"/>
+                <stop offset="100%" stop-color="transparent"/>
+              </radialGradient>
+            </defs>
+            <rect width="1200" height="800" fill="url(#geoGlow)"/>
+            <rect width="1200" height="800" fill="url(#geoStar)"/>
+          </svg>`;
+        }
+        if (id === 'mandala_gold') {
+          const petals = Array.from({length: 16}, (_, i) =>
+            `<ellipse cx="600" cy="220" rx="44" ry="165" fill="none" stroke="var(--accent)" stroke-opacity="0.24" stroke-width="1.6" transform="rotate(${i * 22.5} 600 400)"/>`
+          ).join('');
+          return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <radialGradient id="mdGlow" cx="50%" cy="50%" r="55%">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.26"/>
+                <stop offset="65%" stop-color="var(--accent-2)" stop-opacity="0.08"/>
+                <stop offset="100%" stop-color="transparent"/>
+              </radialGradient>
+            </defs>
+            <rect width="1200" height="800" fill="url(#mdGlow)"/>
+            <g>${petals}</g>
+            <circle cx="600" cy="400" r="290" fill="none" stroke="var(--accent)" stroke-opacity="0.22" stroke-width="1.8" stroke-dasharray="8 6"/>
+            <circle cx="600" cy="400" r="145" fill="none" stroke="var(--accent-2)" stroke-opacity="0.26" stroke-width="1.6"/>
+          </svg>`;
+        }
+        if (id === 'sakura_bloom') {
+          return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <radialGradient id="skGlow" cx="24%" cy="22%" r="52%">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.34"/>
+                <stop offset="55%" stop-color="var(--accent-2)" stop-opacity="0.14"/>
+                <stop offset="100%" stop-color="transparent"/>
+              </radialGradient>
+            </defs>
+            <rect width="1200" height="800" fill="url(#skGlow)"/>
+            <path d="M0,560 C240,420 500,610 820,470 C1000,390 1120,460 1200,430 L1200,800 L0,800 Z" fill="var(--accent-2)" opacity="0.16"/>
+            <path d="M0,650 C340,540 680,710 1200,560 L1200,800 L0,800 Z" fill="var(--accent)" opacity="0.14"/>
+            <circle cx="260" cy="190" r="150" fill="var(--accent)" opacity="0.10"/>
+          </svg>`;
+        }
+        // starfield
+        return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <radialGradient id="stNeb" cx="72%" cy="32%" r="55%">
+              <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.26"/>
+              <stop offset="55%" stop-color="var(--accent-2)" stop-opacity="0.12"/>
+              <stop offset="100%" stop-color="transparent"/>
+            </radialGradient>
+          </defs>
+          <rect width="1200" height="800" fill="url(#stNeb)"/>
+          <ellipse cx="600" cy="420" rx="540" ry="220" fill="none" stroke="var(--accent)" stroke-opacity="0.16" stroke-width="1.3" transform="rotate(-14 600 420)"/>
+          <ellipse cx="600" cy="420" rx="390" ry="150" fill="none" stroke="var(--accent-2)" stroke-opacity="0.14" stroke-width="1.2" transform="rotate(11 600 420)"/>
+        </svg>`;
+      }
+
+      function applyBackdropVisuals() {
+        const root = document.documentElement.style;
+        const op = Math.max(0, Math.min(100, Number(S.backdropOpacity ?? 62))) / 100;
+        const glass = Math.max(45, Math.min(96, Number(S.cardGlassAlpha ?? 72))) / 100;
+        root.setProperty('--backdrop-opacity', op.toFixed(2));
+        root.setProperty('--card-alpha', glass.toFixed(2));
+
+        const wrap = document.getElementById('cockpitBackdrop');
+        const art = document.getElementById('backdropArt');
+        const effId = resolveEffectiveBackdropId();
+        if (wrap) {
+          wrap.classList.toggle('motion-on', !!S.backdropMotion && effId !== 'none');
+        }
+        if (art) {
+          art.innerHTML = buildBackdropSvg(effId);
+        }
+        if (typeof syncCanvasLoop === 'function') syncCanvasLoop();
+      }
+
+      function getNextHolidaySummary(now) {
+        const holMap = HOLIDAYS_DB[S.holidayCountry] || HOLIDAYS_DB.MY;
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const todayIso = `${now.getFullYear()}-${pad2(now.getMonth()+1)}-${pad2(now.getDate())}`;
+        const entries = Object.entries(holMap).filter(([k]) => k >= todayIso).sort();
+        if (!entries.length) return null;
+        const [iso, name] = entries[0];
+        const parts = iso.split('-').map(Number);
+        const target = new Date(parts[0], parts[1] - 1, parts[2]).getTime();
+        const days = Math.round((target - todayStart) / 86400000);
+        return { name, days, iso };
+      }
+
+      function getNextActiveAlarm() {
+        if (!Array.isArray(S.alarms)) return null;
+        const active = S.alarms.filter(a => a && a.on && a.time).sort((a, b) => a.time.localeCompare(b.time));
+        return active.length ? active[0] : null;
+      }
+
+      function getDaylightProgress(wall) {
+        const mins = wall.getHours() * 60 + wall.getMinutes();
+        const sunrise = 7 * 60 + 5;
+        const sunset = 19 * 60 + 4;
+        if (mins < sunrise) return { pct: 0, label: 'Pre-Dawn', isNight: true };
+        if (mins > sunset) return { pct: 100, label: 'Night', isNight: true };
+        const pct = Math.round(((mins - sunrise) / (sunset - sunrise)) * 100);
+        return { pct, label: `Daylight ${pct}%`, isNight: false };
       }
 
       const pad2 = n => n < 10 ? '0' + n : String(n);
@@ -2381,7 +3221,7 @@
       function renderAnimatedWeatherSvg(theme, size) {
         const s = size || 52;
         if (theme === 'sunny') {
-          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" fill="none">
             <g class="anim-sun-rays" stroke="#fbbf24" stroke-width="2.8" stroke-linecap="round">
               <line x1="24" y1="4" x2="24" y2="10"/><line x1="24" y1="38" x2="24" y2="44"/>
               <line x1="4" y1="24" x2="10" y2="24"/><line x1="38" y1="24" x2="44" y2="24"/>
@@ -2392,14 +3232,14 @@
           </svg>`;
         }
         if (theme === 'night') {
-          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" fill="none">
             <path d="M33 27.5A11.5 11.5 0 1 1 19.5 12a9 9 0 0 0 13.5 15.5z" fill="#93c5fd" stroke="#60a5fa" stroke-width="1.5"/>
             <circle class="anim-star-1" cx="34" cy="12" r="2" fill="#fde68a"/>
             <circle class="anim-star-2" cx="12" cy="14" r="1.6" fill="#e0f2fe"/>
           </svg>`;
         }
         if (theme === 'rain') {
-          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" fill="none">
             <path class="anim-cloud-1" d="M12 28h23a7 7 0 0 0 .9-13.9A10 10 0 0 0 15.2 12 7.5 7.5 0 0 0 12 28z" fill="#cbd5e1"/>
             <g stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round">
               <line class="anim-rain-1" x1="17" y1="31" x2="15" y2="38"/>
@@ -2409,7 +3249,7 @@
           </svg>`;
         }
         if (theme === 'storm') {
-          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" fill="none">
             <path class="anim-cloud-1" d="M11 26h24a7 7 0 0 0 .8-13.9A10 10 0 0 0 15 10.5 7.5 7.5 0 0 0 11 26z" fill="#94a3b8"/>
             <polygon class="anim-bolt" points="25,24 19,34 24,34 21.5,43 31,31 26,31" fill="#fde047"/>
             <line class="anim-rain-1" x1="15" y1="29" x2="13" y2="36" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round"/>
@@ -2417,20 +3257,20 @@
           </svg>`;
         }
         if (theme === 'fog') {
-          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" fill="none">
             <path class="anim-cloud-1" d="M12 25h23a6.5 6.5 0 0 0 .8-12.9A9.5 9.5 0 0 0 15.5 10.5 7 7 0 0 0 12 25z" fill="#cbd5e1"/>
             <line class="anim-mist-1" x1="10" y1="31" x2="38" y2="31" stroke="#94a3b8" stroke-width="2.6" stroke-linecap="round"/>
             <line class="anim-mist-2" x1="14" y1="37" x2="34" y2="37" stroke="#64748b" stroke-width="2.6" stroke-linecap="round"/>
           </svg>`;
         }
         if (theme === 'cloudy') {
-          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+          return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" fill="none">
             <path class="anim-cloud-2" d="M18 24h18a5.5 5.5 0 0 0 .6-10.9A8 8 0 0 0 21 12 6 6 0 0 0 18 24z" fill="#64748b"/>
             <path class="anim-cloud-1" d="M10 34h24a7 7 0 0 0 .9-13.9A9.8 9.8 0 0 0 14 18.5 7.5 7.5 0 0 0 10 34z" fill="#e2e8f0"/>
           </svg>`;
         }
         // Partly cloudy default
-        return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" fill="none">
+        return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" preserveAspectRatio="xMidYMid meet" fill="none">
           <circle class="anim-sun-core" cx="30" cy="17" r="7.5" fill="#fbbf24"/>
           <path class="anim-cloud-1" d="M10 34h23a7 7 0 0 0 .9-13.9A9.8 9.8 0 0 0 14 18.5 7.5 7.5 0 0 0 10 34z" fill="#e2e8f0"/>
         </svg>`;
@@ -2504,49 +3344,70 @@
                     <span class="digital-time tabular" id="liveDigitalTime">--:--:--</span>
                     <span class="digital-ampm" id="liveDigitalAmPm" style="display:${S.use24h?'none':'inline-block'}">PM</span>
                   </div>
+                  <div class="sec-sweep-track"><div class="sec-sweep-fill" id="liveSecSweep"></div></div>
+                  <div class="clock-info-pills">
+                    <span class="clock-meta-pill hol" id="liveNextHolPill" style="display:none;"></span>
+                    <span class="clock-meta-pill" id="liveNextAlarmPill" style="display:none;"></span>
+                  </div>
+                </div>
+                <div class="clock-footer-strip">
+                  <div style="min-width:0;">
+                    <div class="clock-date-line" id="liveGregDate">--</div>
+                    <div class="clock-ethnic-subtle" id="liveEthnicDate"></div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                    <div class="mini-chip accent" id="liveClockTzBadge" style="display:none;"></div>
+                    <div class="dual-tz-pill tabular" id="liveDualTz" style="display:${S.dualTzOn?'inline-flex':'none'}">--</div>
+                  </div>
                 </div>
               ` : `
                 <div class="clock-analog-wrap">
                   <div class="analog-svg-box">
-                    <svg viewBox="0 0 200 200" width="100%" height="100%">
+                    <svg viewBox="0 0 200 200" preserveAspectRatio="xMidYMid meet">
                       <defs>
-                        <radialGradient id="dialBg" cx="50%" cy="45%" r="55%">
-                          <stop offset="0%" stop-color="#17243d"/>
+                        <radialGradient id="dialBg" cx="50%" cy="42%" r="58%">
+                          <stop offset="0%" stop-color="#1b2b48"/>
                           <stop offset="100%" stop-color="#070c17"/>
                         </radialGradient>
                       </defs>
                       <circle cx="100" cy="100" r="94" fill="url(#dialBg)" stroke="var(--accent-border)" stroke-width="3.5"/>
-                      <circle cx="100" cy="100" r="85" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+                      <circle cx="100" cy="100" r="86" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="1.2"/>
                       ${Array.from({length:60}, (_,i) => {
                         const a = i * 6 * Math.PI / 180;
                         const isMaj = i % 5 === 0;
-                        const r1 = isMaj ? 75 : 81, r2 = 86;
-                        return `<line x1="${100+r1*Math.sin(a)}" y1="${100-r1*Math.cos(a)}" x2="${100+r2*Math.sin(a)}" y2="${100-r2*Math.cos(a)}" stroke="${isMaj?'#f4f7fc':'rgba(148,163,184,0.35)'}" stroke-width="${isMaj?3:1.2}" stroke-linecap="round"/>`;
+                        const isQ = i % 15 === 0;
+                        const r1 = isQ ? 71 : (isMaj ? 75 : 81), r2 = 86;
+                        return `<line x1="${100+r1*Math.sin(a)}" y1="${100-r1*Math.cos(a)}" x2="${100+r2*Math.sin(a)}" y2="${100-r2*Math.cos(a)}" stroke="${isQ?'var(--accent)':(isMaj?'#f4f7fc':'rgba(148,163,184,0.35)')}" stroke-width="${isQ?3.6:(isMaj?2.8:1.2)}" stroke-linecap="round"/>`;
                       }).join('')}
                       <line id="anaHour" x1="100" y1="100" x2="100" y2="52" stroke="#f4f7fc" stroke-width="6" stroke-linecap="round"/>
                       <line id="anaMin" x1="100" y1="100" x2="100" y2="30" stroke="#cbd5e1" stroke-width="4" stroke-linecap="round"/>
                       <line id="anaSec" x1="100" y1="116" x2="100" y2="22" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
-                      <circle cx="100" cy="100" r="5.5" fill="var(--accent)"/>
-                      <circle cx="100" cy="100" r="2.2" fill="#060911"/>
+                      <circle cx="100" cy="100" r="6" fill="var(--accent)"/>
+                      <circle cx="100" cy="100" r="2.4" fill="#060911"/>
                     </svg>
                   </div>
                   <div class="analog-side-info">
                     <div class="analog-date-big" id="anaDateBig">--</div>
                     <div class="analog-sub-line tabular" id="anaDigitalMini">--:--:--</div>
                     <div class="clock-ethnic-subtle" id="anaEthnicSub"></div>
+                    <div class="analog-badges">
+                      <span class="clock-meta-pill hol" id="liveNextHolPill" style="display:none;align-self:flex-start;"></span>
+                      <span class="clock-meta-pill" id="liveNextAlarmPill" style="display:none;align-self:flex-start;"></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="clock-footer-strip">
+                  <div class="daylight-wrap tabular">
+                    <span>☀ 07:05</span>
+                    <div class="daylight-track"><div class="daylight-fill" id="liveDaylightFill" style="width:55%;"></div></div>
+                    <span id="liveDaylightLbl">🌙 19:04</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                    <div class="mini-chip accent" id="liveClockTzBadge" style="display:none;"></div>
+                    <div class="dual-tz-pill tabular" id="liveDualTz" style="display:${S.dualTzOn?'inline-flex':'none'}">--</div>
                   </div>
                 </div>
               `}
-              <div class="clock-footer-strip">
-                <div style="min-width:0;">
-                  <div class="clock-date-line" id="liveGregDate">--</div>
-                  <div class="clock-ethnic-subtle" id="liveEthnicDate"></div>
-                </div>
-                <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-                  <div class="mini-chip accent" id="liveClockTzBadge" style="display:none;"></div>
-                  <div class="dual-tz-pill tabular" id="liveDualTz" style="display:${S.dualTzOn?'inline-flex':'none'}">--</div>
-                </div>
-              </div>
             </div>
           `;
         }
@@ -2561,6 +3422,7 @@
               </div>
             </div>
             <div class="weather-body" data-open-modal="weatherModal">
+              <div class="weather-card-aura"></div>
               <div class="weather-hero">
                 <div class="weather-left">
                   <div class="weather-anim-box" id="wCardIcon"></div>
@@ -2570,7 +3432,13 @@
                     <div class="weather-feels-label tabular" id="wCardFeels">Feels --</div>
                   </div>
                 </div>
+                <div class="weather-right tabular">
+                  <div class="w-hilo-pill" id="wCardHiLo">H --° · L --°</div>
+                  <div class="mini-chip accent" id="wCardUvBadge">UV --</div>
+                  <div class="w-sun-line">☀ 07:05 · 🌙 19:04</div>
+                </div>
               </div>
+              <div class="weather-hourly-mini tabular" id="wCardHourlyStrip"></div>
               <div class="weather-metrics-grid tabular">
                 <div class="w-metric"><span class="w-m-lbl">Rain</span><span class="w-m-val" id="wCardRain">--%</span></div>
                 <div class="w-metric"><span class="w-m-lbl">Humid</span><span class="w-m-val" id="wCardHum">--%</span></div>
@@ -2587,6 +3455,7 @@
             <div class="widget-head">
               <div class="widget-kicker"><span>⚡</span><span>Quick Launch Hub</span></div>
               <div class="widget-head-right">
+                <span class="mini-chip">${list.length} Apps</span>
                 <button type="button" class="mini-chip accent" data-add-shortcut="1">+ Add</button>
               </div>
             </div>
@@ -2597,9 +3466,10 @@
               <div class="sc-grid">
                 ${list.map(item => `
                   <button type="button" class="sc-tile" data-launch-url="${esc(item.url)}" data-launch-title="${esc(item.title)}"
-                    style="--tile-accent:${item.color};--tile-glow:${item.color}33;--tile-bg:${item.color}22;--tile-border:${item.color}55;">
+                    style="--tile-accent:${item.color};--tile-glow:${item.color}36;--tile-bg:${item.color}24;--tile-border:${item.color}5c;">
                     <div class="sc-icon-box">${renderScIcon(item.icon, item.title)}</div>
                     <div class="sc-name">${esc(item.title)}</div>
+                    <div class="sc-sub">${esc(item.cat)}</div>
                   </button>
                 `).join('')}
               </div>
@@ -2611,45 +3481,64 @@
             <div class="widget-head">
               <div class="widget-kicker"><span>🧭</span><span>Drive &amp; 3D Compass</span></div>
               <div class="widget-head-right">
+                <span class="mini-chip ${RT.gpsLive || RT.demoDrive ? 'live-ok' : ''}" id="dCardGpsStatus">${RT.demoDrive ? '● DEMO' : (RT.gpsLive ? '● GPS LIVE' : '● STANDBY')}</span>
                 <span class="mini-chip accent" id="dCardUnit">${S.driveUnit.toUpperCase()}</span>
               </div>
             </div>
             <div class="drive-body" data-open-modal="driveModal">
-              <div class="drive-speed-col">
-                <div class="speed-arc-wrap">
-                  <svg viewBox="0 0 180 110" width="100%" height="100%">
-                    <path d="M 20 96 A 70 70 0 0 1 160 96" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="12" stroke-linecap="round"/>
-                    <path id="speedArcPath" d="M 20 96 A 70 70 0 0 1 160 96" fill="none" stroke="var(--accent)" stroke-width="12" stroke-linecap="round" stroke-dasharray="220" stroke-dashoffset="220"/>
-                  </svg>
-                  <div class="speed-readout">
-                    <span class="speed-val tabular" id="dCardSpeed">0</span>
-                    <span class="speed-unit" id="dCardSpeedUnit">km/h</span>
+              <div class="drive-top-split">
+                <div class="drive-speed-col">
+                  <div class="speed-arc-wrap">
+                    <svg viewBox="0 0 200 124" preserveAspectRatio="xMidYMid meet">
+                      <defs>
+                        <linearGradient id="spdGrad" x1="0" y1="0" x2="1" y2="0">
+                          <stop offset="0%" stop-color="var(--accent)"/>
+                          <stop offset="65%" stop-color="#f59e0b"/>
+                          <stop offset="100%" stop-color="#f43f5e"/>
+                        </linearGradient>
+                      </defs>
+                      ${Array.from({length: 13}, (_, i) => {
+                        const deg = -180 + i * 15;
+                        const rad = deg * Math.PI / 180;
+                        const x1 = 100 + 86 * Math.cos(rad), y1 = 106 + 86 * Math.sin(rad);
+                        const x2 = 100 + 78 * Math.cos(rad), y2 = 106 + 78 * Math.sin(rad);
+                        return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,255,255,${i%2===0?0.34:0.15})" stroke-width="${i%2===0?2:1.2}" stroke-linecap="round"/>`;
+                      }).join('')}
+                      <path d="M 24 106 A 76 76 0 0 1 176 106" fill="none" stroke="rgba(255,255,255,0.11)" stroke-width="13" stroke-linecap="round"/>
+                      <path id="speedArcPath" d="M 24 106 A 76 76 0 0 1 176 106" fill="none" stroke="url(#spdGrad)" stroke-width="13" stroke-linecap="round" stroke-dasharray="239" stroke-dashoffset="239"/>
+                    </svg>
+                    <div class="speed-readout">
+                      <span class="speed-val tabular" id="dCardSpeed">0</span>
+                      <span class="speed-unit" id="dCardSpeedUnit">km/h</span>
+                    </div>
                   </div>
+                  <div class="drive-road-pill" id="dCardRoad">📍 ${esc(RT.gpsPlace || 'GPS Standby')}</div>
                 </div>
-                <div class="drive-mini-stats tabular">
-                  <div class="d-stat"><div class="d-stat-k">Trip</div><div class="d-stat-v" id="dCardTrip">12.4 km</div></div>
-                  <div class="d-stat"><div class="d-stat-k">Max</div><div class="d-stat-v" id="dCardMax">84</div></div>
-                  <div class="d-stat"><div class="d-stat-k">Alt</div><div class="d-stat-v" id="dCardAlt">18 m</div></div>
+                <div class="compass-3d-col">
+                  <div class="compass-3d-stage">
+                    <div class="compass-3d-pointer"></div>
+                    <div class="compass-3d-bezel"></div>
+                    <div class="compass-3d-ring" id="dCardCompassRing">
+                      <svg viewBox="0 0 120 120" preserveAspectRatio="xMidYMid meet">
+                        <circle cx="60" cy="60" r="54" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1.5" stroke-dasharray="3 5"/>
+                        <text x="60" y="18" text-anchor="middle" fill="#f43f5e" font-size="14" font-weight="900">N</text>
+                        <text x="104" y="64" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="800">E</text>
+                        <text x="60" y="110" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="800">S</text>
+                        <text x="16" y="64" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="800">W</text>
+                        <polygon points="60,25 55,60 65,60" fill="#f43f5e"/>
+                        <polygon points="60,95 55,60 65,60" fill="rgba(226,232,240,0.45)"/>
+                        <circle cx="60" cy="60" r="4.5" fill="#fff"/>
+                      </svg>
+                    </div>
+                  </div>
+                  <div class="compass-heading-pill tabular" id="dCardHeading">292° WNW</div>
                 </div>
               </div>
-              <div class="compass-3d-col">
-                <div class="compass-3d-stage">
-                  <div class="compass-3d-pointer"></div>
-                  <div class="compass-3d-bezel"></div>
-                  <div class="compass-3d-ring" id="dCardCompassRing">
-                    <svg viewBox="0 0 120 120" width="100%" height="100%">
-                      <circle cx="60" cy="60" r="54" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" stroke-dasharray="3 5"/>
-                      <text x="60" y="18" text-anchor="middle" fill="#f43f5e" font-size="14" font-weight="900">N</text>
-                      <text x="104" y="64" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="800">E</text>
-                      <text x="60" y="110" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="800">S</text>
-                      <text x="16" y="64" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="800">W</text>
-                      <polygon points="60,26 55,60 65,60" fill="#f43f5e"/>
-                      <polygon points="60,94 55,60 65,60" fill="rgba(226,232,240,0.45)"/>
-                      <circle cx="60" cy="60" r="4.5" fill="#fff"/>
-                    </svg>
-                  </div>
-                </div>
-                <div class="compass-heading-pill tabular" id="dCardHeading">292° WNW</div>
+              <div class="drive-mini-stats tabular">
+                <div class="d-stat"><div class="d-stat-k">Trip</div><div class="d-stat-v" id="dCardTrip">12.4 km</div></div>
+                <div class="d-stat"><div class="d-stat-k">Max</div><div class="d-stat-v" id="dCardMax">84</div></div>
+                <div class="d-stat"><div class="d-stat-k">Time</div><div class="d-stat-v" id="dCardTime">18m</div></div>
+                <div class="d-stat"><div class="d-stat-k">Alt</div><div class="d-stat-v" id="dCardAlt">18 m</div></div>
               </div>
             </div>
           `;
@@ -2695,6 +3584,9 @@
         const ampmEl = document.getElementById('liveDigitalAmPm');
         if (ampmEl) { ampmEl.textContent = ampm; ampmEl.style.display = S.use24h ? 'none' : 'inline-block'; }
 
+        const sweepEl = document.getElementById('liveSecSweep');
+        if (sweepEl) sweepEl.style.width = `${((s + 1) / 60 * 100).toFixed(1)}%`;
+
         // Analog hands
         const anaH = document.getElementById('anaHour');
         if (anaH) {
@@ -2708,7 +3600,7 @@
           if (anaMini) anaMini.textContent = S.use24h ? hhmmss : `${hhmmss} ${ampm}`;
         }
 
-        // Date & Exclusive Ethnic Line (follows GPS auto time zone when crossing borders)
+        // Date & Exclusive Ethnic Line
         const gregOpts = { weekday:'short', day:'numeric', month:'short', year:'numeric' };
         if (activeTz) gregOpts.timeZone = activeTz;
         let greg = '';
@@ -2727,7 +3619,34 @@
         const aEth = document.getElementById('anaEthnicSub');
         if (aEth) aEth.textContent = ethLine;
 
-        // Show subtle GPS TZ indicator whenever auto-detected GPS zone differs from device default
+        // Next Holiday & Alarm pills + Daylight bar
+        const holPill = document.getElementById('liveNextHolPill');
+        if (holPill) {
+          const nh = getNextHolidaySummary(wall);
+          if (nh) {
+            holPill.textContent = nh.days === 0 ? `🎉 Today: ${nh.name}` : `🎉 ${nh.name} · ${nh.days}d`;
+            holPill.style.display = 'inline-flex';
+          } else {
+            holPill.style.display = 'none';
+          }
+        }
+        const almPill = document.getElementById('liveNextAlarmPill');
+        if (almPill) {
+          const na = getNextActiveAlarm();
+          if (na) {
+            almPill.textContent = `⏰ ${na.time} · ${na.label}`;
+            almPill.style.display = 'inline-flex';
+          } else {
+            almPill.style.display = 'none';
+          }
+        }
+        const dlFill = document.getElementById('liveDaylightFill');
+        if (dlFill) {
+          const dl = getDaylightProgress(wall);
+          dlFill.style.width = `${dl.pct}%`;
+        }
+
+        // Subtle GPS TZ badge when crossing into a different country TZ
         const tzBadge = document.getElementById('liveClockTzBadge');
         if (tzBadge) {
           if (S.autoTzOn && activeTz && DEVICE_LOCAL_TZ && activeTz !== DEVICE_LOCAL_TZ) {
@@ -2769,6 +3688,43 @@
         set('wCardWind', fmtWind(d1.windKmh));
         set('wCardPress', fmtPress(d1.pressHpa));
         set('wCardDualMini', `${r2.name.split(',')[0]} ${fmtTempNum(d2.tempC)}`);
+
+        // Hi / Lo & UV Comfort
+        const todayDay = d1.daily && d1.daily[0];
+        const hiC = todayDay ? todayDay.hi : (d1.tempC + 3);
+        const loC = todayDay ? todayDay.lo : (d1.tempC - 4);
+        set('wCardHiLo', `H ${fmtTempNum(hiC)} · L ${fmtTempNum(loC)}`);
+        const uvLvl = d1.uv >= 8 ? 'High' : (d1.uv >= 4 ? 'Mod' : 'Low');
+        set('wCardUvBadge', `UV ${d1.uv} · ${uvLvl}`);
+
+        // Populated 4-hour mini forecast strip directly on card
+        const strip = document.getElementById('wCardHourlyStrip');
+        if (strip) {
+          const wall = getZonedWallDate(new Date(), getActiveClockTimeZone());
+          const hrs = (d1.hourly && d1.hourly.length >= 4) ? d1.hourly.slice(0, 4) : Array.from({length: 4}, (_, i) => {
+            const hr = (wall.getHours() + i + 1) % 24;
+            return {
+              lbl: `${pad2(hr)}:00`,
+              tC: d1.tempC + Math.round(Math.sin(i * 0.8) * 2),
+              rain: Math.max(5, Math.min(95, d1.rain + (i % 2 === 0 ? 5 : -10))),
+              code: d1.code
+            };
+          });
+          strip.innerHTML = hrs.map((h, idx) => {
+            const hHour = parseInt(String(h.lbl).slice(0, 2), 10);
+            const hIsDay = (hHour >= 7 && hHour < 19) ? 1 : 0;
+            const hMeta = getWeatherMeta(h.code != null ? h.code : d1.code, hIsDay);
+            return `
+              <div class="w-hr-item">
+                <span class="w-hr-time">${esc(h.lbl)}</span>
+                <div class="w-hr-icon">${renderAnimatedWeatherSvg(hMeta.theme, 26)}</div>
+                <span class="w-hr-temp">${fmtTempNum(h.tC)}</span>
+                <div class="w-hr-rainbar"><div class="w-hr-rainfill" style="width:${Math.max(6, Math.min(100, h.rain))}%;"></div></div>
+                <span class="w-hr-rainlbl">💧${Math.round(h.rain)}%</span>
+              </div>
+            `;
+          }).join('');
+        }
       }
 
       function updateLiveDrive() {
@@ -2778,7 +3734,14 @@
         set('dCardSpeedUnit', sp.unit);
         set('dCardTrip', fmtDist(RT.tripKm));
         set('dCardMax', fmtSpeed(RT.maxKmh).val);
+        set('dCardTime', `${Math.max(0, Math.floor(RT.tripSec / 60))}m`);
         set('dCardAlt', fmtAlt(RT.altM));
+        set('dCardRoad', `📍 ${RT.gpsPlace || 'GPS Standby'}`);
+        const gpsBadge = document.getElementById('dCardGpsStatus');
+        if (gpsBadge) {
+          gpsBadge.textContent = RT.demoDrive ? '● DEMO' : (RT.gpsLive ? '● GPS LIVE' : '● STANDBY');
+          gpsBadge.classList.toggle('live-ok', RT.gpsLive || RT.demoDrive);
+        }
         const hDeg = Math.round(((RT.heading % 360) + 360) % 360);
         set('dCardHeading', `${hDeg}° ${degToCardinal(hDeg)}`);
         const ring = document.getElementById('dCardCompassRing');
@@ -2786,7 +3749,7 @@
         const arc = document.getElementById('speedArcPath');
         if (arc) {
           const pct = Math.min(1, RT.speedKmh / 160);
-          arc.setAttribute('stroke-dashoffset', String(Math.round(220 * (1 - pct))));
+          arc.setAttribute('stroke-dashoffset', String(Math.round(239 * (1 - pct))));
         }
         // Also update drive modal live elements if open
         const mSp = document.getElementById('dmSpeedVal');
@@ -2808,22 +3771,56 @@
 
         if (S.ethnic === 'malay') {
           const sol = getSolatTimes(S.jakimZone);
+          const hijri = getHijri(now);
           const keys = [['subuh','Subuh'],['syuruk','Syuruk'],['zohor','Zohor'],['asar','Asar'],['maghrib','Maghrib'],['isyak','Isyak']];
           const nowM = now.getHours() * 60 + now.getMinutes();
-          let nextK = 'subuh', nextName = 'Subuh', nextT = sol.times.subuh, diffM = 60;
-          for (const [k, lbl] of keys) {
+          let nextK = 'subuh', nextName = 'Subuh', nextT = sol.times.subuh, diffM = 60, prevM = 0, targetM = 356;
+          let found = false;
+          for (let i = 0; i < keys.length; i++) {
+            const [k, lbl] = keys[i];
             const [hh, mm] = sol.times[k].split(':').map(Number);
             const tot = hh * 60 + mm;
-            if (tot > nowM) { nextK = k; nextName = lbl; nextT = sol.times[k]; diffM = tot - nowM; break; }
+            if (tot > nowM) {
+              nextK = k; nextName = lbl; nextT = sol.times[k]; diffM = tot - nowM;
+              targetM = tot;
+              if (i > 0) {
+                const [ph, pm] = sol.times[keys[i-1][0]].split(':').map(Number);
+                prevM = ph * 60 + pm;
+              } else {
+                prevM = 0;
+              }
+              found = true;
+              break;
+            }
           }
+          if (!found) {
+            const [sh, sm] = sol.times.subuh.split(':').map(Number);
+            diffM = (1440 - nowM) + (sh * 60 + sm);
+            prevM = 1217; targetM = 1440 + sh * 60 + sm;
+          }
+          const span = Math.max(1, targetM - prevM);
+          const elapsed = Math.max(0, Math.min(span, (found ? nowM : nowM) - prevM));
+          const progPct = Math.round((elapsed / span) * 100);
+
           body.innerHTML = `
             <div class="ethnic-banner malay">
-              <div>
-                <div style="font-size:10px;font-weight:800;color:#6ee7b7;text-transform:uppercase;">${sol.zone.code} • ${sol.zone.name}</div>
-                <div style="font-size:17px;font-weight:800;">${nextName} • ${nextT}</div>
+              <div style="min-width:0;">
+                <div class="ethnic-banner-kicker" style="color:#6ee7b7;text-transform:uppercase;">${sol.zone.code} • ${sol.zone.name}</div>
+                <div class="ethnic-banner-main">${nextName} • ${nextT}</div>
               </div>
-              <div class="tabular" style="font-size:13px;font-weight:800;color:#a7f3d0;background:rgba(6,78,59,0.6);padding:5px 9px;border-radius:9px;">
+              <div class="ethnic-banner-badge tabular" style="color:#a7f3d0;background:rgba(6,78,59,0.65);">
                 in ${Math.floor(diffM/60)}h ${pad2(diffM%60)}m
+              </div>
+            </div>
+            <div class="ethnic-progress-bar"><div class="ethnic-progress-fill" style="width:${progPct}%;"></div></div>
+            <div class="ethnic-facts-grid">
+              <div class="e-fact-box">
+                <span class="e-fact-k">Tarikh Hijrah</span>
+                <span class="e-fact-v" style="color:#a7f3d0;">${esc(hijri.full)}</span>
+              </div>
+              <div class="e-fact-box">
+                <span class="e-fact-k">Arah Kiblat • Imsak</span>
+                <span class="e-fact-v tabular">🕋 291.6° · ${sol.times.imsak}</span>
               </div>
             </div>
             <div class="ethnic-grid-mini tabular">
@@ -2837,32 +3834,82 @@
           `;
         } else if (S.ethnic === 'chinese') {
           const ch = getChinese(now);
+          const shichenFull = [
+            '子时 23-01 · 吉','丑时 01-03 · 凶','寅时 03-05 · 吉','卯时 05-07 · 吉',
+            '辰时 07-09 · 凶','巳时 09-11 · 吉','午时 11-13 · 吉','未时 13-15 · 凶',
+            '申时 15-17 · 吉','酉时 17-19 · 吉','戌时 19-21 · 凶','亥时 21-23 · 吉'
+          ];
+          const curIdx = Math.floor(((now.getHours() + 1) % 24) / 2);
+          const sunLon = getSunLon(now);
+          const degLeft = 15 - (sunLon % 15);
+          const daysToNext = Math.max(1, Math.round(degLeft / 0.9856));
+
           body.innerHTML = `
             <div class="ethnic-banner chinese">
-              <div>
-                <div style="font-size:10px;font-weight:800;color:#fda4af;">二十四节气 • ${ch.solarTerm.en}</div>
-                <div style="font-size:17px;font-weight:800;">${ch.yearName}年 ${ch.lunarMonth}${ch.lunarDay}</div>
+              <div style="min-width:0;">
+                <div class="ethnic-banner-kicker" style="color:#fda4af;">二十四节气 • ${ch.solarTerm.en}</div>
+                <div class="ethnic-banner-main">${ch.yearName}年 ${ch.lunarMonth}${ch.lunarDay}</div>
               </div>
-              <div style="font-size:15px;font-weight:900;color:#fde68a;background:rgba(159,18,57,0.5);padding:5px 10px;border-radius:10px;">${ch.solarTerm.zh}</div>
+              <div class="ethnic-banner-badge" style="color:#fde68a;background:rgba(159,18,57,0.58);">${ch.solarTerm.zh}</div>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px;">
-              <span style="padding:4px 8px;border-radius:8px;background:rgba(16,185,129,0.16);color:#6ee7b7;font-weight:700;">宜: 出行 • 祈福 • 交易</span>
-              <span style="padding:4px 8px;border-radius:8px;background:rgba(244,63,94,0.16);color:#fda4af;font-weight:700;">忌: 动土 • 远航</span>
+            <div class="ethnic-facts-grid">
+              <div class="e-fact-box highlight">
+                <span class="e-fact-k">当前时辰 Shichen</span>
+                <span class="e-fact-v" style="color:#fde68a;">${shichenFull[curIdx]}</span>
+              </div>
+              <div class="e-fact-box">
+                <span class="e-fact-k">下节气 Next Term</span>
+                <span class="e-fact-v">${ch.nextSolarTerm.zh} · ${daysToNext}天后</span>
+              </div>
+              <div class="e-fact-box">
+                <span class="e-fact-k">吉神方位 Deity</span>
+                <span class="e-fact-v">财: 正东 · 喜: 东南</span>
+              </div>
+              <div class="e-fact-box">
+                <span class="e-fact-k">冲煞 • 幸运数</span>
+                <span class="e-fact-v">冲猴煞北 · 数 3,8,9</span>
+              </div>
+            </div>
+            <div class="ethnic-chips-row">
+              <span class="ethnic-chip" style="background:rgba(16,185,129,0.18);color:#6ee7b7;">宜: 出行 • 祈福 • 交易</span>
+              <span class="ethnic-chip" style="background:rgba(244,63,94,0.18);color:#fda4af;">忌: 动土 • 远航</span>
             </div>
           `;
         } else if (S.ethnic === 'tamil') {
           const tm = getTamil(now);
+          const rahuByDay = ['16:30–18:00','07:30–09:00','15:00–16:30','12:00–13:30','13:30–15:00','10:30–12:00','09:00–10:30'];
+          const yamaByDay = ['12:00–13:30','10:30–12:00','09:00–10:30','07:30–09:00','06:00–07:30','15:00–16:30','13:30–15:00'];
+          const dow = now.getDay();
+
           body.innerHTML = `
             <div class="ethnic-banner tamil">
-              <div>
-                <div style="font-size:10px;font-weight:800;color:#fdba74;">${tm.yearEn} • ${tm.yearTa}</div>
-                <div style="font-size:16px;font-weight:800;">${tm.monthEn} ${tm.day} (${tm.monthTa})</div>
+              <div style="min-width:0;">
+                <div class="ethnic-banner-kicker" style="color:#fdba74;">${tm.yearEn} • ${tm.yearTa} (${tm.weekdayTa})</div>
+                <div class="ethnic-banner-main">${tm.monthEn} ${tm.day} (${tm.monthTa})</div>
               </div>
-              <div style="font-size:11.5px;font-weight:800;color:#ffedd5;background:rgba(154,52,18,0.55);padding:5px 9px;border-radius:9px;">${tm.tithi}</div>
+              <div class="ethnic-banner-badge" style="color:#ffedd5;background:rgba(154,52,18,0.58);">${tm.tithi}</div>
             </div>
-            <div style="display:flex;justify-content:space-between;gap:6px;font-size:11px;color:var(--text-secondary);">
-              <span>★ ${tm.nakshatra}</span>
-              <span style="color:#6ee7b7;font-weight:700;">நல்ல நேரம்: 07:45–08:45</span>
+            <div class="ethnic-facts-grid">
+              <div class="e-fact-box highlight">
+                <span class="e-fact-k">நட்சத்திரம் Star</span>
+                <span class="e-fact-v" style="color:#fdba74;">★ ${tm.nakshatra}</span>
+              </div>
+              <div class="e-fact-box">
+                <span class="e-fact-k">பக்ஷம் Paksha</span>
+                <span class="e-fact-v">${tm.paksha.split(' ')[0]}</span>
+              </div>
+              <div class="e-fact-box">
+                <span class="e-fact-k">நல்ல நேரம் Good</span>
+                <span class="e-fact-v tabular" style="color:#6ee7b7;">07:45–08:45</span>
+              </div>
+              <div class="e-fact-box">
+                <span class="e-fact-k">ராகு காலம் Rahu</span>
+                <span class="e-fact-v tabular" style="color:#fda4af;">${rahuByDay[dow]}</span>
+              </div>
+            </div>
+            <div class="ethnic-chips-row">
+              <span class="ethnic-chip" style="background:rgba(245,158,11,0.18);color:#fcd34d;">எமகண்டம்: ${yamaByDay[dow]}</span>
+              <span class="ethnic-chip" style="background:rgba(255,255,255,0.07);color:var(--text-secondary);">சூலம்: வடக்கு</span>
             </div>
           `;
         }
@@ -2928,7 +3975,8 @@
                 parsedHours.push({
                   lbl: String(j.hourly.time[i]).slice(11, 16),
                   tC: j.hourly.temperature_2m?.[i] ?? j.current.temperature_2m,
-                  rain: j.hourly.precipitation_probability?.[i] ?? 20
+                  rain: j.hourly.precipitation_probability?.[i] ?? 20,
+                  code: j.hourly.weather_code?.[i] ?? j.current.weather_code
                 });
               }
             }
@@ -3542,6 +4590,81 @@
               </div>
             </div>
           `;
+        } else if (RT.settingsTab === 'backdrop') {
+          const eff = resolveEffectiveBackdropId();
+          const effMeta = BACKDROP_STYLES.find(b => b.id === eff);
+          body.innerHTML = `
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div>
+                  <div style="font-size:13px;font-weight:800;">Cockpit Scenic Backdrop Style</div>
+                  <div style="font-size:11px;color:var(--text-secondary);">Active artwork: ${esc(effMeta ? effMeta.name : eff)}</div>
+                </div>
+                <button type="button" class="${S.backdropMotion?'btn-primary':'btn-ghost'}" id="setBdMotionToggle" style="height:34px;">Ambient Motion: ${S.backdropMotion?'ON':'OFF'}</button>
+              </div>
+              <div class="backdrop-picker-grid">
+                ${BACKDROP_STYLES.map(b => `
+                  <button type="button" class="bd-card ${S.backdropId===b.id?'active':''}" data-bd-id="${b.id}">
+                    <span class="bd-card-title">${b.name}</span>
+                    <span class="bd-card-desc">${b.desc}</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="font-row">
+                <div>
+                  <div class="font-row-title">Backdrop Opacity</div>
+                  <div class="font-row-sub">Controls visibility of the scenic background artwork</div>
+                </div>
+                <button type="button" class="font-step-btn" data-bd-step="backdropOpacity:-5">−</button>
+                <input type="range" class="cockpit-range" id="setBdOpacity" min="0" max="100" step="5" value="${S.backdropOpacity}">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="font-step-btn" data-bd-step="backdropOpacity:5">+</button>
+                  <span class="font-pct-badge tabular" id="lblBdOpacity">${S.backdropOpacity}%</span>
+                </div>
+              </div>
+              <div class="font-row">
+                <div>
+                  <div class="font-row-title">Card Glass Opacity</div>
+                  <div class="font-row-sub">Lower = more translucent frosted cards over backdrop</div>
+                </div>
+                <button type="button" class="font-step-btn" data-bd-step="cardGlassAlpha:-5">−</button>
+                <input type="range" class="cockpit-range" id="setCardGlass" min="45" max="95" step="5" value="${S.cardGlassAlpha}">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="font-step-btn" data-bd-step="cardGlassAlpha:5">+</button>
+                  <span class="font-pct-badge tabular" id="lblCardGlass">${S.cardGlassAlpha}%</span>
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (RT.settingsTab === 'fonts') {
+          const f = S.fonts || defaultState.fonts;
+          body.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div style="font-size:12px;color:var(--text-secondary);">Auto IHU Scale: <strong style="color:var(--accent);" class="tabular">${Math.round((RT.uiScale || 1) * 100)}%</strong> • Adjust overall or individual elements live</div>
+              <button type="button" class="btn-ghost" id="resetFontsBtn" style="height:34px;">↺ Reset All Fonts (100%)</button>
+            </div>
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+              ${FONT_SCOPES.map(sc => {
+                const val = Math.max(75, Math.min(160, Number(f[sc.key] || 100)));
+                return `
+                  <div class="font-row">
+                    <div>
+                      <div class="font-row-title">${sc.label}</div>
+                      <div class="font-row-sub">${sc.sub}</div>
+                    </div>
+                    <button type="button" class="font-step-btn" data-font-step="${sc.key}:-5">−</button>
+                    <input type="range" class="cockpit-range" data-font-range="${sc.key}" min="75" max="160" step="5" value="${val}">
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <button type="button" class="font-step-btn" data-font-step="${sc.key}:5">+</button>
+                      <span class="font-pct-badge tabular" id="fontPct_${sc.key}">${val}%</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
         } else if (RT.settingsTab === 'units') {
           body.innerHTML = `
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:12px;">
@@ -3598,11 +4721,20 @@
         vx: (Math.random() - 0.5) * 0.0015, vy: 0.001 + Math.random() * 0.004, a: Math.random() * Math.PI * 2
       }));
 
+      const bgParticles = Array.from({length: 36}, () => ({
+        x: Math.random(), y: Math.random(), r: 1.1 + Math.random() * 2.6,
+        vx: (Math.random() - 0.5) * 0.0007, vy: 0.0004 + Math.random() * 0.0014, a: Math.random() * Math.PI * 2
+      }));
+      let lastBgDrawMs = 0;
+
+      function needsBackdropAnim() {
+        return !document.hidden && !!S.backdropMotion && resolveEffectiveBackdropId() !== 'none' && Number(S.backdropOpacity || 0) > 0;
+      }
+
       function syncCanvasLoop() {
-        const need = !document.hidden && (
-          document.getElementById('weatherModal')?.classList.contains('open') ||
-          document.getElementById('ethnicModal')?.classList.contains('open')
-        );
+        const wOpen = document.getElementById('weatherModal')?.classList.contains('open');
+        const eOpen = document.getElementById('ethnicModal')?.classList.contains('open');
+        const need = !document.hidden && (wOpen || eOpen || needsBackdropAnim());
         if (need && !RT.rafId) {
           RT.rafId = requestAnimationFrame(animLoop);
         } else if (!need && RT.rafId) {
@@ -3611,12 +4743,86 @@
         }
       }
 
-      function animLoop() {
+      function drawBackdropParticles(nowMs) {
+        const cv = document.getElementById('backdropCanvas');
+        if (!cv) return;
+        const ctx = cv.getContext('2d');
+        if (!ctx) return;
+        const cw = cv.clientWidth, ch = cv.clientHeight;
+        if (!cw || !ch) return;
+        if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+        ctx.clearRect(0, 0, cw, ch);
+
+        const effId = resolveEffectiveBackdropId();
+        if (effId === 'none' || !S.backdropMotion) return;
+        const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
+        const t = nowMs * 0.0005;
+
+        if (effId === 'snow_mist') {
+          bgParticles.forEach(p => {
+            p.y = (p.y + p.vy * 0.85) % 1;
+            p.x = (p.x + Math.sin(t + p.a) * 0.00045 + 1) % 1;
+            ctx.fillStyle = `rgba(224, 242, 254, ${(0.22 + 0.35 * Math.abs(Math.sin(t + p.a))).toFixed(2)})`;
+            ctx.beginPath(); ctx.arc(p.x * cw, p.y * ch, p.r * 1.15, 0, Math.PI * 2); ctx.fill();
+          });
+        } else if (effId === 'sakura_bloom') {
+          bgParticles.forEach(p => {
+            p.y = (p.y + p.vy * 0.75) % 1;
+            p.x = (p.x + Math.sin(t * 1.3 + p.a) * 0.0008 + 1) % 1;
+            ctx.save();
+            ctx.translate(p.x * cw, p.y * ch);
+            ctx.rotate(t + p.a);
+            ctx.fillStyle = 'rgba(244, 114, 182, 0.38)';
+            ctx.beginPath(); ctx.ellipse(0, 0, p.r * 1.8, p.r * 0.9, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+          });
+        } else if (effId === 'horizon_grid' || effId === 'carbon_sport') {
+          // Subtle radar sweep + drifting telemetry motes
+          ctx.save();
+          ctx.strokeStyle = accent;
+          ctx.globalAlpha = 0.14;
+          ctx.lineWidth = 1.6;
+          const cx = cw * (effId === 'carbon_sport' ? 0.80 : 0.50);
+          const cy = ch * 0.52;
+          const rad = ((t * 95) % Math.max(cw, ch) * 0.55);
+          ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+          bgParticles.forEach(p => {
+            p.x = (p.x + p.vx * 1.6 + 1) % 1;
+            p.y = (p.y - p.vy * 0.5 + 1) % 1;
+            ctx.fillStyle = accent;
+            ctx.globalAlpha = 0.22;
+            ctx.beginPath(); ctx.arc(p.x * cw, p.y * ch, p.r * 0.8, 0, Math.PI * 2); ctx.fill();
+          });
+          ctx.globalAlpha = 1;
+        } else {
+          // Aurora, Islamic Geo, Mandala Gold, Starfield: twinkling luminous dust
+          bgParticles.forEach(p => {
+            p.x = (p.x + p.vx + 1) % 1;
+            p.y = (p.y - p.vy * 0.35 + 1) % 1;
+            const alpha = 0.14 + 0.34 * (0.5 + 0.5 * Math.sin(t * 2.2 + p.a));
+            ctx.fillStyle = effId === 'mandala_gold' ? `rgba(251,191,36,${alpha.toFixed(2)})`
+              : (effId === 'islamic_geo' ? `rgba(110,231,183,${alpha.toFixed(2)})` : accent);
+            ctx.globalAlpha = effId === 'aurora' || effId === 'starfield' ? alpha : 1;
+            ctx.beginPath(); ctx.arc(p.x * cw, p.y * ch, p.r, 0, Math.PI * 2); ctx.fill();
+          });
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      function animLoop(nowMs) {
         RT.rafId = null;
         if (document.hidden) return;
         const wOpen = document.getElementById('weatherModal').classList.contains('open');
         const eOpen = document.getElementById('ethnicModal').classList.contains('open');
-        if (!wOpen && !eOpen) return;
+        const bgOn = needsBackdropAnim();
+        if (!wOpen && !eOpen && !bgOn) return;
+
+        // Throttle ambient backdrop canvas to ~24 fps for low thermal / GPU footprint in car
+        if (bgOn && (!nowMs || nowMs - lastBgDrawMs >= 42)) {
+          lastBgDrawMs = nowMs || performance.now();
+          drawBackdropParticles(lastBgDrawMs);
+        }
 
         if (wOpen) {
           const cv = document.getElementById('weatherCanvas');
@@ -3680,7 +4886,6 @@
             const g = ctx.createLinearGradient(0, 0, 0, H);
             g.addColorStop(0, 'rgba(154,52,18,0.38)'); g.addColorStop(1, 'rgba(14,15,24,0.96)');
             ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-            // Rotating golden Kolam / Mandala watermark
             ctx.save(); ctx.translate(W * 0.5, H * 0.5); ctx.rotate(t * 0.35);
             ctx.strokeStyle = 'rgba(251,191,36,0.12)'; ctx.lineWidth = 1.5;
             for (let i = 0; i < 12; i++) {
@@ -3932,6 +5137,38 @@
         const sTab = t.closest('#settingsTabs [data-stab]')?.dataset.stab;
         if (sTab) { RT.settingsTab = sTab; renderSettingsModal(); return; }
         if (t.id === 'setAutoTzToggle') { S.autoTzOn = !S.autoTzOn; saveState(); updateLiveClock(); renderSettingsModal(); return; }
+        if (t.id === 'setBdMotionToggle') { S.backdropMotion = !S.backdropMotion; saveState(); applyBackdropVisuals(); renderSettingsModal(); return; }
+        const bdPick = t.closest('[data-bd-id]')?.dataset.bdId;
+        if (bdPick) { S.backdropId = bdPick; saveState(); applyBackdropVisuals(); renderSettingsModal(); return; }
+        const bdStep = t.closest('[data-bd-step]')?.dataset.bdStep;
+        if (bdStep) {
+          const [prop, dStr] = bdStep.split(':');
+          const minV = prop === 'cardGlassAlpha' ? 45 : 0;
+          const maxV = prop === 'cardGlassAlpha' ? 95 : 100;
+          S[prop] = Math.max(minV, Math.min(maxV, Number(S[prop] ?? 65) + Number(dStr)));
+          saveState(); applyBackdropVisuals();
+          const inp = document.getElementById(prop === 'cardGlassAlpha' ? 'setCardGlass' : 'setBdOpacity');
+          const lbl = document.getElementById(prop === 'cardGlassAlpha' ? 'lblCardGlass' : 'lblBdOpacity');
+          if (inp) inp.value = String(S[prop]);
+          if (lbl) lbl.textContent = S[prop] + '%';
+          return;
+        }
+        const fStep = t.closest('[data-font-step]')?.dataset.fontStep;
+        if (fStep) {
+          const [key, dStr] = fStep.split(':');
+          if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
+          S.fonts[key] = Math.max(75, Math.min(160, Number(S.fonts[key] || 100) + Number(dStr)));
+          saveState(); applyFontScales();
+          const rng = document.querySelector(`[data-font-range="${key}"]`);
+          const lbl = document.getElementById('fontPct_' + key);
+          if (rng) rng.value = String(S.fonts[key]);
+          if (lbl) lbl.textContent = S.fonts[key] + '%';
+          return;
+        }
+        if (t.id === 'resetFontsBtn') {
+          S.fonts = Object.assign({}, defaultState.fonts);
+          saveState(); applyFontScales(); renderSettingsModal(); showToast('All font sizes reset to 100%'); return;
+        }
         if (t.id === 'setDualTzToggle') { S.dualTzOn = !S.dualTzOn; saveState(); renderMatrix(); renderSettingsModal(); return; }
         if (t.id === 'setWDualToggle') { S.weatherDualOn = !S.weatherDualOn; saveState(); renderMatrix(); renderSettingsModal(); return; }
         if (t.id === 'openMatrixFromSet') { closeModal('settingsModal'); openModal('matrixModal'); return; }
@@ -3944,6 +5181,8 @@
           } catch (ex) {}
           Object.assign(S, JSON.parse(JSON.stringify(defaultState)));
           applyActiveTheme();
+          applyFontScales();
+          applyBackdropVisuals();
           renderMatrix(); closeModal('settingsModal'); showToast('All settings reset to defaults');
           return;
         }
@@ -3970,7 +5209,7 @@
           if (pv && S.themeId !== 'permata_app') pv.value = S.themeId;
         }
         if (t.id === 'setEthnicSel') {
-          S.ethnic = t.value; saveState(); renderMatrix();
+          S.ethnic = t.value; saveState(); applyBackdropVisuals(); renderMatrix();
         }
         if (t.id === 'setDualTzSel' && t.value) { S.dualTz = t.value; saveState(); updateLiveClock(); }
         if (t.id === 'setDriveUnitSel') { S.driveUnit = t.value; saveState(); updateLiveDrive(); }
@@ -3986,6 +5225,29 @@
 
       document.addEventListener('input', e => {
         const t = e.target;
+        if (t.dataset && t.dataset.fontRange) {
+          const key = t.dataset.fontRange;
+          if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
+          S.fonts[key] = Math.max(75, Math.min(160, Number(t.value || 100)));
+          saveState(); applyFontScales();
+          const lbl = document.getElementById('fontPct_' + key);
+          if (lbl) lbl.textContent = S.fonts[key] + '%';
+          return;
+        }
+        if (t.id === 'setBdOpacity') {
+          S.backdropOpacity = Math.max(0, Math.min(100, Number(t.value || 0)));
+          saveState(); applyBackdropVisuals();
+          const lbl = document.getElementById('lblBdOpacity');
+          if (lbl) lbl.textContent = S.backdropOpacity + '%';
+          return;
+        }
+        if (t.id === 'setCardGlass') {
+          S.cardGlassAlpha = Math.max(45, Math.min(95, Number(t.value || 72)));
+          saveState(); applyBackdropVisuals();
+          const lbl = document.getElementById('lblCardGlass');
+          if (lbl) lbl.textContent = S.cardGlassAlpha + '%';
+          return;
+        }
         if (t.id === 'setDualTzSearch') {
           const sel = document.getElementById('setDualTzSel');
           const cnt = document.getElementById('setDualTzCount');
@@ -4010,24 +5272,54 @@
       const scalerEl = document.getElementById('deviceScaler');
       const bezelEl = document.getElementById('deviceBezel');
 
+      const cockpitShellEl = document.getElementById('cockpitShell');
+
+      function updateResponsiveScale() {
+        if (!cockpitShellEl) return;
+        const w = cockpitShellEl.clientWidth || window.innerWidth || 1153;
+        const h = cockpitShellEl.clientHeight || window.innerHeight || 800;
+        let sc;
+        if (w >= 820) {
+          // Auto-scale smoothly across 800x480, 1153x886, 1280x720, 1920x720 ultrawide, and 2K IHUs
+          sc = Math.min(w / 1060, h / 740);
+          sc = Math.max(0.78, Math.min(1.55, sc));
+          cockpitShellEl.classList.toggle('ih-compact', w < 940 || h < 560);
+          cockpitShellEl.classList.toggle('ih-ultrawide', (w / Math.max(1, h)) > 2.05);
+        } else {
+          sc = Math.max(0.88, Math.min(1.18, w / 390));
+          cockpitShellEl.classList.remove('ih-compact', 'ih-ultrawide');
+        }
+        RT.uiScale = sc;
+        document.documentElement.style.setProperty('--ui-scale', sc.toFixed(3));
+      }
+
       function applyViewport(vp) {
-        if (window.PermataStandbyBridge) { stageEl.className = 'stage mode-full'; return; }
+        if (window.PermataStandbyBridge) {
+          stageEl.className = 'stage mode-full';
+          updateResponsiveScale();
+          return;
+        }
         S.vp = vp; saveState();
         stageEl.className = 'stage mode-' + vp;
         document.querySelectorAll('[data-vp]').forEach(b => b.classList.toggle('active', b.dataset.vp === vp));
         updateScale();
       }
       function updateScale() {
-        if (window.PermataStandbyBridge) return;
-        if (S.vp === 'full') {
-          scalerEl.style.width = '100%'; scalerEl.style.height = '100%'; bezelEl.style.transform = 'none';
-          return;
+        if (!window.PermataStandbyBridge) {
+          if (S.vp === 'full') {
+            scalerEl.style.width = '100%'; scalerEl.style.height = '100%'; bezelEl.style.transform = 'none';
+          } else {
+            const tw = S.vp === 'car' ? 1153 : 390, th = S.vp === 'car' ? 886 : 844;
+            const sc = Math.min(Math.max(240, stageEl.clientWidth - 20) / tw, Math.max(240, stageEl.clientHeight - 20) / th, 1);
+            scalerEl.style.width = Math.round(tw * sc) + 'px';
+            scalerEl.style.height = Math.round(th * sc) + 'px';
+            bezelEl.style.transform = `scale(${sc.toFixed(4)})`;
+          }
         }
-        const tw = S.vp === 'car' ? 1153 : 390, th = S.vp === 'car' ? 886 : 844;
-        const sc = Math.min(Math.max(240, stageEl.clientWidth - 20) / tw, Math.max(240, stageEl.clientHeight - 20) / th, 1);
-        scalerEl.style.width = Math.round(tw * sc) + 'px';
-        scalerEl.style.height = Math.round(th * sc) + 'px';
-        bezelEl.style.transform = `scale(${sc.toFixed(4)})`;
+        updateResponsiveScale();
+      }
+      if (typeof ResizeObserver !== 'undefined' && cockpitShellEl) {
+        new ResizeObserver(() => updateResponsiveScale()).observe(cockpitShellEl);
       }
 
       document.querySelectorAll('[data-vp]').forEach(b => b.addEventListener('click', () => applyViewport(b.dataset.vp)));
@@ -4222,10 +5514,13 @@
       // Bootstrap
       const pvSel = document.getElementById('pvThemeSelect');
       pvSel.innerHTML = Object.values(PERMATA_THEMES).map(t => `<option value="${t.id}" ${t.id===S.themeId?'selected':''}>${t.name}</option>`).join('');
+      applyFontScales();
       applyActiveTheme();
+      applyBackdropVisuals();
       hydrateWeatherCache();
       hydrateAndroidLocation();
       applyViewport(S.vp || 'car');
+      updateResponsiveScale();
       renderMatrix();
       refreshStaleWeather(false);
       startLoops();
