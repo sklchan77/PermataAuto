@@ -580,7 +580,7 @@ public final class StandbyBridge {
 
 		Matcher tagMatcher = META_TAG_PATTERN.matcher(html);
 		if (!tagMatcher.find()) {
-			res.reason = "No Permata Cockpit update manifest (<meta name="permata-cockpit-manifest">) found. Only verified Permata Cockpit index.html releases can be hot-updated.";
+			res.reason = "No Permata Cockpit update manifest (<meta name=\"permata-cockpit-manifest\">) found. Only verified Permata Cockpit index.html releases can be hot-updated.";
 			return res;
 		}
 		String metaTag = tagMatcher.group();
@@ -591,7 +591,7 @@ public final class StandbyBridge {
 		} else {
 			Matcher mDouble = CONTENT_DOUBLE_Q.matcher(metaTag);
 			if (mDouble.find()) {
-				jsonRaw = mDouble.group(1).replace("&quot;", """).replace("&#34;", """);
+				jsonRaw = mDouble.group(1).replace("&quot;", "\"").replace("&#34;", "\"");
 			}
 		}
 		if (jsonRaw == null || jsonRaw.trim().isEmpty()) {
@@ -603,7 +603,7 @@ public final class StandbyBridge {
 			JSONObject obj = new JSONObject(jsonRaw);
 			String app = obj.optString("app", "");
 			if (!"permata_cockpit".equals(app)) {
-				res.reason = "Manifest app identifier mismatch (expected "permata_cockpit", found "" + app + "").";
+				res.reason = "Manifest app identifier mismatch (expected \"permata_cockpit\", found \"" + app + "\").";
 				return res;
 			}
 			res.htmlVersion = obj.optString("htmlVersion", "").trim();
