@@ -38,4 +38,6 @@
     <string name="sponsorblock_cat_filler_sub">Aggressive category; disabled by default.</string>
     <string name="youtube_pause_on_leave">Pause when leaving the screen</string>
     <string name="youtube_pause_on_leave_sub">Pause when Permata goes off screen and resume when it\'s back. Off: keep playing in the background</string>
+<string name="start_last_visited_url">Start with last visited URL</string>
+<string name="start_last_visited_url_sub">Open last visited page instead of Cockpit Standby Homepage</string>
 </resources>
