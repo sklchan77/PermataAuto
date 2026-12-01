@@ -248,9 +248,14 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 		v.onResume();
 		if (!(this instanceof YoutubeFragment) && StandbyBridge.isStandbyUrl(v.getUrl())) {
-			MainActivityDelegate.getActivityDelegate(getContext())
-					.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(v, a));
 			StandbyBridge sb = v.getStandbyBridge();
+			if (sb != null && sb.consumePendingReload()) {
+				v.clearCache(false);
+				v.loadUrl(StandbyBridge.STANDBY_URL);
+			} else {
+				MainActivityDelegate.getActivityDelegate(getContext())
+						.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(v, a));
+			}
 			if (sb != null) sb.startLocationUpdates();
 		}
 		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
@@ -306,9 +311,14 @@ public class WebBrowserFragment extends MainActivityFragment
 			v.invalidate();
 			v.requestLayout();
 			if (StandbyBridge.isStandbyUrl(v.getUrl())) {
-				MainActivityDelegate.getActivityDelegate(getContext())
-						.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(v, a));
 				StandbyBridge sb = v.getStandbyBridge();
+				if (sb != null && sb.consumePendingReload()) {
+					v.clearCache(false);
+					v.loadUrl(StandbyBridge.STANDBY_URL);
+				} else {
+					MainActivityDelegate.getActivityDelegate(getContext())
+							.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(v, a));
+				}
 				if (sb != null) sb.startLocationUpdates();
 			}
 			if (BuildConfig.AUTO && fullScreenOnResume) {
