@@ -7,9 +7,11 @@ import android.net.Uri;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.webkit.WebResourceErrorCompat;
 import androidx.webkit.WebViewClientCompat;
 
@@ -32,6 +34,9 @@ public class PermataWebClient extends WebViewClientCompat {
 
     @Override
     public void onPageStarted(WebView view, String url, Bitmap favicon) {
+        if (view instanceof PermataWebView pv && pv.getStandbyBridge() != null) {
+            pv.getStandbyBridge().onUrlUpdated(url);
+        }
         if (loading != null) {
             loading.accept(true);
         } else if (view.isShown()) {
@@ -65,7 +70,8 @@ public class PermataWebClient extends WebViewClientCompat {
         v.pageLoaded(url);
         f.onSuccess(a -> a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED));
 
-        if (view.getClass() == PermataWebView.class && url != null && !isYoutubeUri(Uri.parse(url))) {
+        if (view.getClass() == PermataWebView.class && url != null
+                && !isYoutubeUri(Uri.parse(url)) && !StandbyBridge.isStandbyUrl(url)) {
             String js = "try { " +
                 "  if (!window.__permataFrame) { " +
                 "    window.__permataFrame = document.createElement('iframe'); " +
@@ -152,6 +158,15 @@ public class PermataWebClient extends WebViewClientCompat {
                 "})();";
             view.evaluateJavascript(mediaObserverJs, null);
         }
+    }
+
+    @Nullable
+    @Override
+    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+        if (request != null && StandbyBridge.isStandbyUri(request.getUrl())) {
+            return StandbyBridge.interceptRequest(view.getContext(), request);
+        }
+        return super.shouldInterceptRequest(view, request);
     }
 
     @Override
