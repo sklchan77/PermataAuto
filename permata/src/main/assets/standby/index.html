@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.4.0","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"Added in-app local index.html hot-updater with internal file browser, manifest compatibility guard, instant/next-tab reload, and one-tap restore."}'>
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
     /* =========================================================================
@@ -1899,6 +1900,140 @@
       border-color: rgba(15, 23, 42, 0.18);
     }
     body.theme-light .toast { background: rgba(255, 255, 255, 0.96); }
+
+    /* =========================================================================
+       12. IN-APP LOCAL INDEX.HTML UPDATER & INTERNAL FILE BROWSER
+       ========================================================================= */
+    .updater-status-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .upd-stat-box {
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 12px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .upd-stat-k { font-size: 10px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; }
+    .upd-stat-v { font-size: 13px; font-weight: 800; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fb-quick-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .fb-path-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(6, 10, 18, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+    }
+    .fb-path-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .fb-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 245px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .fb-list::-webkit-scrollbar { width: 5px; }
+    .fb-list::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.32); border-radius: 99px; }
+    .fb-row {
+      min-height: 44px;
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      text-align: left;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .fb-row:hover {
+      background: rgba(255, 255, 255, 0.10);
+      border-color: var(--accent-border);
+    }
+    .fb-row.is-html {
+      border-color: rgba(56, 189, 248, 0.28);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .fb-row-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      flex: 1;
+    }
+    .fb-row-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .fb-row-meta {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .upd-alert-box {
+      border-radius: 14px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .upd-alert-box.ok {
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(52, 211, 153, 0.45);
+    }
+    .upd-alert-box.err {
+      background: rgba(244, 63, 94, 0.15);
+      border-color: rgba(251, 113, 133, 0.50);
+    }
+    .upd-notes-box {
+      border-radius: 12px;
+      padding: 10px 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--text-primary);
+      white-space: pre-wrap;
+    }
+    #updaterDialogModal { z-index: 480; }
+    body.theme-light .fb-path-bar,
+    body.theme-light .fb-row,
+    body.theme-light .upd-stat-box,
+    body.theme-light .upd-notes-box {
+      background: rgba(15, 23, 42, 0.06);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
   </style>
 </head>
 <body>
@@ -2089,6 +2224,7 @@
                   <button type="button" class="m-tab" data-stab="fonts">🔤 Fonts</button>
                   <button type="button" class="m-tab" data-stab="units">Units &amp; Regions</button>
                   <button type="button" class="m-tab" data-stab="modules">Modules &amp; Matrix</button>
+                  <button type="button" class="m-tab" data-stab="update">🔄 Update</button>
                 </div>
                 <div class="modal-body" id="settingsModalBody"></div>
               </div>
@@ -2109,6 +2245,26 @@
               </div>
             </div>
           </div>
+
+          <!-- ===============================================================
+               MODAL 8: INDEX.HTML UPDATE VALIDATION / CONFIRMATION POPUP
+               =============================================================== -->
+          <div class="modal-backdrop" id="updaterDialogModal" role="dialog" aria-modal="true">
+            <div class="modal-box medium" style="max-width:560px;">
+              <div class="modal-content-layer">
+                <div class="modal-head">
+                  <div>
+                    <h2 class="modal-title" id="updDlgTitle">Cockpit HTML Update Check</h2>
+                    <div class="modal-sub" id="updDlgSub">Manifest &amp; Compatibility Verification</div>
+                  </div>
+                  <button type="button" class="close-btn" data-close="updaterDialogModal">✕</button>
+                </div>
+                <div class="modal-body" id="updDlgBody"></div>
+              </div>
+            </div>
+          </div>
+
+          <input type="file" id="updaterFallbackInput" accept=".html,.htm,text/html" style="display:none;">
 
           <!-- NON-INTRUSIVE TOAST -->
           <div class="toast" id="toastEl" role="status" aria-live="polite">
@@ -2748,7 +2904,11 @@
         tickId: null,
         swId: null,
         rafId: null,
-        toastId: null
+        toastId: null,
+        updaterInfo: null,
+        fbPath: '',
+        fbListing: null,
+        pendingInspect: null
       };
 
       function haversineKm(lat1, lon1, lat2, lon2) {
@@ -4535,6 +4695,223 @@
         `;
       }
 
+      function getCurrentPageManifest() {
+        try {
+          const el = document.querySelector('meta[name="permata-cockpit-manifest"]');
+          if (el && el.content) return JSON.parse(el.content);
+        } catch (e) {}
+        return { app: 'permata_cockpit', htmlVersion: '3.4.0', bridgeApi: 2, hotUpdatable: true, requiresApkUpdate: false, notes: '' };
+      }
+      const CURRENT_MANIFEST = getCurrentPageManifest();
+
+      function validateHtmlManifestClient(htmlStr, fileName) {
+        const res = {
+          ok: false, upgradable: false, reason: '', htmlVersion: '', bridgeApi: 0,
+          installedBridgeApi: (RT.updaterInfo && RT.updaterInfo.bridgeApi) ? RT.updaterInfo.bridgeApi : CURRENT_MANIFEST.bridgeApi,
+          hotUpdatable: false, requiresApkUpdate: false, notes: '', fileName: fileName || 'index.html',
+          sizeBytes: htmlStr ? htmlStr.length : 0
+        };
+        if (!htmlStr) { res.reason = 'Selected file is empty.'; return res; }
+        if (htmlStr.length > 2 * 1024 * 1024) { res.reason = 'File exceeds 2 MB limit.'; return res; }
+        const head = htmlStr.slice(0, 1024).toLowerCase();
+        const tail = htmlStr.slice(-512).toLowerCase();
+        if (!head.includes('<!doctype html') || !tail.includes('</html>')) {
+          res.reason = 'File is not a complete HTML document (missing <!DOCTYPE html> or </html>).';
+          return res;
+        }
+        const stripped = htmlStr
+          .replace(/<!--[\s\S]*?-->/g, '')
+          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+          .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+        if (/<(?:audio|video)(?:\s|>|\/)/i.test(stripped)) {
+          res.reason = 'Rejected for Android Auto safety: HTML contains forbidden HTML5 audio/video media tags.';
+          return res;
+        }
+        if (!htmlStr.includes('PermataStandbyBridge')) {
+          res.reason = 'Rejected: HTML does not include PermataStandbyBridge integration.';
+          return res;
+        }
+        const tagM = htmlStr.match(/<meta\b[^>]*\bname\s*=\s*["']permata-cockpit-manifest["'][^>]*>/i);
+        if (!tagM) {
+          res.reason = 'Missing Permata Cockpit update manifest (<meta name="permata-cockpit-manifest">). Only verified Permata Cockpit index.html updates are allowed.';
+          return res;
+        }
+        const tag = tagM[0];
+        const sq = tag.match(/\bcontent\s*=\s*'([^']*)'/i);
+        const dq = tag.match(/\bcontent\s*=\s*"([^"]*)"/i);
+        const rawJson = sq ? sq[1] : (dq ? dq[1].replace(/&quot;/g, '"').replace(/&#34;/g, '"') : '');
+        if (!rawJson) { res.reason = 'Update manifest content attribute is empty.'; return res; }
+        try {
+          const obj = JSON.parse(rawJson);
+          if (obj.app !== 'permata_cockpit') {
+            res.reason = `Manifest app mismatch (expected "permata_cockpit", found "${obj.app || ''}").`;
+            return res;
+          }
+          res.htmlVersion = String(obj.htmlVersion || '').trim();
+          res.bridgeApi = Number(obj.bridgeApi || 0);
+          res.hotUpdatable = !!obj.hotUpdatable;
+          res.requiresApkUpdate = !!obj.requiresApkUpdate;
+          res.notes = String(obj.notes || '').trim();
+          if (!res.htmlVersion || res.bridgeApi <= 0) {
+            res.reason = 'Manifest is missing htmlVersion or bridgeApi.';
+            return res;
+          }
+          res.ok = true;
+          if (!res.hotUpdatable || res.requiresApkUpdate) {
+            res.upgradable = false;
+            res.reason = 'This release is NOT a single index.html hot-update — it requires Java/APK source code changes. Please recompile and install the updated Permata Auto APK.';
+            return res;
+          }
+          if (res.bridgeApi > res.installedBridgeApi) {
+            res.upgradable = false;
+            res.reason = `Incompatible Bridge API: requires v${res.bridgeApi}, but installed APK only supports v${res.installedBridgeApi}. Please compile & install the updated APK first.`;
+            return res;
+          }
+          res.upgradable = true;
+          res.reason = `Verified pure index.html hot-update (compatible with Bridge API v${res.installedBridgeApi}).`;
+          return res;
+        } catch (e) {
+          res.reason = 'Malformed JSON in permata-cockpit-manifest: ' + (e.message || e);
+          return res;
+        }
+      }
+
+      function refreshUpdaterBridgeState(targetDir) {
+        if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.getUpdaterInfoJson === 'function') {
+          try {
+            const rawInfo = window.PermataStandbyBridge.getUpdaterInfoJson();
+            if (rawInfo) RT.updaterInfo = JSON.parse(rawInfo);
+          } catch (e) {}
+          const dir = (typeof targetDir === 'string' && targetDir) ? targetDir
+            : (RT.fbPath || (RT.updaterInfo && RT.updaterInfo.defaultPath) || '');
+          try {
+            const rawList = window.PermataStandbyBridge.listLocalDirectory(dir);
+            if (rawList) {
+              RT.fbListing = JSON.parse(rawList);
+              if (RT.fbListing.path) RT.fbPath = RT.fbListing.path;
+            }
+          } catch (e) {
+            RT.fbListing = { ok: false, error: 'Failed reading local directory.', items: [] };
+          }
+        } else {
+          RT.updaterInfo = {
+            bridgeApi: CURRENT_MANIFEST.bridgeApi,
+            hasOverride: false,
+            pendingReload: false,
+            bundledVersion: CURRENT_MANIFEST.htmlVersion,
+            overrideVersion: '',
+            hasAllFilesAccess: true,
+            quickPaths: [],
+            appUpdatesPath: ''
+          };
+          RT.fbListing = null;
+        }
+      }
+
+      function fmtBytes(bytes) {
+        const b = Number(bytes || 0);
+        if (b >= 1048576) return (b / 1048576).toFixed(2) + ' MB';
+        if (b >= 1024) return (b / 1024).toFixed(1) + ' KB';
+        return b + ' B';
+      }
+
+      function showUpdaterDialog(inspectPayload) {
+        RT.pendingInspect = inspectPayload;
+        const r = inspectPayload.result || {};
+        const titleEl = document.getElementById('updDlgTitle');
+        const subEl = document.getElementById('updDlgSub');
+        const bodyEl = document.getElementById('updDlgBody');
+
+        if (r.upgradable) {
+          titleEl.textContent = '✓ Pure index.html Update Ready';
+          subEl.textContent = `${r.fileName || 'index.html'} • ${fmtBytes(r.sizeBytes)}`;
+          bodyEl.innerHTML = `
+            <div class="upd-alert-box ok">
+              <div style="font-size:13.5px;font-weight:800;color:#6ee7b7;">Verified Hot-Updatable Cockpit Release</div>
+              <div style="font-size:12px;color:var(--text-secondary);">${esc(r.reason)}</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                <span class="mini-chip accent">Current: v${esc(CURRENT_MANIFEST.htmlVersion)}</span>
+                <span class="mini-chip live-ok">New: v${esc(r.htmlVersion)}</span>
+                <span class="mini-chip">Bridge API: v${r.bridgeApi} / v${r.installedBridgeApi}</span>
+              </div>
+            </div>
+            ${r.notes ? `
+              <div>
+                <div style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Release Notes</div>
+                <div class="upd-notes-box">${esc(r.notes)}</div>
+              </div>
+            ` : ''}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:4px;">
+              <button type="button" class="btn-ghost" data-close="updaterDialogModal">Cancel</button>
+              <button type="button" class="btn-ghost" id="updInstallLaterBtn">↻ Apply Next Tab Visit</button>
+              <button type="button" class="btn-primary" id="updInstallNowBtn">⚡ Install &amp; Reload Now</button>
+            </div>
+          `;
+        } else {
+          titleEl.textContent = '⚠ Upgrade Blocked / Cancelled';
+          subEl.textContent = `${r.fileName || 'Selected file'} cannot be hot-updated`;
+          bodyEl.innerHTML = `
+            <div class="upd-alert-box err">
+              <div style="font-size:13.5px;font-weight:800;color:#fda4af;">Cannot Install via Single-File HTML Updater</div>
+              <div style="font-size:12.5px;color:var(--text-primary);line-height:1.45;">${esc(r.reason || 'This file is not marked as hot-updatable.')}</div>
+              ${r.ok ? `
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                  <span class="mini-chip">File Version: v${esc(r.htmlVersion)}</span>
+                  <span class="mini-chip">File Bridge API: v${r.bridgeApi}</span>
+                  <span class="mini-chip accent">APK Bridge API: v${r.installedBridgeApi}</span>
+                  <span class="mini-chip">hotUpdatable: ${r.hotUpdatable ? 'true' : 'false'}</span>
+                </div>
+              ` : ''}
+            </div>
+            ${r.notes ? `
+              <div>
+                <div style="font-size:11px;font-weight:800;color:#fda4af;text-transform:uppercase;margin-bottom:5px;">Release / Developer Notes</div>
+                <div class="upd-notes-box">${esc(r.notes)}</div>
+              </div>
+            ` : ''}
+            <div style="display:flex;justify-content:flex-end;margin-top:4px;">
+              <button type="button" class="btn-danger" data-close="updaterDialogModal">Close (Upgrade Cancelled)</button>
+            </div>
+          `;
+        }
+        openModal('updaterDialogModal');
+      }
+
+      function executePendingInstall(reloadNow) {
+        const pend = RT.pendingInspect;
+        if (!pend) return;
+        const bridge = window.PermataStandbyBridge;
+        if (!bridge) {
+          closeModal('updaterDialogModal');
+          showToast('Preview mode: manifest verified! On Android, this installs & reloads index.html.');
+          return;
+        }
+        try {
+          let rawRes = '';
+          if (pend.mode === 'path' && typeof bridge.installUpdateFromPath === 'function') {
+            rawRes = bridge.installUpdateFromPath(pend.path, !!reloadNow);
+          } else if (pend.mode === 'content' && typeof bridge.installUpdateFromContent === 'function') {
+            rawRes = bridge.installUpdateFromContent(pend.htmlContent, pend.fileName || 'index.html', !!reloadNow);
+          }
+          const res = rawRes ? JSON.parse(rawRes) : { installed: false, reason: 'No response from bridge.' };
+          if (!res.installed) {
+            showUpdaterDialog({ mode: pend.mode, path: pend.path, htmlContent: pend.htmlContent, fileName: pend.fileName, result: res });
+            return;
+          }
+          closeModal('updaterDialogModal');
+          if (reloadNow) {
+            closeModal('settingsModal');
+            showToast(`⚡ Updated to v${res.htmlVersion || ''} — reloading...`);
+          } else {
+            refreshUpdaterBridgeState(RT.fbPath);
+            renderSettingsModal();
+            showToast(`✓ Saved v${res.htmlVersion || ''}! Switch tabs (e.g. IPTV → Web) or restart to apply.`);
+          }
+        } catch (ex) {
+          showToast('Update failed: ' + (ex.message || ex));
+        }
+      }
+
       function renderSettingsModal() {
         document.querySelectorAll('#settingsTabs .m-tab').forEach(b => b.classList.toggle('active', b.dataset.stab === RT.settingsTab));
         const body = document.getElementById('settingsModalBody');
@@ -4701,6 +5078,102 @@
                   <select class="inp" id="setWReg2Sel" style="height:34px;">${REGIONS.map(r => `<option value="${r.id}" ${r.id===S.weatherRegion2?'selected':''}>${r.name}</option>`).join('')}</select>
                 </div>
               </div>
+            </div>
+          `;
+        } else if (RT.settingsTab === 'update') {
+          if (!RT.updaterInfo || (window.PermataStandbyBridge && !RT.fbListing)) {
+            refreshUpdaterBridgeState(RT.fbPath);
+          }
+          const info = RT.updaterInfo || {};
+          const list = RT.fbListing;
+          const inBridge = !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.listLocalDirectory === 'function');
+          const updatedStr = info.overrideUpdatedMs ? new Date(info.overrideUpdatedMs).toLocaleString() : '—';
+          const items = (list && Array.isArray(list.items)) ? list.items : [];
+
+          body.innerHTML = `
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div>
+                  <div style="font-size:13.5px;font-weight:800;">Cockpit HTML Hot-Updater</div>
+                  <div style="font-size:11px;color:var(--text-secondary);">Update pure <code>index.html</code> releases without recompiling Permata Auto APK</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${info.hasOverride ? `<button type="button" class="btn-danger" id="updRestoreBtn" style="height:34px;">↺ Restore Built-in</button>` : ''}
+                  <button type="button" class="btn-primary" id="updPickerBtn" style="height:34px;">📁 Pick File</button>
+                </div>
+              </div>
+              <div class="updater-status-grid tabular">
+                <div class="upd-stat-box">
+                  <span class="upd-stat-k">Active HTML</span>
+                  <span class="upd-stat-v" style="color:var(--accent);">v${esc(CURRENT_MANIFEST.htmlVersion)}</span>
+                </div>
+                <div class="upd-stat-box">
+                  <span class="upd-stat-k">Source</span>
+                  <span class="upd-stat-v">${info.hasOverride ? '⚡ Local Hot-Update' : '📦 Bundled APK'}</span>
+                </div>
+                <div class="upd-stat-box">
+                  <span class="upd-stat-k">APK Bridge API</span>
+                  <span class="upd-stat-v">v${info.bridgeApi || CURRENT_MANIFEST.bridgeApi}${info.pendingReload ? ' · ↻ Pending' : ''}</span>
+                </div>
+              </div>
+              ${info.hasOverride ? `
+                <div style="font-size:11px;color:var(--text-secondary);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span>Override: <strong>v${esc(info.overrideVersion || CURRENT_MANIFEST.htmlVersion)}</strong> (${esc(info.overrideSourceName || 'index.html')}, ${fmtBytes(info.overrideSizeBytes)})</span>
+                  <span>Updated: ${esc(updatedStr)}</span>
+                </div>
+              ` : ''}
+              ${info.pendingReload ? `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(16,185,129,0.14);border:1px solid rgba(52,211,153,0.4);">
+                  <span style="font-size:11.5px;font-weight:700;color:#6ee7b7;">✓ New index.html staged — switches live on next Web Browser visit or tap Reload.</span>
+                  <button type="button" class="btn-primary" id="updReloadStagedBtn" style="height:30px;padding:0 10px;font-size:11.5px;">Reload Now</button>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div style="font-size:12.5px;font-weight:800;">Internal Local File Browser (.html)</div>
+                ${inBridge ? `<button type="button" class="btn-ghost" id="fbRefreshBtn" style="height:30px;padding:0 10px;font-size:11.5px;">↻ Refresh</button>` : ''}
+              </div>
+
+              ${inBridge ? `
+                <div class="fb-quick-bar">
+                  ${(info.quickPaths || []).map(qp => `
+                    <button type="button" class="sc-cat-btn ${RT.fbPath===qp.path?'active':''}" data-fb-dir="${esc(qp.path)}">${esc(qp.label)}</button>
+                  `).join('')}
+                </div>
+                <div class="fb-path-bar">
+                  <button type="button" class="btn-ghost" id="fbUpBtn" style="height:30px;padding:0 10px;font-size:11.5px;" ${list && list.parentPath ? '' : 'disabled'}>⬆ Up</button>
+                  <div class="fb-path-text" title="${esc(RT.fbPath)}">${esc(RT.fbPath || '/')}</div>
+                </div>
+                ${list && !list.ok ? `
+                  <div class="upd-alert-box err" style="padding:10px 12px;">
+                    <div style="font-size:12px;font-weight:700;color:#fda4af;">${esc(list.error || 'Cannot read directory')}</div>
+                    ${info.appUpdatesPath ? `<div style="font-size:11px;color:var(--text-secondary);">Tip: Place <code>index.html</code> inside <strong>App Updates</strong> (<code>${esc(info.appUpdatesPath)}</code>) which works on all Android versions without extra permissions.</div>` : ''}
+                  </div>
+                ` : `
+                  <div class="fb-list">
+                    ${items.length ? items.map(it => `
+                      <button type="button" class="fb-row ${it.isDir ? '' : 'is-html'}" ${it.isDir ? `data-fb-dir="${esc(it.path)}"` : `data-fb-file="${esc(it.path)}"`}>
+                        <div class="fb-row-left">
+                          <span style="font-size:16px;">${it.isDir ? '📁' : '📄'}</span>
+                          <span class="fb-row-name">${esc(it.name)}</span>
+                        </div>
+                        <span class="fb-row-meta tabular">${it.isDir ? 'Folder ›' : `${fmtBytes(it.size)} · ${esc(it.modified)}`}</span>
+                      </button>
+                    `).join('') : `
+                      <div style="padding:16px;text-align:center;font-size:12px;color:var(--text-secondary);">
+                        No subfolders or <code>.html</code> files found in this folder.
+                        ${!info.hasAllFilesAccess && info.appUpdatesPath ? `<div style="margin-top:6px;font-size:11px;color:var(--accent);">Android 11+ scoped storage may hide non-media files in Download — copy <code>index.html</code> to <strong>📂 App Updates</strong> or tap <strong>📁 Pick File</strong>.</div>` : ''}
+                      </div>
+                    `}
+                  </div>
+                `}
+              ` : `
+                <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;">
+                  Running in standalone browser preview (outside Permata Auto Android WebView). Tap <strong>📁 Pick File</strong> above to test manifest validation on any local <code>index.html</code> file!
+                </div>
+              `}
             </div>
           `;
         } else {
@@ -5135,7 +5608,7 @@
 
         // Settings modal
         const sTab = t.closest('#settingsTabs [data-stab]')?.dataset.stab;
-        if (sTab) { RT.settingsTab = sTab; renderSettingsModal(); return; }
+        if (sTab) { RT.settingsTab = sTab; if (sTab === 'update') refreshUpdaterBridgeState(RT.fbPath); renderSettingsModal(); return; }
         if (t.id === 'setAutoTzToggle') { S.autoTzOn = !S.autoTzOn; saveState(); updateLiveClock(); renderSettingsModal(); return; }
         if (t.id === 'setBdMotionToggle') { S.backdropMotion = !S.backdropMotion; saveState(); applyBackdropVisuals(); renderSettingsModal(); return; }
         const bdPick = t.closest('[data-bd-id]')?.dataset.bdId;
@@ -5169,6 +5642,54 @@
           S.fonts = Object.assign({}, defaultState.fonts);
           saveState(); applyFontScales(); renderSettingsModal(); showToast('All font sizes reset to 100%'); return;
         }
+        // In-App index.html Hot-Updater & Internal File Browser actions
+        const fbDir = t.closest('[data-fb-dir]')?.dataset.fbDir;
+        if (fbDir) {
+          refreshUpdaterBridgeState(fbDir);
+          renderSettingsModal();
+          return;
+        }
+        if (t.id === 'fbUpBtn' && RT.fbListing && RT.fbListing.parentPath) {
+          refreshUpdaterBridgeState(RT.fbListing.parentPath);
+          renderSettingsModal();
+          return;
+        }
+        if (t.id === 'fbRefreshBtn') {
+          refreshUpdaterBridgeState(RT.fbPath);
+          renderSettingsModal();
+          return;
+        }
+        const fbFile = t.closest('[data-fb-file]')?.dataset.fbFile;
+        if (fbFile && window.PermataStandbyBridge && typeof window.PermataStandbyBridge.inspectUpdateFile === 'function') {
+          try {
+            const raw = window.PermataStandbyBridge.inspectUpdateFile(fbFile);
+            const res = raw ? JSON.parse(raw) : { ok: false, upgradable: false, reason: 'Failed to inspect file.' };
+            showUpdaterDialog({ mode: 'path', path: fbFile, fileName: res.fileName || fbFile.split('/').pop(), result: res });
+          } catch (ex) {
+            showToast('Inspect error: ' + (ex.message || ex));
+          }
+          return;
+        }
+        if (t.id === 'updPickerBtn') {
+          const inp = document.getElementById('updaterFallbackInput');
+          if (inp) { inp.value = ''; inp.click(); }
+          return;
+        }
+        if (t.id === 'updInstallNowBtn') { executePendingInstall(true); return; }
+        if (t.id === 'updInstallLaterBtn') { executePendingInstall(false); return; }
+        if (t.id === 'updReloadStagedBtn') {
+          closeModal('settingsModal');
+          window.location.reload();
+          return;
+        }
+        if (t.id === 'updRestoreBtn') {
+          if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.restoreBundledStandby === 'function') {
+            window.PermataStandbyBridge.restoreBundledStandby(true);
+            closeModal('settingsModal');
+            showToast('↺ Restoring built-in APK cockpit...');
+          }
+          return;
+        }
         if (t.id === 'setDualTzToggle') { S.dualTzOn = !S.dualTzOn; saveState(); renderMatrix(); renderSettingsModal(); return; }
         if (t.id === 'setWDualToggle') { S.weatherDualOn = !S.weatherDualOn; saveState(); renderMatrix(); renderSettingsModal(); return; }
         if (t.id === 'openMatrixFromSet') { closeModal('settingsModal'); openModal('matrixModal'); return; }
@@ -5190,6 +5711,18 @@
 
       document.addEventListener('change', e => {
         const t = e.target;
+        if (t.id === 'updaterFallbackInput' && t.files && t.files[0]) {
+          const file = t.files[0];
+          const reader = new FileReader();
+          reader.onload = () => {
+            const text = String(reader.result || '');
+            const res = validateHtmlManifestClient(text, file.name);
+            showUpdaterDialog({ mode: 'content', htmlContent: text, fileName: file.name, result: res });
+          };
+          reader.onerror = () => showToast('Failed to read selected file.');
+          reader.readAsText(file, 'UTF-8');
+          return;
+        }
         if (t.dataset.toggleTask) {
           const item = S.tasks.find(x => x.id === t.dataset.toggleTask);
           if (item) { item.done = t.checked; saveState(); renderTimeModal(); }
