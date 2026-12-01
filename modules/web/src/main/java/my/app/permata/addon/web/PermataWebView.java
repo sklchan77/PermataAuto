@@ -68,6 +68,8 @@ public class PermataWebView extends WebView
 	private WebBrowserAddon addon;
 	private PermataWebClient webClient;
 	private PermataChromeClient chrome;
+	@Nullable
+	private StandbyBridge standbyBridge;
 	private boolean keyNavigation;
 	private UserAgentMetadata defaultUaMetadata;
 	private boolean defaultUaMetadataCaptured;
@@ -417,13 +419,37 @@ public class PermataWebView extends WebView
 		return chrome;
 	}
 
+	public void setStandbyBridge(@Nullable StandbyBridge standbyBridge) {
+		this.standbyBridge = standbyBridge;
+	}
+
+	@Nullable
+	public StandbyBridge getStandbyBridge() {
+		return standbyBridge;
+	}
+
 	protected void urlChanged(String url) {
+		if (standbyBridge != null) {
+			standbyBridge.onUrlUpdated(url);
+		}
 	}
 
 	protected void pageLoaded(String uri) {
 		addFocusHighlight();
-		getAddon().setLastUrl(uri);
+		boolean standby = StandbyBridge.isStandbyUrl(uri);
+		if (standbyBridge != null) {
+			standbyBridge.onUrlUpdated(uri);
+			if (standby && isShown()) {
+				standbyBridge.startLocationUpdates();
+			}
+		}
+		if (!standby) {
+			getAddon().setLastUrl(uri);
+		}
 		getActivity().onSuccess(a -> {
+			if (standby) {
+				StandbyBridge.applyCurrentPermataTheme(this, a);
+			}
 			ActivityFragment f = a.getActiveFragment();
 			if (f == null) return;
 
@@ -431,7 +457,7 @@ public class PermataWebView extends WebView
 
 			if (m instanceof WebToolBarMediator wm) {
 				ToolBarView tb = a.getToolBar();
-				wm.setAddress(tb, uri);
+				wm.setAddress(tb, standby ? "" : uri);
 				wm.setButtonsVisibility(tb, canGoBack(), canGoForward());
 			}
 
@@ -493,8 +519,10 @@ public class PermataWebView extends WebView
 	@Override
 	public boolean onTouchEvent(MotionEvent event) {
 		if (getClass() == PermataWebView.class && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-			my.app.permata.action.KeyEventHandler.manualTouchFocus = my.app.permata.action.KeyEventHandler.TARGET_WEB;
-			Log.i("[INPUT_TELEMETRY]", "PermataWebView touched (Action DOWN). Touch-Focus locked to TARGET_WEB.");
+			if (!StandbyBridge.isStandbyUrl(getUrl())) {
+				my.app.permata.action.KeyEventHandler.manualTouchFocus = my.app.permata.action.KeyEventHandler.TARGET_WEB;
+				Log.i("[INPUT_TELEMETRY]", "PermataWebView touched (Action DOWN). Touch-Focus locked to TARGET_WEB.");
+			}
 		}
 
 		if (isCar()) {
@@ -615,6 +643,10 @@ public class PermataWebView extends WebView
 
 	@Override
 	public void destroy() {
+		if (standbyBridge != null) {
+			standbyBridge.stopLocationUpdates();
+			standbyBridge = null;
+		}
 		removeUaScript();
 		super.destroy();
 	}
