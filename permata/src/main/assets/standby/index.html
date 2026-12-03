@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.6.8","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.6.8: Added individual delete buttons and global Clear All delete button to Trip Log history; upgraded Trip Route Details & Travel Map and Surrounding & POIs Map to full cartographic tile+vector maps with road routes and interactive pan & zoom controls; added standalone Font Size settings for every Cockpit element and every Element Modal page (with in-modal A-/A+ quick controls)."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.7.0","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.7.0: Removed +/- buttons from Drive 3D Globe and upgraded double-click/double-tap at globe center to smoothly cycle 5 detailed zoom levels (3D Globe → Country → State → City → Street Nav → 3D Globe) utilizing Day/Night navigation street maps; expanded One-Tap Matrix Presets from 7 to 25 curated 12x4 layouts with visual mini-grid previews; overhauled Surrounding & POIs with 2-tier progressive radius OSM queries (2.5 km immediate neighborhood ring first + 8 km sparse ring), resilient Overpass mirror failover, strict real-time GPS distance sorting, and removal of faraway fallback pollution."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -571,6 +571,87 @@
     }
     .widget-card > * { position: relative; z-index: 1; }
     .widget-card:hover { border-color: rgba(255, 255, 255, 0.18); }
+    .card-scene-art {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+      opacity: 0.72;
+      transition: opacity 0.3s ease;
+    }
+    .card-scene-art svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .card-theme-pill {
+      padding: calc(2.5px * var(--ui-scale)) calc(7px * var(--ui-scale));
+      border-radius: 999px;
+      font-size: calc(9px * var(--ui-scale) * var(--fs-overall));
+      font-weight: 800;
+      background: rgba(6, 10, 18, 0.56);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      white-space: nowrap;
+      max-width: 118px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+    }
+    .widget-card.card-theme-light .mini-chip,
+    .widget-card.card-theme-light .seg-toggle,
+    .widget-card.card-theme-light .w-metric,
+    .widget-card.card-theme-light .w-hr-item,
+    .widget-card.card-theme-light .d-stat,
+    .widget-card.card-theme-light .e-cell,
+    .widget-card.card-theme-light .e-fact-box,
+    .widget-card.card-theme-light .sc-cat-btn,
+    .widget-card.card-theme-light .dual-tz-pill,
+    .widget-card.card-theme-light .clock-meta-pill {
+      background: rgba(15, 23, 42, 0.08);
+      border-color: rgba(15, 23, 42, 0.16);
+    }
+    .widget-card.card-theme-light .sc-tile {
+      background: radial-gradient(circle at 50% 0%, var(--tile-glow, rgba(56,189,248,0.18)), transparent 70%), rgba(255, 255, 255, 0.72);
+      border-color: rgba(15, 23, 42, 0.12);
+    }
+    .widget-card.card-theme-light .card-theme-pill {
+      background: rgba(255, 255, 255, 0.78);
+    }
+    .preset-card-btn {
+      padding: 8px 9px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      text-align: left;
+      transition: all 0.14s ease;
+    }
+    .preset-card-btn:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      transform: translateY(-1px);
+    }
+    .preset-mini-svg {
+      width: 100%;
+      height: 36px;
+      border-radius: 6px;
+      background: rgba(4, 8, 16, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      display: block;
+    }
+    .preset-card-lbl {
+      font-size: calc(11.5px * var(--page-fs));
+      font-weight: 700;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .widget-card.edit-mode {
       border: 1.5px dashed var(--accent-border);
       cursor: grab;
@@ -3933,71 +4014,251 @@
         {
           id: 'balanced', name: 'Cockpit Balanced',
           layout: {
-            clock:     { on: true, c: 1, r: 1, w: 5, h: 2 },
-            weather:   { on: true, c: 6, r: 1, w: 4, h: 2 },
-            ethnic:    { on: true, c: 10,r: 1, w: 3, h: 2 },
-            drive:     { on: true, c: 1, r: 3, w: 5, h: 2 },
-            shortcuts: { on: true, c: 6, r: 3, w: 7, h: 2 }
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 2 },
+            weather  : { on: true , c:  6, r: 1, w:  4, h: 2 },
+            ethnic   : { on: true , c: 10, r: 1, w:  3, h: 2 },
+            drive    : { on: true , c:  1, r: 3, w:  5, h: 2 },
+            shortcuts: { on: true , c:  6, r: 3, w:  7, h: 2 }
           }
         },
         {
-          id: 'driver', name: 'Driver Focus',
+          id: 'driver', name: 'Driver Focus (LHD)',
           layout: {
-            drive:     { on: true, c: 1, r: 1, w: 7, h: 2 },
-            clock:     { on: true, c: 8, r: 1, w: 5, h: 2 },
-            weather:   { on: true, c: 1, r: 3, w: 4, h: 2 },
-            ethnic:    { on: true, c: 5, r: 3, w: 4, h: 2 },
-            shortcuts: { on: true, c: 9, r: 3, w: 4, h: 2 }
+            drive    : { on: true , c:  1, r: 1, w:  7, h: 2 },
+            clock    : { on: true , c:  8, r: 1, w:  5, h: 2 },
+            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
+            ethnic   : { on: true , c:  5, r: 3, w:  4, h: 2 },
+            shortcuts: { on: true , c:  9, r: 3, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'rhd_driver', name: 'Driver Focus (RHD MY)',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 2 },
+            drive    : { on: true , c:  6, r: 1, w:  7, h: 2 },
+            shortcuts: { on: true , c:  1, r: 3, w:  4, h: 2 },
+            ethnic   : { on: true , c:  5, r: 3, w:  4, h: 2 },
+            weather  : { on: true , c:  9, r: 3, w:  4, h: 2 }
           }
         },
         {
           id: 'reels', name: 'Media & Reels Wide',
           layout: {
-            clock:     { on: true, c: 1, r: 1, w: 5, h: 2 },
-            weather:   { on: true, c: 1, r: 3, w: 5, h: 2 },
-            shortcuts: { on: true, c: 6, r: 1, w: 7, h: 3 },
-            ethnic:    { on: true, c: 6, r: 4, w: 4, h: 1 },
-            drive:     { on: true, c: 10,r: 4, w: 3, h: 1 }
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 2 },
+            weather  : { on: true , c:  1, r: 3, w:  5, h: 2 },
+            shortcuts: { on: true , c:  6, r: 1, w:  7, h: 3 },
+            ethnic   : { on: true , c:  6, r: 4, w:  4, h: 1 },
+            drive    : { on: true , c: 10, r: 4, w:  3, h: 1 }
           }
         },
         {
           id: 'split', name: 'Time & Weather Split',
           layout: {
-            clock:     { on: true, c: 1, r: 1, w: 6, h: 2 },
-            weather:   { on: true, c: 7, r: 1, w: 6, h: 2 },
-            drive:     { on: true, c: 1, r: 3, w: 6, h: 2 },
-            shortcuts: { on: true, c: 7, r: 3, w: 6, h: 2 },
-            ethnic:    { on: false,c: 1, r: 1, w: 4, h: 2 }
+            clock    : { on: true , c:  1, r: 1, w:  6, h: 2 },
+            weather  : { on: true , c:  7, r: 1, w:  6, h: 2 },
+            drive    : { on: true , c:  1, r: 3, w:  6, h: 2 },
+            shortcuts: { on: true , c:  7, r: 3, w:  6, h: 2 },
+            ethnic   : { on: false, c:  1, r: 1, w:  4, h: 2 }
           }
         },
         {
           id: 'topbanner', name: 'Top Banner + Bottom Row',
           layout: {
-            clock:     { on: true, c: 1, r: 1, w: 12, h: 2 },
-            weather:   { on: true, c: 1, r: 3, w: 4, h: 2 },
-            drive:     { on: true, c: 5, r: 3, w: 4, h: 2 },
-            shortcuts: { on: true, c: 9, r: 3, w: 4, h: 2 },
-            ethnic:    { on: false,c: 1, r: 3, w: 4, h: 2 }
+            clock    : { on: true , c:  1, r: 1, w: 12, h: 2 },
+            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
+            drive    : { on: true , c:  5, r: 3, w:  4, h: 2 },
+            shortcuts: { on: true , c:  9, r: 3, w:  4, h: 2 },
+            ethnic   : { on: false, c:  1, r: 3, w:  4, h: 2 }
           }
         },
         {
           id: 'lefthero', name: 'Left Column + Right Hero',
           layout: {
-            clock:     { on: true, c: 1, r: 1, w: 4, h: 2 },
-            weather:   { on: true, c: 1, r: 3, w: 4, h: 2 },
-            shortcuts: { on: true, c: 5, r: 1, w: 8, h: 2 },
-            drive:     { on: true, c: 5, r: 3, w: 4, h: 2 },
-            ethnic:    { on: true, c: 9, r: 3, w: 4, h: 2 }
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
+            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
+            shortcuts: { on: true , c:  5, r: 1, w:  8, h: 2 },
+            drive    : { on: true , c:  5, r: 3, w:  4, h: 2 },
+            ethnic   : { on: true , c:  9, r: 3, w:  4, h: 2 }
           }
         },
         {
           id: 'zen', name: 'Minimal Zen',
           layout: {
-            clock:     { on: true, c: 1, r: 1, w: 7, h: 4 },
-            weather:   { on: true, c: 8, r: 1, w: 5, h: 2 },
-            ethnic:    { on: true, c: 8, r: 3, w: 5, h: 2 },
-            drive:     { on: false,c: 1, r: 3, w: 5, h: 2 },
-            shortcuts: { on: false,c: 6, r: 3, w: 7, h: 2 }
+            clock    : { on: true , c:  1, r: 1, w:  7, h: 4 },
+            weather  : { on: true , c:  8, r: 1, w:  5, h: 2 },
+            ethnic   : { on: true , c:  8, r: 3, w:  5, h: 2 },
+            drive    : { on: false, c:  1, r: 3, w:  5, h: 2 },
+            shortcuts: { on: false, c:  6, r: 3, w:  7, h: 2 }
+          }
+        },
+        {
+          id: 'grand_tourer', name: 'Grand Tourer Telemetry',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w:  7, h: 4 },
+            clock    : { on: true , c:  8, r: 1, w:  5, h: 2 },
+            weather  : { on: true , c:  8, r: 3, w:  5, h: 2 },
+            ethnic   : { on: false, c:  8, r: 3, w:  5, h: 2 },
+            shortcuts: { on: false, c:  8, r: 3, w:  5, h: 2 }
+          }
+        },
+        {
+          id: 'rhd_tourer', name: 'RHD Telemetry Hero',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 2 },
+            shortcuts: { on: true , c:  1, r: 3, w:  5, h: 2 },
+            drive    : { on: true , c:  6, r: 1, w:  7, h: 4 },
+            weather  : { on: false, c:  1, r: 3, w:  5, h: 2 },
+            ethnic   : { on: false, c:  1, r: 3, w:  5, h: 2 }
+          }
+        },
+        {
+          id: 'highway_ribbon', name: 'Highway Cruise Ribbon',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w: 12, h: 2 },
+            clock    : { on: true , c:  1, r: 3, w:  3, h: 2 },
+            weather  : { on: true , c:  4, r: 3, w:  3, h: 2 },
+            ethnic   : { on: true , c:  7, r: 3, w:  3, h: 2 },
+            shortcuts: { on: true , c: 10, r: 3, w:  3, h: 2 }
+          }
+        },
+        {
+          id: 'heritage_hub', name: 'Malaysian Heritage Hero',
+          layout: {
+            ethnic   : { on: true , c:  1, r: 1, w:  5, h: 4 },
+            clock    : { on: true , c:  6, r: 1, w:  4, h: 2 },
+            weather  : { on: true , c: 10, r: 1, w:  3, h: 2 },
+            drive    : { on: true , c:  6, r: 3, w:  4, h: 2 },
+            shortcuts: { on: true , c: 10, r: 3, w:  3, h: 2 }
+          }
+        },
+        {
+          id: 'weather_cmd', name: 'Weather Command Center',
+          layout: {
+            weather  : { on: true , c:  1, r: 1, w:  6, h: 3 },
+            ethnic   : { on: true , c:  1, r: 4, w:  6, h: 1 },
+            clock    : { on: true , c:  7, r: 1, w:  6, h: 2 },
+            drive    : { on: true , c:  7, r: 3, w:  3, h: 2 },
+            shortcuts: { on: true , c: 10, r: 3, w:  3, h: 2 }
+          }
+        },
+        {
+          id: 'cinema_deck', name: 'Cinema & App Deck',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
+            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
+            shortcuts: { on: true , c:  5, r: 1, w:  8, h: 4 },
+            drive    : { on: false, c:  1, r: 3, w:  4, h: 2 },
+            ethnic   : { on: false, c:  1, r: 3, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'passenger_lounge', name: 'Passenger Media Lounge',
+          layout: {
+            shortcuts: { on: true , c:  1, r: 1, w:  6, h: 2 },
+            drive    : { on: true , c:  7, r: 1, w:  6, h: 2 },
+            clock    : { on: true , c:  1, r: 3, w:  4, h: 2 },
+            weather  : { on: true , c:  5, r: 3, w:  4, h: 2 },
+            ethnic   : { on: true , c:  9, r: 3, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'command_center', name: 'Executive Command',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
+            drive    : { on: true , c:  5, r: 1, w:  4, h: 2 },
+            weather  : { on: true , c:  9, r: 1, w:  4, h: 2 },
+            shortcuts: { on: true , c:  1, r: 3, w:  8, h: 2 },
+            ethnic   : { on: true , c:  9, r: 3, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'center_drive', name: 'Center Drive Towers',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
+            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
+            drive    : { on: true , c:  5, r: 1, w:  4, h: 4 },
+            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 2 },
+            shortcuts: { on: true , c:  9, r: 3, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'top_strip_dual', name: 'Top Info Strip + Dual Hero',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 1 },
+            weather  : { on: true , c:  5, r: 1, w:  4, h: 1 },
+            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 1 },
+            drive    : { on: true , c:  1, r: 2, w:  6, h: 3 },
+            shortcuts: { on: true , c:  7, r: 2, w:  6, h: 3 }
+          }
+        },
+        {
+          id: 'bottom_dock', name: 'Wide App Dock Bottom',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 3 },
+            drive    : { on: true , c:  5, r: 1, w:  5, h: 3 },
+            weather  : { on: true , c: 10, r: 1, w:  3, h: 3 },
+            shortcuts: { on: true , c:  1, r: 4, w: 12, h: 1 },
+            ethnic   : { on: false, c: 10, r: 1, w:  3, h: 3 }
+          }
+        },
+        {
+          id: 'triple_pillar', name: 'Three Tall Pillars',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            drive    : { on: true , c:  5, r: 1, w:  4, h: 4 },
+            shortcuts: { on: true , c:  9, r: 1, w:  4, h: 4 },
+            weather  : { on: false, c:  1, r: 1, w:  4, h: 2 },
+            ethnic   : { on: false, c:  9, r: 1, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'cultural_trio', name: 'Time, Weather & Heritage',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            weather  : { on: true , c:  5, r: 1, w:  4, h: 4 },
+            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 4 },
+            drive    : { on: false, c:  5, r: 1, w:  4, h: 2 },
+            shortcuts: { on: false, c:  9, r: 1, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'night_pure', name: 'Night Drive Pure',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  6, h: 4 },
+            drive    : { on: true , c:  7, r: 1, w:  6, h: 4 },
+            weather  : { on: false, c:  1, r: 3, w:  6, h: 2 },
+            ethnic   : { on: false, c:  7, r: 3, w:  6, h: 2 },
+            shortcuts: { on: false, c:  7, r: 3, w:  6, h: 2 }
+          }
+        },
+        {
+          id: 'drive_apps_duo', name: 'Drive & Quick Launch Duo',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w:  6, h: 4 },
+            shortcuts: { on: true , c:  7, r: 1, w:  6, h: 4 },
+            clock    : { on: false, c:  1, r: 1, w:  6, h: 2 },
+            weather  : { on: false, c:  7, r: 1, w:  6, h: 2 },
+            ethnic   : { on: false, c:  7, r: 3, w:  6, h: 2 }
+          }
+        },
+        {
+          id: 'chrono_weather', name: 'Chronograph & Climate Duo',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  8, h: 4 },
+            weather  : { on: true , c:  9, r: 1, w:  4, h: 4 },
+            drive    : { on: false, c:  1, r: 3, w:  6, h: 2 },
+            ethnic   : { on: false, c:  9, r: 3, w:  4, h: 2 },
+            shortcuts: { on: false, c:  9, r: 3, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'full_telemetry', name: 'Full-Screen Drive Cluster',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w: 12, h: 4 },
+            clock    : { on: false, c:  1, r: 1, w:  5, h: 2 },
+            weather  : { on: false, c:  6, r: 1, w:  4, h: 2 },
+            ethnic   : { on: false, c: 10, r: 1, w:  3, h: 2 },
+            shortcuts: { on: false, c:  6, r: 3, w:  7, h: 2 }
           }
         }
       ];
@@ -4164,6 +4425,7 @@
         speedoScene: 0,   // 0..9 (10 individual Speedometer scenes)
         compassScene: 0,  // 0..9 (10 individual 3D Half-Cut Compass scenes)
         globeScene: 0,    // 0..9 (10 individual Globe scenes)
+        cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0 }, // 0..23 standalone per card
         poiCatOrder: [],  // Persisted user drag-and-drop sequence of the 25 POI categories
         tripHistoryMigratedV366: true,
         tripHistoryCleared: false,
@@ -4220,7 +4482,8 @@
             const parsed = JSON.parse(raw);
             const merged = Object.assign({}, defaultState, parsed, {
               layout: Object.assign({}, defaultState.layout, parsed.layout || {}),
-              fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {})
+              fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {}),
+              cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {})
             });
             // Ensure 5 weather zones are always populated
             if (!Array.isArray(merged.weatherZones) || merged.weatherZones.length < 5) {
@@ -4313,9 +4576,21 @@
         lat: 5.2949,
         lon: 100.2593,
         altM: 18,
-        tripKm: 12.4,
-        maxKmh: 84,
-        tripSec: 1120,
+        tripKm: 0,
+        maxKmh: 0,
+        tripSec: 0,
+        tripState: 'idle', // 'idle' | 'arming' | 'driving'
+        tripArmStartLat: null,
+        tripArmStartLon: null,
+        tripArmStartPlace: '',
+        tripArmKm: 0,
+        tripArmSec: 0,
+        tripArmLowSpeedSec: 0,
+        tripArmPoints: [],
+        tripIdleSec: 0,
+        lastStationaryLat: null,
+        lastStationaryLon: null,
+        lastStationaryPlace: '',
         gpsLive: false,
         lastGpsFixMs: 0,
         lastTripLat: null,
@@ -4356,12 +4631,16 @@
         fbListing: null,
         pendingInspect: null,
         globeZoomMode: 'globe', // 'globe' -> 'country' -> 'state' -> 'globe'
+        globeSpanLon: 0,        // continuous Mercator span when zoomed in flat map mode (0 = auto)
+        globeCenterLon: null,
+        globeCenterLat: null,
         globeDragLon: 0,
         globeDragLat: 0,
         globeVelLon: 0,
         globeVelLat: 0,
         globeDragging: false,
         globeJustDragged: false,
+        cardOpenTimer: null,
         dnZoomMode: 'world', // 'world' | 'country' | 'state'
         dnSpanLon: 360,      // continuous longitudinal span [0.15 .. 360]
         dnCenterLon: 0,      // current camera center lon
@@ -5281,6 +5560,132 @@
         ethnic:    { title: 'Malaysian Heritage' }
       };
 
+      const CARD_DESIGN_THEMES = [
+        { id: 0,  name: 'Classic Cockpit Glass',      short: 'Default',     icon: '✦', isDefault: true, art: 'none' },
+        { id: 1,  name: 'Kyoto Sakura Twilight',      short: 'Sakura',      icon: '🌸', bg: 'linear-gradient(150deg, rgba(46,16,58,0.88), rgba(16,8,30,0.92))', border: 'rgba(244,114,182,0.52)', accent: '#f472b6', accent2: '#c084fc', soft: 'rgba(244,114,182,0.20)', glow: 'rgba(244,114,182,0.34)', text: '#fdf2f8', sub: '#f5b8d9', muted: '#c084ac', art: 'sakura' },
+        { id: 2,  name: 'Northern Aurora Borealis',   short: 'Aurora',      icon: '🌌', bg: 'linear-gradient(150deg, rgba(8,36,52,0.90), rgba(12,12,38,0.94))', border: 'rgba(45,212,191,0.52)', accent: '#2dd4bf', accent2: '#a855f7', soft: 'rgba(45,212,191,0.18)', glow: 'rgba(45,212,191,0.34)', text: '#ecfeff', sub: '#99f6e4', muted: '#5ea8a7', art: 'aurora' },
+        { id: 3,  name: 'Amalfi Sunset Gold',         short: 'Amalfi',      icon: '🌅', bg: 'linear-gradient(150deg, rgba(82,28,22,0.90), rgba(26,10,18,0.94))', border: 'rgba(251,146,60,0.54)', accent: '#fb923c', accent2: '#f43f5e', soft: 'rgba(251,146,60,0.20)', glow: 'rgba(251,146,60,0.34)', text: '#fff7ed', sub: '#fed7aa', muted: '#c28a6b', art: 'sunset' },
+        { id: 4,  name: 'Swiss Alpine Frost',         short: 'Alpine',      icon: '🏔', bg: 'linear-gradient(150deg, rgba(16,44,74,0.88), rgba(7,18,34,0.94))', border: 'rgba(186,230,253,0.52)', accent: '#7dd3fc', accent2: '#e0f2fe', soft: 'rgba(125,211,252,0.20)', glow: 'rgba(125,211,252,0.34)', text: '#f0f9ff', sub: '#bae6fd', muted: '#7da5c4', art: 'alpine' },
+        { id: 5,  name: 'Sahara Royal Amber',         short: 'Sahara',      icon: '🏜', bg: 'linear-gradient(150deg, rgba(68,42,14,0.90), rgba(22,12,6,0.94))', border: 'rgba(251,191,36,0.54)', accent: '#fbbf24', accent2: '#f59e0b', soft: 'rgba(251,191,36,0.20)', glow: 'rgba(251,191,36,0.32)', text: '#fefce8', sub: '#fde68a', muted: '#bfa169', art: 'dunes' },
+        { id: 6,  name: 'Monaco Grand Prix Carbon',   short: 'Monaco',      icon: '🏁', bg: 'linear-gradient(150deg, rgba(24,26,34,0.92), rgba(8,9,13,0.96))', border: 'rgba(244,63,94,0.52)', accent: '#fb7185', accent2: '#ef4444', soft: 'rgba(244,63,94,0.20)', glow: 'rgba(244,63,94,0.34)', text: '#f8fafc', sub: '#cbd5e1', muted: '#8492a6', art: 'carbon' },
+        { id: 7,  name: 'Tokyo Cyber Neon',           short: 'Cyber',       icon: '🌆', bg: 'linear-gradient(150deg, rgba(38,12,72,0.90), rgba(10,6,28,0.95))', border: 'rgba(232,121,249,0.56)', accent: '#22d3ee', accent2: '#e879f9', soft: 'rgba(34,211,238,0.18)', glow: 'rgba(232,121,249,0.36)', text: '#fdf4ff', sub: '#e9d5ff', muted: '#a78bfa', art: 'cyber' },
+        { id: 8,  name: 'Bora Bora Turquoise Lagoon', short: 'Lagoon',      icon: '🏝', bg: 'linear-gradient(150deg, rgba(6,54,68,0.90), rgba(4,22,32,0.94))', border: 'rgba(34,211,238,0.54)', accent: '#22d3ee', accent2: '#34d399', soft: 'rgba(34,211,238,0.20)', glow: 'rgba(34,211,238,0.34)', text: '#ecfeff', sub: '#a5f3fc', muted: '#67b7c4', art: 'waves' },
+        { id: 9,  name: 'Parisian Champagne Noir',    short: 'Champagne',   icon: '🥂', bg: 'linear-gradient(150deg, rgba(30,26,22,0.92), rgba(11,10,9,0.96))', border: 'rgba(234,197,120,0.54)', accent: '#f3d48c', accent2: '#d4a353', soft: 'rgba(243,212,140,0.18)', glow: 'rgba(243,212,140,0.30)', text: '#fffbeb', sub: '#e7d5b2', muted: '#a89674', art: 'deco' },
+        { id: 10, name: 'Venetian Royal Emerald',     short: 'Emerald',     icon: '💎', bg: 'linear-gradient(150deg, rgba(6,48,38,0.90), rgba(4,18,16,0.95))', border: 'rgba(52,211,153,0.52)', accent: '#34d399', accent2: '#fbbf24', soft: 'rgba(52,211,153,0.18)', glow: 'rgba(52,211,153,0.32)', text: '#ecfdf5', sub: '#a7f3d0', muted: '#65a38e', art: 'arches' },
+        { id: 11, name: 'Imperial Forbidden Crimson', short: 'Imperial',    icon: '🏮', bg: 'linear-gradient(150deg, rgba(78,14,22,0.92), rgba(28,6,10,0.96))', border: 'rgba(251,191,36,0.55)', accent: '#fde047', accent2: '#fb7185', soft: 'rgba(251,191,36,0.18)', glow: 'rgba(251,191,36,0.32)', text: '#fff1f2', sub: '#fecdd3', muted: '#d699a2', art: 'clouds' },
+        { id: 12, name: 'Nusantara Batik Songket',    short: 'Songket',     icon: '✨', bg: 'linear-gradient(150deg, rgba(10,44,44,0.90), rgba(12,20,24,0.95))', border: 'rgba(245,158,11,0.54)', accent: '#fbbf24', accent2: '#2dd4bf', soft: 'rgba(245,158,11,0.18)', glow: 'rgba(245,158,11,0.30)', text: '#f0fdfa', sub: '#99f6e4', muted: '#7ca8a1', art: 'songket' },
+        { id: 13, name: 'Machu Picchu Cloud Mist',    short: 'Andes',       icon: '⛰', bg: 'linear-gradient(150deg, rgba(18,52,38,0.90), rgba(8,22,20,0.95))', border: 'rgba(134,239,172,0.48)', accent: '#86efac', accent2: '#38bdf8', soft: 'rgba(134,239,172,0.18)', glow: 'rgba(134,239,172,0.30)', text: '#f0fdf4', sub: '#bbf7d0', muted: '#74a886', art: 'terraces' },
+        { id: 14, name: 'Santorini Aegean Breeze',    short: 'Santorini',   icon: '🏛', bg: 'linear-gradient(150deg, rgba(14,48,108,0.90), rgba(8,22,56,0.95))', border: 'rgba(125,211,252,0.56)', accent: '#38bdf8', accent2: '#f8fafc', soft: 'rgba(56,189,248,0.22)', glow: 'rgba(56,189,248,0.36)', text: '#f8fafc', sub: '#bae6fd', muted: '#7fa8d4', art: 'domes' },
+        { id: 15, name: 'Provence Lavender Dusk',     short: 'Lavender',    icon: '💐', bg: 'linear-gradient(150deg, rgba(46,24,78,0.90), rgba(18,10,36,0.95))', border: 'rgba(196,181,253,0.54)', accent: '#c4b5fd', accent2: '#f472b6', soft: 'rgba(196,181,253,0.20)', glow: 'rgba(196,181,253,0.34)', text: '#f5f3ff', sub: '#ddd6fe', muted: '#9d8ec4', art: 'hills' },
+        { id: 16, name: 'Icelandic Obsidian Lava',    short: 'Volcano',     icon: '🌋', bg: 'linear-gradient(150deg, rgba(42,14,14,0.92), rgba(12,7,8,0.96))', border: 'rgba(249,115,22,0.56)', accent: '#fb923c', accent2: '#ef4444', soft: 'rgba(249,115,22,0.20)', glow: 'rgba(249,115,22,0.36)', text: '#fff7ed', sub: '#fdba74', muted: '#b07b63', art: 'lava' },
+        { id: 17, name: 'Tuscany Autumn Harvest',     short: 'Tuscany',     icon: '🍁', bg: 'linear-gradient(150deg, rgba(66,24,26,0.90), rgba(26,11,12,0.95))', border: 'rgba(251,146,60,0.52)', accent: '#f59e0b', accent2: '#f43f5e', soft: 'rgba(245,158,11,0.20)', glow: 'rgba(245,158,11,0.32)', text: '#fffbeb', sub: '#fed7aa', muted: '#b58a72', art: 'maple' },
+        { id: 18, name: 'Deep Space Andromeda',       short: 'Andromeda',   icon: '🪐', bg: 'linear-gradient(150deg, rgba(16,14,48,0.92), rgba(5,6,18,0.96))', border: 'rgba(129,140,248,0.54)', accent: '#818cf8', accent2: '#38bdf8', soft: 'rgba(129,140,248,0.20)', glow: 'rgba(129,140,248,0.36)', text: '#eef2ff', sub: '#c7d2fe', muted: '#808ab8', art: 'cosmos' },
+        { id: 19, name: 'Maldives Bioluminescence',   short: 'Maldives',    icon: '🌊', bg: 'linear-gradient(150deg, rgba(5,28,58,0.92), rgba(2,10,24,0.96))', border: 'rgba(56,189,248,0.56)', accent: '#00e5ff', accent2: '#38bdf8', soft: 'rgba(0,229,255,0.18)', glow: 'rgba(0,229,255,0.36)', text: '#ecfeff', sub: '#a5f3fc', muted: '#5fa0b5', art: 'bio' },
+        { id: 20, name: 'Art Deco Gatsby Brass',      short: 'Gatsby',      icon: '⚜', bg: 'linear-gradient(150deg, rgba(10,34,30,0.92), rgba(6,14,14,0.96))', border: 'rgba(245,198,84,0.56)', accent: '#f5c654', accent2: '#34d399', soft: 'rgba(245,198,84,0.18)', glow: 'rgba(245,198,84,0.32)', text: '#fefce8', sub: '#e6d39c', muted: '#998f6d', art: 'gatsby' },
+        { id: 21, name: 'Nordic Minimalist Pearl',    short: 'Pearl',       icon: '🤍', isLight: true, bg: 'linear-gradient(150deg, rgba(236,244,252,0.94), rgba(214,226,240,0.94))', border: 'rgba(14,116,144,0.42)', accent: '#0284c7', accent2: '#6366f1', soft: 'rgba(2,132,199,0.15)', glow: 'rgba(2,132,199,0.24)', text: '#0f172a', sub: '#334155', muted: '#64748b', art: 'nordic' },
+        { id: 22, name: 'Bengal Lotus Gold Mandala',  short: 'Mandala',     icon: '🪷', bg: 'linear-gradient(150deg, rgba(70,18,30,0.92), rgba(26,9,16,0.96))', border: 'rgba(251,191,36,0.54)', accent: '#fbbf24', accent2: '#f97316', soft: 'rgba(251,191,36,0.20)', glow: 'rgba(251,191,36,0.32)', text: '#fffbeb', sub: '#fde68a', muted: '#c2986e', art: 'mandala' },
+        { id: 23, name: 'Pure Stealth OLED Titanium', short: 'Stealth',     icon: '🖤', bg: 'linear-gradient(150deg, rgba(10,12,16,0.97), rgba(0,0,0,0.99))', border: 'rgba(148,163,184,0.44)', accent: '#e2e8f0', accent2: '#38bdf8', soft: 'rgba(226,232,240,0.14)', glow: 'rgba(56,189,248,0.26)', text: '#f8fafc', sub: '#94a3b8', muted: '#64748b', art: 'stealth' }
+      ];
+
+      function getCardTheme(modId) {
+        const rawIdx = (S.cardThemes && typeof S.cardThemes[modId] === 'number') ? S.cardThemes[modId] : 0;
+        const idx = ((rawIdx % CARD_DESIGN_THEMES.length) + CARD_DESIGN_THEMES.length) % CARD_DESIGN_THEMES.length;
+        return CARD_DESIGN_THEMES[idx];
+      }
+
+      function buildCardThemeArtSvg(art, accent, accent2) {
+        if (!art || art === 'none') return '';
+        const a1 = accent || '#38bdf8', a2 = accent2 || '#818cf8';
+        if (art === 'sakura') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><circle cx="330" cy="46" r="46" fill="${a1}" opacity="0.14"/><path d="M0,185 Q120,140 240,175 T400,150 L400,220 L0,220 Z" fill="${a2}" opacity="0.14"/><ellipse cx="64" cy="48" rx="9" ry="4" fill="${a1}" opacity="0.34" transform="rotate(-24 64 48)"/><ellipse cx="148" cy="76" rx="7" ry="3.5" fill="#fbcfe8" opacity="0.32" transform="rotate(28 148 76)"/><ellipse cx="272" cy="95" rx="8" ry="3.8" fill="${a1}" opacity="0.28" transform="rotate(-16 272 95)"/></svg>`;
+        }
+        if (art === 'aurora') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><path d="M-20,90 C90,20 180,120 310,40 C360,15 390,45 420,30 L420,105 C310,140 210,75 110,135 C40,170 0,135 -20,155 Z" fill="${a1}" opacity="0.16"/><path d="M-20,140 C100,85 200,175 330,105 L420,95 L420,190 C290,210 170,150 -20,200 Z" fill="${a2}" opacity="0.14"/></svg>`;
+        }
+        if (art === 'sunset') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><circle cx="315" cy="95" r="56" fill="${a1}" opacity="0.20"/><line x1="255" y1="115" x2="375" y2="115" stroke="#fde047" stroke-opacity="0.24" stroke-width="2"/><path d="M0,155 Q110,132 220,155 T400,145 L400,220 L0,220 Z" fill="${a2}" opacity="0.16"/></svg>`;
+        }
+        if (art === 'alpine') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><polygon points="0,220 75,115 155,175 245,82 325,160 400,110 400,220" fill="${a1}" opacity="0.13" stroke="${a2}" stroke-opacity="0.25" stroke-width="1.2"/><polygon points="245,82 222,120 245,112 268,122" fill="#fff" opacity="0.22"/></svg>`;
+        }
+        if (art === 'dunes') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><circle cx="335" cy="45" r="24" fill="${a1}" opacity="0.22"/><path d="M0,150 C110,105 210,170 330,122 C365,108 388,118 400,114 L400,220 L0,220 Z" fill="${a1}" opacity="0.14"/><path d="M0,185 C135,145 265,205 400,160 L400,220 L0,220 Z" fill="${a2}" opacity="0.18"/></svg>`;
+        }
+        if (art === 'carbon') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs><pattern id="cCarb" width="18" height="18" patternUnits="userSpaceOnUse"><path d="M0,9 L9,0 L18,9 L9,18 Z" fill="rgba(255,255,255,0.045)"/></pattern></defs><rect width="400" height="220" fill="url(#cCarb)"/><path d="M295,0 L400,0 L355,220 L250,220 Z" fill="${a1}" opacity="0.09"/><line x1="295" y1="0" x2="250" y2="220" stroke="${a1}" stroke-opacity="0.40" stroke-width="2"/></svg>`;
+        }
+        if (art === 'cyber') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><line x1="0" y1="155" x2="400" y2="155" stroke="${a2}" stroke-opacity="0.32" stroke-width="1.5"/><line x1="0" y1="185" x2="400" y2="185" stroke="${a1}" stroke-opacity="0.24" stroke-width="1"/><path d="M20,220 L130,155 M110,220 L180,155 M290,220 L220,155 M380,220 L270,155" stroke="${a1}" stroke-opacity="0.25" stroke-width="1"/><rect x="310" y="65" width="32" height="90" fill="none" stroke="${a1}" stroke-opacity="0.24"/><rect x="348" y="42" width="36" height="113" fill="none" stroke="${a2}" stroke-opacity="0.24"/></svg>`;
+        }
+        if (art === 'waves' || art === 'bio') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><path d="M0,142 Q65,120 130,142 T260,142 T400,138 L400,220 L0,220 Z" fill="${a1}" opacity="0.14"/><path d="M0,172 Q80,150 160,172 T320,172 T400,168 L400,220 L0,220 Z" fill="${a2}" opacity="0.15"/><circle cx="78" cy="166" r="2.2" fill="${a1}" opacity="0.55"/><circle cx="235" cy="182" r="2.6" fill="${a1}" opacity="0.55"/><circle cx="332" cy="158" r="2" fill="${a2}" opacity="0.55"/></svg>`;
+        }
+        if (art === 'deco' || art === 'gatsby') {
+          const rays = Array.from({length: 9}, (_, i) => {
+            const ang = (-80 + i * 20) * Math.PI / 180;
+            return `<line x1="200" y1="220" x2="${(200 + Math.sin(ang)*260).toFixed(1)}" y2="${(220 - Math.cos(ang)*220).toFixed(1)}" stroke="${a1}" stroke-opacity="0.20" stroke-width="1.2"/>`;
+          }).join('');
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice">${rays}<circle cx="200" cy="220" r="105" fill="none" stroke="${a1}" stroke-opacity="0.26" stroke-width="1.3"/><circle cx="200" cy="220" r="155" fill="none" stroke="${a2}" stroke-opacity="0.18" stroke-width="1" stroke-dasharray="5 5"/></svg>`;
+        }
+        if (art === 'arches' || art === 'domes') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><path d="M25,220 L25,115 Q75,55 125,115 L125,220 M150,220 L150,115 Q200,55 250,115 L250,220 M275,220 L275,115 Q325,55 375,115 L375,220" fill="none" stroke="${a1}" stroke-opacity="0.22" stroke-width="1.5"/><circle cx="200" cy="70" r="26" fill="${a2}" opacity="0.10"/></svg>`;
+        }
+        if (art === 'clouds') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><path d="M30,175 Q55,148 85,165 Q110,145 140,168 Q170,152 195,175" fill="none" stroke="${a1}" stroke-opacity="0.34" stroke-width="2" stroke-linecap="round"/><path d="M225,58 Q250,34 282,48 Q312,30 342,52 Q368,40 388,58" fill="none" stroke="${a1}" stroke-opacity="0.28" stroke-width="1.8" stroke-linecap="round"/><circle cx="338" cy="145" r="40" fill="${a1}" opacity="0.10"/></svg>`;
+        }
+        if (art === 'songket') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs><pattern id="cSgk" width="52" height="52" patternUnits="userSpaceOnUse"><polygon points="26,4 48,26 26,48 4,26" fill="none" stroke="${a1}" stroke-opacity="0.22" stroke-width="1"/><polygon points="26,14 38,26 26,38 14,26" fill="none" stroke="${a2}" stroke-opacity="0.24" stroke-width="1"/></pattern></defs><rect width="400" height="220" fill="url(#cSgk)"/></svg>`;
+        }
+        if (art === 'mandala') {
+          const pts = Array.from({length: 12}, (_, i) => `<ellipse cx="325" cy="110" rx="18" ry="62" fill="none" stroke="${a1}" stroke-opacity="0.24" stroke-width="1.2" transform="rotate(${i*30} 325 110)"/>`).join('');
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice">${pts}<circle cx="325" cy="110" r="24" fill="${a2}" opacity="0.14"/></svg>`;
+        }
+        if (art === 'cosmos') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><ellipse cx="290" cy="105" rx="125" ry="44" fill="none" stroke="${a1}" stroke-opacity="0.28" stroke-width="1.4" transform="rotate(-22 290 105)"/><ellipse cx="290" cy="105" rx="82" ry="26" fill="none" stroke="${a2}" stroke-opacity="0.24" stroke-width="1.1" transform="rotate(-22 290 105)"/><circle cx="290" cy="105" r="18" fill="${a1}" opacity="0.18"/><circle cx="64" cy="44" r="1.5" fill="#fff" opacity="0.7"/><circle cx="145" cy="30" r="1.2" fill="${a2}" opacity="0.75"/><circle cx="102" cy="164" r="1.4" fill="#fff" opacity="0.65"/></svg>`;
+        }
+        if (art === 'lava') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><polygon points="0,220 95,128 190,178 295,88 335,88 400,152 400,220" fill="#180809" opacity="0.45" stroke="${a1}" stroke-opacity="0.28" stroke-width="1.4"/><path d="M315,90 Q306,138 332,174 T345,220" fill="none" stroke="${a1}" stroke-opacity="0.52" stroke-width="2.5"/></svg>`;
+        }
+        if (art === 'stealth') {
+          return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><defs><pattern id="cStl" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28,0 L0,0 L0,28" fill="none" stroke="rgba(148,163,184,0.09)" stroke-width="0.9"/></pattern></defs><rect width="400" height="220" fill="url(#cStl)"/><line x1="0" y1="2" x2="400" y2="2" stroke="${a2}" stroke-opacity="0.45" stroke-width="1.6"/></svg>`;
+        }
+        // terraces / hills / maple / nordic gentle contours
+        return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><path d="M0,148 Q105,105 210,142 T400,124 L400,220 L0,220 Z" fill="${a1}" opacity="0.13"/><path d="M0,178 Q125,146 250,178 T400,162 L400,220 L0,220 Z" fill="${a2}" opacity="0.15"/><circle cx="330" cy="48" r="32" fill="${a1}" opacity="0.10"/></svg>`;
+      }
+
+      function buildCardThemeInlineStyle(modId) {
+        const th = getCardTheme(modId);
+        if (th.isDefault) return '';
+        return `background:${th.bg};border-color:${th.border};--accent:${th.accent};--accent-2:${th.accent2};--accent-soft:${th.soft};--accent-border:${th.border};--accent-glow:${th.glow};--text-primary:${th.text};--text-secondary:${th.sub};--text-muted:${th.muted};color:${th.text};`;
+      }
+
+      function applyCardThemeToDom(modId) {
+        const card = document.querySelector(`.widget-card[data-mod="${modId}"]`);
+        if (!card) return;
+        const th = getCardTheme(modId);
+        const cfg = S.layout[modId];
+        const gridPos = cfg ? `grid-column:${cfg.c} / span ${cfg.w};grid-row:${cfg.r} / span ${cfg.h};` : '';
+        card.setAttribute('style', gridPos + buildCardThemeInlineStyle(modId));
+        card.classList.toggle('card-theme-light', !!th.isLight);
+        const artEl = card.querySelector('.card-scene-art');
+        if (artEl) artEl.innerHTML = buildCardThemeArtSvg(th.art, th.accent, th.accent2);
+        const pill = document.getElementById('cardThemePill_' + modId);
+        if (pill) {
+          pill.textContent = `${th.icon} ${th.short}`;
+          pill.style.display = th.isDefault ? 'none' : 'inline-flex';
+        }
+      }
+
+      function cycleCardTheme(modId) {
+        if (!S.cardThemes) S.cardThemes = { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0 };
+        S.cardThemes[modId] = ((Number(S.cardThemes[modId]) || 0) + 1) % CARD_DESIGN_THEMES.length;
+        saveState();
+        applyCardThemeToDom(modId);
+        const th = getCardTheme(modId);
+        const modTitle = MODULE_META[modId]?.title || modId;
+        showToast(`${th.icon} ${modTitle} (${th.id + 1}/24): ${th.name}`);
+      }
+
       function renderMatrix() {
         const order = ['clock', 'weather', 'ethnic', 'drive', 'shortcuts'];
         const parts = [];
@@ -5288,9 +5693,11 @@
           const cfg = S.layout[id];
           if (!cfg || !cfg.on) return;
           if (id === 'ethnic' && S.ethnic === 'none') return;
-          const style = `grid-column:${cfg.c} / span ${cfg.w};grid-row:${cfg.r} / span ${cfg.h};`;
+          const th = getCardTheme(id);
+          const style = `grid-column:${cfg.c} / span ${cfg.w};grid-row:${cfg.r} / span ${cfg.h};${buildCardThemeInlineStyle(id)}`;
           parts.push(`
-            <section class="widget-card ${RT.editMode ? 'edit-mode' : ''}" data-mod="${id}" draggable="${RT.editMode}" style="${style}">
+            <section class="widget-card ${RT.editMode ? 'edit-mode' : ''} ${th.isLight ? 'card-theme-light' : ''}" data-mod="${id}" draggable="${RT.editMode}" style="${style}" title="Double-click card to cycle 24 standalone design themes">
+              <div class="card-scene-art" aria-hidden="true">${buildCardThemeArtSvg(th.art, th.accent, th.accent2)}</div>
               ${buildModuleInnerHtml(id)}
               <div class="edit-overlay">
                 <div class="edit-badge">${MODULE_META[id].title} (${cfg.w}×${cfg.h})</div>
@@ -6197,38 +6604,87 @@
         'Labuan': ['#0e7490', '#7dd3fc']
       };
 
-      // Keyless Online Esri World Dark Gray Canvas Tile Cache (Base + Reference, 100% offline vector fallback)
+      // Automatic Morning/Day vs Night Map Timeline (06:30–18:59 = Day Navigation Map, 19:00–06:29 = Night Navigation Map)
+      function isMapDaytime() {
+        const wall = getZonedWallDate(new Date(), getActiveClockTimeZone());
+        const mins = wall.getHours() * 60 + wall.getMinutes();
+        return mins >= (6 * 60 + 30) && mins < (19 * 60);
+      }
+
+      // Keyless Detailed Navigation Tile Cache (Esri World_Street_Map up to Zoom 17 for Day & Night Navigation + Offline Fallback)
       const MAP_TILE_CACHE = new Map();
+      let _tileRedrawTimer = null;
+      function scheduleTileRedraw() {
+        if (_tileRedrawTimer) return;
+        _tileRedrawTimer = setTimeout(() => {
+          _tileRedrawTimer = null;
+          invalidateGlobeBaseCache();
+          if (typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
+          if (typeof drawAllVisibleDayNightMaps === 'function') drawAllVisibleDayNightMaps();
+          if (document.getElementById('driveModal')?.classList.contains('open')) {
+            if (RT.driveTab === 'map' && typeof redrawNavMapByKind === 'function') redrawNavMapByKind('poi');
+            if (RT.driveTab === 'trip' && typeof redrawNavMapByKind === 'function') redrawNavMapByKind('trip');
+          }
+        }, 70);
+      }
+
+      function buildNightNavTileCanvas(img) {
+        try {
+          const c = document.createElement('canvas');
+          c.width = 256; c.height = 256;
+          const tctx = c.getContext('2d');
+          if (!tctx) return img;
+          if (typeof tctx.filter === 'string') {
+            tctx.filter = 'invert(92%) hue-rotate(180deg) brightness(92%) contrast(112%) saturate(82%)';
+            tctx.drawImage(img, 0, 0, 256, 256);
+            tctx.filter = 'none';
+            // Deep sapphire night-navigation tint for cockpit harmony & crisp road readability
+            tctx.fillStyle = 'rgba(6, 20, 44, 0.22)';
+            tctx.fillRect(0, 0, 256, 256);
+            return c;
+          }
+        } catch (e) {}
+        return img;
+      }
+
       function getMapTileImage(layer, z, x, y) {
         const maxT = 1 << z;
         const wx = ((x % maxT) + maxT) % maxT;
         if (y < 0 || y >= maxT) return null;
         const key = `${layer}/${z}/${y}/${wx}`;
         let entry = MAP_TILE_CACHE.get(key);
-        if (entry) return entry.ready ? entry.img : null;
+        if (entry) {
+          if (!entry.ready) return null;
+          if (layer === 'street_night') {
+            if (!entry.nightCanvas) entry.nightCanvas = buildNightNavTileCanvas(entry.img);
+            return entry.nightCanvas;
+          }
+          return entry.img;
+        }
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
-        if (MAP_TILE_CACHE.size > 140) {
+        if (MAP_TILE_CACHE.size > 240) {
           const firstKey = MAP_TILE_CACHE.keys().next().value;
           MAP_TILE_CACHE.delete(firstKey);
         }
         const img = new Image();
-        entry = { img, ready: false, failed: false };
+        img.crossOrigin = 'anonymous';
+        entry = { img, nightCanvas: null, ready: false, failed: false };
         MAP_TILE_CACHE.set(key, entry);
         img.onload = () => {
           if (img.naturalWidth > 0 && img.naturalHeight > 0) {
             entry.ready = true;
-            invalidateGlobeBaseCache();
-            if (typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
-            if (typeof drawAllVisibleDayNightMaps === 'function') {
-              drawAllVisibleDayNightMaps();
-            }
+            scheduleTileRedraw();
           } else {
             entry.failed = true;
           }
         };
         img.onerror = () => { entry.failed = true; };
-        const svc = layer === 'ref' ? 'World_Dark_Gray_Reference' : 'World_Dark_Gray_Base';
-        img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${svc}/MapServer/tile/${z}/${y}/${wx}`;
+        if (layer === 'street_day' || layer === 'street_night') {
+          img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${wx}`;
+        } else {
+          const svc = layer === 'ref' ? 'World_Dark_Gray_Reference' : 'World_Dark_Gray_Base';
+          img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${svc}/MapServer/tile/${z}/${y}/${wx}`;
+        }
         return null;
       }
 
@@ -6371,9 +6827,10 @@
         return Math.log(Math.tan(Math.PI / 4 + cl / 2));
       }
 
-      function drawOnlineTilesLayer(ctx, rectW, rectH, centerLon, centerLat, spanLon) {
+      function drawOnlineTilesLayer(ctx, rectW, rectH, centerLon, centerLat, spanLon, forceDayMode) {
+        const dayMode = typeof forceDayMode === 'boolean' ? forceDayMode : isMapDaytime();
         const zoomExact = Math.log2((360 * rectW) / Math.max(1e-4, spanLon * 256));
-        const z = Math.max(2, Math.min(13, Math.round(zoomExact)));
+        const z = Math.max(2, Math.min(17, Math.round(zoomExact)));
         const n = 1 << z;
         const worldPx = 256 * n;
         const lonToWpx = lo => ((lo + 180) / 360) * worldPx;
@@ -6390,6 +6847,7 @@
         const minTy = Math.floor((cWy - halfH) / 256);
         const maxTy = Math.floor((cWy + halfH) / 256);
 
+        const layerKey = dayMode ? 'street_day' : 'street_night';
         let tilesDrawn = 0;
         ctx.save();
         for (let ty = minTy; ty <= maxTy; ty++) {
@@ -6397,29 +6855,17 @@
             const dx = (tx * 256 - cWx) * scale + rectW / 2;
             const dy = (ty * 256 - cWy) * scale + rectH / 2;
             const sz = 256 * scale + 0.6;
-            const baseImg = getMapTileImage('base', z, tx, ty);
-            if (baseImg) {
-              ctx.drawImage(baseImg, dx, dy, sz, sz);
+            const tileImg = getMapTileImage(layerKey, z, tx, ty);
+            if (tileImg) {
+              ctx.drawImage(tileImg, dx, dy, sz, sz);
               tilesDrawn++;
             }
           }
         }
-        if (tilesDrawn > 0) {
-          // Subtle deep sapphire cockpit color-grade over dark gray canvas
-          ctx.fillStyle = 'rgba(8, 28, 56, 0.24)';
+        if (tilesDrawn > 0 && dayMode) {
+          // Subtle crisp daylight contrast grade so route overlays remain ultra-legible in bright car cabin
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.06)';
           ctx.fillRect(0, 0, rectW, rectH);
-          for (let ty = minTy; ty <= maxTy; ty++) {
-            for (let tx = minTx; tx <= maxTx; tx++) {
-              const refImg = getMapTileImage('ref', z, tx, ty);
-              if (refImg) {
-                const dx = (tx * 256 - cWx) * scale + rectW / 2;
-                const dy = (ty * 256 - cWy) * scale + rectH / 2;
-                const sz = 256 * scale + 0.6;
-                ctx.globalAlpha = 0.85;
-                ctx.drawImage(refImg, dx, dy, sz, sz);
-              }
-            }
-          }
         }
         ctx.restore();
         return tilesDrawn;
@@ -6427,40 +6873,46 @@
 
       function drawFlatZoomMap(ctx, rectW, rectH, mode, nowMs, cacheId) {
         const gSc = getGlobeScene();
+        const dayMap = isMapDaytime();
         const accent = gSc.badgeCol || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
         const info = detectGpsCountryAndState(RT.lat, RT.lon);
-        const panScale = mode === 'country' ? 0.065 : 0.0055;
 
-        // Smart default framing: in Malaysia Country mode, center nicely on Peninsula + Borneo or active half
-        let baseLon = RT.lon, baseLat = RT.lat, spanLon = 0.42;
+        // Smart default framing across Country -> State -> City -> Street Nav levels
+        let baseLon = RT.lon, baseLat = RT.lat, defaultSpan = 0.42;
         if (mode === 'country') {
           if (info.isMalaysia) {
-            if (RT.lon < 107) { baseLon = 102.05; baseLat = 4.05; spanLon = 6.8; }
-            else { baseLon = 114.6; baseLat = 4.2; spanLon = 10.5; }
+            if (RT.lon < 107) { baseLon = 102.05; baseLat = 4.05; defaultSpan = 6.8; }
+            else { baseLon = 114.6; baseLat = 4.2; defaultSpan = 10.5; }
           } else if (info.countryObj) {
             const co = info.countryObj;
             baseLon = (co.minLon + co.maxLon) / 2;
             baseLat = (co.minLat + co.maxLat) / 2;
-            spanLon = Math.max(3.0, Math.min(36.0, (co.maxLon - co.minLon) * 1.45));
+            defaultSpan = Math.max(3.0, Math.min(36.0, (co.maxLon - co.minLon) * 1.45));
           } else {
-            spanLon = 14.0;
+            defaultSpan = 14.0;
           }
-        } else {
+        } else if (mode === 'state') {
           if (info.isPenang) {
-            baseLon = 100.345; baseLat = 5.368; spanLon = 0.46;
+            baseLon = 100.345; baseLat = 5.368; defaultSpan = 0.46;
           } else if (info.isMalaysia && MY_STATES_POLY[info.state]) {
             const rings = MY_STATES_POLY[info.state];
             let mnLo = 180, mxLo = -180, mnLa = 90, mxLa = -90;
             rings.forEach(r => { for (let i = 0; i < r.length; i += 2) { mnLo = Math.min(mnLo, r[i]); mxLo = Math.max(mxLo, r[i]); mnLa = Math.min(mnLa, r[i+1]); mxLa = Math.max(mxLa, r[i+1]); } });
             baseLon = (mnLo + mxLo) / 2; baseLat = (mnLa + mxLa) / 2;
-            spanLon = Math.max(0.35, Math.min(4.8, (mxLo - mnLo) * 1.45));
+            defaultSpan = Math.max(0.35, Math.min(4.8, (mxLo - mnLo) * 1.45));
           } else {
-            spanLon = 0.52;
+            defaultSpan = 0.52;
           }
+        } else if (mode === 'city') {
+          baseLon = RT.lon; baseLat = RT.lat; defaultSpan = 0.068;
+        } else {
+          // 'street' navigation level (~1.5 km wide, Zoom 15-16 detailed street map)
+          baseLon = RT.lon; baseLat = RT.lat; defaultSpan = 0.014;
         }
 
-        const centerLon = baseLon + (RT.globeDragLon || 0) * panScale;
-        const centerLat = Math.max(-80, Math.min(80, baseLat + (RT.globeDragLat || 0) * panScale));
+        const spanLon = (RT.globeSpanLon && RT.globeSpanLon > 0) ? Math.max(0.003, Math.min(120, RT.globeSpanLon)) : defaultSpan;
+        const centerLon = (RT.globeCenterLon != null ? RT.globeCenterLon : baseLon);
+        const centerLat = Math.max(-80, Math.min(80, RT.globeCenterLat != null ? RT.globeCenterLat : baseLat));
         const pxPerDegLon = rectW / spanLon;
         const cMercY = mercY(centerLat);
         const radPerDeg = Math.PI / 180;
@@ -6470,7 +6922,7 @@
         });
 
         // Check static base cache so we don't re-project vector layers 24x/sec when idle
-        const cKey = `${cacheId}|${mode}|sc${gSc.id}|${rectW}x${rectH}|${centerLon.toFixed(3)},${centerLat.toFixed(3)}|${spanLon.toFixed(2)}|${accent}`;
+        const cKey = `${cacheId}|${mode}|${dayMap?'D':'N'}|sc${gSc.id}|${rectW}x${rectH}|${centerLon.toFixed(4)},${centerLat.toFixed(4)}|${spanLon.toFixed(4)}|${accent}`;
         let cached = GLOBE_BASE_CACHE.get(cKey);
         if (!cached) {
           const off = document.createElement('canvas');
@@ -6479,17 +6931,23 @@
           const octx = off.getContext('2d');
           octx.save(); octx.scale(dpr, dpr);
 
-          // 1. Rich themed bathymetry ocean backdrop
+          // 1. Timeline-aware Ocean Backdrop (Daylight Marine vs Night Sapphire)
           const bgGrad = octx.createRadialGradient(rectW * 0.45, rectH * 0.35, 10, rectW * 0.5, rectH * 0.5, Math.max(rectW, rectH) * 0.85);
-          bgGrad.addColorStop(0, gSc.mapBg0);
-          bgGrad.addColorStop(0.55, gSc.mapBg1);
-          bgGrad.addColorStop(1, gSc.mapBg2);
+          if (dayMap) {
+            bgGrad.addColorStop(0, '#c7e2f4');
+            bgGrad.addColorStop(0.55, '#a8d1ec');
+            bgGrad.addColorStop(1, '#8cc0e2');
+          } else {
+            bgGrad.addColorStop(0, gSc.mapBg0);
+            bgGrad.addColorStop(0.55, gSc.mapBg1);
+            bgGrad.addColorStop(1, gSc.mapBg2);
+          }
           octx.fillStyle = bgGrad;
           octx.fillRect(0, 0, rectW, rectH);
 
           // 2. Subtle nautical coordinate grid
-          const step = mode === 'country' ? (spanLon > 12 ? 4 : 2) : (spanLon > 1.5 ? 0.5 : 0.1);
-          octx.strokeStyle = 'rgba(125, 211, 252, 0.08)';
+          const step = spanLon > 12 ? 4 : (spanLon > 2 ? 1 : (spanLon > 0.35 ? 0.1 : 0.02));
+          octx.strokeStyle = dayMap ? 'rgba(15, 23, 42, 0.08)' : 'rgba(125, 211, 252, 0.08)';
           octx.lineWidth = 0.7;
           for (let lo = Math.floor((centerLon - spanLon) / step) * step; lo <= centerLon + spanLon; lo += step) {
             const p = proj(lo, centerLat);
@@ -6500,9 +6958,9 @@
             octx.beginPath(); octx.moveTo(0, p.y); octx.lineTo(rectW, p.y); octx.stroke();
           }
 
-          // 3. Keyless Esri World Dark Gray Canvas Tiles (when online) + Globe scene color grade
-          const tilesDrawn = drawOnlineTilesLayer(octx, rectW, rectH, centerLon, centerLat, spanLon);
-          if (tilesDrawn > 0 && gSc.id !== 0) {
+          // 3. Keyless Detailed Day / Night Navigation Street Tiles (up to Zoom 17)
+          const tilesDrawn = drawOnlineTilesLayer(octx, rectW, rectH, centerLon, centerLat, spanLon, dayMap);
+          if (tilesDrawn > 0 && !dayMap && gSc.id !== 0) {
             octx.fillStyle = gSc.mapTint;
             octx.fillRect(0, 0, rectW, rectH);
           }
@@ -6728,21 +7186,23 @@
             });
           }
 
-          // 6. Scale Bar (bottom-right) & Compass North Micro-Badge (top-left)
+          // 6. Scale Bar (bottom-right, supports 100m..1000km) & Compass North Micro-Badge (top-left)
           const kmPerPx = (spanLon * 111.32 * Math.cos(centerLat * Math.PI / 180)) / rectW;
-          const niceKms = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+          const niceKms = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
           let chosenKm = niceKms[0];
           for (let i = 0; i < niceKms.length; i++) {
-            if (niceKms[i] / kmPerPx <= rectW * 0.28) chosenKm = niceKms[i];
+            if (niceKms[i] / kmPerPx <= rectW * 0.30) chosenKm = niceKms[i];
           }
           const barW = Math.max(18, Math.round(chosenKm / kmPerPx));
           const bx = rectW - barW - 8, by = rectH - 9;
-          octx.fillStyle = 'rgba(6, 10, 18, 0.74)';
+          octx.fillStyle = 'rgba(6, 10, 18, 0.78)';
           octx.fillRect(bx - 4, by - 11, barW + 8, 15);
           octx.strokeStyle = '#94a3b8'; octx.lineWidth = 1.3;
           octx.beginPath(); octx.moveTo(bx, by - 3); octx.lineTo(bx, by); octx.lineTo(bx + barW, by); octx.lineTo(bx + barW, by - 3); octx.stroke();
           octx.fillStyle = '#e2e8f0'; octx.font = '700 8px sans-serif'; octx.textAlign = 'center';
-          const scaleLbl = S.driveUnit === 'imperial' ? `${Math.max(1, Math.round(chosenKm * 0.621))} mi` : `${chosenKm} km`;
+          const scaleLbl = S.driveUnit === 'imperial'
+            ? (chosenKm < 0.8 ? `${Math.round(chosenKm * 3280.84)} ft` : `${Math.max(1, Math.round(chosenKm * 0.621))} mi`)
+            : (chosenKm < 1 ? `${Math.round(chosenKm * 1000)} m` : `${chosenKm} km`);
           octx.fillText(scaleLbl, bx + barW / 2, by - 3);
 
           // Subtle North indicator
@@ -6752,7 +7212,8 @@
           octx.fillText('N', 13, 16);
 
           // Map Mode & Region Pill (bottom-left)
-          const lblText = (mode === 'country' ? info.country : info.state).toUpperCase();
+          const areaNm = (RT.gpsPlace || info.state || '').split(',')[0];
+          const lblText = (mode === 'country' ? info.country : (mode === 'state' ? info.state : (mode === 'street' ? `${dayMap?'☀':'🌙'} ${areaNm}` : `${areaNm}`))).toUpperCase();
           octx.font = '800 8.5px sans-serif'; octx.textAlign = 'left';
           const tw = Math.min(rectW - barW - 24, octx.measureText(lblText).width + 12);
           if (tw > 20) {
@@ -6860,7 +7321,7 @@
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, rectW, rectH);
 
-        if (RT.globeZoomMode === 'country' || RT.globeZoomMode === 'state') {
+        if (RT.globeZoomMode !== 'globe') {
           drawFlatZoomMap(ctx, rectW, rectH, RT.globeZoomMode, nowMs, canvas.id || 'globe');
           ctx.restore();
           return;
@@ -7062,47 +7523,166 @@
         ctx.restore();
       }
 
+      const GLOBE_ZOOM_CYCLE = ['globe', 'country', 'state', 'city', 'street'];
+
+      function getGlobeModeShortLabel(mode) {
+        if (mode === 'country') return 'COUNTRY';
+        if (mode === 'state') return 'STATE';
+        if (mode === 'city') return 'CITY';
+        if (mode === 'street') return 'STREET';
+        return '3D';
+      }
+
+      function getGlobeModeFullLabel(mode) {
+        if (mode === 'country') return 'Country Map';
+        if (mode === 'state') return 'State Map';
+        if (mode === 'city') return 'City Nav Map';
+        if (mode === 'street') return 'Street Nav Map';
+        return '3D GPS Globe';
+      }
+
+      function classifyGlobeModeBySpan(span) {
+        if (span <= 0.028) return 'street';
+        if (span <= 0.16) return 'city';
+        if (span <= 1.8) return 'state';
+        return 'country';
+      }
+
       function updateGlobeModeBadges() {
-        const lbl = RT.globeZoomMode === 'country' ? 'COUNTRY' : (RT.globeZoomMode === 'state' ? 'STATE' : '3D');
-        const fullLbl = RT.globeZoomMode === 'country' ? 'Country Map' : (RT.globeZoomMode === 'state' ? 'State Map' : '3D GPS Globe');
+        const lbl = getGlobeModeShortLabel(RT.globeZoomMode);
+        const fullLbl = getGlobeModeFullLabel(RT.globeZoomMode);
         const b1 = document.getElementById('dCardGlobeModeBadge');
         if (b1) b1.textContent = lbl;
         const b2 = document.getElementById('dmGlobeModeTitle');
         if (b2) b2.textContent = fullLbl;
-        const isRect = (RT.globeZoomMode === 'country' || RT.globeZoomMode === 'state');
+        const isRect = (RT.globeZoomMode !== 'globe');
         document.querySelectorAll('[data-globe-drag]').forEach(el => el.classList.toggle('map-rect', isRect));
         document.querySelectorAll('[data-set-globe-mode]').forEach(el => {
           el.classList.toggle('active', el.dataset.setGlobeMode === RT.globeZoomMode);
         });
       }
 
+      function getGlobeDefaultFlatCamera(mode) {
+        const info = detectGpsCountryAndState(RT.lat, RT.lon);
+        if (mode === 'country') {
+          if (info.isMalaysia) {
+            return RT.lon < 107 ? { lon: 102.05, lat: 4.05, span: 6.8 } : { lon: 114.6, lat: 4.2, span: 10.5 };
+          }
+          if (info.countryObj) {
+            const co = info.countryObj;
+            return {
+              lon: (co.minLon + co.maxLon) / 2,
+              lat: (co.minLat + co.maxLat) / 2,
+              span: Math.max(3.0, Math.min(36.0, (co.maxLon - co.minLon) * 1.45))
+            };
+          }
+          return { lon: RT.lon, lat: RT.lat, span: 14.0 };
+        }
+        if (mode === 'state') {
+          if (info.isPenang) return { lon: 100.345, lat: 5.368, span: 0.46 };
+          if (info.isMalaysia && MY_STATES_POLY[info.state]) {
+            const rings = MY_STATES_POLY[info.state];
+            let mnLo = 180, mxLo = -180, mnLa = 90, mxLa = -90;
+            rings.forEach(r => { for (let i = 0; i < r.length; i += 2) { mnLo = Math.min(mnLo, r[i]); mxLo = Math.max(mxLo, r[i]); mnLa = Math.min(mnLa, r[i+1]); mxLa = Math.max(mxLa, r[i+1]); } });
+            return { lon: (mnLo + mxLo) / 2, lat: (mnLa + mxLa) / 2, span: Math.max(0.35, Math.min(4.8, (mxLo - mnLo) * 1.45)) };
+          }
+          return { lon: RT.lon, lat: RT.lat, span: 0.52 };
+        }
+        if (mode === 'city') return { lon: RT.lon, lat: RT.lat, span: 0.068 };
+        return { lon: RT.lon, lat: RT.lat, span: 0.014 };
+      }
+
+      function stepGlobeMapZoom(dir) {
+        if (RT.globeZoomMode === 'globe') {
+          if (dir === 'in') setGlobeZoomMode('country', true);
+          return;
+        }
+        const def = getGlobeDefaultFlatCamera(RT.globeZoomMode);
+        if (RT.globeCenterLon == null) { RT.globeCenterLon = def.lon; RT.globeCenterLat = def.lat; }
+        const curSpan = (RT.globeSpanLon && RT.globeSpanLon > 0) ? RT.globeSpanLon : def.span;
+        if (dir === 'in') {
+          RT.globeSpanLon = Math.max(0.0025, curSpan * 0.56);
+          const nextMode = classifyGlobeModeBySpan(RT.globeSpanLon);
+          if (nextMode !== RT.globeZoomMode) { RT.globeZoomMode = nextMode; updateGlobeModeBadges(); }
+        } else {
+          const next = curSpan * 1.75;
+          if (next > 45) { setGlobeZoomMode('globe', true); return; }
+          RT.globeSpanLon = next;
+          const nextMode = classifyGlobeModeBySpan(next);
+          if (nextMode !== RT.globeZoomMode) { RT.globeZoomMode = nextMode; updateGlobeModeBadges(); }
+        }
+        invalidateGlobeBaseCache();
+        drawAllVisibleGlobes(performance.now());
+      }
+
       function setGlobeZoomMode(mode, silent) {
         const info = detectGpsCountryAndState(RT.lat, RT.lon);
-        RT.globeZoomMode = mode;
+        RT.globeZoomMode = GLOBE_ZOOM_CYCLE.includes(mode) ? mode : 'globe';
         RT.globeDragLon = 0; RT.globeDragLat = 0; RT.globeVelLon = 0; RT.globeVelLat = 0;
+        if (RT.globeZoomMode === 'globe') {
+          RT.globeSpanLon = 0; RT.globeCenterLon = null; RT.globeCenterLat = null;
+        } else {
+          const cam = getGlobeDefaultFlatCamera(RT.globeZoomMode);
+          RT.globeCenterLon = cam.lon; RT.globeCenterLat = cam.lat; RT.globeSpanLon = cam.span;
+        }
         invalidateGlobeBaseCache();
         updateGlobeModeBadges();
         drawAllVisibleGlobes(performance.now());
         if (!silent) {
-          if (mode === 'country') showToast(`🗺 Country Map (${info.country}) — drag to pan, 2× click for State`);
-          else if (mode === 'state') showToast(`📍 State Map (${info.state}) — drag to pan, 2× click for 3D Globe`);
-          else showToast('🌍 3D Interactive Globe — drag to spin, 2× click to zoom in');
+          const modeIcon = isMapDaytime() ? '☀ Day Nav' : '🌙 Night Nav';
+          const area = (RT.gpsPlace || info.state || '').split(',')[0];
+          if (RT.globeZoomMode === 'country') showToast(`🗺 1/4 Country (${info.country} • ${modeIcon}) — 2× tap for State`);
+          else if (RT.globeZoomMode === 'state') showToast(`🗺 2/4 State (${info.state} • ${modeIcon}) — 2× tap for City`);
+          else if (RT.globeZoomMode === 'city') showToast(`🏙 3/4 City Nav (${area} • ${modeIcon}) — 2× tap for Street`);
+          else if (RT.globeZoomMode === 'street') showToast(`🛣 4/4 Street Nav (${area} • ${modeIcon}) — 2× tap to zoom out to 3D Globe`);
+          else showToast('🌍 3D Interactive Globe — 2× tap center to zoom into detailed maps');
         }
       }
 
       function cycleGlobeZoomMode() {
-        const next = RT.globeZoomMode === 'globe' ? 'country' : (RT.globeZoomMode === 'country' ? 'state' : 'globe');
+        const idx = GLOBE_ZOOM_CYCLE.indexOf(RT.globeZoomMode);
+        const next = GLOBE_ZOOM_CYCLE[(idx + 1) % GLOBE_ZOOM_CYCLE.length];
         setGlobeZoomMode(next, false);
       }
 
       function bindInteractiveGlobe(containerEl) {
         if (!containerEl || containerEl.__globeBound) return;
         containerEl.__globeBound = true;
-        containerEl.classList.toggle('map-rect', RT.globeZoomMode === 'country' || RT.globeZoomMode === 'state');
+        containerEl.classList.toggle('map-rect', RT.globeZoomMode !== 'globe');
         let downX = 0, downY = 0, lastX = 0, lastY = 0, moved = false;
-        let lastTapMs = 0;
+        let lastTapMs = 0, pinchDist0 = 0, pinchSpan0 = 0.068;
+
+        containerEl.addEventListener('touchstart', e => {
+          if (e.touches.length === 2) {
+            e.stopPropagation();
+            if (RT.globeZoomMode === 'globe') setGlobeZoomMode('city', true);
+            const t0 = e.touches[0], t1 = e.touches[1];
+            pinchDist0 = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+            const def = getGlobeDefaultFlatCamera(RT.globeZoomMode);
+            pinchSpan0 = (RT.globeSpanLon && RT.globeSpanLon > 0) ? RT.globeSpanLon : def.span;
+          }
+        }, { passive: true });
+        containerEl.addEventListener('touchmove', e => {
+          if (e.touches.length === 2 && pinchDist0 > 0) {
+            e.preventDefault(); e.stopPropagation();
+            const t0 = e.touches[0], t1 = e.touches[1];
+            const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+            const nextSpan = Math.max(0.0025, Math.min(50, pinchSpan0 * (pinchDist0 / dist)));
+            if (nextSpan > 45) {
+              pinchDist0 = 0;
+              setGlobeZoomMode('globe', true);
+              return;
+            }
+            RT.globeSpanLon = nextSpan;
+            const nextMode = classifyGlobeModeBySpan(nextSpan);
+            if (nextMode !== RT.globeZoomMode) { RT.globeZoomMode = nextMode; updateGlobeModeBadges(); }
+            drawAllVisibleGlobes(performance.now());
+          }
+        }, { passive: false });
+        containerEl.addEventListener('touchend', () => { pinchDist0 = 0; });
 
         containerEl.addEventListener('pointerdown', e => {
+          if (e.pointerType === 'touch' && !e.isPrimary) return;
           e.stopPropagation();
           downX = lastX = e.clientX;
           downY = lastY = e.clientY;
@@ -7112,15 +7692,27 @@
           try { containerEl.setPointerCapture(e.pointerId); } catch (ex) {}
         });
         containerEl.addEventListener('pointermove', e => {
-          if (!RT.globeDragging) return;
+          if (!RT.globeDragging || pinchDist0 > 0) return;
           e.stopPropagation();
           const dx = e.clientX - lastX;
           const dy = e.clientY - lastY;
           if (Math.abs(e.clientX - downX) > 4 || Math.abs(e.clientY - downY) > 4) moved = true;
-          RT.globeDragLon -= dx * 0.65;
-          RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + dy * 0.55));
-          RT.globeVelLon = -dx * 0.35;
-          RT.globeVelLat = dy * 0.25;
+          if (RT.globeZoomMode === 'globe') {
+            RT.globeDragLon -= dx * 0.65;
+            RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + dy * 0.55));
+            RT.globeVelLon = -dx * 0.35;
+            RT.globeVelLat = dy * 0.25;
+          } else {
+            const def = getGlobeDefaultFlatCamera(RT.globeZoomMode);
+            if (RT.globeCenterLon == null) { RT.globeCenterLon = def.lon; RT.globeCenterLat = def.lat; }
+            const span = (RT.globeSpanLon && RT.globeSpanLon > 0) ? RT.globeSpanLon : def.span;
+            const w = containerEl.clientWidth || 160;
+            const pxPerDeg = w / span;
+            const radPerDeg = Math.PI / 180;
+            RT.globeCenterLon -= dx / pxPerDeg;
+            const targetMercY = mercY(RT.globeCenterLat) + (dy / pxPerDeg) * radPerDeg;
+            RT.globeCenterLat = Math.max(-80, Math.min(80, (2 * Math.atan(Math.exp(targetMercY)) - Math.PI / 2) / radPerDeg));
+          }
           lastX = e.clientX; lastY = e.clientY;
           drawAllVisibleGlobes(performance.now());
         });
@@ -7150,10 +7742,11 @@
         });
         containerEl.addEventListener('wheel', e => {
           e.preventDefault(); e.stopPropagation();
-          const order = ['globe', 'country', 'state'];
-          const idx = order.indexOf(RT.globeZoomMode);
-          if (e.deltaY < 0 && idx < 2) setGlobeZoomMode(order[idx + 1], false);
-          else if (e.deltaY > 0 && idx > 0) setGlobeZoomMode(order[idx - 1], false);
+          if (RT.globeZoomMode === 'globe') {
+            if (e.deltaY < 0) setGlobeZoomMode('country', true);
+            return;
+          }
+          stepGlobeMapZoom(e.deltaY < 0 ? 'in' : 'out');
         }, { passive: false });
       }
 
@@ -7170,7 +7763,7 @@
         if (id === 'clock') {
           return `
             <div class="widget-head">
-              <div class="widget-kicker"><span>⏱</span><span>Clock &amp; Time</span></div>
+              <div class="widget-kicker"><span>⏱</span><span>Clock &amp; Time</span><span class="card-theme-pill" id="cardThemePill_clock" style="display:${getCardTheme('clock').isDefault?'none':'inline-flex'};">${getCardTheme('clock').icon} ${getCardTheme('clock').short}</span></div>
               <div class="widget-head-right">
                 <div class="seg-toggle" role="group" aria-label="Clock style">
                   <button type="button" class="seg-opt ${S.clockMode==='digital'?'active':''}" data-clock-mode="digital">Digital</button>
@@ -7260,7 +7853,7 @@
           const r1 = resolveRegion(S.weatherRegion1);
           return `
             <div class="widget-head">
-              <div class="widget-kicker"><span>${r1.isAuto ? '📍' : '☁'}</span><span id="wCardLoc">${esc(r1.name)}</span></div>
+              <div class="widget-kicker"><span>${r1.isAuto ? '📍' : '☁'}</span><span id="wCardLoc">${esc(r1.name)}</span><span class="card-theme-pill" id="cardThemePill_weather" style="display:${getCardTheme('weather').isDefault?'none':'inline-flex'};">${getCardTheme('weather').icon} ${getCardTheme('weather').short}</span></div>
               <div class="widget-head-right">
                 <span class="mini-chip accent" id="wCardUnit">${S.weatherUnit.toUpperCase()}</span>
                 <span class="mini-chip" id="wCardDualMini">5 Zones</span>
@@ -7299,7 +7892,7 @@
           const managing = !!RT.scManageMode && !RT.editMode;
           return `
             <div class="widget-head">
-              <div class="widget-kicker"><span>⚡</span><span>Quick Launch Hub</span></div>
+              <div class="widget-kicker"><span>⚡</span><span>Quick Launch Hub</span><span class="card-theme-pill" id="cardThemePill_shortcuts" style="display:${getCardTheme('shortcuts').isDefault?'none':'inline-flex'};">${getCardTheme('shortcuts').icon} ${getCardTheme('shortcuts').short}</span></div>
               <div class="widget-head-right">
                 <span class="mini-chip">${list.length} Apps</span>
                 <button type="button" class="mini-chip ${managing ? 'live-ok' : ''}" data-sc-manage="1" title="Rearrange, move, edit or delete shortcuts">${managing ? '✓ Done' : '⚙ Manage'}</button>
@@ -7348,7 +7941,7 @@
         if (id === 'drive') {
           return `
             <div class="widget-head" data-open-modal="driveModal" style="cursor:pointer;">
-              <div class="widget-kicker"><span>🧭</span><span>Drive, Globe &amp; Telemetry</span></div>
+              <div class="widget-kicker"><span>🧭</span><span>Drive, Globe &amp; Telemetry</span><span class="card-theme-pill" id="cardThemePill_drive" style="display:${getCardTheme('drive').isDefault?'none':'inline-flex'};">${getCardTheme('drive').icon} ${getCardTheme('drive').short}</span></div>
               <div class="widget-head-right">
                 <span class="mini-chip ${RT.gpsLive || RT.demoDrive ? 'live-ok' : ''}" id="dCardGpsStatus">${RT.demoDrive ? '● DEMO' : (RT.gpsLive ? '● GPS LIVE' : '● STANDBY')}</span>
                 <span class="mini-chip accent" id="dCardUnit">${S.driveUnit.toUpperCase()}</span>
@@ -7369,12 +7962,12 @@
                 </div>
                 <div class="drive-right-cluster">
                   <div class="drive-geo-row">
-                    <div class="globe-box" id="dCardGlobeBox" data-globe-interactive="1" data-globe-scene="1" title="2× click ON globe: Zoom (3D → Country → State) • 2× click OUTSIDE globe: Switch color scheme & scene (10 themes)" style="background:${getGlobeScene().cardBg};border-color:${getGlobeScene().cardBorder};">
+                    <div class="globe-box" id="dCardGlobeBox" data-globe-interactive="1" data-globe-scene="1" title="2× click ON globe center: Cycle Zoom (3D → Country → State → City → Street → 3D) • 2× click OUTSIDE globe: Switch scene (10 themes)" style="background:${getGlobeScene().cardBg};border-color:${getGlobeScene().cardBorder};">
                       <div class="globe-box-top">
-                        <span class="globe-mode-badge" id="dCardGlobeModeBadge" style="color:${getGlobeScene().badgeCol};border-color:${getGlobeScene().cardBorder};">${RT.globeZoomMode === 'country' ? 'COUNTRY' : (RT.globeZoomMode === 'state' ? 'STATE' : '3D')}</span>
+                        <span class="globe-mode-badge" id="dCardGlobeModeBadge" style="color:${getGlobeScene().badgeCol};border-color:${getGlobeScene().cardBorder};">${getGlobeModeShortLabel(RT.globeZoomMode)}</span>
                         <span class="inst-scene-badge" id="dCardGlobeScenePill">${getGlobeScene().short}</span>
                       </div>
-                      <div class="globe-canvas-wrap" data-globe-drag="1" title="Drag to spin/pan • Double-click on globe to switch zoom">
+                      <div class="globe-canvas-wrap" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (3D → Country → State → City → Street → 3D)">
                         <canvas id="dCardGlobeCanvas"></canvas>
                       </div>
                       <div class="globe-micro-lbl tabular" id="dCardGlobeCoords">${RT.lat.toFixed(2)}°N ${RT.lon.toFixed(2)}°E</div>
@@ -7408,7 +8001,7 @@
           const title = S.ethnic === 'malay' ? 'Waktu Solat' : (S.ethnic === 'chinese' ? '黄历 • Tong Shu' : 'தமிழ் பஞ்சாங்கம்');
           return `
             <div class="widget-head">
-              <div class="widget-kicker"><span>✦</span><span>${title}</span></div>
+              <div class="widget-kicker"><span>✦</span><span>${title}</span><span class="card-theme-pill" id="cardThemePill_ethnic" style="display:${getCardTheme('ethnic').isDefault?'none':'inline-flex'};">${getCardTheme('ethnic').icon} ${getCardTheme('ethnic').short}</span></div>
               <div class="widget-head-right"><span class="mini-chip accent">Details ›</span></div>
             </div>
             <div class="ethnic-body" id="ethnicCardBody" data-open-modal="ethnicModal"></div>
@@ -8991,8 +9584,8 @@
           ctx.beginPath(); ctx.moveTo(0, p.y); ctx.lineTo(w, p.y); ctx.stroke();
         }
 
-        // 3. Keyless Esri World Dark Gray Canvas Tiles (when online)
-        const tilesDrawn = drawOnlineTilesLayer(ctx, w, h, centerLon, centerLat, spanLon);
+        // 3. Keyless Detailed Street Navigation Tiles following Morning/Day vs Night timeline
+        const tilesDrawn = drawOnlineTilesLayer(ctx, w, h, centerLon, centerLat, spanLon, isMapDaytime());
 
         // 4. Natural Earth 177-Country Vector Landmasses & Borders
         const minLaVis = centerLat - halfLatSpan * 1.4, maxLaVis = centerLat + halfLatSpan * 1.4;
@@ -9768,50 +10361,54 @@
       }
 
       const OVERPASS_ENDPOINTS = [
-        'https://overpass-api.de/api/interpreter',
         'https://overpass.private.coffee/api/interpreter',
-        'https://maps.vk.com/osm/tools/overpass/api/interpreter'
+        'https://maps.vk.com/osm/tools/overpass/api/interpreter',
+        'https://lz4.overpass-api.de/api/interpreter',
+        'https://overpass-api.de/api/interpreter'
       ];
 
       function classifyOsmElementToPoiCats(tags) {
         if (!tags) return [];
         const cats = [];
         const am = String(tags.amenity || '').toLowerCase();
+        const hc = String(tags.healthcare || '').toLowerCase();
         const tour = String(tags.tourism || '').toLowerCase();
         const leis = String(tags.leisure || '').toLowerCase();
         const rail = String(tags.railway || '').toLowerCase();
         const hwy = String(tags.highway || '').toLowerCase();
+        const pub = String(tags.public_transport || '').toLowerCase();
+        const bar = String(tags.barrier || '').toLowerCase();
         const shop = String(tags.shop || '').toLowerCase();
         const rel = String(tags.religion || '').toLowerCase();
-        const nm = String(tags.name || tags['name:en'] || '').toLowerCase();
+        const nm = String(tags.name || tags['name:en'] || tags.brand || '').toLowerCase();
 
         if (am === 'fuel') cats.push('petrol');
         if (am === 'charging_station') cats.push('ev');
-        if (am === 'cafe') cats.push('coffee');
-        if (am === 'school' || am === 'college' || am === 'university') cats.push('school');
+        if (am === 'cafe' || tags.cuisine === 'coffee_shop') cats.push('coffee');
+        if (am === 'school' || am === 'college' || am === 'university' || am === 'kindergarten') cats.push('school');
         if (am === 'place_of_worship') {
           if (rel === 'muslim' || /masjid|surau|mosque|musolla/.test(nm)) cats.push('surau');
           else if (rel === 'christian' || /church|chapel|cathedral|gereja|parish|baptist|methodist|assembly/.test(nm)) cats.push('church');
           else if (rel === 'buddhist' || rel === 'hindu' || rel === 'taoist' || rel === 'sikh' || rel === 'shinto' || /temple|tokong|kuil|wat|vihara|kongsi|shrine|gurdwara/.test(nm)) cats.push('temple');
           else cats.push('temple');
         }
-        if (am === 'hospital') cats.push('hospital');
-        if (am === 'clinic' || am === 'doctors') cats.push('clinic');
-        if (hwy === 'motorway_junction' || hwy === 'services' || hwy === 'rest_area') cats.push('highway');
+        if (am === 'hospital' || hc === 'hospital') cats.push('hospital');
+        if (am === 'clinic' || am === 'doctors' || hc === 'clinic' || hc === 'doctor') cats.push('clinic');
+        if (hwy === 'motorway_junction' || hwy === 'services' || hwy === 'rest_area' || bar === 'toll_booth') cats.push('highway');
         if (am === 'police') cats.push('police');
         if (am === 'fire_station') cats.push('fire');
         if (am === 'restaurant' || am === 'fast_food' || am === 'food_court') cats.push('restaurant');
-        if (tour === 'hotel' || tour === 'motel' || tour === 'guest_house' || tour === 'resort') cats.push('hotel');
-        if (am === 'bus_station' || hwy === 'bus_stop') cats.push('bus');
+        if (tour === 'hotel' || tour === 'motel' || tour === 'guest_house' || tour === 'resort' || tour === 'hostel') cats.push('hotel');
+        if (am === 'bus_station' || hwy === 'bus_stop' || (pub === 'platform' && tags.bus === 'yes')) cats.push('bus');
         if (rail === 'station' || rail === 'halt' || rail === 'subway_entrance' || rail === 'tram_stop') cats.push('train');
         if (am === 'taxi') cats.push('taxi');
         if (leis === 'playground') cats.push('playground');
-        if (leis === 'park' || leis === 'recreation_ground' || leis === 'nature_reserve') cats.push('recpark');
+        if (leis === 'park' || leis === 'recreation_ground' || leis === 'nature_reserve' || leis === 'sports_centre') cats.push('recpark');
         if (leis === 'garden') cats.push('garden');
         if (tour === 'information') cats.push('tourist');
         if (tour === 'attraction' || tour === 'museum' || tour === 'theme_park' || tour === 'viewpoint' || tour === 'zoo') cats.push('attractions');
-        if (shop === 'mall' || (tour === 'attraction' && tags.name) || (tour === 'museum' && tags.name)) cats.push('poi');
-        if (am === 'parking') cats.push('parking');
+        if (shop === 'mall' || shop === 'department_store' || shop === 'supermarket' || (tour === 'attraction' && tags.name) || (tour === 'museum' && tags.name)) cats.push('poi');
+        if (am === 'parking' || am === 'parking_entrance') cats.push('parking');
         if (am === 'toilets') cats.push('restroom');
         return cats;
       }
@@ -9837,7 +10434,9 @@
             if (rawLoc) {
               const loc = JSON.parse(rawLoc);
               if (loc && typeof loc.lat === 'number' && typeof loc.lon === 'number') {
-                processNativeLocation(loc, false);
+                RT.lat = loc.lat; RT.lon = loc.lon; RT.gpsLive = true;
+                if (loc.placeName) RT.gpsPlace = loc.placeName;
+                if (loc.countryCode) RT.gpsCountryCode = loc.countryCode;
               }
             }
           } catch (e) {}
@@ -9849,53 +10448,21 @@
               if (!pos || !pos.coords || RT.demoDrive) return;
               const nLat = pos.coords.latitude, nLon = pos.coords.longitude;
               const movedKm = haversineKm(RT.lat, RT.lon, nLat, nLon);
-              processNativeLocation({
-                lat: nLat,
-                lon: nLon,
-                accuracy: pos.coords.accuracy,
-                alt: typeof pos.coords.altitude === 'number' ? pos.coords.altitude : undefined,
-                speedKmh: typeof pos.coords.speed === 'number' && pos.coords.speed >= 0 ? pos.coords.speed * 3.6 : 0,
-                heading: typeof pos.coords.heading === 'number' && !isNaN(pos.coords.heading) ? pos.coords.heading : undefined
-              }, false);
+              RT.lat = nLat; RT.lon = nLon; RT.gpsLive = true; RT.lastGpsFixMs = Date.now();
               if (movedKm > 0.08 && document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
                 fetchLiveOverpassPois(nLat, nLon, true);
               }
-            }, () => {}, { enableHighAccuracy: true, timeout: 6000, maximumAge: 10000 });
+            }, () => {}, { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 });
           } catch (e) {}
         }
       }
 
-      async function fetchLiveOverpassPois(lat, lon, force) {
-        if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) return;
-        const ageMs = Date.now() - (RT.poiLiveFetchedMs || 0);
-        const movedKm = (RT.poiLiveLat != null && RT.poiLiveLon != null)
-          ? haversineKm(RT.poiLiveLat, RT.poiLiveLon, lat, lon) : 999;
-        if (!force && RT.poiLiveByCat && ageMs < 180000 && movedKm < 0.35) return;
-        if (RT.poiLiveLoading && !force && movedKm < 0.35) return;
-
-        const seq = ++RT.poiFetchSeq;
-        RT.poiLiveLoading = true;
-        RT.poiLiveError = '';
-        if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
-          renderDriveModal();
-        }
-
-        const latS = lat.toFixed(5), lonS = lon.toFixed(5);
-        const query = `[out:json][timeout:12];(
-          nwr(around:8000,${latS},${lonS})["amenity"~"^(fuel|charging_station|cafe|school|college|university|place_of_worship|hospital|clinic|doctors|police|fire_station|restaurant|fast_food|food_court|bus_station|taxi|parking|toilets)$"];
-          nwr(around:8000,${latS},${lonS})["tourism"~"^(hotel|motel|guest_house|resort|information|attraction|museum|theme_park|viewpoint|zoo)$"];
-          nwr(around:8000,${latS},${lonS})["leisure"~"^(playground|park|recreation_ground|garden|nature_reserve)$"];
-          nwr(around:12000,${latS},${lonS})["railway"~"^(station|halt|subway_entrance|tram_stop)$"];
-          nwr(around:8000,${latS},${lonS})["highway"~"^(motorway_junction|services|rest_area|bus_stop)$"];
-          nwr(around:8000,${latS},${lonS})["shop"="mall"];
-        );out center tags 480;`;
-
-        let data = null;
+      async function runOverpassQuery(query, timeoutMs) {
         let lastErr = '';
         for (let i = 0; i < OVERPASS_ENDPOINTS.length; i++) {
           const ep = OVERPASS_ENDPOINTS[i];
           const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timer = ctrl ? setTimeout(() => ctrl.abort(), 9000) : null;
+          const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs || 7500) : null;
           try {
             const resp = await fetch(ep, {
               method: 'POST',
@@ -9907,31 +10474,19 @@
             if (!resp.ok) { lastErr = `HTTP ${resp.status}`; continue; }
             const parsed = await resp.json();
             if (parsed && Array.isArray(parsed.elements)) {
-              data = parsed;
-              break;
+              return { data: parsed, error: '' };
             }
           } catch (err) {
             if (timer) clearTimeout(timer);
             lastErr = err && err.name === 'AbortError' ? 'Timeout' : 'Network offline';
           }
         }
+        return { data: null, error: lastErr || 'Offline' };
+      }
 
-        if (seq !== RT.poiFetchSeq) return; // Superseded by newer GPS query
-        RT.poiLiveLoading = false;
-
-        if (!data) {
-          RT.poiLiveError = lastErr || 'Offline';
-          if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
-            renderDriveModal();
-          }
-          return;
-        }
-
-        const catLabelMap = new Map(POI_CATALOG.map(c => [c.id, c.label]));
-        const buckets = {};
-        POI_CATALOG.forEach(c => { buckets[c.id] = []; });
-
-        data.elements.forEach(el => {
+      function ingestOsmElementsIntoBuckets(elements, lat, lon, catLabelMap, buckets) {
+        if (!Array.isArray(elements)) return;
+        elements.forEach(el => {
           const elLat = typeof el.lat === 'number' ? el.lat : (el.center && typeof el.center.lat === 'number' ? el.center.lat : null);
           const elLon = typeof el.lon === 'number' ? el.lon : (el.center && typeof el.center.lon === 'number' ? el.center.lon : null);
           if (elLat == null || elLon == null) return;
@@ -9942,6 +10497,7 @@
           const rawName = tags.name || tags['name:en'] || tags.brand || tags.operator || '';
           const addr = buildOsmPoiAddress(tags, elLat, elLon);
           cats.forEach(cid => {
+            if (!buckets[cid]) return;
             const name = rawName || `${catLabelMap.get(cid) || 'POI'} (${tags.ref || fmtCoord(elLat, elLon, 3)})`;
             buckets[cid].push({
               name,
@@ -9953,34 +10509,208 @@
             });
           });
         });
+      }
 
+      function finalizePoiBuckets(buckets) {
         const liveByCat = {};
         let totalLive = 0;
         Object.keys(buckets).forEach(cid => {
-          const sorted = buckets[cid].sort((a, b) => a.distKm - b.distKm);
+          const sorted = buckets[cid].sort((a, b) => {
+            if (Math.abs(a.distKm - b.distKm) < 0.04 && a.hasRealName !== b.hasRealName) {
+              return a.hasRealName ? -1 : 1;
+            }
+            return a.distKm - b.distKm;
+          });
           const picked = [];
           for (let i = 0; i < sorted.length && picked.length < 4; i++) {
             const cand = sorted[i];
             const norm = cand.name.trim().toLowerCase();
             const isDup = picked.some(p =>
               (p.name.trim().toLowerCase() === norm && haversineKm(p.lat, p.lon, cand.lat, cand.lon) < 0.25) ||
-              haversineKm(p.lat, p.lon, cand.lat, cand.lon) < 0.03
+              haversineKm(p.lat, p.lon, cand.lat, cand.lon) < 0.025
             );
             if (!isDup) picked.push(cand);
           }
           liveByCat[cid] = picked;
           totalLive += picked.length;
         });
+        return { liveByCat, totalLive };
+      }
 
-        RT.poiLiveByCat = liveByCat;
+      async function fetchLiveOverpassPois(lat, lon, force) {
+        if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) return;
+        const ageMs = Date.now() - (RT.poiLiveFetchedMs || 0);
+        const movedKm = (RT.poiLiveLat != null && RT.poiLiveLon != null)
+          ? haversineKm(RT.poiLiveLat, RT.poiLiveLon, lat, lon) : 999;
+        if (!force && RT.poiLiveByCat && ageMs < 180000 && movedKm < 0.20) return;
+        if (RT.poiLiveLoading && !force && movedKm < 0.20) return;
+
+        const seq = ++RT.poiFetchSeq;
+        RT.poiLiveLoading = true;
+        RT.poiLiveError = '';
+        if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
+          updatePoiLiveStatusDom();
+        }
+
+        const latS = lat.toFixed(5), lonS = lon.toFixed(5);
+        // TIER 1: Immediate 2,500m neighborhood ring with high limit (2500) so NO close POI is ever truncated by OSM ID order!
+        const closeQuery = `[out:json][timeout:10];(
+          nwr(around:2500,${latS},${lonS})["amenity"~"^(fuel|charging_station|cafe|school|college|university|kindergarten|place_of_worship|hospital|clinic|doctors|police|fire_station|restaurant|fast_food|food_court|bus_station|taxi|parking|parking_entrance|toilets)$"];
+          nwr(around:2500,${latS},${lonS})["healthcare"~"^(hospital|clinic|doctor)$"];
+          nwr(around:2500,${latS},${lonS})["tourism"~"^(hotel|motel|guest_house|resort|hostel|information|attraction|museum|theme_park|viewpoint|zoo)$"];
+          nwr(around:2500,${latS},${lonS})["leisure"~"^(playground|park|recreation_ground|garden|nature_reserve|sports_centre)$"];
+          nwr(around:2500,${latS},${lonS})["railway"~"^(station|halt|subway_entrance|tram_stop)$"];
+          nwr(around:2500,${latS},${lonS})["highway"~"^(motorway_junction|services|rest_area|bus_stop)$"];
+          nwr(around:2500,${latS},${lonS})["barrier"="toll_booth"];
+          nwr(around:2500,${latS},${lonS})["shop"~"^(mall|department_store|supermarket)$"];
+        );out center tags 2500;`;
+
+        const tier1 = await runOverpassQuery(closeQuery, 8000);
+        if (seq !== RT.poiFetchSeq) return;
+
+        const catLabelMap = new Map(POI_CATALOG.map(c => [c.id, c.label]));
+        const buckets = {};
+        POI_CATALOG.forEach(c => { buckets[c.id] = []; });
+
+        if (!tier1.data) {
+          RT.poiLiveLoading = false;
+          RT.poiLiveError = tier1.error || 'Offline';
+          if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
+            updatePoiLiveStatusDom();
+          }
+          return;
+        }
+
+        ingestOsmElementsIntoBuckets(tier1.data.elements, lat, lon, catLabelMap, buckets);
+        let fin = finalizePoiBuckets(buckets);
+        RT.poiLiveByCat = fin.liveByCat;
         RT.poiLiveLat = lat;
         RT.poiLiveLon = lon;
         RT.poiLiveFetchedMs = Date.now();
-        RT.poiLiveCount = totalLive;
+        RT.poiLiveCount = fin.totalLive;
         RT.poiLiveError = '';
 
         if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
-          renderDriveModal();
+          updatePoiLiveStatusDom();
+          updatePoiListAndMapDom(true);
+        }
+
+        // TIER 2: Extended 8 km ring ONLY for sparse categories that still have < 4 items after the 2.5 km immediate scan
+        const sparseClauses = [];
+        const need = id => (fin.liveByCat[id]?.length || 0) < 4;
+        const sparseAm = [];
+        if (need('petrol')) sparseAm.push('fuel');
+        if (need('ev')) sparseAm.push('charging_station');
+        if (need('hospital')) sparseAm.push('hospital');
+        if (need('police')) sparseAm.push('police');
+        if (need('fire')) sparseAm.push('fire_station');
+        if (need('taxi')) sparseAm.push('taxi');
+        if (need('bus')) sparseAm.push('bus_station');
+        if (need('restroom')) sparseAm.push('toilets');
+        if (need('surau') || need('church') || need('temple')) sparseAm.push('place_of_worship');
+        if (sparseAm.length) sparseClauses.push(`nwr(around:8000,${latS},${lonS})["amenity"~"^(${sparseAm.join('|')})$"];`);
+        if (need('hotel') || need('tourist') || need('attractions')) {
+          sparseClauses.push(`nwr(around:8000,${latS},${lonS})["tourism"~"^(hotel|resort|information|attraction|museum|theme_park|viewpoint|zoo)$"];`);
+        }
+        if (need('train')) sparseClauses.push(`nwr(around:12000,${latS},${lonS})["railway"~"^(station|halt|subway_entrance|tram_stop)$"];`);
+        if (need('highway')) {
+          sparseClauses.push(`nwr(around:8000,${latS},${lonS})["highway"~"^(motorway_junction|services|rest_area)$"];`);
+          sparseClauses.push(`nwr(around:8000,${latS},${lonS})["barrier"="toll_booth"];`);
+        }
+        if (need('poi')) sparseClauses.push(`nwr(around:8000,${latS},${lonS})["shop"="mall"];`);
+        if (need('garden') || need('recpark') || need('playground')) {
+          sparseClauses.push(`nwr(around:6000,${latS},${lonS})["leisure"~"^(garden|park|recreation_ground|nature_reserve|playground)$"];`);
+        }
+
+        if (sparseClauses.length) {
+          const wideQuery = `[out:json][timeout:9];(${sparseClauses.join('')});out center tags 1200;`;
+          const tier2 = await runOverpassQuery(wideQuery, 7500);
+          if (seq !== RT.poiFetchSeq) return;
+          if (tier2.data) {
+            ingestOsmElementsIntoBuckets(tier2.data.elements, lat, lon, catLabelMap, buckets);
+            fin = finalizePoiBuckets(buckets);
+            RT.poiLiveByCat = fin.liveByCat;
+            RT.poiLiveCount = fin.totalLive;
+            RT.poiLiveFetchedMs = Date.now();
+          }
+        }
+
+        RT.poiLiveLoading = false;
+        if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
+          updatePoiLiveStatusDom();
+          updatePoiListAndMapDom(true);
+        }
+      }
+
+      function buildPoiStatusBadgeHtml() {
+        const liveWall = RT.poiLiveFetchedMs ? getZonedWallDate(new Date(RT.poiLiveFetchedMs), getActiveClockTimeZone()) : null;
+        const liveTimeStr = liveWall ? `${pad2(liveWall.getHours())}:${pad2(liveWall.getMinutes())}:${pad2(liveWall.getSeconds())}` : '';
+        if (RT.poiLiveLoading) {
+          return `<span class="mini-chip accent" style="font-size:calc(10.5px * var(--page-fs));">🔄 Syncing live POIs near ${fmtCoord(RT.lat, RT.lon, 4)}...</span>`;
+        }
+        if (RT.poiLiveFetchedMs && RT.poiLiveCount > 0 && !RT.poiLiveError) {
+          return `<span class="mini-chip live-ok" style="font-size:calc(10.5px * var(--page-fs));">● LIVE OSM (${liveTimeStr}) • ${RT.poiLiveCount} nearby @ ${fmtCoord(RT.lat, RT.lon, 4)}</span>`;
+        }
+        return `<span class="mini-chip" style="font-size:calc(10.5px * var(--page-fs));">● GPS ${fmtCoord(RT.lat, RT.lon, 4)}${RT.poiLiveError ? ' (' + esc(RT.poiLiveError) + ' — offline fallback)' : ''}</span>`;
+      }
+
+      function updatePoiLiveStatusDom() {
+        const stEl = document.getElementById('poiStatusSlot');
+        if (stEl) stEl.innerHTML = buildPoiStatusBadgeHtml();
+        const locEl = document.getElementById('poiHeaderLocText');
+        if (locEl) locEl.textContent = `25 Categories × 4 Nearest Results • 📍 ${RT.gpsPlace || 'Live GPS'}`;
+        const btn = document.getElementById('poiRefreshLiveBtn');
+        if (btn) btn.textContent = RT.poiLiveLoading ? '⏳ Syncing' : '↻ Sync';
+      }
+
+      function renderPoiListGroupsHtml(visibleCats, selectedPoiId) {
+        if (!visibleCats.length) {
+          return `<div class="glass-panel" style="text-align:center;padding:20px;font-size:calc(12.5px * var(--page-fs));color:var(--text-secondary);">No matching POIs for "${esc(RT.poiSearch || '')}".</div>`;
+        }
+        return visibleCats.map(cat => `
+          <div class="poi-cat-group">
+            <div class="poi-cat-group-head">
+              <span>${cat.icon} ${esc(cat.label)}</span>
+              <span style="font-size:calc(10px * var(--page-fs));color:var(--text-secondary);">4 Nearest • Tap to map &amp; navigate</span>
+            </div>
+            <div class="poi-item-grid">
+              ${cat.items.map((it, idx) => `
+                <button type="button" class="poi-card ${it.id === selectedPoiId ? 'selected' : ''}" data-poi-select="${it.id}">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;width:100%;">
+                    <span style="font-size:calc(12.5px * var(--page-fs));font-weight:800;line-height:1.25;">${idx + 1}. ${esc(it.name)} ${it.isLive ? '<span style="font-size:calc(8.5px * var(--page-fs));font-weight:900;color:#34d399;background:rgba(16,185,129,0.18);border:1px solid rgba(52,211,153,0.4);padding:0.5px 4px;border-radius:4px;vertical-align:middle;">LIVE</span>' : ''}</span>
+                    <span class="tabular" style="font-size:calc(11.5px * var(--page-fs));font-weight:800;color:#6ee7b7;white-space:nowrap;">${fmtPoiDist(it.distKm)}</span>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;width:100%;font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);">
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.addr)}</span>
+                    <span style="color:var(--accent);font-weight:700;flex-shrink:0;margin-left:6px;">Map ›</span>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `).join('');
+      }
+
+      function updatePoiListAndMapDom(alsoRedrawMap) {
+        const listEl = document.getElementById('poiListContainer');
+        if (!listEl) return;
+        const allCats = getDynamicPoisForGps();
+        const allItemsFlat = allCats.flatMap(c => c.items);
+        let selectedPoi = allItemsFlat.find(x => x.id === RT.selectedPoiId) || allItemsFlat[0];
+        if (selectedPoi) RT.selectedPoiId = selectedPoi.id;
+        const q = String(RT.poiSearch || '').trim().toLowerCase();
+        const visibleCats = allCats
+          .filter(c => RT.poiActiveCat === 'ALL' || c.id === RT.poiActiveCat)
+          .map(c => ({
+            ...c,
+            items: q ? c.items.filter(it => it.name.toLowerCase().includes(q) || c.label.toLowerCase().includes(q) || it.addr.toLowerCase().includes(q)) : c.items
+          }))
+          .filter(c => c.items.length > 0);
+        listEl.innerHTML = renderPoiListGroupsHtml(visibleCats, selectedPoi ? selectedPoi.id : '');
+        if (alsoRedrawMap && selectedPoi) {
+          const sibs = allCats.find(c => c.id === selectedPoi.catId)?.items || [];
+          const cEl = document.getElementById('poiInlineMapCanvas');
+          if (cEl) drawPoiMapCanvas(cEl, selectedPoi, sibs);
         }
       }
 
@@ -9989,22 +10719,30 @@
         fetchLiveOverpassPois(RT.lat, RT.lon, !!force);
       }
 
+      function fmtPoiDist(km) {
+        if (S.driveUnit === 'imperial') {
+          return km < 0.35 ? `${Math.max(30, Math.round(km * 3280.84))} ft` : `${(km * 0.621371).toFixed(2)} mi`;
+        }
+        if (S.driveUnit === 'nautical') return `${(km * 0.539957).toFixed(2)} nm`;
+        return km < 1 ? `${Math.max(10, Math.round(km * 1000))} m` : `${km.toFixed(1)} km`;
+      }
+
       function getDynamicPoisForGps() {
         const refLat = 5.2949, refLon = 100.2593;
-        const farFromPenang = haversineKm(RT.lat, RT.lon, refLat, refLon) > 40;
+        const farFromSeed = haversineKm(RT.lat, RT.lon, refLat, refLon) > 4.5;
         const localCity = (RT.gpsPlace || 'Current Area').split(',')[0];
         const ordered = getOrderedPoiCatalog();
         const liveMap = RT.poiLiveByCat;
-        const liveNearCurrent = !!(liveMap && RT.poiLiveLat != null && haversineKm(RT.poiLiveLat, RT.poiLiveLon, RT.lat, RT.lon) <= 12);
+        const liveNearCurrent = !!(liveMap && RT.poiLiveLat != null && haversineKm(RT.poiLiveLat, RT.poiLiveLon, RT.lat, RT.lon) <= 3.0);
 
         return ordered.map((cat, cIdx) => {
           const liveItems = (liveNearCurrent && Array.isArray(liveMap[cat.id])) ? liveMap[cat.id] : [];
           const combined = [];
 
-          liveItems.slice(0, 4).forEach((lv, iIdx) => {
-            const distKm = Math.max(0.05, haversineKm(RT.lat, RT.lon, lv.lat, lv.lon));
+          liveItems.forEach((lv, iIdx) => {
+            const distKm = Math.max(0.01, haversineKm(RT.lat, RT.lon, lv.lat, lv.lon));
             const bearing = (Math.atan2(lv.lon - RT.lon, lv.lat - RT.lat) * 180 / Math.PI + 360) % 360;
-            const etaMin = Math.max(1, Math.round((distKm / 42) * 60));
+            const etaMin = Math.max(1, Math.round((distKm / 36) * 60));
             combined.push({
               id: `${cat.id}_live_${iIdx}`,
               catId: cat.id,
@@ -10020,22 +10758,23 @@
               isLive: true
             });
           });
+          combined.sort((a, b) => a.distKm - b.distKm);
 
-          if (combined.length < 4) {
+          if (combined.length === 0) {
             const fallbacks = cat.items.map((raw, iIdx) => {
               let lat = raw[2], lon = raw[3], name = raw[0], addr = raw[1];
-              if (farFromPenang) {
+              if (farFromSeed) {
                 const ang = ((cIdx * 47 + iIdx * 92) % 360) * Math.PI / 180;
-                const rDeg = 0.008 + iIdx * 0.009 + (cIdx % 4) * 0.003;
+                const rDeg = 0.005 + iIdx * 0.006 + (cIdx % 4) * 0.002;
                 lat = Number((RT.lat + Math.cos(ang) * rDeg).toFixed(6));
                 lon = Number((RT.lon + Math.sin(ang) * rDeg).toFixed(6));
-                const suffixes = ['Central', 'North', 'Express', 'East'];
-                name = `${localCity} ${cat.label} ${suffixes[iIdx] || (iIdx + 1)}`;
-                addr = `Near ${RT.gpsPlace || fmtCoord(RT.lat, RT.lon)}`;
+                const suffixes = ['Nearest', 'Central', 'North', 'East'];
+                name = `${localCity} ${cat.label} (${suffixes[iIdx] || (iIdx + 1)})`;
+                addr = `Tap ↻ Sync for live OSM near ${RT.gpsPlace || fmtCoord(RT.lat, RT.lon, 4)}`;
               }
-              const distKm = Math.max(0.1, haversineKm(RT.lat, RT.lon, lat, lon));
+              const distKm = Math.max(0.05, haversineKm(RT.lat, RT.lon, lat, lon));
               const bearing = (Math.atan2(lon - RT.lon, lat - RT.lat) * 180 / Math.PI + 360) % 360;
-              const etaMin = Math.max(1, Math.round((distKm / 42) * 60));
+              const etaMin = Math.max(1, Math.round((distKm / 36) * 60));
               return {
                 id: `${cat.id}_${iIdx}`,
                 catId: cat.id,
@@ -10047,13 +10786,10 @@
             }).sort((a, b) => a.distKm - b.distKm);
 
             for (let i = 0; i < fallbacks.length && combined.length < 4; i++) {
-              const fb = fallbacks[i];
-              const dup = combined.some(x => x.name.toLowerCase() === fb.name.toLowerCase() || haversineKm(x.lat, x.lon, fb.lat, fb.lon) < 0.08);
-              if (!dup) combined.push(fb);
+              combined.push(fallbacks[i]);
             }
           }
 
-          combined.sort((a, b) => (a.isLive === b.isLive ? a.distKm - b.distKm : (a.isLive ? -1 : 1)));
           return { ...cat, items: combined.slice(0, 4) };
         });
       }
@@ -10077,6 +10813,7 @@
 
       function drawDetailedCartoBasemap(ctx, rectW, rectH, centerLon, centerLat, spanLon, cachePrefix) {
         const gSc = getGlobeScene();
+        const dayMap = isMapDaytime();
         const pxPerDegLon = rectW / spanLon;
         const cMercY = mercY(centerLat);
         const radPerDeg = Math.PI / 180;
@@ -10085,7 +10822,7 @@
           y: rectH / 2 - ((mercY(la) - cMercY) / radPerDeg) * pxPerDegLon
         });
 
-        const cKey = `${cachePrefix}|sc${gSc.id}|${rectW}x${rectH}|${centerLon.toFixed(4)},${centerLat.toFixed(4)}|${spanLon.toFixed(4)}`;
+        const cKey = `${cachePrefix}|${dayMap?'D':'N'}|sc${gSc.id}|${rectW}x${rectH}|${centerLon.toFixed(4)},${centerLat.toFixed(4)}|${spanLon.toFixed(4)}`;
         let cached = GLOBE_BASE_CACHE.get(cKey);
         if (!cached) {
           const off = document.createElement('canvas');
@@ -10094,17 +10831,23 @@
           const octx = off.getContext('2d');
           octx.save(); octx.scale(dpr, dpr);
 
-          // 1. Deep bathymetry ocean gradient
+          // 1. Timeline-Aware Navigation Backdrop (Bright Morning/Day vs Deep Night)
           const bgGrad = octx.createRadialGradient(rectW * 0.45, rectH * 0.35, 10, rectW * 0.5, rectH * 0.5, Math.max(rectW, rectH) * 0.85);
-          bgGrad.addColorStop(0, gSc.mapBg0);
-          bgGrad.addColorStop(0.55, gSc.mapBg1);
-          bgGrad.addColorStop(1, gSc.mapBg2);
+          if (dayMap) {
+            bgGrad.addColorStop(0, '#c8e3f5');
+            bgGrad.addColorStop(0.55, '#acd4ee');
+            bgGrad.addColorStop(1, '#8ec2e4');
+          } else {
+            bgGrad.addColorStop(0, gSc.mapBg0);
+            bgGrad.addColorStop(0.55, gSc.mapBg1);
+            bgGrad.addColorStop(1, gSc.mapBg2);
+          }
           octx.fillStyle = bgGrad;
           octx.fillRect(0, 0, rectW, rectH);
 
           // 2. Adaptive coordinate graticule
           const step = spanLon > 24 ? 5 : (spanLon > 6 ? 1 : (spanLon > 1.2 ? 0.25 : (spanLon > 0.25 ? 0.05 : 0.01)));
-          octx.strokeStyle = 'rgba(125, 211, 252, 0.08)';
+          octx.strokeStyle = dayMap ? 'rgba(15, 23, 42, 0.08)' : 'rgba(125, 211, 252, 0.08)';
           octx.lineWidth = 0.7;
           for (let lo = Math.floor((centerLon - spanLon) / step) * step; lo <= centerLon + spanLon; lo += step) {
             const p = proj(lo, centerLat);
@@ -10115,9 +10858,9 @@
             octx.beginPath(); octx.moveTo(0, p.y); octx.lineTo(rectW, p.y); octx.stroke();
           }
 
-          // 3. Keyless Dark Map Tiles + Reference Street/Place Labels (when online)
-          const tilesDrawn = drawOnlineTilesLayer(octx, rectW, rectH, centerLon, centerLat, spanLon);
-          if (tilesDrawn > 0 && gSc.id !== 0) {
+          // 3. Keyless Detailed Day / Night Street Navigation Tiles (Zoom 2–17)
+          const tilesDrawn = drawOnlineTilesLayer(octx, rectW, rectH, centerLon, centerLat, spanLon, dayMap);
+          if (tilesDrawn > 0 && !dayMap && gSc.id !== 0) {
             octx.fillStyle = gSc.mapTint;
             octx.fillRect(0, 0, rectW, rectH);
           }
@@ -10373,7 +11116,7 @@
         ctx.fillText(`${fmtDist(showDist)} • ~${showEta}m • ${Math.round(poi.bearing)}° ${degToCardinal(poi.bearing)}${roadRoute ? ' (Road)' : ''}`, 11, h - 12);
         ctx.textAlign = 'right';
         ctx.fillStyle = '#94a3b8';
-        ctx.fillText(`Span ~${fmtDist(kmSpan)}`, w - 11, h - 12);
+        ctx.fillText(`${isMapDaytime() ? '☀ DAY' : '🌙 NIGHT'} • ${fmtDist(kmSpan)}`, w - 11, h - 12);
         ctx.restore();
       }
 
@@ -10489,7 +11232,7 @@
           cam.userMoved = false;
         } else {
           const factor = action === 'in' ? 0.62 : 1.62;
-          cam.spanLon = Math.max(0.005, Math.min(160, (cam.spanLon || 0.1) * factor));
+          cam.spanLon = Math.max(0.002, Math.min(160, (cam.spanLon || 0.1) * factor));
           cam.userMoved = true;
         }
         redrawNavMapByKind(kind);
@@ -10519,7 +11262,7 @@
           const w = rect.width || 380, h = rect.height || 225;
           const anchor = screenToGeo(px, py, w, h, cam);
           const factor = e.deltaY < 0 ? 0.76 : 1.32;
-          const newSpan = Math.max(0.005, Math.min(160, cam.spanLon * factor));
+          const newSpan = Math.max(0.002, Math.min(160, cam.spanLon * factor));
           const newPxPerDeg = w / newSpan;
           const radPerDeg = Math.PI / 180;
           cam.spanLon = newSpan;
@@ -10541,7 +11284,7 @@
           const anchor = screenToGeo(px, py, w, h, cam);
           cam.centerLon = anchor.lon;
           cam.centerLat = anchor.lat;
-          cam.spanLon = Math.max(0.005, cam.spanLon * 0.52);
+          cam.spanLon = Math.max(0.002, cam.spanLon * 0.52);
           cam.userMoved = true;
           redrawNavMapByKind(kind);
         });
@@ -10570,7 +11313,7 @@
             const w = rect.width || 380, h = rect.height || 225;
             const t0 = e.touches[0], t1 = e.touches[1];
             const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
-            const newSpan = Math.max(0.005, Math.min(160, pinchSpan0 * (pinchDist0 / dist)));
+            const newSpan = Math.max(0.002, Math.min(160, pinchSpan0 * (pinchDist0 / dist)));
             const mx = (t0.clientX + t1.clientX) / 2 - rect.left;
             const my = (t0.clientY + t1.clientY) / 2 - rect.top;
             const newPxPerDeg = w / newSpan;
@@ -10622,7 +11365,19 @@
         wrapEl.addEventListener('pointercancel', endDrag);
       }
 
-      function saveCurrentTripToHistory() {
+      function resetActiveTripBuffers(lat, lon, place) {
+        RT.tripState = 'idle';
+        RT.tripKm = 0; RT.maxKmh = 0; RT.tripSec = 0; RT.tripIdleSec = 0;
+        RT.tripArmKm = 0; RT.tripArmSec = 0; RT.tripArmLowSpeedSec = 0;
+        RT.tripArmStartLat = null; RT.tripArmStartLon = null; RT.tripArmStartPlace = '';
+        RT.tripArmPoints = [];
+        RT.tripStartLat = lat != null ? lat : null;
+        RT.tripStartLon = lon != null ? lon : null;
+        RT.tripStartPlace = place || '';
+        RT.currentTripPoints = (lat != null && lon != null) ? [[lat, lon]] : [];
+      }
+
+      function saveCurrentTripToHistory(isAutoSave) {
         const now = getZonedWallDate(new Date(), getActiveClockTimeZone());
         const sLat = Number(((RT.tripStartLat != null ? RT.tripStartLat : (RT.currentTripPoints[0]?.[0] ?? RT.lat))).toFixed(6));
         const sLon = Number(((RT.tripStartLon != null ? RT.tripStartLon : (RT.currentTripPoints[0]?.[1] ?? RT.lon))).toFixed(6));
@@ -10655,19 +11410,21 @@
           avgKmh,
           maxKmh: Math.max(avgKmh, Math.round(RT.maxKmh || 0)),
           elevGainM: Math.max(0, Math.round(RT.altM || 0)),
+          autoSaved: !!isAutoSave,
           points: pts
         });
         if (!Array.isArray(S.tripHistory)) S.tripHistory = [];
         S.tripHistory.unshift(newTrip);
-        S.tripHistory = S.tripHistory.slice(0, 100); // Keep strictly latest 100 trips
+        S.tripHistory = S.tripHistory.slice(0, 100);
+        S.tripHistoryCleared = false;
         RT.selectedTripId = newTrip.id;
-        RT.tripKm = 0; RT.maxKmh = 0; RT.tripSec = 0;
-        RT.tripStartLat = eLat; RT.tripStartLon = eLon; RT.tripStartPlace = RT.gpsPlace || '';
-        RT.currentTripPoints = [[eLat, eLon]];
+        resetActiveTripBuffers(eLat, eLon, RT.gpsPlace || '');
         saveState();
         updateLiveDrive();
-        renderDriveModal();
-        showToast('💾 Trip saved with exact Start & End GPS coordinates');
+        if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'trip') {
+          renderDriveModal();
+        }
+        showToast(isAutoSave ? `🚗 Auto-saved drive (${newTrip.distKm} km) to Trip Log` : '💾 Trip saved with exact Start & End GPS coordinates');
       }
 
       function renderDriveModal() {
@@ -10684,7 +11441,7 @@
         const glbSc = getGlobeScene();
 
         if (RT.driveTab === 'cockpit') {
-          const globeModeLbl = RT.globeZoomMode === 'country' ? 'Country Map' : (RT.globeZoomMode === 'state' ? 'State Map' : '3D GPS Globe');
+          const globeModeLbl = getGlobeModeFullLabel(RT.globeZoomMode);
           body.innerHTML = `
             <div style="display:grid;grid-template-columns:1.05fr 1fr;gap:14px;">
               <div class="glass-panel drive-speed-col" id="dmSpeedoBox" data-speedo-interactive="1" title="Double-click to switch Speedometer color scheme & scene (10 themes)" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;background:${spdSc.cardBg};border-color:${spdSc.cardBorder};">
@@ -10711,11 +11468,13 @@
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='globe'?'active':''}" data-set-globe-mode="globe">3D</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='country'?'active':''}" data-set-globe-mode="country">Country</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='state'?'active':''}" data-set-globe-mode="state">State</button>
+                          <button type="button" class="globe-z-btn ${RT.globeZoomMode==='city'?'active':''}" data-set-globe-mode="city">City</button>
+                          <button type="button" class="globe-z-btn ${RT.globeZoomMode==='street'?'active':''}" data-set-globe-mode="street">Street</button>
                         </div>
                         <button type="button" class="mini-chip accent" id="dmCenterGlobeBtn" style="padding:2px 6px;font-size:calc(9.5px * var(--page-fs));">🎯</button>
                       </div>
                     </div>
-                    <div class="globe-canvas-wrap dm-globe-wrap ${RT.globeZoomMode!=='globe'?'map-rect':''}" data-globe-drag="1" title="Drag to spin/pan • Double-click on globe to zoom">
+                    <div class="globe-canvas-wrap dm-globe-wrap ${RT.globeZoomMode!=='globe'?'map-rect':''}" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (3D → Country → State → City → Street → 3D)">
                       <canvas id="dmGlobeCanvas"></canvas>
                     </div>
                     <div class="tabular" id="dmCoords" style="font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);font-weight:700;">${RT.lat.toFixed(4)}°N, ${RT.lon.toFixed(4)}°E</div>
@@ -10764,22 +11523,16 @@
           const gmapsViewUrl = `https://www.google.com/maps/search/?api=1&query=${selectedPoi.lat.toFixed(6)},${selectedPoi.lon.toFixed(6)}`;
           const wazeNavUrl = `https://waze.com/ul?ll=${selectedPoi.lat.toFixed(6)},${selectedPoi.lon.toFixed(6)}&navigate=yes`;
 
-          const liveWall = RT.poiLiveFetchedMs ? getZonedWallDate(new Date(RT.poiLiveFetchedMs), getActiveClockTimeZone()) : null;
-          const liveTimeStr = liveWall ? `${pad2(liveWall.getHours())}:${pad2(liveWall.getMinutes())}:${pad2(liveWall.getSeconds())}` : '';
-          const poiStatusHtml = RT.poiLiveLoading
-            ? `<span class="mini-chip accent" style="font-size:calc(10.5px * var(--page-fs));">🔄 Updating live POIs near ${fmtCoord(RT.lat, RT.lon, 4)}...</span>`
-            : (RT.poiLiveFetchedMs && RT.poiLiveCount > 0 && !RT.poiLiveError
-              ? `<span class="mini-chip live-ok" style="font-size:calc(10.5px * var(--page-fs));">● LIVE OSM (${liveTimeStr}) • ${RT.poiLiveCount} real nearby @ ${fmtCoord(RT.lat, RT.lon, 4)}</span>`
-              : `<span class="mini-chip" style="font-size:calc(10.5px * var(--page-fs));">● GPS ${fmtCoord(RT.lat, RT.lon, 4)}${RT.poiLiveError ? ' (' + esc(RT.poiLiveError) + ' — offline fallback)' : ''}</span>`);
+          const poiStatusHtml = buildPoiStatusBadgeHtml();
 
           body.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div style="display:flex;flex-direction:column;gap:4px;">
-                <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);">25 Categories × 4 Nearest Results • 📍 ${esc(RT.gpsPlace || 'Live GPS')}</div>
-                <div class="tabular">${poiStatusHtml}</div>
+                <div id="poiHeaderLocText" style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);">25 Categories × 4 Nearest Results • 📍 ${esc(RT.gpsPlace || 'Live GPS')}</div>
+                <div class="tabular" id="poiStatusSlot">${poiStatusHtml}</div>
               </div>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="mini-chip accent" id="poiRefreshLiveBtn" style="height:32px;padding:0 10px;font-size:calc(11px * var(--page-fs));" title="Immediately sync latest GPS and fetch live POIs">${RT.poiLiveLoading ? '⏳ Syncing' : '↻ Refresh'}</button>
+                <button type="button" class="mini-chip accent" id="poiRefreshLiveBtn" style="height:32px;padding:0 10px;font-size:calc(11px * var(--page-fs));" title="Manually sync latest GPS and refresh live POIs">${RT.poiLiveLoading ? '⏳ Syncing' : '↻ Sync'}</button>
                 <button type="button" class="mini-chip ${RT.poiReorderMode?'accent':''}" id="poiReorderToggleBtn" style="height:32px;padding:0 10px;font-size:calc(11px * var(--page-fs));">${RT.poiReorderMode ? '✓ Done Reordering' : '⇅ Reorder Tabs'}</button>
                 ${RT.poiReorderMode ? `<button type="button" class="mini-chip" id="poiResetOrderBtn" style="height:32px;padding:0 9px;font-size:calc(11px * var(--page-fs));">↺ Reset</button>` : ''}
                 <input type="search" class="inp" id="poiSearchInp" value="${esc(RT.poiSearch || '')}" placeholder="Search POI or category..." style="height:34px;width:190px;" autocomplete="off">
@@ -10808,7 +11561,7 @@
                   <div style="font-size:calc(16px * var(--page-fs));font-weight:900;">${esc(selectedPoi.name)}</div>
                   <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">📍 ${esc(selectedPoi.addr)}</div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;" class="tabular">
-                    <span class="mini-chip live-ok">${fmtDist(selectedPoi.distKm)}</span>
+                    <span class="mini-chip live-ok">${fmtPoiDist(selectedPoi.distKm)}</span>
                     <span class="mini-chip accent">~${selectedPoi.etaMin} min drive</span>
                     <span class="mini-chip">${Math.round(selectedPoi.bearing)}° ${degToCardinal(selectedPoi.bearing)}</span>
                   </div>
@@ -10824,29 +11577,8 @@
               </div>
             </div>
 
-            <div style="display:flex;flex-direction:column;gap:10px;">
-              ${visibleCats.map(cat => `
-                <div class="poi-cat-group">
-                  <div class="poi-cat-group-head">
-                    <span>${cat.icon} ${esc(cat.label)}</span>
-                    <span style="font-size:calc(10px * var(--page-fs));color:var(--text-secondary);">4 Nearest • Tap to map &amp; navigate</span>
-                  </div>
-                  <div class="poi-item-grid">
-                    ${cat.items.map((it, idx) => `
-                      <button type="button" class="poi-card ${it.id === selectedPoi.id ? 'selected' : ''}" data-poi-select="${it.id}">
-                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;width:100%;">
-                          <span style="font-size:calc(12.5px * var(--page-fs));font-weight:800;line-height:1.25;">${idx + 1}. ${esc(it.name)} ${it.isLive ? '<span style="font-size:calc(8.5px * var(--page-fs));font-weight:900;color:#34d399;background:rgba(16,185,129,0.18);border:1px solid rgba(52,211,153,0.4);padding:0.5px 4px;border-radius:4px;vertical-align:middle;">LIVE</span>' : ''}</span>
-                          <span class="tabular" style="font-size:calc(11.5px * var(--page-fs));font-weight:800;color:#6ee7b7;white-space:nowrap;">${fmtDist(it.distKm)}</span>
-                        </div>
-                        <div style="display:flex;justify-content:space-between;align-items:center;width:100%;font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);">
-                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.addr)}</span>
-                          <span style="color:var(--accent);font-weight:700;flex-shrink:0;margin-left:6px;">Map ›</span>
-                        </div>
-                      </button>
-                    `).join('')}
-                  </div>
-                </div>
-              `).join('')}
+            <div id="poiListContainer" style="display:flex;flex-direction:column;gap:10px;">
+              ${renderPoiListGroupsHtml(visibleCats, selectedPoi.id)}
             </div>
           `;
           attachPoiCatReorderDrag();
@@ -10929,8 +11661,8 @@
                 </div>
               </div>
               <div class="tabular" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">
-                <span>🟢 <strong style="color:#6ee7b7;">Live Start (A):</strong> ${fmtCoord(curStartLat, curStartLon, 5)}</span>
-                <span>🔴 <strong style="color:#fda4af;">Current GPS (B):</strong> ${fmtCoord(RT.lat, RT.lon, 5)}</span>
+                <span>${RT.tripState === 'driving' ? `<span class="mini-chip live-ok">● RECORDING DRIVE (Auto-saves on 3m stop)</span>` : (RT.tripState === 'arming' ? `<span class="mini-chip accent">● VERIFYING CAR DRIVE (${Math.round(RT.tripArmSec)}s / ${(RT.tripArmKm*1000).toFixed(0)}m)</span>` : `<span class="mini-chip">● STANDBY (Walking ignored • Starts ≥18 km/h)</span>`)}</span>
+                <span>🟢 <strong style="color:#6ee7b7;">Start (A):</strong> ${fmtCoord(curStartLat, curStartLon, 5)} · 🔴 <strong style="color:#fda4af;">GPS (B):</strong> ${fmtCoord(RT.lat, RT.lon, 5)}</span>
               </div>
             </div>
 
@@ -11145,15 +11877,40 @@
       /* =======================================================================
          14. MODAL 5 & 6: MATRIX LAYOUT STUDIO & SETTINGS DRAWER
          ======================================================================= */
+      function buildPresetMiniGridSvg(layout) {
+        const colors = {
+          clock: '#38bdf8',
+          weather: '#fbbf24',
+          ethnic: '#34d399',
+          drive: '#f43f5e',
+          shortcuts: '#a855f7'
+        };
+        const rects = Object.keys(layout).filter(k => layout[k] && layout[k].on).map(k => {
+          const g = layout[k];
+          const x = (g.c - 1) * 10 + 1;
+          const y = (g.r - 1) * 10 + 1;
+          const w = g.w * 10 - 2;
+          const h = g.h * 10 - 2;
+          const col = colors[k] || '#94a3b8';
+          return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2.2" fill="${col}" fill-opacity="0.34" stroke="${col}" stroke-opacity="0.82" stroke-width="1"/>`;
+        }).join('');
+        return `<svg class="preset-mini-svg" viewBox="0 0 120 40" preserveAspectRatio="none">${rects}</svg>`;
+      }
+
       function renderMatrixModal() {
         const body = document.getElementById('matrixModalBody');
         body.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-            <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">7 One-Tap Matrix Presets</div>
+            <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">25 One-Tap Matrix Presets</div>
             <button type="button" class="btn-primary" id="enterLiveDragBtn">${RT.editMode ? '✓ Finish Live Drag & Resize' : '✥ Enter Live Drag & Resize Mode'}</button>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:8px;">
-            ${MATRIX_PRESETS.map(p => `<button type="button" class="btn-ghost" data-preset="${p.id}" style="justify-content:flex-start;">⊞ ${p.name}</button>`).join('')}
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px;">
+            ${MATRIX_PRESETS.map((p, idx) => `
+              <button type="button" class="preset-card-btn" data-preset="${p.id}" title="Apply ${esc(p.name)} layout">
+                ${buildPresetMiniGridSvg(p.layout)}
+                <div class="preset-card-lbl">${idx + 1}. ${esc(p.name)}</div>
+              </button>
+            `).join('')}
           </div>
           <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;margin-top:6px;">Toggle Homepage Elements</div>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
@@ -12375,18 +13132,19 @@
           return;
         }
 
-        // Open main modals from card bodies (disambiguate single-click vs double-click on Drive instruments)
+        // Open main modals from card bodies (disambiguate single-click vs double-click so 2x tap cycles 24 card themes / Drive scenes)
         if (RT.globeJustDragged || t.closest('[data-globe-drag]')) return;
         const om = t.closest('[data-open-modal]')?.dataset.openModal;
         if (om && !RT.editMode) {
-          if (om === 'driveModal' && (t.closest('[data-speedo-interactive]') || t.closest('[data-compass-interactive]') || t.closest('[data-alt-interactive]') || t.closest('[data-globe-scene]'))) {
-            // Delay single-click briefly so a double-click can cycle the instrument's color scheme & scene without opening modal
-            if (e.detail >= 2) { clearTimeout(RT.driveOpenTimer); RT.driveOpenTimer = null; return; }
-            clearTimeout(RT.driveOpenTimer);
-            RT.driveOpenTimer = setTimeout(() => { RT.driveOpenTimer = null; openModal('driveModal'); }, 270);
+          if (e.detail >= 2) {
+            clearTimeout(RT.cardOpenTimer); RT.cardOpenTimer = null;
+            clearTimeout(RT.driveOpenTimer); RT.driveOpenTimer = null;
             return;
           }
-          openModal(om); return;
+          clearTimeout(RT.cardOpenTimer);
+          clearTimeout(RT.driveOpenTimer);
+          RT.cardOpenTimer = setTimeout(() => { RT.cardOpenTimer = null; openModal(om); }, 260);
+          return;
         }
 
         // In-modal standalone A- / A+ quick font size buttons
@@ -12511,9 +13269,7 @@
         if (dU) { S.driveUnit = dU; saveState(); renderMatrix(); renderDriveModal(); return; }
         if (t.id === 'saveCurrentTripBtn') { S.tripHistoryCleared = false; saveCurrentTripToHistory(); return; }
         if (t.id === 'resetTripBtn') {
-          RT.tripKm = 0; RT.maxKmh = 0; RT.tripSec = 0;
-          RT.tripStartLat = RT.lat; RT.tripStartLon = RT.lon; RT.tripStartPlace = RT.gpsPlace || '';
-          RT.currentTripPoints = [[RT.lat, RT.lon]];
+          resetActiveTripBuffers(RT.lat, RT.lon, RT.gpsPlace || '');
           updateLiveDrive(); renderDriveModal(); return;
         }
         const delTripId = t.closest('[data-trip-del]')?.dataset.tripDel;
@@ -12584,13 +13340,18 @@
         const poiCatBtn = t.closest('[data-poi-cat]');
         if (poiCatBtn) {
           if (RT.poiJustDragged) return;
+          const bar = document.getElementById('poiCatBar');
+          const savedScrollLeft = bar ? bar.scrollLeft : 0;
           RT.poiActiveCat = poiCatBtn.dataset.poiCat;
           const allCats = getDynamicPoisForGps();
           if (RT.poiActiveCat !== 'ALL') {
             const firstInCat = allCats.find(c => c.id === RT.poiActiveCat)?.items?.[0];
             if (firstInCat) RT.selectedPoiId = firstInCat.id;
           }
-          renderDriveModal(); return;
+          renderDriveModal();
+          const newBar = document.getElementById('poiCatBar');
+          if (newBar) newBar.scrollLeft = savedScrollLeft;
+          return;
         }
         const poiSelBtn = t.closest('[data-poi-select]');
         if (poiSelBtn) {
@@ -12621,6 +13382,10 @@
         }
         if (t.id === 'dmCenterGlobeBtn') {
           RT.globeDragLon = 0; RT.globeDragLat = 0; RT.globeVelLon = 0; RT.globeVelLat = 0;
+          if (RT.globeZoomMode !== 'globe') {
+            const cam = getGlobeDefaultFlatCamera(RT.globeZoomMode);
+            RT.globeCenterLon = RT.lon; RT.globeCenterLat = RT.lat; RT.globeSpanLon = cam.span;
+          }
           invalidateGlobeBaseCache();
           updateGlobeModeBadges();
           drawAllVisibleGlobes(performance.now());
@@ -12911,59 +13676,61 @@
         }
         if (t.id === 'poiSearchInp') {
           RT.poiSearch = t.value;
-          const pos = t.selectionStart;
-          renderDriveModal();
-          const inp = document.getElementById('poiSearchInp');
-          if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (ex) {} }
+          updatePoiListAndMapDom(false);
           return;
         }
       });
 
-      // Double-click (and touch double-tap) on each Drive instrument cycles its 10 color schemes & scenes
-      function detectDriveSceneTarget(el) {
-        if (!el || el.closest('button')) return null;
-        // On Globe: double-click ON the globe sphere/map stays zoom switch; OUTSIDE the globe triggers scene switch!
-        if (el.closest('[data-globe-drag]')) return null;
-        if (el.closest('[data-globe-scene]')) return 'globe';
-        if (el.closest('[data-alt-interactive]')) return 'alt';
-        if (el.closest('[data-speedo-interactive]')) return 'speedo';
-        if (el.closest('[data-compass-interactive]')) return 'compass';
+      // Double-click (and touch double-tap) on:
+      // 1) Any Drive sub-instrument (Speedo, Compass, Altitude, Globe outer) -> cycles its 10 bespoke scenes
+      // 2) Any of the 5 Cockpit Cards (Clock, Weather, Ethnic, Quick Launch, Drive card area) -> cycles its 24 standalone themes
+      function detectCardOrInstrumentThemeTarget(el) {
+        if (!el || RT.editMode) return null;
+        if (el.closest('button, input, select, [data-launch-url], [data-globe-drag], .nav-map-interactive, .w-dn-interactive, .modal-backdrop')) return null;
+        if (el.closest('[data-globe-scene]')) return 'inst:globe';
+        if (el.closest('[data-alt-interactive]')) return 'inst:alt';
+        if (el.closest('[data-speedo-interactive]')) return 'inst:speedo';
+        if (el.closest('[data-compass-interactive]')) return 'inst:compass';
+        const card = el.closest('.widget-card[data-mod]');
+        if (card) return 'card:' + card.dataset.mod;
         return null;
       }
 
-      function triggerDriveInstrumentScene(kind) {
-        if (!kind) return;
+      function triggerCardOrInstrumentTheme(targetKey) {
+        if (!targetKey) return;
         const now = Date.now();
-        if (now - (RT.lastSceneToggleMs[kind] || 0) < 260) return;
-        RT.lastSceneToggleMs[kind] = now;
-        clearTimeout(RT.driveOpenTimer);
-        RT.driveOpenTimer = null;
-        if (kind === 'alt') cycleAltitudeScene();
-        else if (kind === 'speedo') cycleSpeedoScene();
-        else if (kind === 'compass') cycleCompassScene();
-        else if (kind === 'globe') cycleGlobeScene();
+        if (now - (RT.lastSceneToggleMs[targetKey] || 0) < 280) return;
+        RT.lastSceneToggleMs[targetKey] = now;
+        clearTimeout(RT.cardOpenTimer); RT.cardOpenTimer = null;
+        clearTimeout(RT.driveOpenTimer); RT.driveOpenTimer = null;
+        if (targetKey === 'inst:alt') cycleAltitudeScene();
+        else if (targetKey === 'inst:speedo') cycleSpeedoScene();
+        else if (targetKey === 'inst:compass') cycleCompassScene();
+        else if (targetKey === 'inst:globe') cycleGlobeScene();
+        else if (targetKey.startsWith('card:')) cycleCardTheme(targetKey.slice(5));
       }
 
       document.addEventListener('dblclick', e => {
-        const kind = detectDriveSceneTarget(e.target);
-        if (kind) {
+        const key = detectCardOrInstrumentThemeTarget(e.target);
+        if (key) {
           e.preventDefault();
           e.stopPropagation();
-          triggerDriveInstrumentScene(kind);
+          triggerCardOrInstrumentTheme(key);
         }
       });
-      let lastDriveTapKind = null, lastDriveTapMs = 0;
+      let lastCardTapKey = null, lastCardTapMs = 0;
       document.addEventListener('touchend', e => {
-        const kind = detectDriveSceneTarget(e.target);
-        if (kind) {
+        if (e.touches && e.touches.length > 0) return;
+        const key = detectCardOrInstrumentThemeTarget(e.target);
+        if (key) {
           const now = Date.now();
-          if (kind === lastDriveTapKind && now - lastDriveTapMs < 360) {
-            lastDriveTapKind = null; lastDriveTapMs = 0;
+          if (key === lastCardTapKey && now - lastCardTapMs < 360) {
+            lastCardTapKey = null; lastCardTapMs = 0;
             e.preventDefault();
             e.stopPropagation();
-            triggerDriveInstrumentScene(kind);
+            triggerCardOrInstrumentTheme(key);
           } else {
-            lastDriveTapKind = kind; lastDriveTapMs = now;
+            lastCardTapKey = key; lastCardTapMs = now;
           }
         }
       }, { passive: false });
@@ -13145,6 +13912,8 @@
             // Demo Drive OR Stale-Fix Guard for Real GPS inside tunnels / carparks
             if (RT.demoDrive) {
               const t = Date.now() / 1000;
+              RT.tripState = 'driving';
+              RT.tripIdleSec = 0;
               RT.speedKmh = Math.max(0, 96 + Math.sin(t * 0.42) * 58 + Math.cos(t * 0.85) * 24);
               RT.heading = (RT.heading + 2.4) % 360;
               RT.tripKm += RT.speedKmh / 3600;
@@ -13163,9 +13932,27 @@
                 if (RT.currentTripPoints.length > 80) RT.currentTripPoints.splice(1, 1);
               }
               updateLiveDrive();
-            } else if (RT.gpsLive && RT.speedKmh > 0 && (Date.now() - RT.lastGpsFixMs) > GPS_STALE_MS) {
-              RT.speedKmh = 0;
-              updateLiveDrive();
+            } else {
+              if (RT.gpsLive && RT.speedKmh > 0 && (Date.now() - RT.lastGpsFixMs) > GPS_STALE_MS) {
+                RT.speedKmh = 0;
+                updateLiveDrive();
+              }
+              // Auto-save confirmed car trip after 180s (3 min) continuous stop (parked / arrived)
+              if (RT.tripState === 'driving' && RT.speedKmh < 2.5) {
+                if ((Date.now() - RT.lastGpsFixMs) > 1500) {
+                  RT.tripIdleSec = (RT.tripIdleSec || 0) + 1;
+                }
+                if (RT.tripIdleSec >= 180) {
+                  if (RT.tripKm >= 0.35 && RT.tripSec >= 30) {
+                    saveCurrentTripToHistory(true);
+                  } else {
+                    resetActiveTripBuffers(RT.lat, RT.lon, RT.gpsPlace || '');
+                    updateLiveDrive();
+                  }
+                }
+              } else if (RT.tripState === 'arming' && (Date.now() - RT.lastGpsFixMs) > 12000) {
+                resetActiveTripBuffers(RT.lat, RT.lon, RT.gpsPlace || '');
+              }
             }
             // Passive staleness check for 15-min weather refresh (zero extra timers)
             if (wallNow.getSeconds() === 0) {
@@ -13191,9 +13978,7 @@
           updateLiveClock();
           updateLiveEthnicCard();
           refreshStaleWeather(false);
-          if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
-            openSurroundingPoisRealtime(false);
-          }
+          // Surrounding & POIs refreshes only on page open or manual Sync tap
           startLoops();
         }
       });
@@ -13225,17 +14010,82 @@
         const acc = (typeof loc.accuracy === 'number') ? loc.accuracy : 999;
         const rawSpeed = (typeof loc.speedKmh === 'number' && loc.speedKmh >= 0) ? loc.speedKmh : 0;
         const cleanSpeed = rawSpeed < 1.5 ? 0 : rawSpeed;
+        const inCarMode = !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isCarMode === 'function' && window.PermataStandbyBridge.isCarMode());
+        const dKmRaw = (RT.lastTripLat != null && RT.lastTripLon != null) ? haversineKm(RT.lastTripLat, RT.lastTripLon, loc.lat, loc.lon) : 0;
+        const validStep = !isSeed && RT.lastTripLat != null && acc <= 35 && dKmRaw >= 0.003 && dKmRaw <= 0.25;
 
-        if (RT.tripStartLat == null || RT.tripStartLon == null) {
-          RT.tripStartLat = loc.lat;
-          RT.tripStartLon = loc.lon;
-          RT.tripStartPlace = loc.placeName || RT.gpsPlace || '';
-          RT.currentTripPoints = [[loc.lat, loc.lon]];
-        }
-        if (!isSeed && RT.lastTripLat != null && RT.lastTripLon != null && acc <= 30) {
-          const dKm = haversineKm(RT.lastTripLat, RT.lastTripLon, loc.lat, loc.lon);
-          if (dKm >= 0.003 && dKm <= 0.25) {
-            RT.tripKm += dKm;
+        // Confirmed Car-Drive Auto-Start & Walking-Proof State Machine
+        if (isSeed) {
+          if (RT.tripState === 'idle') {
+            RT.lastStationaryLat = loc.lat;
+            RT.lastStationaryLon = loc.lon;
+            RT.lastStationaryPlace = loc.placeName || RT.gpsPlace || '';
+            RT.tripStartLat = loc.lat;
+            RT.tripStartLon = loc.lon;
+            RT.tripStartPlace = RT.lastStationaryPlace;
+          }
+        } else if (RT.tripState === 'idle') {
+          const armThreshold = inCarMode ? 12 : 15; // Walking is 3–7 km/h, jogging 8–12 km/h
+          if (cleanSpeed < 10 && acc <= 40) {
+            RT.lastStationaryLat = loc.lat;
+            RT.lastStationaryLon = loc.lon;
+            RT.lastStationaryPlace = loc.placeName || RT.gpsPlace || '';
+            RT.tripStartLat = loc.lat;
+            RT.tripStartLon = loc.lon;
+            RT.tripStartPlace = RT.lastStationaryPlace;
+          } else if (cleanSpeed >= armThreshold && acc <= 35) {
+            RT.tripState = 'arming';
+            RT.tripArmStartLat = RT.lastStationaryLat != null ? RT.lastStationaryLat : loc.lat;
+            RT.tripArmStartLon = RT.lastStationaryLon != null ? RT.lastStationaryLon : loc.lon;
+            RT.tripArmStartPlace = RT.lastStationaryPlace || loc.placeName || RT.gpsPlace || '';
+            RT.tripArmKm = validStep ? dKmRaw : 0;
+            RT.tripArmSec = 1;
+            RT.tripArmLowSpeedSec = 0;
+            RT.tripArmPoints = [[RT.tripArmStartLat, RT.tripArmStartLon]];
+            if (haversineKm(RT.tripArmStartLat, RT.tripArmStartLon, loc.lat, loc.lon) >= 0.02) {
+              RT.tripArmPoints.push([loc.lat, loc.lon]);
+            }
+          }
+        } else if (RT.tripState === 'arming') {
+          if (validStep) {
+            RT.tripArmKm += dKmRaw;
+            const lastArm = RT.tripArmPoints[RT.tripArmPoints.length - 1];
+            if (!lastArm || haversineKm(lastArm[0], lastArm[1], loc.lat, loc.lon) >= 0.05) {
+              RT.tripArmPoints.push([loc.lat, loc.lon]);
+            }
+          }
+          if (cleanSpeed >= (inCarMode ? 15 : 18)) {
+            RT.tripArmSec += 1;
+            RT.tripArmLowSpeedSec = 0;
+          } else if (cleanSpeed < 10) {
+            RT.tripArmLowSpeedSec += 1;
+          }
+          const dispKm = (RT.tripArmStartLat != null) ? haversineKm(RT.tripArmStartLat, RT.tripArmStartLon, loc.lat, loc.lon) : RT.tripArmKm;
+          const effKm = Math.max(RT.tripArmKm, dispKm);
+          const confirmedCarDrive =
+            (cleanSpeed >= 25 && RT.tripArmSec >= 4 && effKm >= 0.10) ||
+            (RT.tripArmSec >= 8 && effKm >= 0.15) ||
+            (inCarMode && RT.tripArmSec >= 6 && effKm >= 0.10);
+
+          if (confirmedCarDrive) {
+            // Promote buffered arming track into active confirmed car trip (zero start-point loss)
+            RT.tripState = 'driving';
+            RT.tripStartLat = RT.tripArmStartLat != null ? RT.tripArmStartLat : loc.lat;
+            RT.tripStartLon = RT.tripArmStartLon != null ? RT.tripArmStartLon : loc.lon;
+            RT.tripStartPlace = RT.tripArmStartPlace || loc.placeName || RT.gpsPlace || '';
+            RT.tripKm = Number(effKm.toFixed(3));
+            RT.tripSec = RT.tripArmSec;
+            RT.tripIdleSec = 0;
+            RT.maxKmh = Math.max(RT.maxKmh || 0, cleanSpeed);
+            RT.currentTripPoints = RT.tripArmPoints.length >= 2 ? RT.tripArmPoints.slice() : [[RT.tripStartLat, RT.tripStartLon], [loc.lat, loc.lon]];
+            showToast('🚗 Car drive detected — Trip Log recording started');
+          } else if (RT.tripArmLowSpeedSec >= 12) {
+            // False start (walking / brief GPS spike) — discard cleanly
+            resetActiveTripBuffers(loc.lat, loc.lon, loc.placeName || RT.gpsPlace || '');
+          }
+        } else if (RT.tripState === 'driving') {
+          if (validStep) {
+            RT.tripKm += dKmRaw;
             if (cleanSpeed >= 2) RT.tripSec += 1;
             const lastPt = RT.currentTripPoints[RT.currentTripPoints.length - 1];
             if (!lastPt || haversineKm(lastPt[0], lastPt[1], loc.lat, loc.lon) >= 0.12) {
@@ -13243,7 +14093,14 @@
               if (RT.currentTripPoints.length > 100) RT.currentTripPoints.splice(1, 1);
             }
           }
+          if (cleanSpeed > RT.maxKmh) RT.maxKmh = cleanSpeed;
+          if (cleanSpeed >= 5) {
+            RT.tripIdleSec = 0;
+          } else if (cleanSpeed < 2.5) {
+            RT.tripIdleSec = (RT.tripIdleSec || 0) + 1;
+          }
         }
+
         if (acc <= 50 || RT.lastTripLat == null) {
           RT.lastTripLat = loc.lat;
           RT.lastTripLon = loc.lon;
@@ -13254,7 +14111,6 @@
         RT.gpsLive = true;
         RT.lastGpsFixMs = Date.now();
         RT.speedKmh = cleanSpeed;
-        if (cleanSpeed > RT.maxKmh) RT.maxKmh = cleanSpeed;
         if (typeof loc.alt === 'number') RT.altM = loc.alt;
         // Only rotate 3D compass from GPS bearing when moving >= 5 km/h; hold heading at traffic lights
         if (typeof loc.heading === 'number' && loc.heading >= 0 && (cleanSpeed >= 5 || isSeed)) {
@@ -13273,7 +14129,6 @@
           RT.gpsCountryCode = loc.countryCode;
         }
 
-        // Offline border fallback: respect phone NITZ/MCC time zone if no fresh GPS API TZ yet
         if (loc.deviceTz && isValidTimeZone(loc.deviceTz) && RT.gpsTzSource !== 'gps') {
           applyDetectedGpsTimeZone(loc.deviceTz, 'device');
         }
@@ -13284,14 +14139,7 @@
             updateLiveWeatherCard();
             if (document.getElementById('weatherModal')?.classList.contains('open')) renderWeatherModal();
           }
-          if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
-            const nowMs = Date.now();
-            if (nowMs - (RT.poiLastUiSortMs || 0) >= 4000) {
-              RT.poiLastUiSortMs = nowMs;
-              renderDriveModal();
-            }
-            fetchLiveOverpassPois(RT.lat, RT.lon, false);
-          }
+          // Surrounding & POIs intentionally does NOT auto-refresh on GPS ticks (only on page open or manual Sync tap)
           refreshStaleWeather(borderCrossed);
         }
       }
