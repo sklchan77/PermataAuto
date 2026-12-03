@@ -824,6 +824,9 @@ public final class StandbyBridge {
 		if (path.contains("..") || path.contains("\\")) {
 			return makeTextResponse(403, "Forbidden", "text/plain", "Forbidden");
 		}
+		if ("favicon.ico".equalsIgnoreCase(path)) {
+			return makeTextResponse(204, "No Content", "image/x-icon", "");
+		}
 
 		InputStream in = null;
 		if (OVERRIDE_FILE_NAME.equals(path)) {
@@ -1014,8 +1017,29 @@ public final class StandbyBridge {
 
 			if (isStandbyUri(parsed)) {
 				String p = parsed.getPath();
-				if (p != null && p.toLowerCase(Locale.US).startsWith("/iptv")) {
-					openNativeTabFallback(view.getContext(), "tv_fragment", "favorites_fragment");
+				String lowerPath = (p != null) ? p.toLowerCase(Locale.US) : "";
+				if (lowerPath.startsWith("/iptv") || lowerPath.equals("/tv") || lowerPath.startsWith("/tv/")) {
+					openNativeTabFallback(view.getContext(), "tv_fragment", "tv", "favorites", "favorites_fragment");
+					return;
+				}
+				if (lowerPath.startsWith("/favorite") || lowerPath.startsWith("/favourite") || lowerPath.equals("/fav")) {
+					openNativeTabFallback(view.getContext(), "favorites", "favorites_fragment", "favourites", "favourites_fragment");
+					return;
+				}
+				if (lowerPath.startsWith("/folder")) {
+					openNativeTabFallback(view.getContext(), "folders", "folders_fragment", "folder", "folder_fragment");
+					return;
+				}
+				if (lowerPath.startsWith("/playlist")) {
+					openNativeTabFallback(view.getContext(), "playlists", "playlists_fragment", "playlist", "playlist_fragment");
+					return;
+				}
+				if (lowerPath.startsWith("/youtube") || lowerPath.equals("/yt")) {
+					openNativeTabFallback(view.getContext(), "youtube", "youtube_fragment");
+					return;
+				}
+				if (lowerPath.startsWith("/settings")) {
+					openNativeTabFallback(view.getContext(), "settings", "settings_fragment");
 					return;
 				}
 			}
@@ -1036,6 +1060,7 @@ public final class StandbyBridge {
 					}
 				}
 			}
+			Log.w("StandbyBridge: no matching native fragment ID found for " + Arrays.toString(idNames));
 		});
 	}
 
