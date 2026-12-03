@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.7.1","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.7.1: Added 6th homepage element (Vehicle & Journey Care) with G-Force/Eco pulse, oil & roadtax countdowns, 1-tap Petrol/R&R/Dimmer & 24 card themes; expanded Matrix Layout Studio to 36 curated 12x4 presets with strict active-preset highlighting; unified 6-element color coding across cards, legend, preset previews, and toggles."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.7.3","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.7.3: Fixed Vehicle & Care Petrol and R&R buttons to dynamically resolve, click, highlight, and scroll to the exact matching Surrounding & POIs category pill; retains 6-Module Classic Cockpit default, smooth free Drag & Resize, Save/Delete Custom Presets, and beautified Vehicle & Care card."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -3142,8 +3142,14 @@
       color: #0f172a;
     }
   
+    
+    
+
+  
+    /* PERMATA_V373_CSS_START */
     /* =========================================================================
-       14. v3.7.1: 6TH ELEMENT (VEHICLE & JOURNEY CARE), 36 PRESETS & COLOR LEGEND
+       14. v3.7.3: 6-MODULE DEFAULT, FREE DRAG/RESIZE, CUSTOM PRESETS,
+           BEAUTIFIED VEHICLE & CARE CARD + EXACT PETROL/R&R POI LINKING
        ========================================================================= */
     .mod-id-dot {
       width: calc(8px * var(--ui-scale));
@@ -3176,6 +3182,21 @@
     }
     .preset-card-btn {
       position: relative;
+      padding: 8px 9px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      text-align: left;
+      transition: all 0.14s ease;
+    }
+    .preset-card-btn:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      transform: translateY(-1px);
     }
     .preset-card-btn.active {
       background: var(--accent-soft) !important;
@@ -3194,6 +3215,30 @@
       background: var(--accent);
       color: #060911;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+    }
+    .preset-del-btn {
+      position: absolute;
+      top: 5px;
+      left: 6px;
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      background: rgba(15, 23, 42, 0.90);
+      border: 1px solid rgba(251, 113, 133, 0.52);
+      color: #fda4af;
+      font-size: 11px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 4;
+      transition: all 0.14s ease;
+    }
+    .preset-del-btn:hover {
+      background: rgba(244, 63, 94, 0.45);
+      color: #ffffff;
+      border-color: #fb7185;
     }
     .preset-status-pill {
       font-size: calc(11px * var(--page-fs));
@@ -3208,6 +3253,16 @@
       background: var(--accent-soft);
       border-color: var(--accent-border);
       color: var(--accent);
+    }
+    .custom-save-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 12px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.11), rgba(168, 85, 247, 0.08));
+      border: 1px solid var(--accent-border);
     }
     .mod-toggle-card {
       display: flex;
@@ -3247,7 +3302,107 @@
       box-shadow: 0 0 12px rgba(255, 255, 255, 0.18);
     }
 
-    /* Vehicle & Journey Care Card (6th Element) */
+    /* Smooth Pointer-Based Live Drag & Resize UI */
+    .matrix-grid.matrix-edit-active {
+      background-image:
+        linear-gradient(to right, rgba(56, 189, 248, 0.10) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(56, 189, 248, 0.10) 1px, transparent 1px);
+      background-size: calc(100% / 12) calc(100% / 4);
+    }
+    .matrix-snap-ghost {
+      pointer-events: none;
+      z-index: 42;
+      border-radius: calc(var(--radius-xl) * var(--ui-scale));
+      border: 2.5px dashed #38bdf8;
+      background: rgba(56, 189, 248, 0.18);
+      box-shadow: 0 0 26px rgba(56, 189, 248, 0.35), inset 0 0 20px rgba(56, 189, 248, 0.16);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: calc(13px * var(--ui-scale));
+      font-weight: 900;
+      color: #f8fafc;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+      transition: background 0.1s ease, border-color 0.1s ease;
+    }
+    .widget-card.edit-mode {
+      touch-action: none;
+      user-select: none;
+    }
+    .widget-card.edit-mode .edit-overlay {
+      touch-action: none;
+      cursor: grab;
+      background: rgba(6, 10, 18, 0.56);
+    }
+    .widget-card.edit-mode.free-dragging {
+      z-index: 55 !important;
+      cursor: grabbing !important;
+      border: 2px solid var(--accent) !important;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78), 0 0 28px var(--accent-glow) !important;
+      transition: none !important;
+      opacity: 0.94;
+    }
+    .widget-card.edit-mode.free-dragging .edit-overlay {
+      cursor: grabbing !important;
+    }
+    .widget-card.edit-mode .resize-handle {
+      width: 34px;
+      height: 34px;
+      right: 6px;
+      bottom: 6px;
+      border-radius: 10px;
+      font-size: 16px;
+      touch-action: none;
+      cursor: nwse-resize;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+      z-index: 36;
+    }
+    .widget-card.edit-mode .resize-handle:hover {
+      background: var(--accent);
+      color: #060911;
+    }
+    .matrix-edit-hud {
+      position: absolute;
+      top: calc(56px * var(--ui-scale));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 120;
+      display: none;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      justify-content: center;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(8, 13, 24, 0.94);
+      border: 1.5px solid var(--accent-border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72), 0 0 20px var(--accent-glow);
+      backdrop-filter: blur(14px);
+    }
+    .cockpit-shell.topbar-hidden .matrix-edit-hud {
+      top: 10px;
+    }
+    .matrix-edit-hud.open {
+      display: flex;
+    }
+    .hud-chip-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f8fafc;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .hud-chip-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .hud-chip-btn.primary { background: var(--accent); border-color: var(--accent); color: #060911; }
+
+    /* Beautified Vehicle & Journey Care Card (6th Element) */
     .veh-body {
       flex: 1;
       min-height: 0;
@@ -3258,56 +3413,73 @@
       gap: calc(7px * var(--ui-scale));
       cursor: pointer;
     }
-    .veh-hero {
-      display: flex;
+    .veh-deck {
+      position: relative;
+      display: grid;
+      grid-template-columns: auto 1fr auto;
       align-items: center;
-      justify-content: space-between;
       gap: calc(10px * var(--ui-scale));
-      padding: calc(7px * var(--ui-scale)) calc(10px * var(--ui-scale));
-      border-radius: calc(13px * var(--ui-scale));
-      background: linear-gradient(135deg, rgba(226, 232, 240, 0.12), rgba(148, 163, 184, 0.04));
-      border: 1px solid rgba(226, 232, 240, 0.24);
+      padding: calc(8px * var(--ui-scale)) calc(10px * var(--ui-scale));
+      border-radius: calc(15px * var(--ui-scale));
+      background:
+        radial-gradient(circle at 18% 50%, rgba(56, 189, 248, 0.16), transparent 55%),
+        radial-gradient(circle at 86% 50%, rgba(16, 185, 129, 0.16), transparent 55%),
+        linear-gradient(155deg, rgba(16, 26, 46, 0.88), rgba(7, 12, 24, 0.94));
+      border: 1px solid rgba(226, 232, 240, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.34);
+      overflow: hidden;
       flex-shrink: 0;
     }
-    .veh-gball-wrap {
-      width: calc(46px * var(--ui-scale));
-      height: calc(46px * var(--ui-scale));
+    .veh-radar-box {
+      width: calc(56px * var(--ui-scale));
+      height: calc(56px * var(--ui-scale));
       aspect-ratio: 1 / 1;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(56, 189, 248, 0.14), rgba(6, 10, 18, 0.85));
-      border: 1px solid rgba(226, 232, 240, 0.34);
-      position: relative;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: center;
     }
-    .veh-gball-wrap::before,
-    .veh-gball-wrap::after {
-      content: "";
-      position: absolute;
-      background: rgba(226, 232, 240, 0.18);
-    }
-    .veh-gball-wrap::before { width: 80%; height: 1px; }
-    .veh-gball-wrap::after { height: 80%; width: 1px; }
-    .veh-gball-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #38bdf8;
-      box-shadow: 0 0 10px #38bdf8;
-      transition: transform 0.2s ease;
+    .veh-radar-box svg { width: 100%; height: 100%; display: block; }
+    .veh-eco-ring-box {
       position: relative;
-      z-index: 2;
+      width: calc(54px * var(--ui-scale));
+      height: calc(54px * var(--ui-scale));
+      aspect-ratio: 1 / 1;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
-    .veh-hero-info {
-      flex: 1;
+    .veh-eco-ring-box svg { width: 100%; height: 100%; display: block; transform: rotate(-90deg); }
+    .veh-eco-ring-text {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      pointer-events: none;
+    }
+    .veh-eco-num {
+      font-size: calc(14px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 900;
+      color: #6ee7b7;
+    }
+    .veh-eco-tag {
+      font-size: calc(7.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      color: var(--text-secondary);
+      letter-spacing: 0.08em;
+      margin-top: 2px;
+    }
+    .veh-deck-mid {
       min-width: 0;
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 3px;
     }
-    .veh-hero-title {
+    .veh-grade-line {
       font-size: calc(13px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
       font-weight: 800;
       color: var(--text-primary);
@@ -3315,7 +3487,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .veh-hero-sub {
+    .veh-g-meta {
       font-size: calc(10.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
       font-weight: 700;
       color: var(--text-secondary);
@@ -3323,16 +3495,18 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .veh-eco-badge {
-      padding: calc(4px * var(--ui-scale)) calc(8px * var(--ui-scale));
-      border-radius: 10px;
-      background: rgba(16, 185, 129, 0.18);
-      border: 1px solid rgba(52, 211, 153, 0.45);
-      color: #6ee7b7;
-      font-size: calc(12px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
-      font-weight: 900;
-      text-align: center;
-      flex-shrink: 0;
+    .veh-peak-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      align-self: flex-start;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      color: #7dd3fc;
     }
     .veh-grid {
       display: grid;
@@ -3342,23 +3516,31 @@
       min-height: 0;
     }
     .veh-tile {
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.09);
-      border-radius: calc(11px * var(--ui-scale));
-      padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+      position: relative;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.025));
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: calc(12px * var(--ui-scale));
+      padding: calc(6px * var(--ui-scale)) calc(9px * var(--ui-scale));
       display: flex;
       flex-direction: column;
-      justify-content: center;
-      gap: 2px;
+      justify-content: space-between;
+      gap: 3px;
       min-width: 0;
+      overflow: hidden;
     }
     .veh-tile.warn {
-      background: rgba(245, 158, 11, 0.14);
-      border-color: rgba(251, 191, 36, 0.42);
+      background: linear-gradient(155deg, rgba(245, 158, 11, 0.18), rgba(245, 158, 11, 0.06));
+      border-color: rgba(251, 191, 36, 0.44);
     }
     .veh-tile.danger {
-      background: rgba(244, 63, 94, 0.16);
-      border-color: rgba(251, 113, 133, 0.48);
+      background: linear-gradient(155deg, rgba(244, 63, 94, 0.22), rgba(244, 63, 94, 0.07));
+      border-color: rgba(251, 113, 133, 0.52);
+    }
+    .veh-tile-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
     }
     .veh-k {
       font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
@@ -3370,6 +3552,12 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .veh-pct {
+      font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
     .veh-v {
       font-size: calc(12.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
       font-weight: 800;
@@ -3378,16 +3566,28 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .veh-bar-track {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+    }
+    .veh-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.45s ease;
+    }
     .veh-actions {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: calc(5px * var(--ui-scale));
+      gap: calc(6px * var(--ui-scale));
       flex-shrink: 0;
     }
     .veh-act-btn {
-      height: calc(28px * var(--ui-scale));
-      border-radius: calc(9px * var(--ui-scale));
-      background: rgba(255, 255, 255, 0.07);
+      height: calc(30px * var(--ui-scale));
+      border-radius: calc(10px * var(--ui-scale));
+      background: rgba(255, 255, 255, 0.065);
       border: 1px solid rgba(255, 255, 255, 0.13);
       color: var(--text-primary);
       font-size: calc(10.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
@@ -3395,13 +3595,17 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 3px;
+      gap: 4px;
       white-space: nowrap;
       overflow: hidden;
-      transition: all 0.14s ease;
+      transition: all 0.15s ease;
     }
-    .veh-act-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
-    .veh-act-btn.dim-on { background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+    .veh-act-btn.b-petrol { border-color: rgba(245, 158, 11, 0.34); background: rgba(245, 158, 11, 0.10); }
+    .veh-act-btn.b-rr     { border-color: rgba(16, 185, 129, 0.34); background: rgba(16, 185, 129, 0.10); }
+    .veh-act-btn.b-save   { border-color: rgba(56, 189, 248, 0.34); background: rgba(56, 189, 248, 0.10); }
+    .veh-act-btn.b-dim    { border-color: rgba(129, 140, 248, 0.34); background: rgba(129, 140, 248, 0.10); }
+    .veh-act-btn:hover { transform: translateY(-1px); filter: brightness(1.18); }
+    .veh-act-btn.dim-on { background: rgba(245, 158, 11, 0.24); border-color: rgba(251, 191, 36, 0.62); color: #fde68a; }
     body.cabin-dimmer .cockpit-shell::after {
       content: "";
       position: absolute;
@@ -3410,12 +3614,23 @@
       background: rgba(2, 4, 10, 0.42);
       pointer-events: none;
     }
+    .widget-card.card-theme-light .veh-deck {
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.85), rgba(226, 232, 240, 0.82));
+      border-color: rgba(15, 23, 42, 0.16);
+    }
+    .widget-card.card-theme-light .veh-tile,
+    .widget-card.card-theme-light .veh-act-btn {
+      background: rgba(15, 23, 42, 0.07);
+      border-color: rgba(15, 23, 42, 0.15);
+    }
     @container (max-height: 195px) {
       .veh-grid { display: none; }
     }
     @container (max-width: 280px) {
       .veh-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .veh-eco-ring-box { display: none; }
     }
+    /* PERMATA_V373_CSS_END */
 
   </style>
 </head>
@@ -3717,6 +3932,11 @@
           <input type="file" id="updaterFallbackInput" accept=".html,.htm,text/html" style="display:none;">
 
           
+          
+          
+
+          
+          <!-- PERMATA_V373_MODAL_START -->
           <!-- ===============================================================
                MODAL 10: VEHICLE & JOURNEY CARE (6TH ELEMENT)
                =============================================================== -->
@@ -3726,7 +3946,7 @@
                 <div class="modal-head">
                   <div>
                     <h2 class="modal-title">🚘 Vehicle &amp; Journey Care</h2>
-                    <div class="modal-sub">Malaysia Car Service Countdown, Eco Driving &amp; Highway Emergency</div>
+                    <div class="modal-sub">G-Force Telemetry, Eco Smoothness, Malaysia Service Countdown &amp; Highway Assist</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:8px;">
                     <div class="modal-quick-fs" id="vehicleModalQuickFs"></div>
@@ -3737,6 +3957,14 @@
               </div>
             </div>
           </div>
+          <!-- FLOATING LIVE LAYOUT EDIT HUD -->
+          <div class="matrix-edit-hud" id="matrixEditHud" role="toolbar" aria-label="Live Layout Edit Controls">
+            <span style="font-size:11.5px;font-weight:900;color:var(--accent);padding:0 4px;">⊞ Drag Cards Freely • Drag ⤡ to Resize</span>
+            <button type="button" class="hud-chip-btn" data-v373-hud-save="1">💾 Save Preset</button>
+            <button type="button" class="hud-chip-btn" data-v373-hud-pack="1">↺ Fix Overlaps</button>
+            <button type="button" class="hud-chip-btn primary" data-v373-hud-done="1">✓ Done</button>
+          </div>
+          <!-- PERMATA_V373_MODAL_END -->
 
           <!-- NON-INTRUSIVE TOAST -->
           <div class="toast" id="toastEl" role="status" aria-live="polite">
@@ -4311,7 +4539,7 @@
       };
 
       const MATRIX_PRESETS = [
-        // --- 6-MODULE COMPLETE LAYOUTS (1-11) ---
+        // --- 6-MODULE COMPLETE LAYOUTS (1-11, #1 IS DEFAULT ON INSTALL & RESET) ---
         { id: 'six_classic', name: '6-Module Classic Cockpit', layout: {
           clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:5,r:1,w:4,h:2}, ethnic:{on:true,c:9,r:1,w:4,h:2},
           drive:{on:true,c:1,r:3,w:4,h:2}, shortcuts:{on:true,c:5,r:3,w:4,h:2}, vehicle:{on:true,c:9,r:3,w:4,h:2}
@@ -4624,7 +4852,8 @@
         speedoScene: 0,   // 0..9 (10 individual Speedometer scenes)
         compassScene: 0,  // 0..9 (10 individual 3D Half-Cut Compass scenes)
         globeScene: 0,    // 0..9 (10 individual Globe scenes)
-        cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 }, // 0..23 standalone per card
+        cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 },
+        customPresets: [], // 0..23 standalone per card
         poiCatOrder: [],  // Persisted user drag-and-drop sequence of the 25 POI categories
         tripHistoryMigratedV366: true,
         tripHistoryCleared: false,
@@ -4682,7 +4911,7 @@
           if (raw) {
             const parsed = JSON.parse(raw);
             const merged = Object.assign({}, defaultState, parsed, {
-              layout: Object.assign({}, defaultState.layout, parsed.layout || {}),
+              layout: Object.assign({}, defaultState.layout, parsed.layout || {}, (parsed.layout && !parsed.layout.vehicle ? { vehicle: { on: false, c: 9, r: 3, w: 4, h: 2 } } : {})),
               fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {}),
               cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {})
             });
@@ -14378,11 +14607,20 @@
       refreshStaleWeather(false);
       startLoops();
     
+      
+      
+
+    
+      /* PERMATA_V373_JS_START */
       /* =======================================================================
-         v3.7.1 EXTENSION: 6TH ELEMENT (VEHICLE & JOURNEY CARE),
-         36 MATRIX PRESETS WITH STRICT ACTIVE HIGHLIGHT & 6-COLOR ELEMENT LEGEND
+         v3.7.3 EXTENSION:
+         1) Fixed Vehicle & Care Petrol / R&R exact Surrounding & POIs category link
+         2) 6-Module Classic Cockpit default on first install & reset
+         3) Smooth Pointer-Based Free Drag & Corner Resize (Touch + Mouse)
+         4) Save & Delete Manual Custom Layouts as Presets
+         5) Beautified Vehicle & Journey Care Card (G-Force Radar + Eco Ring)
          ======================================================================= */
-      (function initPermataV371() {
+      (function initPermataV373() {
         const MOD_COLORS = {
           clock:     { hex: '#38bdf8', fill: 'rgba(56,189,248,0.34)',  short: 'Clock',    label: 'Clock & Calendar' },
           weather:   { hex: '#f59e0b', fill: 'rgba(245,158,11,0.34)',  short: 'Weather',  label: 'Weather & Climate' },
@@ -14393,22 +14631,25 @@
         };
         const MOD_ORDER = ['clock', 'weather', 'ethnic', 'drive', 'shortcuts', 'vehicle'];
 
-        // Ensure v3.7.1 state defaults exist for upgraded profiles
+        defaultState.layout = JSON.parse(JSON.stringify(MATRIX_PRESETS[0].layout));
+        if (!Array.isArray(defaultState.customPresets)) defaultState.customPresets = [];
+
         if (!S.vehicleCare || typeof S.vehicleCare !== 'object') {
           S.vehicleCare = {
             oilIntervalKm: 10000,
-            oilLeftKm: 2450,
+            oilLeftKm: 6450,
             roadtaxDate: '2027-06-15',
             tyreNote: '220 kPa • Checked OK',
             tngNote: 'RFID Active • RM 65.00',
             cabinDim: false,
             ecoScore: 94,
+            peakG: 0,
             lastSyncedTripKm: 0
           };
         }
-        if (!S.layout.vehicle) {
-          S.layout.vehicle = { on: true, c: 9, r: 3, w: 4, h: 2 };
-        }
+        if (typeof S.vehicleCare.oilIntervalKm !== 'number' || S.vehicleCare.oilIntervalKm < 1000) S.vehicleCare.oilIntervalKm = 10000;
+        if (typeof S.vehicleCare.peakG !== 'number') S.vehicleCare.peakG = 0;
+        if (!Array.isArray(S.customPresets)) S.customPresets = [];
         if (!S.cardThemes) S.cardThemes = { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 };
         if (typeof S.cardThemes.vehicle !== 'number') S.cardThemes.vehicle = 0;
         if (!S.fonts) S.fonts = {};
@@ -14427,20 +14668,130 @@
         }
 
         function getDriveStateBadge() {
-          if (RT.tripState === 'driving') return { txt: 'RECORDING DRIVE', bg: 'rgba(16,185,129,0.22)', bd: 'rgba(52,211,153,0.52)', col: '#6ee7b7' };
-          if (RT.tripState === 'arming')  return { txt: 'VERIFYING CAR',   bg: 'rgba(245,158,11,0.22)', bd: 'rgba(251,191,36,0.52)', col: '#fde68a' };
-          return { txt: 'STANDBY', bg: 'rgba(226,232,240,0.12)', bd: 'rgba(226,232,240,0.32)', col: '#e2e8f0' };
+          if (RT.tripState === 'driving') return { txt: '● RECORDING', bg: 'rgba(16,185,129,0.22)', bd: 'rgba(52,211,153,0.56)', col: '#6ee7b7' };
+          if (RT.tripState === 'arming')  return { txt: '◉ VERIFYING', bg: 'rgba(245,158,11,0.22)', bd: 'rgba(251,191,36,0.56)', col: '#fde68a' };
+          return { txt: '● STANDBY', bg: 'rgba(226,232,240,0.12)', bd: 'rgba(226,232,240,0.34)', col: '#e2e8f0' };
+        }
+
+        function getEcoGradeLabel(score) {
+          if (score >= 90) return 'Silky Smooth Drive';
+          if (score >= 75) return 'Balanced Cruise';
+          if (score >= 58) return 'Dynamic Pace';
+          return 'Spirited Driving';
+        }
+
+        /* =====================================================================
+           EXACT SURROUNDING & POIS CATEGORY LINKER (PETROL & HIGHWAY R&R)
+           ===================================================================== */
+        function findPoiCategoryPill(kind) {
+          const pills = Array.from(document.querySelectorAll('#poiCatBar .poi-cat-pill, #driveModalBody .poi-cat-pill'));
+          const candidates = pills.filter(el => {
+            const txt = (el.textContent || '').trim();
+            const vals = Object.values(el.dataset || {}).join(' ');
+            if (/^all\b/i.test(txt) || /\bALL\b/.test(vals)) return false;
+            return true;
+          });
+          const tiers = kind === 'petrol'
+            ? [
+                /petrol|fuel|gas\s*station|⛽/i,
+                /ev\s*charg|charging|diesel|energy/i
+              ]
+            : [
+                /r\s*&\s*r|rnr|rest\s*(area|stop|&)|rehat|lay-?by|rsa/i,
+                /highway|expressway|toll|plaza|🛣/i,
+                /rest\b|service\s*area|pit\s*stop/i
+              ];
+          for (let t = 0; t < tiers.length; t++) {
+            const rx = tiers[t];
+            const hit = candidates.find(el => {
+              const txt = (el.textContent || '').trim();
+              const vals = Object.values(el.dataset || {}).join(' ');
+              return rx.test(txt) || rx.test(vals);
+            });
+            if (hit) return hit;
+          }
+          return null;
+        }
+
+        function getPillCatId(pill) {
+          if (!pill || !pill.dataset) return '';
+          return pill.dataset.poicat || pill.dataset.poiCat || pill.dataset.pcat || pill.dataset.cat || Object.values(pill.dataset)[0] || '';
+        }
+
+        function jumpToPoiCategory(kind) {
+          const vm = document.getElementById('vehicleModal');
+          if (vm) vm.classList.remove('open');
+
+          RT.poiReorderMode = false;
+          RT.poiJustDragged = false;
+          RT.poiSearch = '';
+          RT.selectedPoiId = '';
+          RT.driveTab = 'cockpit'; // Guarantee a fresh Surrounding & POIs mount on tab click
+
+          const dm = document.getElementById('driveModal');
+          if (dm) dm.classList.add('open');
+          const mapTab = document.querySelector('#driveTabs [data-dtab="map"]');
+          if (mapTab) mapTab.click();
+
+          const applyTarget = (attempt) => {
+            const searchInp = document.getElementById('poiSearchInp');
+            if (searchInp && searchInp.value) searchInp.value = '';
+
+            const pill = findPoiCategoryPill(kind);
+            if (!pill) {
+              if (attempt < 6) {
+                requestAnimationFrame(() => applyTarget(attempt + 1));
+                return;
+              }
+              if (searchInp) {
+                searchInp.value = kind === 'petrol' ? 'Petrol' : 'R&R';
+                searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+              showToast(kind === 'petrol' ? '⛽ Filtered POIs: Petrol' : '🛣 Filtered POIs: R&R');
+              return;
+            }
+
+            const catId = getPillCatId(pill);
+            const label = (pill.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!pill.classList.contains('active')) {
+              pill.click();
+            }
+
+            requestAnimationFrame(() => {
+              if (catId && RT.poiActiveCat !== catId) {
+                RT.poiActiveCat = catId;
+                if (typeof renderDriveModal === 'function') renderDriveModal();
+              }
+              const activePill = findPoiCategoryPill(kind) || document.querySelector('#poiCatBar .poi-cat-pill.active');
+              if (activePill && typeof activePill.scrollIntoView === 'function') {
+                activePill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+              }
+              showToast((kind === 'petrol' ? '⛽ Linked: ' : '🛣 Linked: ') + (label || catId));
+            });
+          };
+
+          applyTarget(0);
         }
 
         function buildVehicleCardHtml() {
           const vc = S.vehicleCare;
           const th = getCardTheme('vehicle');
           const st = getDriveStateBadge();
-          const rtDays = getDaysUntilIso(vc.roadtaxDate);
+          const eco = Math.max(0, Math.min(100, Math.round(vc.ecoScore || 94)));
+          const ecoCirc = 138.2;
+          const ecoOff = (ecoCirc * (1 - eco / 100)).toFixed(1);
+          const oilInt = Math.max(1000, Number(vc.oilIntervalKm || 10000));
           const oilKm = Math.max(0, Math.round(vc.oilLeftKm || 0));
-          const oilCls = oilKm <= 500 ? 'danger' : (oilKm <= 1200 ? 'warn' : '');
+          const oilPct = Math.max(0, Math.min(100, Math.round((oilKm / oilInt) * 100)));
+          const oilCls = oilKm <= 500 ? 'danger' : (oilKm <= 1500 ? 'warn' : '');
+          const oilCol = oilKm <= 500 ? '#f43f5e' : (oilKm <= 1500 ? '#f59e0b' : '#10b981');
+
+          const rtDays = getDaysUntilIso(vc.roadtaxDate);
+          const rtPct = rtDays === null ? 0 : Math.max(0, Math.min(100, Math.round((rtDays / 365) * 100)));
           const rtCls = rtDays !== null ? (rtDays <= 14 ? 'danger' : (rtDays <= 45 ? 'warn' : '')) : '';
-          const rtTxt = rtDays === null ? 'Set Date' : (rtDays < 0 ? 'Expired ' + Math.abs(rtDays) + 'd' : rtDays + ' days left');
+          const rtCol = rtDays === null ? '#64748b' : (rtDays <= 14 ? '#f43f5e' : (rtDays <= 45 ? '#f59e0b' : '#38bdf8'));
+          const rtTxt = rtDays === null ? 'Set Expiry' : (rtDays < 0 ? 'Expired ' + Math.abs(rtDays) + 'd' : rtDays + ' days left');
+
           return `
             <div class="widget-head">
               <div class="widget-kicker">
@@ -14453,44 +14804,78 @@
               </div>
             </div>
             <div class="veh-body" id="vehCardBody">
-              <div class="veh-hero">
-                <div class="veh-gball-wrap" title="Live G-Force / Braking &amp; Cornering Pulse">
-                  <div class="veh-gball-dot" id="vehGBallDot"></div>
+              <div class="veh-deck">
+                <div class="veh-radar-box" title="Live 2D G-Force &amp; Cornering Radar">
+                  <svg viewBox="0 0 60 60" preserveAspectRatio="xMidYMid meet">
+                    <defs>
+                      <radialGradient id="vehRadBg" cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.18"/>
+                        <stop offset="100%" stop-color="#040812" stop-opacity="0.92"/>
+                      </radialGradient>
+                    </defs>
+                    <circle cx="30" cy="30" r="28" fill="url(#vehRadBg)" stroke="rgba(148,163,184,0.34)" stroke-width="1.2"/>
+                    <circle cx="30" cy="30" r="19" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="0.9" stroke-dasharray="2 2"/>
+                    <circle cx="30" cy="30" r="10" fill="none" stroke="rgba(56,189,248,0.24)" stroke-width="0.9"/>
+                    <line x1="6" y1="30" x2="54" y2="30" stroke="rgba(148,163,184,0.20)" stroke-width="0.9"/>
+                    <line x1="30" y1="6" x2="30" y2="54" stroke="rgba(148,163,184,0.20)" stroke-width="0.9"/>
+                    <line id="vehGTrail" x1="30" y1="30" x2="30" y2="30" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" opacity="0.72"/>
+                    <circle id="vehGBallGlow" cx="30" cy="30" r="7.5" fill="#38bdf8" opacity="0.24"/>
+                    <circle id="vehGBallDot" cx="30" cy="30" r="4" fill="#38bdf8" stroke="#ffffff" stroke-width="1.2"/>
+                  </svg>
                 </div>
-                <div class="veh-hero-info">
-                  <div class="veh-hero-title" id="vehHeroTitle">Eco Drive Smoothness</div>
-                  <div class="veh-hero-sub tabular" id="vehHeroSub">0.00 G • Trip ${fmtDist(RT.tripKm || 0)}</div>
+                <div class="veh-deck-mid">
+                  <div class="veh-grade-line" id="vehHeroTitle">${getEcoGradeLabel(eco)}</div>
+                  <div class="veh-g-meta tabular" id="vehHeroSub">0.00 G • Trip ${fmtDist(RT.tripKm || 0)}</div>
+                  <span class="veh-peak-pill tabular" id="vehPeakPill">Peak ${Number(vc.peakG || 0).toFixed(2)} G</span>
                 </div>
-                <div class="veh-eco-badge tabular" id="vehEcoBadge">${Math.round(vc.ecoScore || 94)}<div style="font-size:8px;opacity:0.85;">ECO</div></div>
+                <div class="veh-eco-ring-box" title="Eco Driving Smoothness Score">
+                  <svg viewBox="0 0 54 54">
+                    <defs>
+                      <linearGradient id="vehEcoGrad" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stop-color="#34d399"/>
+                        <stop offset="100%" stop-color="#38bdf8"/>
+                      </linearGradient>
+                    </defs>
+                    <circle cx="27" cy="27" r="22" fill="rgba(4,8,16,0.55)" stroke="rgba(255,255,255,0.10)" stroke-width="4.5"/>
+                    <circle id="vehEcoArc" cx="27" cy="27" r="22" fill="none" stroke="url(#vehEcoGrad)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${ecoCirc}" stroke-dashoffset="${ecoOff}"/>
+                  </svg>
+                  <div class="veh-eco-ring-text">
+                    <span class="veh-eco-num tabular" id="vehEcoNum">${eco}</span>
+                    <span class="veh-eco-tag">ECO</span>
+                  </div>
+                </div>
               </div>
+
               <div class="veh-grid">
                 <div class="veh-tile ${oilCls}" id="vehOilTile">
-                  <span class="veh-k">🛢 Oil Service</span>
+                  <div class="veh-tile-top"><span class="veh-k">🛢 Oil Life</span><span class="veh-pct tabular" id="vehOilPct">${oilPct}%</span></div>
                   <span class="veh-v tabular" id="vehOilVal">${oilKm.toLocaleString()} km</span>
+                  <div class="veh-bar-track"><div class="veh-bar-fill" id="vehOilBar" style="width:${oilPct}%;background:${oilCol};"></div></div>
                 </div>
                 <div class="veh-tile ${rtCls}" id="vehRtTile">
-                  <span class="veh-k">🪪 Roadtax / Ins</span>
+                  <div class="veh-tile-top"><span class="veh-k">🪪 Roadtax</span><span class="veh-pct tabular">${rtDays !== null ? rtPct + '%' : '--'}</span></div>
                   <span class="veh-v tabular" id="vehRtVal">${esc(rtTxt)}</span>
+                  <div class="veh-bar-track"><div class="veh-bar-fill" style="width:${rtPct}%;background:${rtCol};"></div></div>
                 </div>
                 <div class="veh-tile">
-                  <span class="veh-k">🛞 Tyre &amp; Batt</span>
+                  <div class="veh-tile-top"><span class="veh-k">🛞 Tyre &amp; Batt</span><span style="width:7px;height:7px;border-radius:50%;background:#10b981;box-shadow:0 0 6px #10b981;"></span></div>
                   <span class="veh-v">${esc(vc.tyreNote || 'Checked OK')}</span>
                 </div>
                 <div class="veh-tile">
-                  <span class="veh-k">💳 TnG / RFID</span>
+                  <div class="veh-tile-top"><span class="veh-k">💳 TnG / RFID</span><span style="font-size:9px;font-weight:800;color:#7dd3fc;">MY</span></div>
                   <span class="veh-v">${esc(vc.tngNote || 'Active')}</span>
                 </div>
               </div>
+
               <div class="veh-actions">
-                <button type="button" class="veh-act-btn" data-veh-act="petrol">⛽ Petrol</button>
-                <button type="button" class="veh-act-btn" data-veh-act="rr">🛣 R&amp;R</button>
-                <button type="button" class="veh-act-btn" data-veh-act="save">💾 Save</button>
-                <button type="button" class="veh-act-btn ${vc.cabinDim ? 'dim-on' : ''}" data-veh-act="dimmer">🌙 Dim</button>
+                <button type="button" class="veh-act-btn b-petrol" data-veh-act="petrol">⛽ Petrol</button>
+                <button type="button" class="veh-act-btn b-rr" data-veh-act="rr">🛣 R&amp;R</button>
+                <button type="button" class="veh-act-btn b-save" data-veh-act="save">💾 Save</button>
+                <button type="button" class="veh-act-btn b-dim ${vc.cabinDim ? 'dim-on' : ''}" data-veh-act="dimmer">🌙 Dim</button>
               </div>
             </div>`;
         }
 
-        // Hook buildModuleInnerHtml to support the 6th element ('vehicle')
         if (typeof buildModuleInnerHtml === 'function') {
           const _origBuildMod = buildModuleInnerHtml;
           buildModuleInnerHtml = function (id) {
@@ -14499,7 +14884,6 @@
           };
         }
 
-        // Decorate all 6 cockpit card headers with their matched color code dot
         function decorateAllCardColorDots() {
           document.querySelectorAll('#matrixGrid .widget-card[data-mod]').forEach(card => {
             const mod = card.getAttribute('data-mod');
@@ -14514,31 +14898,268 @@
           });
         }
 
+        function boxesOverlap(a, b) {
+          return a.c < (b.c + b.w) && (a.c + a.w) > b.c && a.r < (b.r + b.h) && (a.r + a.h) > b.r;
+        }
+
+        function getActiveCardsExcluding(skipId) {
+          return MOD_ORDER.filter(id => {
+            if (id === skipId) return false;
+            if (id === 'ethnic' && S.ethnic === 'none') return false;
+            return !!(S.layout[id] && S.layout[id].on);
+          });
+        }
+
+        function autoPackLayout() {
+          const active = MOD_ORDER.filter(id => !(id === 'ethnic' && S.ethnic === 'none') && S.layout[id] && S.layout[id].on);
+          const grid = Array.from({ length: 4 }, () => Array(12).fill(false));
+          const mark = (c, r, w, h) => {
+            for (let rr = r - 1; rr < r - 1 + h; rr++)
+              for (let cc = c - 1; cc < c - 1 + w; cc++)
+                if (rr >= 0 && rr < 4 && cc >= 0 && cc < 12) grid[rr][cc] = true;
+          };
+          const canFit = (c, r, w, h) => {
+            if (c < 1 || r < 1 || c + w - 1 > 12 || r + h - 1 > 4) return false;
+            for (let rr = r - 1; rr < r - 1 + h; rr++)
+              for (let cc = c - 1; cc < c - 1 + w; cc++)
+                if (grid[rr][cc]) return false;
+            return true;
+          };
+          active.forEach(id => {
+            const cfg = S.layout[id];
+            cfg.w = Math.max(2, Math.min(12, Number(cfg.w) || 4));
+            cfg.h = Math.max(1, Math.min(4, Number(cfg.h) || 2));
+            cfg.c = Math.max(1, Math.min(13 - cfg.w, Number(cfg.c) || 1));
+            cfg.r = Math.max(1, Math.min(5 - cfg.h, Number(cfg.r) || 1));
+            if (canFit(cfg.c, cfg.r, cfg.w, cfg.h)) { mark(cfg.c, cfg.r, cfg.w, cfg.h); return; }
+            let placed = false;
+            for (let tryW = cfg.w; tryW >= 2 && !placed; tryW--) {
+              for (let tryH = cfg.h; tryH >= 1 && !placed; tryH--) {
+                for (let r = 1; r <= 5 - tryH && !placed; r++) {
+                  for (let c = 1; c <= 13 - tryW && !placed; c++) {
+                    if (canFit(c, r, tryW, tryH)) {
+                      cfg.c = c; cfg.r = r; cfg.w = tryW; cfg.h = tryH;
+                      mark(c, r, tryW, tryH);
+                      placed = true;
+                    }
+                  }
+                }
+              }
+            }
+          });
+          saveState();
+          renderMatrix();
+          showToast('↺ Layout auto-packed with zero overlaps');
+        }
+
+        function setupSmoothFreeDragAndResize() {
+          const gridEl = document.getElementById('matrixGrid');
+          const hudEl = document.getElementById('matrixEditHud');
+          if (!gridEl) return;
+          gridEl.classList.toggle('matrix-edit-active', !!RT.editMode);
+          if (hudEl) hudEl.classList.toggle('open', !!RT.editMode);
+          if (!RT.editMode) return;
+
+          let ghost = document.getElementById('matrixSnapGhost');
+          if (!ghost) {
+            ghost = document.createElement('div');
+            ghost.id = 'matrixSnapGhost';
+            ghost.className = 'matrix-snap-ghost';
+            gridEl.appendChild(ghost);
+          }
+
+          gridEl.querySelectorAll('.widget-card[data-mod]').forEach(card => {
+            const id = card.getAttribute('data-mod');
+            const cfg = S.layout[id];
+            const col = MOD_COLORS[id] || { hex: '#38bdf8', fill: 'rgba(56,189,248,0.22)', label: id };
+            card.setAttribute('draggable', 'false');
+            card.style.borderColor = col.hex;
+
+            const overlay = card.querySelector('.edit-overlay');
+            const badge = card.querySelector('.edit-badge');
+            if (badge && cfg) {
+              badge.innerHTML = `<span class="mod-id-dot" style="background:${col.hex};margin-right:5px;"></span>${esc(col.label)} • C${cfg.c} R${cfg.r} (${cfg.w}×${cfg.h})`;
+            }
+            if (!overlay) return;
+
+            overlay.querySelectorAll('.sz-btn').forEach(b => {
+              const raw = b.getAttribute('data-resize') || '';
+              if (raw) {
+                b.removeAttribute('data-resize');
+                b.setAttribute('data-v373-resize', raw);
+              }
+            });
+
+            overlay.onpointerdown = function (e) {
+              if (!RT.editMode) return;
+              if (e.target.closest('.sz-btn') || e.target.closest('.resize-handle')) return;
+              e.preventDefault();
+              e.stopPropagation();
+
+              const rect = gridEl.getBoundingClientRect();
+              const cellW = Math.max(10, rect.width / 12);
+              const cellH = Math.max(10, rect.height / 4);
+              const startX = e.clientX, startY = e.clientY;
+              const startC = cfg.c, startR = cfg.r, w = cfg.w, h = cfg.h;
+              let curC = startC, curR = startR;
+              let swapTargetId = null;
+
+              card.classList.add('free-dragging');
+              ghost.style.display = 'flex';
+              ghost.style.borderColor = col.hex;
+              ghost.style.background = col.fill;
+              ghost.style.gridColumn = startC + ' / span ' + w;
+              ghost.style.gridRow = startR + ' / span ' + h;
+              ghost.textContent = 'C' + startC + ' R' + startR;
+
+              try { overlay.setPointerCapture(e.pointerId); } catch (_) {}
+
+              const onMove = function (ev) {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                card.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0) scale(1.02)';
+                curC = Math.max(1, Math.min(13 - w, Math.round(startC + dx / cellW)));
+                curR = Math.max(1, Math.min(5 - h, Math.round(startR + dy / cellH)));
+
+                const cand = { c: curC, r: curR, w: w, h: h };
+                const hits = getActiveCardsExcluding(id).filter(oid => boxesOverlap(cand, S.layout[oid]));
+                swapTargetId = null;
+
+                if (hits.length === 1) {
+                  const o = S.layout[hits[0]];
+                  const ox = Math.max(0, Math.min(cand.c + cand.w, o.c + o.w) - Math.max(cand.c, o.c));
+                  const oy = Math.max(0, Math.min(cand.r + cand.h, o.r + o.h) - Math.max(cand.r, o.r));
+                  const overlapFrac = (ox * oy) / Math.max(1, Math.min(w * h, o.w * o.h));
+                  if (overlapFrac >= 0.45) {
+                    swapTargetId = hits[0];
+                    ghost.style.gridColumn = o.c + ' / span ' + o.w;
+                    ghost.style.gridRow = o.r + ' / span ' + o.h;
+                    ghost.textContent = '⇄ Swap with ' + (MOD_COLORS[swapTargetId]?.short || swapTargetId);
+                    return;
+                  }
+                }
+                ghost.style.gridColumn = curC + ' / span ' + w;
+                ghost.style.gridRow = curR + ' / span ' + h;
+                ghost.textContent = hits.length === 0 ? ('Move → C' + curC + ' R' + curR) : ('Place C' + curC + ' R' + curR);
+              };
+
+              const onUp = function (ev) {
+                try { overlay.releasePointerCapture(ev.pointerId); } catch (_) {}
+                overlay.removeEventListener('pointermove', onMove);
+                overlay.removeEventListener('pointerup', onUp);
+                overlay.removeEventListener('pointercancel', onUp);
+                card.classList.remove('free-dragging');
+                card.style.transform = '';
+                ghost.style.display = 'none';
+
+                if (swapTargetId && S.layout[swapTargetId]) {
+                  const a = S.layout[id], b = S.layout[swapTargetId];
+                  const tmp = { c: a.c, r: a.r, w: a.w, h: a.h };
+                  a.c = b.c; a.r = b.r; a.w = b.w; a.h = b.h;
+                  b.c = tmp.c; b.r = tmp.r; b.w = tmp.w; b.h = tmp.h;
+                  saveState();
+                  renderMatrix();
+                } else if (curC !== startC || curR !== startR) {
+                  S.layout[id].c = curC;
+                  S.layout[id].r = curR;
+                  saveState();
+                  renderMatrix();
+                }
+              };
+
+              overlay.addEventListener('pointermove', onMove);
+              overlay.addEventListener('pointerup', onUp);
+              overlay.addEventListener('pointercancel', onUp);
+            };
+
+            const handle = card.querySelector('.resize-handle');
+            if (handle) {
+              handle.onpointerdown = function (e) {
+                if (!RT.editMode) return;
+                e.preventDefault();
+                e.stopPropagation();
+
+                const rect = gridEl.getBoundingClientRect();
+                const cellW = Math.max(10, rect.width / 12);
+                const cellH = Math.max(10, rect.height / 4);
+                const startX = e.clientX, startY = e.clientY;
+                const startW = cfg.w, startH = cfg.h;
+                let newW = startW, newH = startH;
+
+                ghost.style.display = 'flex';
+                ghost.style.borderColor = col.hex;
+                ghost.style.background = col.fill;
+                ghost.style.gridColumn = cfg.c + ' / span ' + startW;
+                ghost.style.gridRow = cfg.r + ' / span ' + startH;
+                ghost.textContent = startW + ' × ' + startH;
+
+                try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+
+                const onMove = function (ev) {
+                  const dx = ev.clientX - startX;
+                  const dy = ev.clientY - startY;
+                  newW = Math.max(2, Math.min(13 - cfg.c, Math.round(startW + dx / cellW)));
+                  newH = Math.max(1, Math.min(5 - cfg.r, Math.round(startH + dy / cellH)));
+                  ghost.style.gridColumn = cfg.c + ' / span ' + newW;
+                  ghost.style.gridRow = cfg.r + ' / span ' + newH;
+                  ghost.textContent = 'Resize → ' + newW + ' × ' + newH;
+                };
+
+                const onUp = function (ev) {
+                  try { handle.releasePointerCapture(ev.pointerId); } catch (_) {}
+                  handle.removeEventListener('pointermove', onMove);
+                  handle.removeEventListener('pointerup', onUp);
+                  handle.removeEventListener('pointercancel', onUp);
+                  ghost.style.display = 'none';
+                  if (newW !== startW || newH !== startH) {
+                    S.layout[id].w = newW;
+                    S.layout[id].h = newH;
+                    saveState();
+                    renderMatrix();
+                  }
+                };
+
+                handle.addEventListener('pointermove', onMove);
+                handle.addEventListener('pointerup', onUp);
+                handle.addEventListener('pointercancel', onUp);
+              };
+            }
+          });
+        }
+
+        if (typeof attachMatrixDragAndResize === 'function') {
+          attachMatrixDragAndResize = function () {};
+        }
         if (typeof renderMatrix === 'function') {
           const _origRenderMatrix = renderMatrix;
           renderMatrix = function () {
             _origRenderMatrix();
             decorateAllCardColorDots();
+            setupSmoothFreeDragAndResize();
           };
         }
 
-        // Strict active preset matcher: returns matched preset ID or null if user has custom layout
-        function getMatchedMatrixPresetId() {
-          for (let i = 0; i < MATRIX_PRESETS.length; i++) {
-            const pre = MATRIX_PRESETS[i];
-            let ok = true;
-            for (let j = 0; j < MOD_ORDER.length; j++) {
-              const id = MOD_ORDER[j];
-              const cur = S.layout[id] || { on: false };
-              const tgt = pre.layout[id] || { on: false };
-              const curOn = (id === 'ethnic' && S.ethnic === 'none') ? false : !!cur.on;
-              const tgtOn = !!tgt.on;
-              if (curOn !== tgtOn) { ok = false; break; }
-              if (curOn && (Number(cur.c) !== tgt.c || Number(cur.r) !== tgt.r || Number(cur.w) !== tgt.w || Number(cur.h) !== tgt.h)) {
-                ok = false; break;
-              }
+        function layoutMatchesPreset(layoutObj) {
+          for (let j = 0; j < MOD_ORDER.length; j++) {
+            const id = MOD_ORDER[j];
+            const cur = S.layout[id] || { on: false };
+            const tgt = (layoutObj && layoutObj[id]) || { on: false };
+            const curOn = (id === 'ethnic' && S.ethnic === 'none') ? false : !!cur.on;
+            const tgtOn = !!tgt.on;
+            if (curOn !== tgtOn) return false;
+            if (curOn && (Number(cur.c) !== tgt.c || Number(cur.r) !== tgt.r || Number(cur.w) !== tgt.w || Number(cur.h) !== tgt.h)) {
+              return false;
             }
-            if (ok) return pre.id;
+          }
+          return true;
+        }
+
+        function getMatchedPresetObj() {
+          for (let i = 0; i < MATRIX_PRESETS.length; i++) {
+            if (layoutMatchesPreset(MATRIX_PRESETS[i].layout)) return MATRIX_PRESETS[i];
+          }
+          for (let i = 0; i < S.customPresets.length; i++) {
+            if (layoutMatchesPreset(S.customPresets[i].layout)) return S.customPresets[i];
           }
           return null;
         }
@@ -14546,7 +15167,7 @@
         function buildPresetMiniSvg(layout) {
           const rects = [];
           MOD_ORDER.forEach(id => {
-            const box = layout[id];
+            const box = layout && layout[id];
             if (!box || !box.on) return;
             const col = MOD_COLORS[id];
             const x = ((box.c - 1) / 12) * 120 + 1;
@@ -14558,19 +15179,66 @@
           return `<svg class="preset-mini-svg" viewBox="0 0 120 40" preserveAspectRatio="none">${rects.join('')}</svg>`;
         }
 
-        function renderV371MatrixStudio(targetBodyEl, isSettingsTab) {
+        function cloneNormalizedCurrentLayout() {
+          const out = {};
+          MOD_ORDER.forEach(id => {
+            const src = S.layout[id] || { on: false, c: 1, r: 1, w: 4, h: 2 };
+            const isOn = (id === 'ethnic' && S.ethnic === 'none') ? false : !!src.on;
+            out[id] = { on: isOn, c: Number(src.c) || 1, r: Number(src.r) || 1, w: Number(src.w) || 4, h: Number(src.h) || 2 };
+          });
+          return out;
+        }
+
+        function saveCurrentLayoutAsCustomPreset(rawName) {
+          const name = String(rawName || '').trim() || ('My Layout #' + (S.customPresets.length + 1));
+          const item = {
+            id: 'custom_' + Date.now(),
+            name: name.slice(0, 36),
+            layout: cloneNormalizedCurrentLayout()
+          };
+          S.customPresets.unshift(item);
+          if (S.customPresets.length > 24) S.customPresets = S.customPresets.slice(0, 24);
+          saveState();
+          refreshMatrixStudioIfOpen();
+          showToast('💾 Saved custom preset: ' + item.name);
+        }
+
+        function refreshMatrixStudioIfOpen() {
+          const mm = document.getElementById('matrixModal');
+          const mb = document.getElementById('matrixModalBody');
+          if (mm && mm.classList.contains('open') && mb) renderV373MatrixStudio(mb, false);
+          const sm = document.getElementById('settingsModal');
+          const sb = document.getElementById('settingsModalBody');
+          if (sm && sm.classList.contains('open') && RT.settingsTab === 'modules' && sb) renderV373MatrixStudio(sb, true);
+        }
+
+        function renderV373MatrixStudio(targetBodyEl, isSettingsTab) {
           if (!targetBodyEl) return;
-          const activeId = getMatchedMatrixPresetId();
-          const activePre = activeId ? MATRIX_PRESETS.find(p => p.id === activeId) : null;
+          const activePre = getMatchedPresetObj();
+          const activeId = activePre ? activePre.id : null;
+
           const legendHtml = MOD_ORDER.map(id => {
             const m = MOD_COLORS[id];
             return `<span class="preset-legend-chip" style="border-color:${m.hex}66;"><span class="mod-id-dot" style="background:${m.hex};box-shadow:0 0 7px ${m.hex};"></span>${esc(m.label)}</span>`;
           }).join('');
 
+          const customCardsHtml = S.customPresets.length
+            ? S.customPresets.map(cp => {
+                const isAct = cp.id === activeId;
+                return `
+                  <button type="button" class="preset-card-btn ${isAct ? 'active' : ''}" data-v373-preset="${esc(cp.id)}" title="${esc(cp.name)}">
+                    <span class="preset-del-btn" role="button" tabindex="0" data-v373-del-custom="${esc(cp.id)}" title="Delete saved preset">✕</span>
+                    ${isAct ? '<span class="preset-active-badge">ACTIVE</span>' : ''}
+                    ${buildPresetMiniSvg(cp.layout)}
+                    <span class="preset-card-lbl">★ ${esc(cp.name)}</span>
+                  </button>`;
+              }).join('')
+            : '<div style="font-size:12px;color:var(--text-secondary);padding:6px 2px;">No custom presets saved yet. Rearrange cards in Live Drag &amp; Resize Mode, then save your layout above.</div>';
+
           const presetsHtml = MATRIX_PRESETS.map((p, idx) => {
             const isAct = p.id === activeId;
             return `
-              <button type="button" class="preset-card-btn ${isAct ? 'active' : ''}" data-v371-preset="${esc(p.id)}" title="${esc(p.name)}">
+              <button type="button" class="preset-card-btn ${isAct ? 'active' : ''}" data-v373-preset="${esc(p.id)}" title="${esc(p.name)}">
                 ${isAct ? '<span class="preset-active-badge">ACTIVE</span>' : ''}
                 ${buildPresetMiniSvg(p.layout)}
                 <span class="preset-card-lbl">${idx + 1}. ${esc(p.name)}</span>
@@ -14586,32 +15254,49 @@
                   <span class="mod-id-dot" style="background:${m.hex};box-shadow:0 0 8px ${m.hex};"></span>
                   <span>${esc(m.label)}</span>
                 </div>
-                <button type="button" class="mod-toggle-btn ${isOn ? 'on' : ''}" data-v371-toggle="${id}" style="${isOn ? 'background:' + m.hex + ';' : ''}">${isOn ? 'ON' : 'OFF'}</button>
+                <button type="button" class="mod-toggle-btn ${isOn ? 'on' : ''}" data-v373-toggle="${id}" style="${isOn ? 'background:' + m.hex + ';' : ''}">${isOn ? 'ON' : 'OFF'}</button>
               </div>`;
           }).join('');
 
           targetBodyEl.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">
-                36 One-Tap Matrix Presets (12×4 Grid)
+                Element Color Key &amp; Active Layout
               </div>
               <span class="preset-status-pill ${activePre ? 'matched' : ''}">
-                ${activePre ? '✓ Active: ' + esc(activePre.name) : '✦ Custom Manual Layout'}
+                ${activePre ? '✓ Active: ' + esc(activePre.name) : '✦ Custom Unsaved Layout'}
               </span>
             </div>
             <div class="preset-legend-bar" aria-label="Homepage Element Color Key">${legendHtml}</div>
+
+            <div class="custom-save-bar">
+              <input type="text" class="inp" id="v373CustomPresetInp" placeholder="Name your current layout (e.g. Penang Highway)..." style="flex:1;min-width:190px;height:36px;">
+              <button type="button" class="btn-primary" data-v373-save-custom="1" style="height:36px;">💾 Save Current Layout</button>
+              <button type="button" class="btn-ghost" data-v373-edit="1" style="height:36px;">⊞ ${RT.editMode ? 'Exit Drag Mode' : 'Live Drag &amp; Resize'}</button>
+            </div>
+
+            <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">
+              ★ My Saved Custom Presets (${S.customPresets.length})
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:8px;">
+              ${customCardsHtml}
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
+              <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">
+                36 Built-In One-Tap Matrix Presets (12×4 Grid)
+              </div>
+              <button type="button" class="mini-chip accent" data-v373-reset-default="1" style="cursor:pointer;">↺ Reset to 6-Module Default</button>
+            </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:8px;">
               ${presetsHtml}
             </div>
+
             <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;margin-top:4px;">
               Toggle Homepage Elements (Color-Matched)
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;">
               ${togglesHtml}
-            </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
-              <button type="button" class="btn-primary" data-v371-edit="1">⊞ ${RT.editMode ? 'Exit Live Drag &amp; Resize Mode' : 'Enter Live Drag &amp; Resize Mode'}</button>
-              ${isSettingsTab ? '' : '<button type="button" class="btn-ghost" data-close="matrixModal">Done</button>'}
             </div>`;
         }
 
@@ -14621,23 +15306,33 @@
           const vc = S.vehicleCare;
           const rtDays = getDaysUntilIso(vc.roadtaxDate);
           const st = getDriveStateBadge();
+          const eco = Math.round(vc.ecoScore || 94);
+          const oilInt = Math.max(1000, Number(vc.oilIntervalKm || 10000));
+          const oilKm = Math.max(0, Math.round(vc.oilLeftKm || 0));
+          const oilPct = Math.max(0, Math.min(100, Math.round((oilKm / oilInt) * 100)));
+
           body.innerHTML = `
-            <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:linear-gradient(145deg, rgba(16,28,52,0.86), rgba(8,14,28,0.92));border-color:rgba(56,189,248,0.34);">
               <div>
-                <div style="font-size:12px;font-weight:800;color:var(--text-secondary);">AUTO-DRIVE TELEMETRY STATUS</div>
-                <div style="font-size:18px;font-weight:900;margin-top:2px;color:${st.col};">${st.txt}</div>
-                <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">Live Trip: ${fmtDist(RT.tripKm || 0)} • Eco Smoothness: <strong>${Math.round(vc.ecoScore || 94)}/100</strong></div>
+                <div style="font-size:11px;font-weight:800;color:var(--text-secondary);letter-spacing:0.08em;">AUTO-DRIVE &amp; ECO TELEMETRY</div>
+                <div style="font-size:19px;font-weight:900;margin-top:2px;color:${st.col};">${st.txt} • ${getEcoGradeLabel(eco)}</div>
+                <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">Live Trip: <strong>${fmtDist(RT.tripKm || 0)}</strong> • Eco Score: <strong style="color:#6ee7b7;">${eco}/100</strong> • Peak G: <strong style="color:#7dd3fc;">${Number(vc.peakG || 0).toFixed(2)} G</strong></div>
               </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn-primary" data-veh-act="petrol">⛽ Nearest Petrol</button>
-                <button type="button" class="btn-ghost" data-veh-act="rr">🛣 Nearest R&amp;R</button>
-                <button type="button" class="btn-ghost" data-veh-act="dimmer">🌙 Dimmer: ${vc.cabinDim ? 'ON' : 'OFF'}</button>
+              <div style="display:flex;gap:7px;flex-wrap:wrap;">
+                <button type="button" class="btn-primary" data-veh-act="petrol">⛽ Petrol</button>
+                <button type="button" class="btn-ghost" data-veh-act="rr">🛣 R&amp;R</button>
+                <button type="button" class="btn-ghost" data-veh-act="dimmer">🌙 Dim: ${vc.cabinDim ? 'ON' : 'OFF'}</button>
               </div>
             </div>
-            <div class="glass-panel" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+
+            <div class="glass-panel" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;">
               <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;">
-                <span>🛢 Engine Oil Remaining (km)</span>
-                <input type="number" class="inp" id="vehInpOil" min="0" max="50000" value="${Math.round(vc.oilLeftKm || 0)}">
+                <span>🛢 Oil Remaining (km) — ${oilPct}% left</span>
+                <input type="number" class="inp" id="vehInpOil" min="0" max="50000" value="${oilKm}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;">
+                <span>🔧 Service Interval (km)</span>
+                <input type="number" class="inp" id="vehInpOilInt" min="1000" max="30000" step="1000" value="${oilInt}">
               </label>
               <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;">
                 <span>🪪 Roadtax / Insurance Expiry ${rtDays !== null ? '(' + rtDays + 'd)' : ''}</span>
@@ -14647,21 +15342,27 @@
                 <span>🛞 Tyre Pressure &amp; Battery Note</span>
                 <input type="text" class="inp" id="vehInpTyre" value="${esc(vc.tyreNote || '')}">
               </label>
-              <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;">
-                <span>💳 Touch 'n Go / RFID Note</span>
+              <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;grid-column:1 / -1;">
+                <span>💳 Touch 'n Go / RFID Balance &amp; Card Note</span>
                 <input type="text" class="inp" id="vehInpTng" value="${esc(vc.tngNote || '')}">
               </label>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-              <button type="button" class="btn-ghost" id="vehResetOilBtn">↺ Reset Oil to 10,000 km</button>
-              <button type="button" class="btn-primary" id="vehSaveCareBtn">💾 Save Vehicle Care</button>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;">
+              <button type="button" class="btn-ghost" id="vehResetPeakBtn">↺ Reset Peak G &amp; Eco</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-ghost" id="vehResetOilBtn">🛢 Reset Oil Full</button>
+                <button type="button" class="btn-primary" id="vehSaveCareBtn">💾 Save Vehicle Care</button>
+              </div>
             </div>
+
             <div class="glass-panel">
               <div style="font-size:12px;font-weight:800;color:var(--accent);text-transform:uppercase;margin-bottom:8px;">🇲🇾 Malaysia Highway &amp; Emergency Quick Reference</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;font-size:12px;">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;font-size:12px;">
                 <div class="d-stat"><div class="d-stat-k">PLUS Highway Assist</div><div class="d-stat-v">1800-88-0000</div></div>
                 <div class="d-stat"><div class="d-stat-k">MERS Emergency</div><div class="d-stat-v">999</div></div>
                 <div class="d-stat"><div class="d-stat-k">LLM Traffic Hotline</div><div class="d-stat-v">1800-88-7752</div></div>
+                <div class="d-stat"><div class="d-stat-k">Penang Bridge Ops</div><div class="d-stat-v">1800-88-0000</div></div>
               </div>
             </div>`;
         }
@@ -14674,60 +15375,114 @@
           syncAllModalFontVars();
         }
 
-        // Intercept Matrix Modal & Settings Modules tab cleanly
         const matrixModalEl = document.getElementById('matrixModal');
         const matrixModalBody = document.getElementById('matrixModalBody');
         if (matrixModalEl && matrixModalBody) {
-          let syncingMatrix = false;
-          const syncMatrixUi = () => {
-            if (syncingMatrix || !matrixModalEl.classList.contains('open')) return;
-            syncingMatrix = true;
-            renderV371MatrixStudio(matrixModalBody, false);
-            setTimeout(() => { syncingMatrix = false; }, 20);
+          let syncingM = false;
+          const syncM = () => {
+            if (syncingM || !matrixModalEl.classList.contains('open')) return;
+            syncingM = true;
+            renderV373MatrixStudio(matrixModalBody, false);
+            setTimeout(() => { syncingM = false; }, 20);
           };
-          new MutationObserver(syncMatrixUi).observe(matrixModalEl, { attributes: true, attributeFilter: ['class'] });
+          new MutationObserver(syncM).observe(matrixModalEl, { attributes: true, attributeFilter: ['class'] });
           new MutationObserver(() => {
-            if (!syncingMatrix && matrixModalEl.classList.contains('open') && !matrixModalBody.querySelector('[data-v371-preset]')) {
-              syncMatrixUi();
-            }
+            if (!syncingM && matrixModalEl.classList.contains('open') && !matrixModalBody.querySelector('[data-v373-preset]')) syncM();
           }).observe(matrixModalBody, { childList: true });
         }
 
         const settingsModalBody = document.getElementById('settingsModalBody');
         if (settingsModalBody) {
-          let syncingSetMod = false;
+          let syncingS = false;
           new MutationObserver(() => {
-            if (syncingSetMod || RT.settingsTab !== 'modules') return;
-            if (!settingsModalBody.querySelector('[data-v371-preset]')) {
-              syncingSetMod = true;
-              renderV371MatrixStudio(settingsModalBody, true);
-              setTimeout(() => { syncingSetMod = false; }, 20);
+            if (syncingS || RT.settingsTab !== 'modules') return;
+            if (!settingsModalBody.querySelector('[data-v373-preset]')) {
+              syncingS = true;
+              renderV373MatrixStudio(settingsModalBody, true);
+              setTimeout(() => { syncingS = false; }, 20);
             }
           }).observe(settingsModalBody, { childList: true });
         }
 
-        // Unified click & double-click handlers for Matrix Studio (36 presets + 6 toggles) & Vehicle Care
         document.addEventListener('click', function (e) {
-          const pBtn = e.target.closest('[data-v371-preset]');
+          const delBtn = e.target.closest('[data-v373-del-custom]');
+          if (delBtn) {
+            e.preventDefault();
+            e.stopPropagation();
+            const cid = delBtn.getAttribute('data-v373-del-custom');
+            const found = S.customPresets.find(x => x.id === cid);
+            S.customPresets = S.customPresets.filter(x => x.id !== cid);
+            saveState();
+            refreshMatrixStudioIfOpen();
+            showToast('🗑 Deleted preset' + (found ? ': ' + found.name : ''));
+            return;
+          }
+
+          if (e.target.closest('[data-v373-save-custom]')) {
+            e.stopPropagation();
+            const inp = document.getElementById('v373CustomPresetInp');
+            saveCurrentLayoutAsCustomPreset(inp ? inp.value : '');
+            return;
+          }
+
+          if (e.target.closest('[data-v373-hud-save]')) {
+            e.stopPropagation();
+            RT.editMode = false;
+            const topEd = document.getElementById('topEditToggleBtn');
+            if (topEd) topEd.classList.remove('active');
+            renderMatrix();
+            if (matrixModalEl) {
+              matrixModalEl.classList.add('open');
+              renderV373MatrixStudio(matrixModalBody, false);
+              setTimeout(() => document.getElementById('v373CustomPresetInp')?.focus(), 60);
+            }
+            return;
+          }
+          if (e.target.closest('[data-v373-hud-pack]')) {
+            e.stopPropagation();
+            autoPackLayout();
+            return;
+          }
+          if (e.target.closest('[data-v373-hud-done]')) {
+            e.stopPropagation();
+            RT.editMode = false;
+            const topEd = document.getElementById('topEditToggleBtn');
+            if (topEd) topEd.classList.remove('active');
+            renderMatrix();
+            showToast('✓ Custom layout saved');
+            return;
+          }
+
+          if (e.target.closest('[data-v373-reset-default]')) {
+            e.stopPropagation();
+            S.layout = JSON.parse(JSON.stringify(MATRIX_PRESETS[0].layout));
+            if (S.ethnic === 'none') S.ethnic = 'malay';
+            saveState();
+            renderMatrix();
+            refreshMatrixStudioIfOpen();
+            showToast('↺ Reset to 6-Module Classic Cockpit default');
+            return;
+          }
+
+          const pBtn = e.target.closest('[data-v373-preset]');
           if (pBtn) {
             e.stopPropagation();
-            const pid = pBtn.getAttribute('data-v371-preset');
-            const pre = MATRIX_PRESETS.find(x => x.id === pid);
+            const pid = pBtn.getAttribute('data-v373-preset');
+            const pre = MATRIX_PRESETS.find(x => x.id === pid) || S.customPresets.find(x => x.id === pid);
             if (!pre) return;
             S.layout = JSON.parse(JSON.stringify(pre.layout));
             if (pre.layout.ethnic && pre.layout.ethnic.on && S.ethnic === 'none') S.ethnic = 'malay';
             saveState();
             renderMatrix();
-            if (matrixModalEl && matrixModalEl.classList.contains('open')) renderV371MatrixStudio(matrixModalBody, false);
-            if (RT.settingsTab === 'modules' && document.getElementById('settingsModal')?.classList.contains('open')) renderV371MatrixStudio(settingsModalBody, true);
+            refreshMatrixStudioIfOpen();
             showToast('⊞ Layout applied: ' + pre.name);
             return;
           }
 
-          const tBtn = e.target.closest('[data-v371-toggle]');
+          const tBtn = e.target.closest('[data-v373-toggle]');
           if (tBtn) {
             e.stopPropagation();
-            const id = tBtn.getAttribute('data-v371-toggle');
+            const id = tBtn.getAttribute('data-v373-toggle');
             if (!S.layout[id]) S.layout[id] = { on: true, c: 1, r: 1, w: 4, h: 2 };
             if (id === 'ethnic' && S.ethnic === 'none') {
               S.ethnic = 'malay';
@@ -14737,13 +15492,30 @@
             }
             saveState();
             renderMatrix();
-            if (matrixModalEl && matrixModalEl.classList.contains('open')) renderV371MatrixStudio(matrixModalBody, false);
-            if (RT.settingsTab === 'modules' && document.getElementById('settingsModal')?.classList.contains('open')) renderV371MatrixStudio(settingsModalBody, true);
+            refreshMatrixStudioIfOpen();
             return;
           }
 
-          const edBtn = e.target.closest('[data-v371-edit]');
-          if (edBtn) {
+          const rBtn = e.target.closest('[data-v373-resize]');
+          if (rBtn) {
+            e.stopPropagation();
+            const parts = rBtn.getAttribute('data-v373-resize').split(':');
+            const id = parts[0], axis = parts[1], delta = Number(parts[2]);
+            const cfg = S.layout[id];
+            if (!cfg) return;
+            if (axis === 'w') {
+              cfg.w = Math.max(2, Math.min(12, cfg.w + delta));
+              if (cfg.c + cfg.w - 1 > 12) cfg.c = Math.max(1, 13 - cfg.w);
+            } else {
+              cfg.h = Math.max(1, Math.min(4, cfg.h + delta));
+              if (cfg.r + cfg.h - 1 > 4) cfg.r = Math.max(1, 5 - cfg.h);
+            }
+            saveState();
+            renderMatrix();
+            return;
+          }
+
+          if (e.target.closest('[data-v373-edit]')) {
             e.stopPropagation();
             RT.editMode = !RT.editMode;
             const topEd = document.getElementById('topEditToggleBtn');
@@ -14752,7 +15524,7 @@
             const sm = document.getElementById('settingsModal');
             if (sm) sm.classList.remove('open');
             renderMatrix();
-            showToast(RT.editMode ? '⊞ Live Drag & Resize Mode ON' : '⊞ Live Drag & Resize Mode OFF');
+            showToast(RT.editMode ? '⊞ Free Drag & Resize Mode ON' : '⊞ Free Drag & Resize Mode OFF');
             return;
           }
 
@@ -14770,23 +15542,12 @@
               return;
             }
             if (act === 'save') {
-              if (typeof saveCurrentTripToHistory === 'function') {
-                saveCurrentTripToHistory(false);
-              } else {
-                showToast('💾 Open Trip Log to save trip');
-              }
+              if (typeof saveCurrentTripToHistory === 'function') saveCurrentTripToHistory(false);
+              else showToast('💾 Open Trip Log to save trip');
               return;
             }
             if (act === 'petrol' || act === 'rr') {
-              const vm = document.getElementById('vehicleModal');
-              if (vm) vm.classList.remove('open');
-              RT.poiActiveCat = act === 'petrol' ? 'fuel' : 'rest';
-              RT.driveTab = 'map';
-              const dm = document.getElementById('driveModal');
-              if (dm) dm.classList.add('open');
-              const mapTab = document.querySelector('#driveTabs [data-dtab="map"]');
-              if (mapTab) mapTab.click();
-              showToast(act === 'petrol' ? '⛽ Showing Nearest Petrol Stations' : '🛣 Showing Nearest Highway R&R');
+              jumpToPoiCategory(act);
               return;
             }
           }
@@ -14794,6 +15555,8 @@
           if (e.target.closest('#vehSaveCareBtn')) {
             e.stopPropagation();
             const oil = Number(document.getElementById('vehInpOil')?.value);
+            const oilInt = Number(document.getElementById('vehInpOilInt')?.value);
+            if (!isNaN(oilInt) && oilInt >= 1000) S.vehicleCare.oilIntervalKm = oilInt;
             if (!isNaN(oil) && oil >= 0) S.vehicleCare.oilLeftKm = oil;
             S.vehicleCare.roadtaxDate = document.getElementById('vehInpRt')?.value || '';
             S.vehicleCare.tyreNote = document.getElementById('vehInpTyre')?.value || '';
@@ -14807,11 +15570,22 @@
 
           if (e.target.closest('#vehResetOilBtn')) {
             e.stopPropagation();
-            S.vehicleCare.oilLeftKm = 10000;
+            S.vehicleCare.oilLeftKm = Math.max(1000, Number(S.vehicleCare.oilIntervalKm || 10000));
             saveState();
             renderMatrix();
             renderVehicleModal();
-            showToast('🛢 Oil service interval reset to 10,000 km');
+            showToast('🛢 Oil service reset to ' + S.vehicleCare.oilLeftKm.toLocaleString() + ' km');
+            return;
+          }
+
+          if (e.target.closest('#vehResetPeakBtn')) {
+            e.stopPropagation();
+            S.vehicleCare.peakG = 0;
+            S.vehicleCare.ecoScore = 95;
+            saveState();
+            renderMatrix();
+            renderVehicleModal();
+            showToast('↺ Peak G & Eco Smoothness reset');
             return;
           }
 
@@ -14834,7 +15608,6 @@
           }
         }, true);
 
-        // Live 1-second G-Force / Eco Smoothness & Auto-Decrementing Oil Service updater
         let prevSpd = RT.speedKmh || 0;
         let prevHdg = RT.heading || 0;
         setInterval(function () {
@@ -14844,17 +15617,19 @@
           let dHdg = curHdg - prevHdg;
           if (dHdg > 180) dHdg -= 360;
           if (dHdg < -180) dHdg += 360;
-          const latG = Math.max(-0.85, Math.min(0.85, (curSpd / 3.6) * (dHdg * Math.PI / 180) / 9.81));
-          const lonG = Math.max(-0.85, Math.min(0.85, dSpdMs / 9.81));
+          const latG = Math.max(-0.95, Math.min(0.95, (curSpd / 3.6) * (dHdg * Math.PI / 180) / 9.81));
+          const lonG = Math.max(-0.95, Math.min(0.95, dSpdMs / 9.81));
           const totalG = Math.sqrt(latG * latG + lonG * lonG);
           prevSpd = curSpd;
           prevHdg = curHdg;
 
+          if (totalG > Number(S.vehicleCare.peakG || 0)) {
+            S.vehicleCare.peakG = Number(totalG.toFixed(2));
+          }
           if (curSpd >= 10) {
-            const deltaEco = totalG > 0.35 ? -0.6 : 0.12;
+            const deltaEco = totalG > 0.35 ? -0.6 : 0.14;
             S.vehicleCare.ecoScore = Math.max(40, Math.min(100, Number(S.vehicleCare.ecoScore || 94) + deltaEco));
           }
-          // Auto-decrement oil remaining km from live trip delta
           const curTrip = Number(RT.tripKm || 0);
           const lastSync = Number(S.vehicleCare.lastSyncedTripKm || 0);
           if (curTrip > lastSync && (curTrip - lastSync) < 5) {
@@ -14864,19 +15639,38 @@
             S.vehicleCare.lastSyncedTripKm = curTrip;
           }
 
+          const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : '#38bdf8');
+          const gx = (30 + latG * 22).toFixed(1);
+          const gy = (30 - lonG * 22).toFixed(1);
           const dot = document.getElementById('vehGBallDot');
-          if (dot) {
-            const px = Math.round(latG * 18);
-            const py = Math.round(-lonG * 18);
-            dot.style.transform = 'translate(' + px + 'px,' + py + 'px)';
-            dot.style.background = totalG > 0.35 ? '#f43f5e' : (totalG > 0.18 ? '#f59e0b' : '#38bdf8');
-          }
+          const glow = document.getElementById('vehGBallGlow');
+          const trail = document.getElementById('vehGTrail');
+          if (dot) { dot.setAttribute('cx', gx); dot.setAttribute('cy', gy); dot.setAttribute('fill', gCol); }
+          if (glow) { glow.setAttribute('cx', gx); glow.setAttribute('cy', gy); glow.setAttribute('fill', gCol); }
+          if (trail) { trail.setAttribute('x2', gx); trail.setAttribute('y2', gy); trail.setAttribute('stroke', gCol); }
+
+          const eco = Math.max(0, Math.min(100, Math.round(S.vehicleCare.ecoScore || 94)));
+          const ecoArc = document.getElementById('vehEcoArc');
+          if (ecoArc) ecoArc.setAttribute('stroke-dashoffset', (138.2 * (1 - eco / 100)).toFixed(1));
+          const ecoNum = document.getElementById('vehEcoNum');
+          if (ecoNum) ecoNum.textContent = String(eco);
+          const titleEl = document.getElementById('vehHeroTitle');
+          if (titleEl) titleEl.textContent = getEcoGradeLabel(eco);
           const sub = document.getElementById('vehHeroSub');
           if (sub) sub.textContent = totalG.toFixed(2) + ' G • Trip ' + fmtDist(curTrip);
-          const eco = document.getElementById('vehEcoBadge');
-          if (eco) eco.innerHTML = Math.round(S.vehicleCare.ecoScore || 94) + '<div style="font-size:8px;opacity:0.85;">ECO</div>';
-          const oil = document.getElementById('vehOilVal');
-          if (oil) oil.textContent = Math.max(0, Math.round(S.vehicleCare.oilLeftKm || 0)).toLocaleString() + ' km';
+          const pk = document.getElementById('vehPeakPill');
+          if (pk) pk.textContent = 'Peak ' + Number(S.vehicleCare.peakG || 0).toFixed(2) + ' G';
+
+          const oilInt = Math.max(1000, Number(S.vehicleCare.oilIntervalKm || 10000));
+          const oilKm = Math.max(0, Math.round(S.vehicleCare.oilLeftKm || 0));
+          const oilPct = Math.max(0, Math.min(100, Math.round((oilKm / oilInt) * 100)));
+          const oilVal = document.getElementById('vehOilVal');
+          if (oilVal) oilVal.textContent = oilKm.toLocaleString() + ' km';
+          const oilPctEl = document.getElementById('vehOilPct');
+          if (oilPctEl) oilPctEl.textContent = oilPct + '%';
+          const oilBar = document.getElementById('vehOilBar');
+          if (oilBar) oilBar.style.width = oilPct + '%';
+
           const pill = document.getElementById('vehDriveStatePill');
           if (pill) {
             const st = getDriveStateBadge();
@@ -14887,10 +15681,10 @@
           }
         }, 1000);
 
-        // Initial apply on boot
         applyFontScales();
         renderMatrix();
       })();
+      /* PERMATA_V373_JS_END */
 
     })();
   </script>
