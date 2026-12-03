@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.6.7","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.6.7: Trip Log now records and displays exact Start Point (A) and End Point (B) GPS coordinates across live odometer, 100-trip history rows, route details, and map; Surrounding & POIs now immediately refreshes latest GPS & fetches real-time OpenStreetMap Overpass POIs when opened; Quick Launch Hub now includes Permata Auto Favorites, Folder, and Playlist shortcuts."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.6.8","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.6.8: Added individual delete buttons and global Clear All delete button to Trip Log history; upgraded Trip Route Details & Travel Map and Surrounding & POIs Map to full cartographic tile+vector maps with road routes and interactive pan & zoom controls; added standalone Font Size settings for every Cockpit element and every Element Modal page (with in-modal A-/A+ quick controls)."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -44,7 +44,7 @@
       --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans SC", "Noto Sans Tamil", sans-serif;
       --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 
-      /* Dynamic IHU Auto-Scale + 8 Granular User Font Multipliers */
+      /* Dynamic IHU Auto-Scale + 17 Standalone Cockpit & Modal Page Font Multipliers */
       --ui-scale: 1;
       --fs-overall: 1;
       --fs-titles: 1;
@@ -54,6 +54,17 @@
       --fs-ethnic: 1;
       --fs-drive: 1;
       --fs-shortcuts: 1;
+      --fs-modal-calendar: 1;
+      --fs-modal-productivity: 1;
+      --fs-modal-weather: 1;
+      --fs-modal-drive: 1;
+      --fs-modal-poi: 1;
+      --fs-modal-triplog: 1;
+      --fs-modal-ethnic: 1;
+      --fs-modal-matrix: 1;
+      --fs-modal-settings: 1;
+      --fs-modal-dialogs: 1;
+      --page-fs: 1;
 
       /* Cockpit Backdrop Opacity */
       --backdrop-opacity: 0.62;
@@ -1878,15 +1889,51 @@
       flex-shrink: 0;
       flex-wrap: wrap;
     }
+    .modal-box {
+      --page-fs: var(--fs-overall);
+    }
     .modal-title {
       margin: 0;
-      font-size: calc(17px * var(--ui-scale) * var(--fs-overall) * var(--fs-titles));
+      font-size: calc(17px * var(--ui-scale) * var(--page-fs));
       font-weight: 800;
     }
     .modal-sub {
-      font-size: calc(11.5px * var(--ui-scale) * var(--fs-overall));
+      font-size: calc(11.5px * var(--ui-scale) * var(--page-fs));
       color: var(--text-secondary);
       margin-top: 2px;
+    }
+    .modal-quick-fs {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 4px;
+      border-radius: 999px;
+      background: rgba(5, 9, 17, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .modal-qfs-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--text-primary);
+      background: rgba(255, 255, 255, 0.08);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.14s ease;
+    }
+    .modal-qfs-btn:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .modal-qfs-val {
+      font-size: 10.5px;
+      font-weight: 800;
+      color: var(--accent);
+      padding: 0 5px;
+      white-space: nowrap;
     }
     .close-btn {
       width: 36px; height: 36px;
@@ -1914,7 +1961,7 @@
     .modal-tabs::-webkit-scrollbar { display: none; }
     .m-tab {
       padding: 9px 14px;
-      font-size: calc(12.5px * var(--ui-scale) * var(--fs-overall));
+      font-size: calc(12.5px * var(--ui-scale) * var(--page-fs));
       font-weight: 700;
       color: var(--text-secondary);
       border-bottom: 2.5px solid transparent;
@@ -2066,6 +2113,110 @@
     }
     .bd-card-title { font-size: 12.5px; font-weight: 800; color: var(--text-primary); }
     .bd-card-desc { font-size: 10px; color: var(--text-secondary); }
+
+    /* Per-Modal Standalone Font Scaling Overrides */
+    .modal-box .btn-primary,
+    .modal-box .btn-ghost,
+    .modal-box .btn-danger { font-size: calc(12.5px * var(--page-fs)); }
+    .modal-box .inp { font-size: calc(13px * var(--page-fs)); }
+    .modal-box .mini-chip { font-size: calc(11px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .seg-opt { font-size: calc(11px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .d-stat-k { font-size: calc(9.5px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .d-stat-v { font-size: calc(12.5px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .w-m-lbl { font-size: calc(10px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .w-m-val { font-size: calc(13px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .font-row-title { font-size: calc(13px * var(--page-fs)); }
+    .modal-box .font-row-sub { font-size: calc(10.5px * var(--page-fs)); }
+    .modal-box .bd-card-title { font-size: calc(12.5px * var(--page-fs)); }
+    .modal-box .bd-card-desc { font-size: calc(10px * var(--page-fs)); }
+    .modal-box .upd-stat-k { font-size: calc(10px * var(--page-fs)); }
+    .modal-box .upd-stat-v { font-size: calc(13px * var(--page-fs)); }
+    .modal-box .fb-row-name { font-size: calc(13px * var(--page-fs)); }
+    .modal-box .fb-row-meta { font-size: calc(11px * var(--page-fs)); }
+    .modal-box .upd-notes-box { font-size: calc(12.5px * var(--page-fs)); }
+    .modal-box .w-zone-btn { font-size: calc(11.5px * var(--page-fs)); }
+    .modal-box .w-7day-row { font-size: calc(12px * var(--page-fs)); }
+    .modal-box .poi-cat-pill { font-size: calc(11.5px * var(--page-fs)); }
+    .modal-box .poi-cat-group-head { font-size: calc(12px * var(--page-fs)); }
+    .modal-box .e-cell-k { font-size: calc(10.5px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .e-cell-v { font-size: calc(12.5px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .ts-cal-num { font-size: calc(13px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .ts-cal-lun { font-size: calc(9.5px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .ts-cal-term { font-size: calc(8.5px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .cal-dow { font-size: calc(11px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .cal-cell-num { font-size: calc(14.5px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .cal-cell-sub { font-size: calc(9.5px * var(--ui-scale) * var(--page-fs)); }
+    .modal-box .cal-hol-pill { font-size: calc(8.5px * var(--ui-scale) * var(--page-fs)); }
+    .font-section-hdr {
+      font-size: calc(11.5px * var(--page-fs));
+      font-weight: 800;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 2px 2px;
+    }
+
+    /* Interactive Pan & Zoom Map Containers (POI & Trip Route Maps) */
+    .nav-map-interactive {
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+    .nav-map-interactive:active { cursor: grabbing; }
+    .nav-map-ctrls {
+      position: absolute;
+      right: 8px;
+      top: 8px;
+      z-index: 6;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .nav-map-btn {
+      min-width: 30px;
+      height: 30px;
+      padding: 0 7px;
+      border-radius: 8px;
+      background: rgba(7, 12, 24, 0.86);
+      border: 1px solid var(--accent-border);
+      color: var(--text-primary);
+      font-size: 13px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+      transition: background 0.14s ease, transform 0.12s ease;
+    }
+    .nav-map-btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .nav-map-btn:active { transform: scale(0.94); }
+    .trip-row {
+      cursor: pointer;
+    }
+    .trip-del-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: rgba(244, 63, 94, 0.14);
+      border: 1px solid rgba(251, 113, 133, 0.34);
+      color: #fda4af;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }
+    .trip-del-btn:hover {
+      background: rgba(244, 63, 94, 0.32);
+      border-color: #fb7185;
+      color: #fff;
+    }
 
     /* Form Controls */
     .btn-primary {
@@ -2988,7 +3139,10 @@
                     <h2 class="modal-title">Time, Calendar &amp; Productivity Suite</h2>
                     <div class="modal-sub" id="timeModalSub">Combined Gregorian, Ethnic Calendar &amp; Public Holidays</div>
                   </div>
-                  <button type="button" class="close-btn" data-close="timeModal">✕</button>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="modal-quick-fs" id="timeModalQuickFs"></div>
+                    <button type="button" class="close-btn" data-close="timeModal">✕</button>
+                  </div>
                 </div>
                 <div class="modal-tabs" id="timeTabs">
                   <button type="button" class="m-tab active" data-tab="cal">📅 Calendar &amp; Holidays</button>
@@ -3016,6 +3170,7 @@
                   </div>
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <div class="seg-toggle" id="weatherModalUnitToggle"></div>
+                    <div class="modal-quick-fs" id="weatherModalQuickFs"></div>
                     <button type="button" class="close-btn" data-close="weatherModal">✕</button>
                   </div>
                 </div>
@@ -3037,6 +3192,7 @@
                   </div>
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <div class="seg-toggle" id="driveModalUnitToggle"></div>
+                    <div class="modal-quick-fs" id="driveModalQuickFs"></div>
                     <button type="button" class="close-btn" data-close="driveModal">✕</button>
                   </div>
                 </div>
@@ -3062,7 +3218,10 @@
                     <h2 class="modal-title" id="ethnicModalTitle">Heritage Companion</h2>
                     <div class="modal-sub" id="ethnicModalSub">Live Cultural Details</div>
                   </div>
-                  <button type="button" class="close-btn" data-close="ethnicModal">✕</button>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="modal-quick-fs" id="ethnicModalQuickFs"></div>
+                    <button type="button" class="close-btn" data-close="ethnicModal">✕</button>
+                  </div>
                 </div>
                 <div class="modal-body" id="ethnicModalBody"></div>
               </div>
@@ -3080,7 +3239,10 @@
                     <h2 class="modal-title">⊞ Matrix Layout Studio (12×4 Grid)</h2>
                     <div class="modal-sub">Choose a 1-tap preset, toggle modules, or enter Live Drag &amp; Resize Mode</div>
                   </div>
-                  <button type="button" class="close-btn" data-close="matrixModal">✕</button>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="modal-quick-fs" id="matrixModalQuickFs"></div>
+                    <button type="button" class="close-btn" data-close="matrixModal">✕</button>
+                  </div>
                 </div>
                 <div class="modal-body" id="matrixModalBody"></div>
               </div>
@@ -3098,7 +3260,10 @@
                     <h2 class="modal-title">⚙ Cockpit Settings</h2>
                     <div class="modal-sub">Set Once &amp; Forget — Synced with Permata Auto</div>
                   </div>
-                  <button type="button" class="close-btn" data-close="settingsModal">✕</button>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="modal-quick-fs" id="settingsModalQuickFs"></div>
+                    <button type="button" class="close-btn" data-close="settingsModal">✕</button>
+                  </div>
                 </div>
                 <div class="modal-tabs" id="settingsTabs">
                   <button type="button" class="m-tab active" data-stab="general">General &amp; Theme</button>
@@ -3121,7 +3286,10 @@
               <div class="modal-content-layer">
                 <div class="modal-head">
                   <h2 class="modal-title" id="scModalTitle">Add Shortcut</h2>
-                  <button type="button" class="close-btn" data-close="shortcutModal">✕</button>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="modal-quick-fs" id="shortcutModalQuickFs"></div>
+                    <button type="button" class="close-btn" data-close="shortcutModal">✕</button>
+                  </div>
                 </div>
                 <div class="modal-body" id="shortcutModalBody"></div>
               </div>
@@ -3177,7 +3345,10 @@
                     <h2 class="modal-title" id="updDlgTitle">Cockpit HTML Update Check</h2>
                     <div class="modal-sub" id="updDlgSub">Manifest &amp; Compatibility Verification</div>
                   </div>
-                  <button type="button" class="close-btn" data-close="updaterDialogModal">✕</button>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="modal-quick-fs" id="updaterModalQuickFs"></div>
+                    <button type="button" class="close-btn" data-close="updaterDialogModal">✕</button>
+                  </div>
                 </div>
                 <div class="modal-body" id="updDlgBody"></div>
               </div>
@@ -3995,6 +4166,7 @@
         globeScene: 0,    // 0..9 (10 individual Globe scenes)
         poiCatOrder: [],  // Persisted user drag-and-drop sequence of the 25 POI categories
         tripHistoryMigratedV366: true,
+        tripHistoryCleared: false,
         scCat: 'All',
         backdropId: 'auto',
         backdropMotionStyle: 'auto',
@@ -4009,11 +4181,20 @@
           overall: 100,
           titles: 100,
           clock: 100,
-          calendar: 100,
           weather: 100,
           ethnic: 100,
           drive: 100,
-          shortcuts: 100
+          shortcuts: 100,
+          modal_calendar: 100,
+          modal_productivity: 100,
+          modal_weather: 100,
+          modal_drive: 100,
+          modal_poi: 100,
+          modal_triplog: 100,
+          modal_ethnic: 100,
+          modal_matrix: 100,
+          modal_settings: 100,
+          modal_dialogs: 100
         },
         layout: JSON.parse(JSON.stringify(MATRIX_PRESETS[0].layout)),
         shortcuts: JSON.parse(JSON.stringify(DEFAULT_SHORTCUTS)),
@@ -4053,9 +4234,13 @@
             }
             merged.weatherRegion1 = merged.weatherZones[0];
             merged.weatherRegion2 = merged.weatherZones[1];
-            // Ensure 100-trip history is populated (latest -> older); auto-expand old 12-trip seed once
+            // Migrate legacy 'calendar' font key -> 'modal_calendar' if present
+            if (parsed.fonts && typeof parsed.fonts.calendar === 'number' && typeof parsed.fonts.modal_calendar !== 'number') {
+              merged.fonts.modal_calendar = parsed.fonts.calendar;
+            }
+            // Ensure 100-trip history is populated (unless user intentionally cleared all history)
             if (!Array.isArray(merged.tripHistory) || !merged.tripHistory.length) {
-              merged.tripHistory = buildSeedTrips();
+              merged.tripHistory = merged.tripHistoryCleared ? [] : buildSeedTrips();
             } else {
               if (!parsed.tripHistoryMigratedV366 && merged.tripHistory.length <= 12) {
                 const seed100 = buildSeedTrips();
@@ -4190,6 +4375,12 @@
         driveOpenTimer: null,
         lastSceneToggleMs: {},
         selectedTripId: '',
+        confirmClearTrips: false,
+        confirmClearTripsTimer: null,
+        tripMapCam: { tripId: '', centerLon: 100.30, centerLat: 5.35, spanLon: 0.24, userMoved: false },
+        poiMapCam: { poiId: '', centerLon: 100.28, centerLat: 5.31, spanLon: 0.08, userMoved: false },
+        poiRouteCache: {},
+        poiRouteInFlight: {},
         weatherSearch: '',
         tripStartLat: null,
         tripStartLon: null,
@@ -4280,15 +4471,75 @@
       }
 
       const FONT_SCOPES = [
-        { key: 'overall',   label: 'Overall Cockpit Page Fonts', sub: 'Master scale applied across the entire cockpit', cssVar: '--fs-overall' },
-        { key: 'titles',    label: 'Element Page Titles Fonts',  sub: 'Card header kickers, brand bar & modal titles', cssVar: '--fs-titles' },
-        { key: 'clock',     label: 'Digital / Analog Clock Fonts', sub: 'Main time readout, date, daylight & dual-TZ pill', cssVar: '--fs-clock' },
-        { key: 'calendar',  label: 'Calendar Fonts',             sub: 'Calendar modal grid dates, holidays & inspector', cssVar: '--fs-calendar' },
-        { key: 'weather',   label: 'Weather Element Fonts',      sub: 'Temperature, hourly strip, metrics & forecast modal', cssVar: '--fs-weather' },
-        { key: 'ethnic',    label: 'Ethnic Element Page Fonts',  sub: 'Waktu Solat, Tong Shu & Tamil Panchangam card/modal', cssVar: '--fs-ethnic' },
-        { key: 'drive',     label: 'Speedometer & Compass Fonts', sub: 'Speed value, 3D compass heading & trip telemetry', cssVar: '--fs-drive' },
-        { key: 'shortcuts', label: 'Shortcuts Fonts',            sub: 'Quick launch categories, tile titles & tags', cssVar: '--fs-shortcuts' }
+        // Group 1: Main Cockpit Dashboard Elements
+        { key: 'overall',            group: 'cockpit', label: 'Master Cockpit Scale',             sub: 'Global baseline multiplier across all screens (100% = neutral)', cssVar: '--fs-overall' },
+        { key: 'titles',             group: 'cockpit', label: 'Top Bar & Card Headers',           sub: 'Brand bar, theme pill & card header kickers',                    cssVar: '--fs-titles' },
+        { key: 'clock',              group: 'cockpit', label: 'Clock & Calendar Card',            sub: 'Main cockpit digital/analog clock, date & daylight bar',         cssVar: '--fs-clock' },
+        { key: 'weather',            group: 'cockpit', label: 'Weather & Climate Card',           sub: 'Main cockpit temperature, mini hourly strip & metrics',          cssVar: '--fs-weather' },
+        { key: 'ethnic',             group: 'cockpit', label: 'Malaysian Heritage Card',          sub: 'Main cockpit Waktu Solat, Tong Shu & Tamil Panchangam card',     cssVar: '--fs-ethnic' },
+        { key: 'drive',              group: 'cockpit', label: 'Drive, Globe & Telemetry Card',    sub: 'Main cockpit speedometer, 3D compass, altitude & odometer',      cssVar: '--fs-drive' },
+        { key: 'shortcuts',          group: 'cockpit', label: 'Quick Launch Hub Card',            sub: 'Main cockpit category pills, shortcut titles & badges',          cssVar: '--fs-shortcuts' },
+        // Group 2: Standalone Element Modal Pages
+        { key: 'modal_calendar',     group: 'modal',   label: 'Modal: Calendar & Holidays',       sub: 'Monthly grid dates, public holidays & selected date inspector',  cssVar: '--fs-modal-calendar' },
+        { key: 'modal_productivity', group: 'modal',   label: 'Modal: Tasks, Timer, Alarm & SW',  sub: 'Tasks & reminders, countdown timer, alarms & stopwatch pages',   cssVar: '--fs-modal-productivity' },
+        { key: 'modal_weather',      group: 'modal',   label: 'Modal: Atmospheric Forecast',      sub: '5-zone weather, 12h hourly, 7-day, Moon, Tide & Day/Night map',  cssVar: '--fs-modal-weather' },
+        { key: 'modal_drive',        group: 'modal',   label: 'Modal: Live Cockpit & 3D Compass', sub: 'Expanded speedometer, 3D globe, altitude & 3D half-cut compass',  cssVar: '--fs-modal-drive' },
+        { key: 'modal_poi',          group: 'modal',   label: 'Modal: Surrounding & POIs',        sub: '25 POI category tabs, selected POI card & 100 nearby POIs',      cssVar: '--fs-modal-poi' },
+        { key: 'modal_triplog',      group: 'modal',   label: 'Modal: Trip Log & Route Map',      sub: 'Live odometer, 100-trip history list & Start/End route details', cssVar: '--fs-modal-triplog' },
+        { key: 'modal_ethnic',       group: 'modal',   label: 'Modal: Ethnic Heritage Companion', sub: 'Full Solat schedule, Tong Shu almanac & Tamil Panchangam',       cssVar: '--fs-modal-ethnic' },
+        { key: 'modal_matrix',       group: 'modal',   label: 'Modal: Matrix Layout Studio',      sub: '12×4 grid presets & homepage module switches',                   cssVar: '--fs-modal-matrix' },
+        { key: 'modal_settings',     group: 'modal',   label: 'Modal: Cockpit Settings',          sub: 'General, Backdrop, Fonts, Units & Update drawer pages',          cssVar: '--fs-modal-settings' },
+        { key: 'modal_dialogs',      group: 'modal',   label: 'Modal: Shortcut & Update Dialogs', sub: 'Add/Edit Shortcut popup & HTML update confirmation dialog',      cssVar: '--fs-modal-dialogs' }
       ];
+
+      function getModalFontScopeKey(modalId) {
+        if (modalId === 'timeModal') return RT.timeTab === 'cal' ? 'modal_calendar' : 'modal_productivity';
+        if (modalId === 'weatherModal') return 'modal_weather';
+        if (modalId === 'driveModal') {
+          if (RT.driveTab === 'map') return 'modal_poi';
+          if (RT.driveTab === 'trip') return 'modal_triplog';
+          return 'modal_drive';
+        }
+        if (modalId === 'ethnicModal') return 'modal_ethnic';
+        if (modalId === 'matrixModal') return 'modal_matrix';
+        if (modalId === 'settingsModal') return 'modal_settings';
+        if (modalId === 'shortcutModal' || modalId === 'updaterDialogModal') return 'modal_dialogs';
+        return 'overall';
+      }
+
+      function renderModalQuickFsHtml(modalId) {
+        const key = getModalFontScopeKey(modalId);
+        const pct = Math.max(75, Math.min(160, Number((S.fonts && S.fonts[key]) || 100)));
+        return `
+          <button type="button" class="modal-qfs-btn" data-modal-fstep="${modalId}:-5" title="Decrease font size for this page">A−</button>
+          <span class="modal-qfs-val tabular" title="Standalone font scale for this page">${pct}%</span>
+          <button type="button" class="modal-qfs-btn" data-modal-fstep="${modalId}:5" title="Increase font size for this page">A+</button>
+        `;
+      }
+
+      function syncAllModalFontVars() {
+        const pairs = [
+          ['timeModal', 'timeModalQuickFs'],
+          ['weatherModal', 'weatherModalQuickFs'],
+          ['driveModal', 'driveModalQuickFs'],
+          ['ethnicModal', 'ethnicModalQuickFs'],
+          ['matrixModal', 'matrixModalQuickFs'],
+          ['settingsModal', 'settingsModalQuickFs'],
+          ['shortcutModal', 'shortcutModalQuickFs'],
+          ['updaterDialogModal', 'updaterModalQuickFs']
+        ];
+        pairs.forEach(([mId, qId]) => {
+          const modalEl = document.getElementById(mId);
+          const boxEl = modalEl ? modalEl.querySelector('.modal-box') : null;
+          const key = getModalFontScopeKey(mId);
+          const sc = FONT_SCOPES.find(x => x.key === key);
+          if (boxEl && sc) {
+            boxEl.style.setProperty('--page-fs', `calc(var(--fs-overall) * var(${sc.cssVar}))`);
+          }
+          const qEl = document.getElementById(qId);
+          if (qEl) qEl.innerHTML = renderModalQuickFsHtml(mId);
+        });
+      }
 
       const BACKDROP_STYLES = [
         { id: 'auto',          name: '★ Auto-Match Theme',      desc: 'Adapts automatically to active theme & season' },
@@ -4353,6 +4604,9 @@
           const pct = Math.max(75, Math.min(160, Number(f[sc.key] || 100)));
           r.setProperty(sc.cssVar, (pct / 100).toFixed(2));
         });
+        const calPct = Math.max(75, Math.min(160, Number(f.modal_calendar || 100)));
+        r.setProperty('--fs-calendar', (calPct / 100).toFixed(2));
+        syncAllModalFontVars();
       }
 
       function resolveEffectiveBackdropId() {
@@ -7814,12 +8068,12 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
               <div style="display:flex;align-items:center;gap:8px;">
                 <button type="button" class="btn-ghost" id="calPrevM">◀</button>
-                <div style="font-size:17px;font-weight:800;min-width:160px;text-align:center;">${monthLabel}</div>
+                <div style="font-size:calc(17px * var(--page-fs));font-weight:800;min-width:160px;text-align:center;">${monthLabel}</div>
                 <button type="button" class="btn-ghost" id="calNextM">▶</button>
                 <button type="button" class="btn-primary" id="calTodayM">Today</button>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
-                <span style="font-size:11.5px;color:var(--text-secondary);font-weight:700;">Holidays:</span>
+                <span style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);font-weight:700;">Holidays:</span>
                 <select class="inp" id="calCountrySel" style="height:36px;">
                   ${HOLIDAY_COUNTRIES.map(c => `<option value="${c.code}" ${c.code===S.holidayCountry?'selected':''}>${c.name}</option>`).join('')}
                 </select>
@@ -7831,14 +8085,14 @@
             </div>
             <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:12px;">
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:5px;">
-                <div style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">Selected Date Inspector</div>
-                <div style="font-size:15px;font-weight:800;">${esc(selGreg)}</div>
-                <div style="font-size:12.5px;color:${holMap[selIso]?'#fda4af':'var(--text-secondary)'};font-weight:700;">🎉 ${esc(selHol)}</div>
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">Selected Date Inspector</div>
+                <div style="font-size:calc(15px * var(--page-fs));font-weight:800;">${esc(selGreg)}</div>
+                <div style="font-size:calc(12.5px * var(--page-fs));color:${holMap[selIso]?'#fda4af':'var(--text-secondary)'};font-weight:700;">🎉 ${esc(selHol)}</div>
                 ${ethDetailHtml}
               </div>
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:5px;">
-                <div style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">Upcoming Holidays (${S.holidayCountry})</div>
-                ${upcoming.map(([k, v]) => `<div style="display:flex;justify-content:space-between;font-size:11.5px;gap:8px;"><span style="color:var(--text-secondary);" class="tabular">${k}</span><span style="font-weight:700;text-align:right;">${esc(v)}</span></div>`).join('')}
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">Upcoming Holidays (${S.holidayCountry})</div>
+                ${upcoming.map(([k, v]) => `<div style="display:flex;justify-content:space-between;font-size:calc(11.5px * var(--page-fs));gap:8px;"><span style="color:var(--text-secondary);" class="tabular">${k}</span><span style="font-weight:700;text-align:right;">${esc(v)}</span></div>`).join('')}
               </div>
             </div>
           `;
@@ -7851,7 +8105,7 @@
             <div style="display:flex;flex-direction:column;gap:8px;">
               ${S.tasks.map(t => `
                 <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;">
-                  <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;${t.done?'text-decoration:line-through;opacity:0.55;':''}">
+                  <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:calc(14px * var(--page-fs));${t.done?'text-decoration:line-through;opacity:0.55;':''}">
                     <input type="checkbox" data-toggle-task="${t.id}" ${t.done?'checked':''}>
                     <span>${esc(t.text)}</span>
                   </label>
@@ -7864,7 +8118,7 @@
           const mm = Math.floor(RT.timerSec / 60), ss = RT.timerSec % 60;
           body.innerHTML = `
             <div class="glass-panel" style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px;">
-              <div class="tabular" id="tmDisp" style="font-size:56px;font-weight:800;color:var(--accent);">${pad2(mm)}:${pad2(ss)}</div>
+              <div class="tabular" id="tmDisp" style="font-size:calc(56px * var(--page-fs));font-weight:800;color:var(--accent);">${pad2(mm)}:${pad2(ss)}</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
                 ${[60,300,600,900,1800].map(sec => `<button type="button" class="btn-ghost" data-tm-preset="${sec}">${sec/60} min</button>`).join('')}
               </div>
@@ -7885,8 +8139,8 @@
               ${S.alarms.map(a => `
                 <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;">
                   <div>
-                    <div class="tabular" style="font-size:22px;font-weight:800;">${esc(a.time)}</div>
-                    <div style="font-size:12px;color:var(--text-secondary);">${esc(a.label)}</div>
+                    <div class="tabular" style="font-size:calc(22px * var(--page-fs));font-weight:800;">${esc(a.time)}</div>
+                    <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">${esc(a.label)}</div>
                   </div>
                   <div style="display:flex;gap:8px;">
                     <button type="button" class="${a.on?'btn-primary':'btn-ghost'}" data-toggle-alarm="${a.id}">${a.on?'ON':'OFF'}</button>
@@ -7901,14 +8155,14 @@
           const ms = Math.floor((RT.swMs % 1000) / 10);
           body.innerHTML = `
             <div class="glass-panel" style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px;">
-              <div class="tabular" id="swDisp" style="font-size:52px;font-weight:800;">${pad2(Math.floor(totS/60))}:${pad2(totS%60)}.${pad2(ms)}</div>
+              <div class="tabular" id="swDisp" style="font-size:calc(52px * var(--page-fs));font-weight:800;">${pad2(Math.floor(totS/60))}:${pad2(totS%60)}.${pad2(ms)}</div>
               <div style="display:flex;gap:10px;">
                 <button type="button" class="btn-primary" id="swToggleBtn">${RT.swRunning?'Pause':'Start'}</button>
                 <button type="button" class="btn-ghost" id="swLapBtn">Lap</button>
                 <button type="button" class="btn-ghost" id="swResetBtn">Reset</button>
               </div>
               <div style="width:100%;max-width:340px;display:flex;flex-direction:column;gap:4px;">
-                ${RT.swLaps.map((l, i) => `<div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-secondary);" class="tabular"><span>Lap ${i+1}</span><span>${l}</span></div>`).join('')}
+                ${RT.swLaps.map((l, i) => `<div style="display:flex;justify-content:space-between;font-size:calc(12.5px * var(--page-fs));color:var(--text-secondary);" class="tabular"><span>Lap ${i+1}</span><span>${l}</span></div>`).join('')}
               </div>
             </div>
           `;
@@ -9114,9 +9368,9 @@
             <div style="display:flex;align-items:center;gap:16px;">
               <div>${renderAnimatedWeatherSvg(meta.theme, 84)}</div>
               <div>
-                <div class="tabular" style="font-size:48px;font-weight:800;line-height:1;">${fmtTemp(d.tempC)}</div>
-                <div style="font-size:16px;font-weight:800;margin-top:4px;">${meta.label} • ${esc(reg.name)}</div>
-                <div style="font-size:12px;color:var(--text-secondary);">Feels like ${fmtTemp(d.feelsC)} • ${reg.lat.toFixed(3)}°, ${reg.lon.toFixed(3)}°${tzLabel ? ' • ' + esc(tzLabel) : ''}</div>
+                <div class="tabular" style="font-size:calc(48px * var(--page-fs));font-weight:800;line-height:1;">${fmtTemp(d.tempC)}</div>
+                <div style="font-size:calc(16px * var(--page-fs));font-weight:800;margin-top:4px;">${meta.label} • ${esc(reg.name)}</div>
+                <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">Feels like ${fmtTemp(d.feelsC)} • ${reg.lat.toFixed(3)}°, ${reg.lon.toFixed(3)}°${tzLabel ? ' • ' + esc(tzLabel) : ''}</div>
               </div>
             </div>
             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;min-width:270px;" class="tabular">
@@ -9131,8 +9385,8 @@
 
           <div class="glass-panel">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <span style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">⏱ Detailed Hourly Forecast (Next 12 Hours)</span>
-              <span style="font-size:10.5px;color:var(--text-secondary);">Temp · Feels · Rain · Wind · Humidity · UV</span>
+              <span style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">⏱ Detailed Hourly Forecast (Next 12 Hours)</span>
+              <span style="font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);">Temp · Feels · Rain · Wind · Humidity · UV</span>
             </div>
             <div class="w-hourly-scroll tabular">
               ${hours.map(h => {
@@ -9141,13 +9395,13 @@
                 const hm = getWeatherMeta(h.code != null ? h.code : d.code, hDay);
                 return `
                   <div class="w-hr-detail-card">
-                    <span style="font-size:11px;font-weight:800;color:var(--text-secondary);">${esc(h.lbl)}</span>
+                    <span style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--text-secondary);">${esc(h.lbl)}</span>
                     <div>${renderAnimatedWeatherSvg(hm.theme, 30)}</div>
-                    <span style="font-size:15px;font-weight:900;">${fmtTempNum(h.tC)}</span>
-                    <span style="font-size:9.5px;color:var(--text-muted);">FL ${fmtTempNum(h.feelsC != null ? h.feelsC : h.tC)}</span>
-                    <span style="font-size:10px;font-weight:700;color:#38bdf8;">💧${Math.round(h.rain)}%${h.precipMm > 0 ? ` · ${h.precipMm}mm` : ''}</span>
-                    <span style="font-size:9.5px;color:var(--text-secondary);">💨${fmtWind(h.windKmh || d.windKmh)} ${degToCardinal(h.windDir || 120)}</span>
-                    <span style="font-size:9px;color:var(--text-muted);">💦${Math.round(h.hum || d.hum)}% · UV ${Math.round(h.uv || 0)}</span>
+                    <span style="font-size:calc(15px * var(--page-fs));font-weight:900;">${fmtTempNum(h.tC)}</span>
+                    <span style="font-size:calc(9.5px * var(--page-fs));color:var(--text-muted);">FL ${fmtTempNum(h.feelsC != null ? h.feelsC : h.tC)}</span>
+                    <span style="font-size:calc(10px * var(--page-fs));font-weight:700;color:#38bdf8;">💧${Math.round(h.rain)}%${h.precipMm > 0 ? ` · ${h.precipMm}mm` : ''}</span>
+                    <span style="font-size:calc(9.5px * var(--page-fs));color:var(--text-secondary);">💨${fmtWind(h.windKmh || d.windKmh)} ${degToCardinal(h.windDir || 120)}</span>
+                    <span style="font-size:calc(9px * var(--page-fs));color:var(--text-muted);">💦${Math.round(h.hum || d.hum)}% · UV ${Math.round(h.uv || 0)}</span>
                   </div>
                 `;
               }).join('')}
@@ -9156,8 +9410,8 @@
 
           <div class="glass-panel">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <span style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">📅 Detailed 7-Day Forecast</span>
-              <span style="font-size:10.5px;color:var(--text-secondary);">Condition · Thermal Range · Precip · Wind · UV</span>
+              <span style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">📅 Detailed 7-Day Forecast</span>
+              <span style="font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);">Condition · Thermal Range · Precip · Wind · UV</span>
             </div>
             <div class="w-7day-list tabular">
               ${days.map(x => {
@@ -9168,19 +9422,19 @@
                   <div class="w-7day-row">
                     <div>
                       <div style="font-weight:800;">${esc(x.dn)}</div>
-                      <div style="font-size:10px;color:var(--text-muted);">${esc(x.dateLbl || '')}</div>
+                      <div style="font-size:calc(10px * var(--page-fs));color:var(--text-muted);">${esc(x.dateLbl || '')}</div>
                     </div>
                     <div>${renderAnimatedWeatherSvg(dm.theme, 28)}</div>
                     <div style="min-width:0;">
                       <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(dm.label)}</div>
-                      <div style="font-size:10px;color:var(--text-muted);">☀ ${esc(x.sunrise || '07:05')} · 🌙 ${esc(x.sunset || '19:04')}</div>
+                      <div style="font-size:calc(10px * var(--page-fs));color:var(--text-muted);">☀ ${esc(x.sunrise || '07:05')} · 🌙 ${esc(x.sunset || '19:04')}</div>
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;">
                       <span style="color:#7dd3fc;font-weight:700;min-width:28px;text-align:right;">${fmtTempNum(x.lo)}</span>
                       <div class="w-temp-bar-track"><div class="w-temp-bar-fill" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;"></div></div>
                       <span style="color:#fbbf24;font-weight:800;min-width:28px;">${fmtTempNum(x.hi)}</span>
                     </div>
-                    <div class="w-7day-hide-sm" style="color:#38bdf8;font-weight:700;">💧${Math.round(x.rain)}%${x.precipMm > 0 ? `<div style="font-size:9.5px;color:var(--text-muted);">${Number(x.precipMm).toFixed(1)} mm</div>` : ''}</div>
+                    <div class="w-7day-hide-sm" style="color:#38bdf8;font-weight:700;">💧${Math.round(x.rain)}%${x.precipMm > 0 ? `<div style="font-size:calc(9.5px * var(--page-fs));color:var(--text-muted);">${Number(x.precipMm).toFixed(1)} mm</div>` : ''}</div>
                     <div class="w-7day-hide-sm" style="color:var(--text-secondary);font-weight:700;">💨${fmtWind(x.windKmh || d.windKmh)}</div>
                     <div class="w-7day-hide-sm" style="color:#fde68a;font-weight:700;text-align:right;">☀ UV ${Math.round(x.uvMax || 6)}</div>
                   </div>
@@ -9192,11 +9446,11 @@
           <div class="w-astro-grid">
             <div class="w-astro-card">
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">🌓 3D Moon Phase (GPS)</span>
+                <span style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">🌓 3D Moon Phase (GPS)</span>
                 <span class="mini-chip accent">${esc(moon.name)}</span>
               </div>
               <div class="w-astro-canvas-box"><canvas id="wMoon3DCanvas"></canvas></div>
-              <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:5px;font-size:11px;" class="tabular">
+              <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:5px;font-size:calc(11px * var(--page-fs));" class="tabular">
                 <div class="w-metric"><span class="w-m-lbl">Age / Illum</span><span class="w-m-val">${moon.age.toFixed(1)}d · ${moon.illum}%</span></div>
                 <div class="w-metric"><span class="w-m-lbl">Rise / Set</span><span class="w-m-val">${moon.riseStr} · ${moon.setStr}</span></div>
                 <div class="w-metric"><span class="w-m-lbl">Next Full</span><span class="w-m-val">in ${Math.round(moon.daysToFull)}d</span></div>
@@ -9206,11 +9460,11 @@
 
             <div class="w-astro-card">
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">🌊 Tidal Chart (GPS)</span>
+                <span style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">🌊 Tidal Chart (GPS)</span>
                 <span class="mini-chip">${esc((RT.gpsPlace || 'GPS').split(',')[0])}</span>
               </div>
               <div class="w-astro-canvas-box"><canvas id="wTidalCanvas"></canvas></div>
-              <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:5px;font-size:11px;" class="tabular">
+              <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:5px;font-size:calc(11px * var(--page-fs));" class="tabular">
                 <div class="w-metric"><span class="w-m-lbl">▲ Next High</span><span class="w-m-val" style="color:#6ee7b7;">${tide.nextHigh.time} (${fmtTideH(tide.nextHigh.m)})</span></div>
                 <div class="w-metric"><span class="w-m-lbl">▼ Next Low</span><span class="w-m-val" style="color:#fcd34d;">${tide.nextLow.time} (${fmtTideH(tide.nextLow.m)})</span></div>
                 <div class="w-metric"><span class="w-m-lbl">Current Level</span><span class="w-m-val">${fmtTideH(tide.curM)}</span></div>
@@ -9220,21 +9474,21 @@
 
             <div class="w-astro-card">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span id="wDnModeTitle" style="font-size:10.5px;font-weight:800;color:var(--accent);text-transform:uppercase;">${RT.dnZoomMode==='country'?'🗺 Day &amp; Night Country':(RT.dnZoomMode==='state'?'📍 Day &amp; Night State':'🌍 Day &amp; Night World')}</span>
+                <span id="wDnModeTitle" style="font-size:calc(10.5px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">${RT.dnZoomMode==='country'?'🗺 Day &amp; Night Country':(RT.dnZoomMode==='state'?'📍 Day &amp; Night State':'🌍 Day &amp; Night World')}</span>
                 <div style="display:flex;align-items:center;gap:4px;">
                   <div class="globe-zoom-pills">
                     <button type="button" class="globe-z-btn ${RT.dnZoomMode==='world'?'active':''}" data-set-dn-mode="world">World</button>
                     <button type="button" class="globe-z-btn ${RT.dnZoomMode==='country'?'active':''}" data-set-dn-mode="country">Country</button>
                     <button type="button" class="globe-z-btn ${RT.dnZoomMode==='state'?'active':''}" data-set-dn-mode="state">State</button>
                   </div>
-                  <button type="button" class="mini-chip accent" data-dn-recenter="1" style="padding:2px 6px;font-size:9.5px;" title="Recenter on active zone">🎯</button>
-                  <button type="button" class="mini-chip accent" id="wDnExpandBtn" style="padding:2px 6px;font-size:10px;" title="Expand Day & Night Map full screen">⛶</button>
+                  <button type="button" class="mini-chip accent" data-dn-recenter="1" style="padding:2px 6px;font-size:calc(9.5px * var(--page-fs));" title="Recenter on active zone">🎯</button>
+                  <button type="button" class="mini-chip accent" id="wDnExpandBtn" style="padding:2px 6px;font-size:calc(10px * var(--page-fs));" title="Expand Day & Night Map full screen">⛶</button>
                 </div>
               </div>
               <div class="w-astro-canvas-box w-dn-interactive" id="wDnMapWrap" data-dn-drag="1" title="Pinch or scroll to zoom • Drag to pan • Double-click to cycle"><canvas id="wDayNightCanvas"></canvas></div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--text-secondary);flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);flex-wrap:wrap;">
                 <span>🔴 GPS • 🔵 Zone • 🟡 Sun</span>
-                <span style="font-size:9.5px;color:var(--text-muted);">Pinch / scroll zoom • ⛶ Expand</span>
+                <span style="font-size:calc(9.5px * var(--page-fs));color:var(--text-muted);">Pinch / scroll zoom • ⛶ Expand</span>
               </div>
             </div>
           </div>
@@ -9804,102 +10058,328 @@
         });
       }
 
+      function computeBoundsCamera(pts, rectW, rectH, minSpanDeg, padFactor) {
+        let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+        pts.forEach(([la, lo]) => {
+          if (la < minLat) minLat = la;
+          if (la > maxLat) maxLat = la;
+          if (lo < minLon) minLon = lo;
+          if (lo > maxLon) maxLon = lo;
+        });
+        const centerLon = (minLon + maxLon) / 2;
+        const centerLat = (minLat + maxLat) / 2;
+        const dLon = Math.max(0.002, (maxLon - minLon) * (padFactor || 1.55));
+        const dLatMercDeg = Math.max(0.002, ((mercY(maxLat) - mercY(minLat)) / (Math.PI / 180)) * (padFactor || 1.65));
+        const spanFromLat = dLatMercDeg * (rectW / Math.max(120, rectH));
+        const spanLon = Math.max(minSpanDeg || 0.025, Math.min(140, Math.max(dLon, spanFromLat)));
+        return { centerLon, centerLat, spanLon };
+      }
+
+      function drawDetailedCartoBasemap(ctx, rectW, rectH, centerLon, centerLat, spanLon, cachePrefix) {
+        const gSc = getGlobeScene();
+        const pxPerDegLon = rectW / spanLon;
+        const cMercY = mercY(centerLat);
+        const radPerDeg = Math.PI / 180;
+        const proj = (lo, la) => ({
+          x: rectW / 2 + (lo - centerLon) * pxPerDegLon,
+          y: rectH / 2 - ((mercY(la) - cMercY) / radPerDeg) * pxPerDegLon
+        });
+
+        const cKey = `${cachePrefix}|sc${gSc.id}|${rectW}x${rectH}|${centerLon.toFixed(4)},${centerLat.toFixed(4)}|${spanLon.toFixed(4)}`;
+        let cached = GLOBE_BASE_CACHE.get(cKey);
+        if (!cached) {
+          const off = document.createElement('canvas');
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          off.width = Math.round(rectW * dpr); off.height = Math.round(rectH * dpr);
+          const octx = off.getContext('2d');
+          octx.save(); octx.scale(dpr, dpr);
+
+          // 1. Deep bathymetry ocean gradient
+          const bgGrad = octx.createRadialGradient(rectW * 0.45, rectH * 0.35, 10, rectW * 0.5, rectH * 0.5, Math.max(rectW, rectH) * 0.85);
+          bgGrad.addColorStop(0, gSc.mapBg0);
+          bgGrad.addColorStop(0.55, gSc.mapBg1);
+          bgGrad.addColorStop(1, gSc.mapBg2);
+          octx.fillStyle = bgGrad;
+          octx.fillRect(0, 0, rectW, rectH);
+
+          // 2. Adaptive coordinate graticule
+          const step = spanLon > 24 ? 5 : (spanLon > 6 ? 1 : (spanLon > 1.2 ? 0.25 : (spanLon > 0.25 ? 0.05 : 0.01)));
+          octx.strokeStyle = 'rgba(125, 211, 252, 0.08)';
+          octx.lineWidth = 0.7;
+          for (let lo = Math.floor((centerLon - spanLon) / step) * step; lo <= centerLon + spanLon; lo += step) {
+            const p = proj(lo, centerLat);
+            octx.beginPath(); octx.moveTo(p.x, 0); octx.lineTo(p.x, rectH); octx.stroke();
+          }
+          for (let la = Math.floor((centerLat - spanLon) / step) * step; la <= centerLat + spanLon; la += step) {
+            const p = proj(centerLon, la);
+            octx.beginPath(); octx.moveTo(0, p.y); octx.lineTo(rectW, p.y); octx.stroke();
+          }
+
+          // 3. Keyless Dark Map Tiles + Reference Street/Place Labels (when online)
+          const tilesDrawn = drawOnlineTilesLayer(octx, rectW, rectH, centerLon, centerLat, spanLon);
+          if (tilesDrawn > 0 && gSc.id !== 0) {
+            octx.fillStyle = gSc.mapTint;
+            octx.fillRect(0, 0, rectW, rectH);
+          }
+
+          // 4. Natural Earth Country Polygons (100% offline base + vector coastline highlight)
+          const minLoVis = centerLon - spanLon * 0.9, maxLoVis = centerLon + spanLon * 0.9;
+          const minLaVis = centerLat - spanLon * 0.9, maxLaVis = centerLat + spanLon * 0.9;
+          for (let i = 0; i < WORLD_ATLAS_INDEX.length; i++) {
+            const c = WORLD_ATLAS_INDEX[i];
+            if (c.maxLon < minLoVis || c.minLon > maxLoVis || c.maxLat < minLaVis || c.minLat > maxLaVis) continue;
+            for (let r = 0; r < c.rings.length; r++) {
+              const rm = c.rings[r];
+              if (rm.maxLo < minLoVis || rm.minLo > maxLoVis || rm.maxLa < minLaVis || rm.minLa > maxLaVis) continue;
+              traceSmoothFlatRing(octx, rm.flat, proj, true);
+              if (!tilesDrawn) {
+                octx.fillStyle = c.iso === 'MYS' ? 'rgba(16, 78, 70, 0.62)' : 'rgba(16, 33, 56, 0.78)';
+                octx.fill();
+                octx.strokeStyle = c.iso === 'MYS' ? 'rgba(94, 234, 212, 0.58)' : 'rgba(100, 145, 195, 0.30)';
+                octx.lineWidth = 0.9;
+                octx.stroke();
+              } else if (c.iso === 'MYS') {
+                octx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+                octx.lineWidth = 1.0;
+                octx.stroke();
+              }
+            }
+          }
+
+          // 5. High-Detail Malaysia 16 States, Expressways & Ultra-Detailed Penang Vector Layer
+          const inMalaysiaView = centerLon >= 99.0 && centerLon <= 119.5 && centerLat >= 0.5 && centerLat <= 7.8;
+          if (inMalaysiaView) {
+            Object.keys(MY_STATES_POLY).forEach(stName => {
+              const rings = MY_STATES_POLY[stName];
+              const tone = MY_STATE_TONES[stName] || ['#135c4e', '#6ee7b7'];
+              rings.forEach(flat => {
+                traceSmoothFlatRing(octx, flat, proj, stName === 'Penang');
+                if (!tilesDrawn) {
+                  octx.fillStyle = tone[0];
+                  octx.fill();
+                }
+                octx.strokeStyle = tilesDrawn ? 'rgba(56, 189, 248, 0.36)' : 'rgba(167, 243, 208, 0.48)';
+                octx.lineWidth = tilesDrawn ? 0.85 : 1.0;
+                octx.stroke();
+              });
+            });
+
+            // Major Malaysia Expressways
+            MY_HIGHWAYS_DETAIL.forEach(hw => {
+              traceSmoothPolyline(octx, hw, proj);
+              octx.strokeStyle = 'rgba(4, 10, 20, 0.72)';
+              octx.lineWidth = 2.6; octx.lineCap = 'round'; octx.stroke();
+              octx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+              octx.lineWidth = 1.25; octx.stroke();
+            });
+
+            // Penang HD features (Islets, Hills, Rivers, Arterials)
+            const inPenangView = centerLon >= 100.05 && centerLon <= 100.62 && centerLat >= 5.10 && centerLat <= 5.62;
+            if (inPenangView && !tilesDrawn) {
+              PENANG_DETAIL.islets.forEach(flat => {
+                traceSmoothFlatRing(octx, flat, proj, true);
+                octx.fillStyle = '#145f55'; octx.fill();
+                octx.strokeStyle = 'rgba(110, 231, 183, 0.72)'; octx.lineWidth = 0.8; octx.stroke();
+              });
+              const hillCols = ['rgba(16, 185, 129, 0.20)', 'rgba(52, 211, 153, 0.24)', 'rgba(110, 231, 183, 0.30)'];
+              PENANG_DETAIL.hills.forEach((flat, i) => {
+                traceSmoothFlatRing(octx, flat, proj, true);
+                octx.fillStyle = hillCols[i]; octx.fill();
+              });
+              PENANG_DETAIL.rivers.forEach(rv => {
+                traceSmoothPolyline(octx, rv, proj);
+                octx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+                octx.lineWidth = 1.6; octx.lineCap = 'round'; octx.stroke();
+              });
+              PENANG_DETAIL.arterials.forEach(rd => {
+                traceSmoothPolyline(octx, rd, proj);
+                octx.strokeStyle = 'rgba(148, 197, 255, 0.38)';
+                octx.lineWidth = 1.2; octx.stroke();
+              });
+            }
+
+            if (!tilesDrawn) {
+              const placed = [];
+              REGIONS.filter(r => r.group === 'Malaysia States & FT').forEach(st => {
+                const p = proj(st.lon, st.lat);
+                if (p.x < 12 || p.x > rectW - 24 || p.y < 14 || p.y > rectH - 26) return;
+                if (placed.some(q => Math.abs(q.x - p.x) < 54 && Math.abs(q.y - p.y) < 15)) return;
+                placed.push(p);
+                octx.fillStyle = '#fde68a';
+                octx.beginPath(); octx.arc(p.x, p.y, 2.3, 0, Math.PI * 2); octx.fill();
+                drawHaloText(octx, st.name.split(' (')[0], p.x + 5, p.y + 3, 'rgba(241,245,249,0.92)', '700 9.5px sans-serif');
+              });
+            }
+          } else if (!tilesDrawn) {
+            const placed = [];
+            WORLD_ATLAS_CITIES.forEach(([nm, lo, la]) => {
+              const p = proj(lo, la);
+              if (p.x < 12 || p.x > rectW - 24 || p.y < 14 || p.y > rectH - 26) return;
+              if (placed.some(q => Math.abs(q.x - p.x) < 56 && Math.abs(q.y - p.y) < 15)) return;
+              placed.push(p);
+              octx.fillStyle = '#fde68a';
+              octx.beginPath(); octx.arc(p.x, p.y, 2.3, 0, Math.PI * 2); octx.fill();
+              drawHaloText(octx, nm, p.x + 5, p.y + 3, 'rgba(241,245,249,0.92)', '700 9.5px sans-serif');
+            });
+          }
+
+          octx.restore();
+          cached = { canvas: off, tilesDrawn };
+          if (GLOBE_BASE_CACHE.size > 32) {
+            const firstKey = GLOBE_BASE_CACHE.keys().next().value;
+            GLOBE_BASE_CACHE.delete(firstKey);
+          }
+          GLOBE_BASE_CACHE.set(cKey, cached);
+        }
+
+        ctx.drawImage(cached.canvas, 0, 0, rectW, rectH);
+        return { proj, tilesDrawn: cached.tilesDrawn };
+      }
+
+      function fetchPoiRoadRoute(fromLat, fromLon, toLat, toLon) {
+        const key = `${fromLat.toFixed(4)},${fromLon.toFixed(4)}->${toLat.toFixed(4)},${toLon.toFixed(4)}`;
+        if (RT.poiRouteCache[key] || RT.poiRouteInFlight[key]) return RT.poiRouteCache[key] || null;
+        RT.poiRouteInFlight[key] = true;
+        const url = `https://router.project-osrm.org/route/v1/driving/${fromLon.toFixed(6)},${fromLat.toFixed(6)};${toLon.toFixed(6)},${toLat.toFixed(6)}?overview=full&geometries=geojson`;
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 6500) : null;
+        fetch(url, { signal: ctrl ? ctrl.signal : undefined })
+          .then(r => { if (timer) clearTimeout(timer); return r.ok ? r.json() : null; })
+          .then(data => {
+            delete RT.poiRouteInFlight[key];
+            const route = data && Array.isArray(data.routes) && data.routes[0];
+            const coords = route && route.geometry && Array.isArray(route.geometry.coordinates) ? route.geometry.coordinates : null;
+            if (coords && coords.length >= 2) {
+              RT.poiRouteCache[key] = {
+                points: coords.map(c => [c[1], c[0]]),
+                distKm: typeof route.distance === 'number' ? route.distance / 1000 : null,
+                durationMin: typeof route.duration === 'number' ? Math.max(1, Math.round(route.duration / 60)) : null
+              };
+              const cEl = document.getElementById('poiInlineMapCanvas');
+              if (cEl && document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'map') {
+                const allCats = getDynamicPoisForGps();
+                const allItemsFlat = allCats.flatMap(c => c.items);
+                const selPoi = allItemsFlat.find(x => x.id === RT.selectedPoiId) || allItemsFlat[0];
+                const sibs = selPoi ? (allCats.find(c => c.id === selPoi.catId)?.items || []) : [];
+                if (selPoi) drawPoiMapCanvas(cEl, selPoi, sibs);
+              }
+            }
+          })
+          .catch(() => {
+            if (timer) clearTimeout(timer);
+            delete RT.poiRouteInFlight[key];
+          });
+        return null;
+      }
+
       function drawPoiMapCanvas(canvas, poi, siblingPois) {
         if (!canvas || !poi) return;
-        const w = canvas.clientWidth || 380, h = canvas.clientHeight || 220;
+        const w = canvas.clientWidth || 380, h = canvas.clientHeight || 225;
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.save(); ctx.scale(dpr, dpr);
 
-        const allPts = [{ lat: RT.lat, lon: RT.lon }, { lat: poi.lat, lon: poi.lon }];
-        (siblingPois || []).forEach(p => allPts.push({ lat: p.lat, lon: p.lon }));
-        let minLat = Math.min(...allPts.map(p => p.lat)), maxLat = Math.max(...allPts.map(p => p.lat));
-        let minLon = Math.min(...allPts.map(p => p.lon)), maxLon = Math.max(...allPts.map(p => p.lon));
-        const padLat = Math.max(0.015, (maxLat - minLat) * 0.35);
-        const padLon = Math.max(0.022, (maxLon - minLon) * 0.35);
-        minLat -= padLat; maxLat += padLat; minLon -= padLon; maxLon += padLon;
+        const roadRoute = fetchPoiRoadRoute(RT.lat, RT.lon, poi.lat, poi.lon);
+        const routePts = (roadRoute && Array.isArray(roadRoute.points) && roadRoute.points.length >= 2)
+          ? roadRoute.points
+          : [[RT.lat, RT.lon], [(RT.lat + poi.lat) / 2 + (poi.lon - RT.lon) * 0.12, (RT.lon + poi.lon) / 2 - (poi.lat - RT.lat) * 0.12], [poi.lat, poi.lon]];
 
-        const proj = (lo, la) => ({
-          x: 18 + ((lo - minLon) / Math.max(0.0001, maxLon - minLon)) * (w - 36),
-          y: 18 + ((maxLat - la) / Math.max(0.0001, maxLat - minLat)) * (h - 36)
-        });
+        if (!RT.poiMapCam || RT.poiMapCam.poiId !== poi.id || !RT.poiMapCam.userMoved) {
+          const fitPts = [[RT.lat, RT.lon], [poi.lat, poi.lon]];
+          routePts.forEach(p => fitPts.push(p));
+          const cam = computeBoundsCamera(fitPts, w, h, 0.018, 1.65);
+          RT.poiMapCam = { poiId: poi.id, centerLon: cam.centerLon, centerLat: cam.centerLat, spanLon: cam.spanLon, userMoved: false };
+        }
 
-        // Dark navigation map canvas
-        ctx.fillStyle = '#071122';
-        ctx.fillRect(0, 0, w, h);
-
-        // Stylized street grid
-        ctx.strokeStyle = 'rgba(148, 197, 255, 0.08)';
-        ctx.lineWidth = 1;
-        for (let x = 24; x < w; x += 36) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-        for (let y = 24; y < h; y += 36) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-
-        // Subtle arterial roads
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(0, h * 0.65); ctx.quadraticCurveTo(w * 0.45, h * 0.48, w, h * 0.30); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(w * 0.22, 0); ctx.quadraticCurveTo(w * 0.48, h * 0.55, w * 0.72, h); ctx.stroke();
+        const { centerLon, centerLat, spanLon } = RT.poiMapCam;
+        const { proj } = drawDetailedCartoBasemap(ctx, w, h, centerLon, centerLat, spanLon, 'poi_map');
 
         // Sibling POIs in subtle pins
         (siblingPois || []).forEach(sp => {
           if (sp.id === poi.id) return;
           const p = proj(sp.lon, sp.lat);
-          ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+          if (p.x < -10 || p.x > w + 10 || p.y < -10 || p.y > h + 10) return;
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
           ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(6, 10, 18, 0.85)'; ctx.lineWidth = 1.2; ctx.stroke();
         });
 
+        const screenPts = routePts.map(p => proj(p[1], p[0]));
+
+        // Outer route glow
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.30)';
+        ctx.lineWidth = 9;
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath();
+        screenPts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+        ctx.stroke();
+
+        // Main gradient driving route polyline
         const pMe = proj(RT.lon, RT.lat);
         const pDst = proj(poi.lon, poi.lat);
-        const midX = (pMe.x + pDst.x) / 2 + (pDst.y - pMe.y) * 0.16;
-        const midY = (pMe.y + pDst.y) / 2 - (pDst.x - pMe.x) * 0.16;
-
-        // Glowing driving route curve
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
-        ctx.lineWidth = 8;
-        ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(pMe.x, pMe.y); ctx.quadraticCurveTo(midX, midY, pDst.x, pDst.y); ctx.stroke();
-
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 3;
-        ctx.setLineDash([7, 5]);
-        ctx.beginPath(); ctx.moveTo(pMe.x, pMe.y); ctx.quadraticCurveTo(midX, midY, pDst.x, pDst.y); ctx.stroke();
+        const rGrad = ctx.createLinearGradient(pMe.x, pMe.y, pDst.x, pDst.y);
+        rGrad.addColorStop(0, '#10b981');
+        rGrad.addColorStop(0.55, '#38bdf8');
+        rGrad.addColorStop(1, '#f43f5e');
+        ctx.strokeStyle = rGrad;
+        ctx.lineWidth = 3.6;
+        if (!roadRoute) ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        screenPts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+        ctx.stroke();
         ctx.setLineDash([]);
 
+        // Directional chevron along midpoint of route
+        const midI = Math.floor(screenPts.length / 2);
+        if (midI > 0 && midI < screenPts.length) {
+          const p0 = screenPts[midI - 1], p1 = screenPts[midI];
+          const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+          const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2;
+          ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+          ctx.fillStyle = '#fde047';
+          ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-4, -5); ctx.lineTo(-2, 0); ctx.lineTo(-4, 5); ctx.closePath(); ctx.fill();
+          ctx.restore();
+        }
+
         // Origin GPS Pin (You)
-        ctx.fillStyle = 'rgba(16, 185, 129, 0.25)';
-        ctx.beginPath(); ctx.arc(pMe.x, pMe.y, 12, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.28)';
+        ctx.beginPath(); ctx.arc(pMe.x, pMe.y, 13, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#10b981';
-        ctx.beginPath(); ctx.arc(pMe.x, pMe.y, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(pMe.x, pMe.y, 6.5, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
 
         // Destination POI Pin
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.26)';
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.28)';
         ctx.beginPath(); ctx.arc(pDst.x, pDst.y, 14, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#f43f5e';
-        ctx.beginPath(); ctx.arc(pDst.x, pDst.y, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(pDst.x, pDst.y, 7.5, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
 
-        // Labels
-        ctx.font = '800 10.5px sans-serif';
-        ctx.fillStyle = '#a7f3d0';
-        ctx.fillText('YOU (GPS)', Math.min(w - 62, pMe.x + 10), Math.max(14, pMe.y - 8));
-        ctx.fillStyle = '#fda4af';
-        ctx.fillText(poi.name.slice(0, 24), Math.max(8, Math.min(w - 135, pDst.x + 10)), Math.max(16, pDst.y - 10));
+        // Haloed Labels
+        drawHaloText(ctx, 'YOU (GPS)', Math.max(8, Math.min(w - 72, pMe.x + 10)), Math.max(15, Math.min(h - 32, pMe.y - 8)), '#a7f3d0', '800 10px sans-serif');
+        drawHaloText(ctx, poi.name.slice(0, 24), Math.max(8, Math.min(w - 135, pDst.x + 10)), Math.max(17, Math.min(h - 32, pDst.y - 10)), '#fda4af', '800 10px sans-serif');
 
-        // Distance & Bearing overlay badge
-        ctx.fillStyle = 'rgba(6, 10, 18, 0.84)';
-        ctx.fillRect(8, h - 25, 178, 19);
+        // Bottom HUD: Distance, ETA, Route Type & Scale
+        const showDist = (roadRoute && typeof roadRoute.distKm === 'number') ? roadRoute.distKm : poi.distKm;
+        const showEta = (roadRoute && typeof roadRoute.durationMin === 'number') ? roadRoute.durationMin : poi.etaMin;
+        const kmSpan = spanLon * 111.32 * Math.cos(centerLat * Math.PI / 180);
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.86)';
+        ctx.fillRect(6, h - 24, w - 12, 18);
         ctx.fillStyle = '#38bdf8';
-        ctx.font = '700 10px sans-serif';
-        ctx.fillText(`${fmtDist(poi.distKm)} • ~${poi.etaMin} min • ${Math.round(poi.bearing)}° ${degToCardinal(poi.bearing)}`, 14, h - 12);
+        ctx.font = '700 9.5px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${fmtDist(showDist)} • ~${showEta}m • ${Math.round(poi.bearing)}° ${degToCardinal(poi.bearing)}${roadRoute ? ' (Road)' : ''}`, 11, h - 12);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText(`Span ~${fmtDist(kmSpan)}`, w - 11, h - 12);
         ctx.restore();
       }
 
       function drawTripRouteCanvas(canvas, trip) {
         if (!canvas || !trip) return;
-        const w = canvas.clientWidth || 420, h = canvas.clientHeight || 225;
+        const w = canvas.clientWidth || 420, h = canvas.clientHeight || 230;
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
         const ctx = canvas.getContext('2d');
@@ -9908,31 +10388,20 @@
 
         const pts = (Array.isArray(trip.points) && trip.points.length >= 2)
           ? trip.points : [[RT.lat, RT.lon], [RT.lat + 0.04, RT.lon + 0.04]];
-        let minLat = Math.min(...pts.map(p => p[0])), maxLat = Math.max(...pts.map(p => p[0]));
-        let minLon = Math.min(...pts.map(p => p[1])), maxLon = Math.max(...pts.map(p => p[1]));
-        const padLat = Math.max(0.012, (maxLat - minLat) * 0.28);
-        const padLon = Math.max(0.018, (maxLon - minLon) * 0.28);
-        minLat -= padLat; maxLat += padLat; minLon -= padLon; maxLon += padLon;
 
-        const proj = (lat, lon) => ({
-          x: 24 + ((lon - minLon) / Math.max(0.0001, maxLon - minLon)) * (w - 48),
-          y: 22 + ((maxLat - lat) / Math.max(0.0001, maxLat - minLat)) * (h - 46)
-        });
+        if (!RT.tripMapCam || RT.tripMapCam.tripId !== trip.id || !RT.tripMapCam.userMoved) {
+          const cam = computeBoundsCamera(pts, w, h, 0.02, 1.55);
+          RT.tripMapCam = { tripId: trip.id, centerLon: cam.centerLon, centerLat: cam.centerLat, spanLon: cam.spanLon, userMoved: false };
+        }
 
-        ctx.fillStyle = '#071122';
-        ctx.fillRect(0, 0, w, h);
+        const { centerLon, centerLat, spanLon } = RT.tripMapCam;
+        const { proj } = drawDetailedCartoBasemap(ctx, w, h, centerLon, centerLat, spanLon, 'trip_map');
 
-        // Tactical road grid
-        ctx.strokeStyle = 'rgba(148, 197, 255, 0.09)';
-        ctx.lineWidth = 0.9;
-        for (let x = 28; x < w; x += 38) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-        for (let y = 24; y < h; y += 34) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-
-        const screenPts = pts.map(p => proj(p[0], p[1]));
+        const screenPts = pts.map(p => proj(p[1], p[0]));
 
         // Outer route glow
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.26)';
-        ctx.lineWidth = 9;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.30)';
+        ctx.lineWidth = 10;
         ctx.lineCap = 'round'; ctx.lineJoin = 'round';
         ctx.beginPath();
         screenPts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
@@ -9944,7 +10413,7 @@
         rGrad.addColorStop(0.5, '#38bdf8');
         rGrad.addColorStop(1, '#f43f5e');
         ctx.strokeStyle = rGrad;
-        ctx.lineWidth = 3.6;
+        ctx.lineWidth = 3.8;
         ctx.beginPath();
         screenPts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
         ctx.stroke();
@@ -9953,7 +10422,7 @@
         screenPts.forEach((p, i) => {
           if (i > 0 && i < screenPts.length - 1) {
             ctx.fillStyle = '#bae6fd';
-            ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2); ctx.fill();
           }
         });
         const midI = Math.floor(screenPts.length / 2);
@@ -9971,8 +10440,8 @@
         const pA = screenPts[0], pB = screenPts[screenPts.length - 1];
         const drawBadgePin = (p, col, letter) => {
           ctx.fillStyle = col;
-          ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.8; ctx.stroke();
+          ctx.beginPath(); ctx.arc(p.x, p.y, 9.5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
           ctx.fillStyle = '#fff'; ctx.font = '900 9.5px sans-serif'; ctx.textAlign = 'center';
           ctx.fillText(letter, p.x, p.y + 3.4);
         };
@@ -9993,6 +10462,164 @@
         ctx.fillStyle = '#fda4af';
         ctx.fillText(`B: ${fmtCoord(eLat, eLon, 4)}`, w - 11, h - 12);
         ctx.restore();
+      }
+
+      function redrawNavMapByKind(kind) {
+        if (kind === 'poi') {
+          const cEl = document.getElementById('poiInlineMapCanvas');
+          if (!cEl) return;
+          const allCats = getDynamicPoisForGps();
+          const allItemsFlat = allCats.flatMap(c => c.items);
+          const selPoi = allItemsFlat.find(x => x.id === RT.selectedPoiId) || allItemsFlat[0];
+          const sibs = selPoi ? (allCats.find(c => c.id === selPoi.catId)?.items || []) : [];
+          if (selPoi) drawPoiMapCanvas(cEl, selPoi, sibs);
+        } else if (kind === 'trip') {
+          const cEl = document.getElementById('tripRouteCanvas');
+          if (!cEl) return;
+          const trips = (Array.isArray(S.tripHistory) ? S.tripHistory : []).slice(0, 100).map(normalizeTripRecord);
+          const selTrip = trips.find(x => x.id === RT.selectedTripId) || trips[0];
+          if (selTrip) drawTripRouteCanvas(cEl, selTrip);
+        }
+      }
+
+      function stepNavMapZoom(kind, action) {
+        const cam = kind === 'poi' ? RT.poiMapCam : RT.tripMapCam;
+        if (!cam) return;
+        if (action === 'fit') {
+          cam.userMoved = false;
+        } else {
+          const factor = action === 'in' ? 0.62 : 1.62;
+          cam.spanLon = Math.max(0.005, Math.min(160, (cam.spanLon || 0.1) * factor));
+          cam.userMoved = true;
+        }
+        redrawNavMapByKind(kind);
+      }
+
+      function bindInteractiveNavMap(wrapEl, kind) {
+        if (!wrapEl || wrapEl.dataset.navBound === '1') return;
+        wrapEl.dataset.navBound = '1';
+        const getCam = () => (kind === 'poi' ? RT.poiMapCam : RT.tripMapCam);
+
+        const screenToGeo = (px, py, w, h, cam) => {
+          const pxPerDegLon = w / cam.spanLon;
+          const cMercY = mercY(cam.centerLat);
+          const radPerDeg = Math.PI / 180;
+          const lo = cam.centerLon + (px - w / 2) / pxPerDegLon;
+          const mY = cMercY - ((py - h / 2) / pxPerDegLon) * radPerDeg;
+          const la = Math.max(-82, Math.min(82, (2 * Math.atan(Math.exp(mY)) - Math.PI / 2) / radPerDeg));
+          return { lon: lo, lat: la };
+        };
+
+        wrapEl.addEventListener('wheel', e => {
+          e.preventDefault();
+          const cam = getCam();
+          if (!cam) return;
+          const rect = wrapEl.getBoundingClientRect();
+          const px = e.clientX - rect.left, py = e.clientY - rect.top;
+          const w = rect.width || 380, h = rect.height || 225;
+          const anchor = screenToGeo(px, py, w, h, cam);
+          const factor = e.deltaY < 0 ? 0.76 : 1.32;
+          const newSpan = Math.max(0.005, Math.min(160, cam.spanLon * factor));
+          const newPxPerDeg = w / newSpan;
+          const radPerDeg = Math.PI / 180;
+          cam.spanLon = newSpan;
+          cam.centerLon = anchor.lon - (px - w / 2) / newPxPerDeg;
+          const targetMercY = mercY(anchor.lat) + ((py - h / 2) / newPxPerDeg) * radPerDeg;
+          cam.centerLat = Math.max(-82, Math.min(82, (2 * Math.atan(Math.exp(targetMercY)) - Math.PI / 2) / radPerDeg));
+          cam.userMoved = true;
+          redrawNavMapByKind(kind);
+        }, { passive: false });
+
+        wrapEl.addEventListener('dblclick', e => {
+          if (e.target.closest('.nav-map-ctrls')) return;
+          e.preventDefault();
+          const cam = getCam();
+          if (!cam) return;
+          const rect = wrapEl.getBoundingClientRect();
+          const px = e.clientX - rect.left, py = e.clientY - rect.top;
+          const w = rect.width || 380, h = rect.height || 225;
+          const anchor = screenToGeo(px, py, w, h, cam);
+          cam.centerLon = anchor.lon;
+          cam.centerLat = anchor.lat;
+          cam.spanLon = Math.max(0.005, cam.spanLon * 0.52);
+          cam.userMoved = true;
+          redrawNavMapByKind(kind);
+        });
+
+        let pinchDist0 = 0, pinchSpan0 = 0.1, pinchAnchor = null;
+        wrapEl.addEventListener('touchstart', e => {
+          if (e.touches.length === 2) {
+            const cam = getCam();
+            if (!cam) return;
+            const rect = wrapEl.getBoundingClientRect();
+            const t0 = e.touches[0], t1 = e.touches[1];
+            pinchDist0 = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+            pinchSpan0 = cam.spanLon;
+            const mx = (t0.clientX + t1.clientX) / 2 - rect.left;
+            const my = (t0.clientY + t1.clientY) / 2 - rect.top;
+            pinchAnchor = screenToGeo(mx, my, rect.width || 380, rect.height || 225, cam);
+          }
+        }, { passive: true });
+
+        wrapEl.addEventListener('touchmove', e => {
+          if (e.touches.length === 2 && pinchDist0 > 0 && pinchAnchor) {
+            e.preventDefault();
+            const cam = getCam();
+            if (!cam) return;
+            const rect = wrapEl.getBoundingClientRect();
+            const w = rect.width || 380, h = rect.height || 225;
+            const t0 = e.touches[0], t1 = e.touches[1];
+            const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+            const newSpan = Math.max(0.005, Math.min(160, pinchSpan0 * (pinchDist0 / dist)));
+            const mx = (t0.clientX + t1.clientX) / 2 - rect.left;
+            const my = (t0.clientY + t1.clientY) / 2 - rect.top;
+            const newPxPerDeg = w / newSpan;
+            const radPerDeg = Math.PI / 180;
+            cam.spanLon = newSpan;
+            cam.centerLon = pinchAnchor.lon - (mx - w / 2) / newPxPerDeg;
+            const targetMercY = mercY(pinchAnchor.lat) + ((my - h / 2) / newPxPerDeg) * radPerDeg;
+            cam.centerLat = Math.max(-82, Math.min(82, (2 * Math.atan(Math.exp(targetMercY)) - Math.PI / 2) / radPerDeg));
+            cam.userMoved = true;
+            redrawNavMapByKind(kind);
+          }
+        }, { passive: false });
+
+        wrapEl.addEventListener('touchend', () => { pinchDist0 = 0; pinchAnchor = null; });
+
+        let dragging = false, lastX = 0, lastY = 0;
+        wrapEl.addEventListener('pointerdown', e => {
+          if (e.target.closest('.nav-map-ctrls')) return;
+          if (e.pointerType === 'touch' && !e.isPrimary) { dragging = false; return; }
+          dragging = true;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          try { wrapEl.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+
+        wrapEl.addEventListener('pointermove', e => {
+          if (!dragging || pinchDist0 > 0) return;
+          const cam = getCam();
+          if (!cam) return;
+          const rect = wrapEl.getBoundingClientRect();
+          const w = rect.width || 380;
+          const dx = e.clientX - lastX, dy = e.clientY - lastY;
+          lastX = e.clientX; lastY = e.clientY;
+          const pxPerDegLon = w / cam.spanLon;
+          const radPerDeg = Math.PI / 180;
+          cam.centerLon -= dx / pxPerDegLon;
+          const targetMercY = mercY(cam.centerLat) + (dy / pxPerDegLon) * radPerDeg;
+          cam.centerLat = Math.max(-82, Math.min(82, (2 * Math.atan(Math.exp(targetMercY)) - Math.PI / 2) / radPerDeg));
+          cam.userMoved = true;
+          redrawNavMapByKind(kind);
+        });
+
+        const endDrag = e => {
+          if (!dragging) return;
+          dragging = false;
+          try { wrapEl.releasePointerCapture(e.pointerId); } catch (err) {}
+        };
+        wrapEl.addEventListener('pointerup', endDrag);
+        wrapEl.addEventListener('pointercancel', endDrag);
       }
 
       function saveCurrentTripToHistory() {
@@ -10062,55 +10689,55 @@
             <div style="display:grid;grid-template-columns:1.05fr 1fr;gap:14px;">
               <div class="glass-panel drive-speed-col" id="dmSpeedoBox" data-speedo-interactive="1" title="Double-click to switch Speedometer color scheme & scene (10 themes)" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;background:${spdSc.cardBg};border-color:${spdSc.cardBorder};">
                 <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                  <span style="font-size:11px;font-weight:800;color:${spdSc.unitColor};text-transform:uppercase;letter-spacing:0.08em;">Speedometer (Max 220 km/h)</span>
-                  <span id="dmSpeedoScenePill" style="font-size:9.5px;color:var(--text-secondary);font-weight:700;">${spdSc.icon} ${spdSc.name} (2× click)</span>
+                  <span style="font-size:calc(11px * var(--page-fs));font-weight:800;color:${spdSc.unitColor};text-transform:uppercase;letter-spacing:0.08em;">Speedometer (Max 220 km/h)</span>
+                  <span id="dmSpeedoScenePill" style="font-size:calc(9.5px * var(--page-fs));color:var(--text-secondary);font-weight:700;">${spdSc.icon} ${spdSc.name} (2× click)</span>
                 </div>
                 <div class="speed-dial-wrap" style="height:230px;max-height:230px;">
                   <div id="dmSpeedoSvgHolder" style="width:100%;height:100%;">${buildLuxurySpeedoSvg('modal')}</div>
                   <div class="speed-readout" style="bottom:9%;">
-                    <span class="tabular" id="dmSpeedVal" style="font-size:50px;font-weight:900;line-height:0.94;color:${spdSc.valColor};">${sp.val}</span>
-                    <span id="dmSpeedUnit" style="font-size:12px;font-weight:800;color:${spdSc.unitColor};text-transform:uppercase;letter-spacing:0.08em;">${sp.unit}</span>
+                    <span class="tabular" id="dmSpeedVal" style="font-size:calc(50px * var(--page-fs));font-weight:900;line-height:0.94;color:${spdSc.valColor};">${sp.val}</span>
+                    <span id="dmSpeedUnit" style="font-size:calc(12px * var(--page-fs));font-weight:800;color:${spdSc.unitColor};text-transform:uppercase;letter-spacing:0.08em;">${sp.unit}</span>
                   </div>
                 </div>
-                <div style="font-size:12px;color:var(--text-secondary);font-weight:700;">📍 ${esc(RT.gpsPlace || 'GPS Standby')}</div>
+                <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);font-weight:700;">📍 ${esc(RT.gpsPlace || 'GPS Standby')}</div>
               </div>
               <div style="display:flex;flex-direction:column;gap:12px;">
                 <div style="display:grid;grid-template-columns:1.25fr 0.85fr;gap:10px;">
                   <div class="glass-panel globe-box" id="dmGlobeBox" data-globe-scene="1" title="Double-click outside globe to switch Globe color scheme & scene (10 themes)" style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px;background:${glbSc.cardBg};border-color:${glbSc.cardBorder};">
                     <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
-                      <span id="dmGlobeModeTitle" style="font-size:10px;font-weight:800;color:${glbSc.badgeCol};text-transform:uppercase;">${globeModeLbl}</span>
+                      <span id="dmGlobeModeTitle" style="font-size:calc(10px * var(--page-fs));font-weight:800;color:${glbSc.badgeCol};text-transform:uppercase;">${globeModeLbl}</span>
                       <div style="display:flex;align-items:center;gap:4px;">
                         <div class="globe-zoom-pills">
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='globe'?'active':''}" data-set-globe-mode="globe">3D</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='country'?'active':''}" data-set-globe-mode="country">Country</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='state'?'active':''}" data-set-globe-mode="state">State</button>
                         </div>
-                        <button type="button" class="mini-chip accent" id="dmCenterGlobeBtn" style="padding:2px 6px;font-size:9.5px;">🎯</button>
+                        <button type="button" class="mini-chip accent" id="dmCenterGlobeBtn" style="padding:2px 6px;font-size:calc(9.5px * var(--page-fs));">🎯</button>
                       </div>
                     </div>
                     <div class="globe-canvas-wrap dm-globe-wrap ${RT.globeZoomMode!=='globe'?'map-rect':''}" data-globe-drag="1" title="Drag to spin/pan • Double-click on globe to zoom">
                       <canvas id="dmGlobeCanvas"></canvas>
                     </div>
-                    <div class="tabular" id="dmCoords" style="font-size:10.5px;color:var(--text-secondary);font-weight:700;">${RT.lat.toFixed(4)}°N, ${RT.lon.toFixed(4)}°E</div>
-                    <div id="dmGlobeScenePill" style="font-size:9px;color:var(--text-muted);">${glbSc.icon} ${glbSc.name} (2× outer)</div>
+                    <div class="tabular" id="dmCoords" style="font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);font-weight:700;">${RT.lat.toFixed(4)}°N, ${RT.lon.toFixed(4)}°E</div>
+                    <div id="dmGlobeScenePill" style="font-size:calc(9px * var(--page-fs));color:var(--text-muted);">${glbSc.icon} ${glbSc.name} (2× outer)</div>
                   </div>
                   <div class="glass-panel alt-visual-box" id="dmAltBox" data-alt-interactive="1" title="Double-click to switch Altitude scene & color scheme (10 themes)" style="display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:5px;padding:12px;background:${altSc.cardBg};border-color:${altSc.cardBorder};">
-                    <div style="font-size:10.5px;font-weight:800;color:${altSc.valColor};text-transform:uppercase;">Altitude</div>
+                    <div style="font-size:calc(10.5px * var(--page-fs));font-weight:800;color:${altSc.valColor};text-transform:uppercase;">Altitude</div>
                     <div id="dmAltSvgHolder" style="width:100%;height:106px;">${buildAltitudeVisualSvg('modal')}</div>
                     <div style="text-align:center;">
-                      <div class="tabular" id="dmAlt" style="font-size:18px;font-weight:900;color:${altSc.valColor};">${fmtAlt(RT.altM)}</div>
-                      <div id="dmAltZone" style="font-size:11px;color:var(--text-secondary);font-weight:700;">${getAltitudeZoneLabel(RT.altM)}</div>
-                      <div id="dmAltScenePill" style="font-size:9.5px;color:var(--text-muted);margin-top:2px;">${altSc.icon} ${altSc.name} (2× click)</div>
+                      <div class="tabular" id="dmAlt" style="font-size:calc(18px * var(--page-fs));font-weight:900;color:${altSc.valColor};">${fmtAlt(RT.altM)}</div>
+                      <div id="dmAltZone" style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);font-weight:700;">${getAltitudeZoneLabel(RT.altM)}</div>
+                      <div id="dmAltScenePill" style="font-size:calc(9.5px * var(--page-fs));color:var(--text-muted);margin-top:2px;">${altSc.icon} ${altSc.name} (2× click)</div>
                     </div>
                   </div>
                 </div>
                 <div class="glass-panel half-compass-wrap" id="dmCompassBox" data-compass-interactive="1" title="Double-click to switch 3D Compass color scheme & scene (10 themes)" style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 16px;background:${cmpSc.cardBg};border-color:${cmpSc.cardBorder};">
                   <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                    <span style="font-size:10.5px;font-weight:800;color:${cmpSc.pillText};text-transform:uppercase;">3D Half-Cut Compass</span>
-                    <span id="dmCompassScenePill" style="font-size:9.5px;color:var(--text-secondary);font-weight:700;">${cmpSc.icon} ${cmpSc.name} (2× click)</span>
+                    <span style="font-size:calc(10.5px * var(--page-fs));font-weight:800;color:${cmpSc.pillText};text-transform:uppercase;">3D Half-Cut Compass</span>
+                    <span id="dmCompassScenePill" style="font-size:calc(9.5px * var(--page-fs));color:var(--text-secondary);font-weight:700;">${cmpSc.icon} ${cmpSc.name} (2× click)</span>
                   </div>
                   <div id="dmCompassHolder" style="width:100%;display:flex;justify-content:center;">${buildHalfCutCompassHtml('dmCompassRing', 'width:240px;')}</div>
-                  <div class="compass-heading-pill tabular" id="dmHeading" style="font-size:14px;background:${cmpSc.pillBg};border-color:${cmpSc.pillBorder};color:${cmpSc.pillText};">${hDeg}° ${degToCardinal(hDeg)}</div>
+                  <div class="compass-heading-pill tabular" id="dmHeading" style="font-size:calc(14px * var(--page-fs));background:${cmpSc.pillBg};border-color:${cmpSc.pillBorder};color:${cmpSc.pillText};">${hDeg}° ${degToCardinal(hDeg)}</div>
                 </div>
               </div>
             </div>
@@ -10140,26 +10767,26 @@
           const liveWall = RT.poiLiveFetchedMs ? getZonedWallDate(new Date(RT.poiLiveFetchedMs), getActiveClockTimeZone()) : null;
           const liveTimeStr = liveWall ? `${pad2(liveWall.getHours())}:${pad2(liveWall.getMinutes())}:${pad2(liveWall.getSeconds())}` : '';
           const poiStatusHtml = RT.poiLiveLoading
-            ? `<span class="mini-chip accent" style="font-size:10.5px;">🔄 Updating live POIs near ${fmtCoord(RT.lat, RT.lon, 4)}...</span>`
+            ? `<span class="mini-chip accent" style="font-size:calc(10.5px * var(--page-fs));">🔄 Updating live POIs near ${fmtCoord(RT.lat, RT.lon, 4)}...</span>`
             : (RT.poiLiveFetchedMs && RT.poiLiveCount > 0 && !RT.poiLiveError
-              ? `<span class="mini-chip live-ok" style="font-size:10.5px;">● LIVE OSM (${liveTimeStr}) • ${RT.poiLiveCount} real nearby @ ${fmtCoord(RT.lat, RT.lon, 4)}</span>`
-              : `<span class="mini-chip" style="font-size:10.5px;">● GPS ${fmtCoord(RT.lat, RT.lon, 4)}${RT.poiLiveError ? ' (' + esc(RT.poiLiveError) + ' — offline fallback)' : ''}</span>`);
+              ? `<span class="mini-chip live-ok" style="font-size:calc(10.5px * var(--page-fs));">● LIVE OSM (${liveTimeStr}) • ${RT.poiLiveCount} real nearby @ ${fmtCoord(RT.lat, RT.lon, 4)}</span>`
+              : `<span class="mini-chip" style="font-size:calc(10.5px * var(--page-fs));">● GPS ${fmtCoord(RT.lat, RT.lon, 4)}${RT.poiLiveError ? ' (' + esc(RT.poiLiveError) + ' — offline fallback)' : ''}</span>`);
 
           body.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div style="display:flex;flex-direction:column;gap:4px;">
-                <div style="font-size:12px;font-weight:800;color:var(--accent);">25 Categories × 4 Nearest Results • 📍 ${esc(RT.gpsPlace || 'Live GPS')}</div>
+                <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);">25 Categories × 4 Nearest Results • 📍 ${esc(RT.gpsPlace || 'Live GPS')}</div>
                 <div class="tabular">${poiStatusHtml}</div>
               </div>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="mini-chip accent" id="poiRefreshLiveBtn" style="height:32px;padding:0 10px;font-size:11px;" title="Immediately sync latest GPS and fetch live POIs">${RT.poiLiveLoading ? '⏳ Syncing' : '↻ Refresh'}</button>
-                <button type="button" class="mini-chip ${RT.poiReorderMode?'accent':''}" id="poiReorderToggleBtn" style="height:32px;padding:0 10px;font-size:11px;">${RT.poiReorderMode ? '✓ Done Reordering' : '⇅ Reorder Tabs'}</button>
-                ${RT.poiReorderMode ? `<button type="button" class="mini-chip" id="poiResetOrderBtn" style="height:32px;padding:0 9px;font-size:11px;">↺ Reset</button>` : ''}
+                <button type="button" class="mini-chip accent" id="poiRefreshLiveBtn" style="height:32px;padding:0 10px;font-size:calc(11px * var(--page-fs));" title="Immediately sync latest GPS and fetch live POIs">${RT.poiLiveLoading ? '⏳ Syncing' : '↻ Refresh'}</button>
+                <button type="button" class="mini-chip ${RT.poiReorderMode?'accent':''}" id="poiReorderToggleBtn" style="height:32px;padding:0 10px;font-size:calc(11px * var(--page-fs));">${RT.poiReorderMode ? '✓ Done Reordering' : '⇅ Reorder Tabs'}</button>
+                ${RT.poiReorderMode ? `<button type="button" class="mini-chip" id="poiResetOrderBtn" style="height:32px;padding:0 9px;font-size:calc(11px * var(--page-fs));">↺ Reset</button>` : ''}
                 <input type="search" class="inp" id="poiSearchInp" value="${esc(RT.poiSearch || '')}" placeholder="Search POI or category..." style="height:34px;width:190px;" autocomplete="off">
               </div>
             </div>
 
-            ${RT.poiReorderMode ? `<div style="font-size:11px;color:var(--accent);background:rgba(56,189,248,0.10);border:1px dashed var(--accent-border);border-radius:10px;padding:6px 10px;">Drag any category tab left or right to re-arrange — the POI listing below follows the exact same sequence automatically.</div>` : ''}
+            ${RT.poiReorderMode ? `<div style="font-size:calc(11px * var(--page-fs));color:var(--accent);background:rgba(56,189,248,0.10);border:1px dashed var(--accent-border);border-radius:10px;padding:6px 10px;">Drag any category tab left or right to re-arrange — the POI listing below follows the exact same sequence automatically.</div>` : ''}
 
             <div class="poi-cat-bar" id="poiCatBar">
               <button type="button" class="poi-cat-pill ${RT.poiActiveCat==='ALL'?'active':''}" data-poi-cat="ALL">✦ All 25</button>
@@ -10167,18 +10794,25 @@
             </div>
 
             <div class="glass-panel poi-map-panel">
-              <div class="poi-map-canvas-box"><canvas id="poiInlineMapCanvas"></canvas></div>
+              <div class="poi-map-canvas-box nav-map-interactive" id="poiInlineMapWrap" title="Drag to pan • Pinch or scroll to zoom • 2× tap to zoom in">
+                <canvas id="poiInlineMapCanvas"></canvas>
+                <div class="nav-map-ctrls">
+                  <button type="button" class="nav-map-btn" data-map-ctrl="poi:in" title="Zoom in">+</button>
+                  <button type="button" class="nav-map-btn" data-map-ctrl="poi:out" title="Zoom out">−</button>
+                  <button type="button" class="nav-map-btn" data-map-ctrl="poi:fit" title="Fit GPS & POI route" style="font-size:calc(10px * var(--page-fs));">🎯 Fit</button>
+                </div>
+              </div>
               <div style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
                 <div style="display:flex;flex-direction:column;gap:4px;">
-                  <div style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">${selectedPoi.catIcon} ${esc(selectedPoi.catLabel)} — Selected POI</div>
-                  <div style="font-size:16px;font-weight:900;">${esc(selectedPoi.name)}</div>
-                  <div style="font-size:12px;color:var(--text-secondary);">📍 ${esc(selectedPoi.addr)}</div>
+                  <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">${selectedPoi.catIcon} ${esc(selectedPoi.catLabel)} — Selected POI</div>
+                  <div style="font-size:calc(16px * var(--page-fs));font-weight:900;">${esc(selectedPoi.name)}</div>
+                  <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">📍 ${esc(selectedPoi.addr)}</div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;" class="tabular">
                     <span class="mini-chip live-ok">${fmtDist(selectedPoi.distKm)}</span>
                     <span class="mini-chip accent">~${selectedPoi.etaMin} min drive</span>
                     <span class="mini-chip">${Math.round(selectedPoi.bearing)}° ${degToCardinal(selectedPoi.bearing)}</span>
                   </div>
-                  <div class="tabular" style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">GPS: ${selectedPoi.lat.toFixed(5)}, ${selectedPoi.lon.toFixed(5)}</div>
+                  <div class="tabular" style="font-size:calc(10.5px * var(--page-fs));color:var(--text-muted);margin-top:2px;">GPS: ${selectedPoi.lat.toFixed(5)}, ${selectedPoi.lon.toFixed(5)}</div>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:6px;">
                   <button type="button" class="btn-primary" data-nav-url="${esc(gmapsNavUrl)}" data-nav-title="Google Maps → ${esc(selectedPoi.name)}">🧭 Navigate (Google Maps)</button>
@@ -10195,16 +10829,16 @@
                 <div class="poi-cat-group">
                   <div class="poi-cat-group-head">
                     <span>${cat.icon} ${esc(cat.label)}</span>
-                    <span style="font-size:10px;color:var(--text-secondary);">4 Nearest • Tap to map &amp; navigate</span>
+                    <span style="font-size:calc(10px * var(--page-fs));color:var(--text-secondary);">4 Nearest • Tap to map &amp; navigate</span>
                   </div>
                   <div class="poi-item-grid">
                     ${cat.items.map((it, idx) => `
                       <button type="button" class="poi-card ${it.id === selectedPoi.id ? 'selected' : ''}" data-poi-select="${it.id}">
                         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;width:100%;">
-                          <span style="font-size:12.5px;font-weight:800;line-height:1.25;">${idx + 1}. ${esc(it.name)} ${it.isLive ? '<span style="font-size:8.5px;font-weight:900;color:#34d399;background:rgba(16,185,129,0.18);border:1px solid rgba(52,211,153,0.4);padding:0.5px 4px;border-radius:4px;vertical-align:middle;">LIVE</span>' : ''}</span>
-                          <span class="tabular" style="font-size:11.5px;font-weight:800;color:#6ee7b7;white-space:nowrap;">${fmtDist(it.distKm)}</span>
+                          <span style="font-size:calc(12.5px * var(--page-fs));font-weight:800;line-height:1.25;">${idx + 1}. ${esc(it.name)} ${it.isLive ? '<span style="font-size:calc(8.5px * var(--page-fs));font-weight:900;color:#34d399;background:rgba(16,185,129,0.18);border:1px solid rgba(52,211,153,0.4);padding:0.5px 4px;border-radius:4px;vertical-align:middle;">LIVE</span>' : ''}</span>
+                          <span class="tabular" style="font-size:calc(11.5px * var(--page-fs));font-weight:800;color:#6ee7b7;white-space:nowrap;">${fmtDist(it.distKm)}</span>
                         </div>
-                        <div style="display:flex;justify-content:space-between;align-items:center;width:100%;font-size:10.5px;color:var(--text-secondary);">
+                        <div style="display:flex;justify-content:space-between;align-items:center;width:100%;font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);">
                           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.addr)}</span>
                           <span style="color:var(--accent);font-weight:700;flex-shrink:0;margin-left:6px;">Map ›</span>
                         </div>
@@ -10216,84 +10850,50 @@
             </div>
           `;
           attachPoiCatReorderDrag();
+          bindInteractiveNavMap(document.getElementById('poiInlineMapWrap'), 'poi');
           requestAnimationFrame(() => drawPoiMapCanvas(document.getElementById('poiInlineMapCanvas'), selectedPoi, siblingPois));
         } else {
-          // TRIP LOG TAB: Live Odometer + Latest 100 Trips History (Latest -> Older) + Exact Start/End Coordinates + Route Map
-          if (!Array.isArray(S.tripHistory) || !S.tripHistory.length) S.tripHistory = buildSeedTrips();
+          // TRIP LOG TAB: Live Odometer + Latest 100 Trips History (Latest -> Older) + Individual & Global Delete + Pan/Zoom Detailed Map
+          if (!Array.isArray(S.tripHistory)) S.tripHistory = S.tripHistoryCleared ? [] : buildSeedTrips();
           const trips = S.tripHistory.slice(0, 100).map(normalizeTripRecord);
-          let selTrip = trips.find(x => x.id === RT.selectedTripId) || trips[0];
-          RT.selectedTripId = selTrip.id;
-          const sLat = selTrip.startLat, sLon = selTrip.startLon;
-          const eLat = selTrip.endLat, eLon = selTrip.endLon;
-          const gmapsRouteUrl = `https://www.google.com/maps/dir/?api=1&origin=${sLat.toFixed(6)},${sLon.toFixed(6)}&destination=${eLat.toFixed(6)},${eLon.toFixed(6)}&travelmode=driving`;
+          let selTrip = trips.length ? (trips.find(x => x.id === RT.selectedTripId) || trips[0]) : null;
+          RT.selectedTripId = selTrip ? selTrip.id : '';
           const curStartLat = RT.tripStartLat != null ? RT.tripStartLat : (RT.currentTripPoints[0]?.[0] ?? RT.lat);
           const curStartLon = RT.tripStartLon != null ? RT.tripStartLon : (RT.currentTripPoints[0]?.[1] ?? RT.lon);
 
-          body.innerHTML = `
-            <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                <div style="display:grid;grid-template-columns:repeat(3,minmax(90px,1fr));gap:10px;text-align:center;flex:1;" class="tabular">
-                  <div><div class="d-stat-k">Current Trip</div><div style="font-size:20px;font-weight:900;color:var(--accent);">${fmtDist(RT.tripKm)}</div></div>
-                  <div><div class="d-stat-k">Max Speed</div><div style="font-size:20px;font-weight:900;">${fmtSpeed(RT.maxKmh).val} ${sp.unit}</div></div>
-                  <div><div class="d-stat-k">Duration</div><div style="font-size:20px;font-weight:900;">${Math.floor(RT.tripSec/60)} min</div></div>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="btn-primary" id="saveCurrentTripBtn">💾 Save Trip to Log</button>
-                  <button type="button" class="btn-danger" id="resetTripBtn">↺ Reset Odometer</button>
-                </div>
-              </div>
-              <div class="tabular" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);font-size:11px;color:var(--text-secondary);">
-                <span>🟢 <strong style="color:#6ee7b7;">Live Start (A):</strong> ${fmtCoord(curStartLat, curStartLon, 5)}</span>
-                <span>🔴 <strong style="color:#fda4af;">Current GPS (B):</strong> ${fmtCoord(RT.lat, RT.lon, 5)}</span>
-              </div>
-            </div>
-
-            <div class="trip-split">
-              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;padding:12px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">🛣 Latest 100 Trips History (${trips.length}/100)</span>
-                  <span style="font-size:10px;color:var(--text-secondary);">Latest → Older • Tap for map</span>
-                </div>
-                <div class="trip-list">
-                  ${trips.map((tr, idx) => `
-                    <button type="button" class="trip-row ${tr.id === selTrip.id ? 'active' : ''}" data-trip-id="${tr.id}">
-                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                        <span style="font-size:12.5px;font-weight:800;">#${idx + 1} ${esc(tr.origin)} → ${esc(tr.destination)}</span>
-                        <span class="tabular" style="font-size:12px;font-weight:800;color:#6ee7b7;white-space:nowrap;">${fmtDist(tr.distKm)}</span>
-                      </div>
-                      <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--text-secondary);" class="tabular">
-                        <span>📅 ${esc(tr.dateStr)} · ${esc(tr.timeStr)}</span>
-                        <span>${tr.durationMin}m · Avg ${fmtSpeed(tr.avgKmh).val} · Max ${fmtSpeed(tr.maxKmh).val} ${sp.unit}</span>
-                      </div>
-                      <div class="tabular" style="font-size:10px;color:var(--text-muted);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-                        <span>🟢 A: ${fmtCoord(tr.startLat, tr.startLon, 5)}</span>
-                        <span>🔴 B: ${fmtCoord(tr.endLat, tr.endLon, 5)}</span>
-                      </div>
-                    </button>
-                  `).join('')}
-                </div>
-              </div>
-
+          let rightPanelHtml = '';
+          if (selTrip) {
+            const sLat = selTrip.startLat, sLon = selTrip.startLon;
+            const eLat = selTrip.endLat, eLon = selTrip.endLon;
+            const gmapsRouteUrl = `https://www.google.com/maps/dir/?api=1&origin=${sLat.toFixed(6)},${sLon.toFixed(6)}&destination=${eLat.toFixed(6)},${eLon.toFixed(6)}&travelmode=driving`;
+            rightPanelHtml = `
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;padding:12px;">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
                   <div>
-                    <div style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">Trip Route Details &amp; Travel Map</div>
-                    <div style="font-size:15px;font-weight:900;margin-top:2px;">${esc(selTrip.origin)} → ${esc(selTrip.destination)}</div>
-                    <div style="font-size:11px;color:var(--text-secondary);" class="tabular">📅 ${esc(selTrip.dateStr)} at ${esc(selTrip.timeStr)} • ${selTrip.points.length} GPS Waypoints</div>
+                    <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">Trip Route Details &amp; Travel Map</div>
+                    <div style="font-size:calc(15px * var(--page-fs));font-weight:900;margin-top:2px;">${esc(selTrip.origin)} → ${esc(selTrip.destination)}</div>
+                    <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);" class="tabular">📅 ${esc(selTrip.dateStr)} at ${esc(selTrip.timeStr)} • ${selTrip.points.length} GPS Waypoints • Drag/Pinch Map</div>
                   </div>
-                  <button type="button" class="btn-primary" style="height:32px;padding:0 10px;font-size:11px;" data-nav-url="${esc(gmapsRouteUrl)}" data-nav-title="Route: ${esc(selTrip.origin)} → ${esc(selTrip.destination)}">🗺 Google Maps</button>
+                  <button type="button" class="btn-primary" style="height:32px;padding:0 10px;font-size:calc(11px * var(--page-fs));flex-shrink:0;" data-nav-url="${esc(gmapsRouteUrl)}" data-nav-title="Route: ${esc(selTrip.origin)} → ${esc(selTrip.destination)}">🗺 Google Maps</button>
                 </div>
-                <div class="trip-route-canvas-box"><canvas id="tripRouteCanvas"></canvas></div>
+                <div class="trip-route-canvas-box nav-map-interactive" id="tripRouteMapWrap" title="Drag to pan • Pinch or scroll to zoom • 2× tap to zoom in">
+                  <canvas id="tripRouteCanvas"></canvas>
+                  <div class="nav-map-ctrls">
+                    <button type="button" class="nav-map-btn" data-map-ctrl="trip:in" title="Zoom in">+</button>
+                    <button type="button" class="nav-map-btn" data-map-ctrl="trip:out" title="Zoom out">−</button>
+                    <button type="button" class="nav-map-btn" data-map-ctrl="trip:fit" title="Fit full route" style="font-size:calc(10px * var(--page-fs));">🎯 Fit</button>
+                  </div>
+                </div>
                 <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;" class="tabular">
                   <div class="d-stat" style="text-align:left;padding:7px 9px;border-color:rgba(16,185,129,0.34);background:rgba(16,185,129,0.08);">
                     <div class="d-stat-k" style="color:#6ee7b7;">🟢 Start Point (A)</div>
-                    <div style="font-size:11.5px;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(selTrip.origin)}</div>
-                    <div style="font-size:11px;font-weight:700;color:#a7f3d0;margin-top:1px;">${fmtCoord(sLat, sLon, 5)}</div>
+                    <div style="font-size:calc(11.5px * var(--page-fs));font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(selTrip.origin)}</div>
+                    <div style="font-size:calc(11px * var(--page-fs));font-weight:700;color:#a7f3d0;margin-top:1px;">${fmtCoord(sLat, sLon, 5)}</div>
                   </div>
                   <div class="d-stat" style="text-align:left;padding:7px 9px;border-color:rgba(244,63,94,0.34);background:rgba(244,63,94,0.08);">
                     <div class="d-stat-k" style="color:#fda4af;">🔴 End Point (B)</div>
-                    <div style="font-size:11.5px;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(selTrip.destination)}</div>
-                    <div style="font-size:11px;font-weight:700;color:#fecdd3;margin-top:1px;">${fmtCoord(eLat, eLon, 5)}</div>
+                    <div style="font-size:calc(11.5px * var(--page-fs));font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(selTrip.destination)}</div>
+                    <div style="font-size:calc(11px * var(--page-fs));font-weight:700;color:#fecdd3;margin-top:1px;">${fmtCoord(eLat, eLon, 5)}</div>
                   </div>
                 </div>
                 <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center;" class="tabular">
@@ -10303,9 +10903,73 @@
                   <div class="d-stat"><div class="d-stat-k">Elev Gain</div><div class="d-stat-v">${fmtAlt(selTrip.elevGainM || 35)}</div></div>
                 </div>
               </div>
+            `;
+          } else {
+            rightPanelHtml = `
+              <div class="glass-panel" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px;text-align:center;min-height:280px;">
+                <div style="font-size:calc(32px * var(--page-fs));">🛣</div>
+                <div style="font-size:calc(15px * var(--page-fs));font-weight:800;">Trip History Empty</div>
+                <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">Tap <strong>Save Trip to Log</strong> above to record your live GPS journey with exact Start &amp; End coordinates.</div>
+                <button type="button" class="btn-ghost" id="restoreSeedTripsBtn" style="height:34px;margin-top:4px;">↺ Restore Sample Trips (100)</button>
+              </div>
+            `;
+          }
+
+          body.innerHTML = `
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <div style="display:grid;grid-template-columns:repeat(3,minmax(90px,1fr));gap:10px;text-align:center;flex:1;" class="tabular">
+                  <div><div class="d-stat-k">Current Trip</div><div style="font-size:calc(20px * var(--page-fs));font-weight:900;color:var(--accent);">${fmtDist(RT.tripKm)}</div></div>
+                  <div><div class="d-stat-k">Max Speed</div><div style="font-size:calc(20px * var(--page-fs));font-weight:900;">${fmtSpeed(RT.maxKmh).val} ${sp.unit}</div></div>
+                  <div><div class="d-stat-k">Duration</div><div style="font-size:calc(20px * var(--page-fs));font-weight:900;">${Math.floor(RT.tripSec/60)} min</div></div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-primary" id="saveCurrentTripBtn">💾 Save Trip to Log</button>
+                  <button type="button" class="btn-danger" id="resetTripBtn">↺ Reset Odometer</button>
+                </div>
+              </div>
+              <div class="tabular" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">
+                <span>🟢 <strong style="color:#6ee7b7;">Live Start (A):</strong> ${fmtCoord(curStartLat, curStartLon, 5)}</span>
+                <span>🔴 <strong style="color:#fda4af;">Current GPS (B):</strong> ${fmtCoord(RT.lat, RT.lon, 5)}</span>
+              </div>
+            </div>
+
+            <div class="trip-split">
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;padding:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">🛣 Trip History (${trips.length}/100)</span>
+                  <button type="button" class="btn-danger" id="clearAllTripsBtn" ${trips.length === 0 ? 'disabled style="height:28px;padding:0 10px;font-size:calc(10.5px * var(--page-fs));opacity:0.4;cursor:default;"' : 'style="height:28px;padding:0 10px;font-size:calc(10.5px * var(--page-fs));"'}>${RT.confirmClearTrips ? `⚠ Confirm Clear All (${trips.length})?` : '🗑 Clear All'}</button>
+                </div>
+                <div class="trip-list">
+                  ${trips.length ? trips.map((tr, idx) => `
+                    <div role="button" tabindex="0" class="trip-row ${selTrip && tr.id === selTrip.id ? 'active' : ''}" data-trip-id="${tr.id}">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                        <span style="font-size:calc(12.5px * var(--page-fs));font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">#${idx + 1} ${esc(tr.origin)} → ${esc(tr.destination)}</span>
+                        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                          <span class="tabular" style="font-size:calc(12px * var(--page-fs));font-weight:800;color:#6ee7b7;white-space:nowrap;">${fmtDist(tr.distKm)}</span>
+                          <button type="button" class="trip-del-btn" data-trip-del="${tr.id}" title="Delete this trip record" aria-label="Delete trip">✕</button>
+                        </div>
+                      </div>
+                      <div style="display:flex;justify-content:space-between;font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);" class="tabular">
+                        <span>📅 ${esc(tr.dateStr)} · ${esc(tr.timeStr)}</span>
+                        <span>${tr.durationMin}m · Avg ${fmtSpeed(tr.avgKmh).val} · Max ${fmtSpeed(tr.maxKmh).val} ${sp.unit}</span>
+                      </div>
+                      <div class="tabular" style="font-size:calc(10px * var(--page-fs));color:var(--text-muted);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                        <span>🟢 A: ${fmtCoord(tr.startLat, tr.startLon, 5)}</span>
+                        <span>🔴 B: ${fmtCoord(tr.endLat, tr.endLon, 5)}</span>
+                      </div>
+                    </div>
+                  `).join('') : `<div style="padding:18px 8px;text-align:center;font-size:calc(12px * var(--page-fs));color:var(--text-muted);">No saved trips in history.</div>`}
+                </div>
+              </div>
+
+              ${rightPanelHtml}
             </div>
           `;
-          requestAnimationFrame(() => drawTripRouteCanvas(document.getElementById('tripRouteCanvas'), selTrip));
+          if (selTrip) {
+            bindInteractiveNavMap(document.getElementById('tripRouteMapWrap'), 'trip');
+            requestAnimationFrame(() => drawTripRouteCanvas(document.getElementById('tripRouteCanvas'), selTrip));
+          }
         }
       }
 
@@ -10326,24 +10990,24 @@
           const rows = [['imsak','Imsak'],['subuh','Subuh'],['syuruk','Syuruk'],['zohor','Zohor'],['asar','Asar'],['maghrib','Maghrib'],['isyak','Isyak']];
           body.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-              <div style="font-size:13px;font-weight:700;color:#6ee7b7;">${hijri.full}</div>
+              <div style="font-size:calc(13px * var(--page-fs));font-weight:700;color:#6ee7b7;">${hijri.full}</div>
               <select class="inp" id="ethJakimSel" style="height:34px;">
                 ${JAKIM_ZONES.map(z => `<option value="${z.code}" ${z.code===S.jakimZone?'selected':''}>${z.code} — ${z.name}</option>`).join('')}
               </select>
             </div>
             <div class="glass-panel" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;text-align:center;" class="tabular">
-              ${rows.map(([k,lbl]) => `<div class="e-cell"><div class="e-cell-k">${lbl}</div><div class="e-cell-v" style="font-size:14px;">${sol.times[k]}</div></div>`).join('')}
+              ${rows.map(([k,lbl]) => `<div class="e-cell"><div class="e-cell-k">${lbl}</div><div class="e-cell-v" style="font-size:calc(14px * var(--page-fs));">${sol.times[k]}</div></div>`).join('')}
             </div>
             <div style="display:grid;grid-template-columns:1fr 1.3fr;gap:12px;">
               <div class="glass-panel" style="display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;">
-                <div style="font-size:11px;font-weight:800;color:#6ee7b7;text-transform:uppercase;">Qibla Direction (Kaaba)</div>
-                <div style="font-size:26px;font-weight:900;color:#fff;" class="tabular">291.6° WNW</div>
-                <div style="font-size:12px;color:var(--text-secondary);">Distance: ${fmtDist(6912)} from ${sol.zone.name}</div>
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:#6ee7b7;text-transform:uppercase;">Qibla Direction (Kaaba)</div>
+                <div style="font-size:calc(26px * var(--page-fs));font-weight:900;color:#fff;" class="tabular">291.6° WNW</div>
+                <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">Distance: ${fmtDist(6912)} from ${sol.zone.name}</div>
               </div>
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:5px;">
-                <div style="font-size:11px;font-weight:800;color:#6ee7b7;text-transform:uppercase;">Doa Menaiki Kenderaan (Car Travel Du'a)</div>
-                <div style="font-size:16px;font-weight:700;text-align:right;color:#fde68a;line-height:1.6;">سُبْحَانَ الَّذِي سَخَّرَ لَنَا هَذَا وَمَا كُنَّا لَهُ مُقْرِنِينَ وَإِنَّا إِلَى رَبِّنَا لَمُنْقَلِبُونَ</div>
-                <div style="font-size:11.5px;color:var(--text-secondary);">"Subhanallazi sakh-khara lana haza wa ma kunna lahu muqrinin, wa inna ila Rabbina lamunqalibun."</div>
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:#6ee7b7;text-transform:uppercase;">Doa Menaiki Kenderaan (Car Travel Du'a)</div>
+                <div style="font-size:calc(16px * var(--page-fs));font-weight:700;text-align:right;color:#fde68a;line-height:1.6;">سُبْحَانَ الَّذِي سَخَّرَ لَنَا هَذَا وَمَا كُنَّا لَهُ مُقْرِنِينَ وَإِنَّا إِلَى رَبِّنَا لَمُنْقَلِبُونَ</div>
+                <div style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);">"Subhanallazi sakh-khara lana haza wa ma kunna lahu muqrinin, wa inna ila Rabbina lamunqalibun."</div>
               </div>
             </div>
           `;
@@ -10394,7 +11058,7 @@
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;padding:12px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                   <button type="button" class="btn-ghost" id="tsCalPrevM" style="height:32px;padding:0 10px;">◀</button>
-                  <div style="font-size:14px;font-weight:800;color:#fde68a;">${mLbl} (农历月历)</div>
+                  <div style="font-size:calc(14px * var(--page-fs));font-weight:800;color:#fde68a;">${mLbl} (农历月历)</div>
                   <button type="button" class="btn-ghost" id="tsCalNextM" style="height:32px;padding:0 10px;">▶</button>
                 </div>
                 <div class="ts-cal-grid">
@@ -10421,28 +11085,28 @@
             ${calHtml}
             <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:12px;">
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:6px;">
-                <div style="font-size:11px;font-weight:800;color:#fda4af;">二十四节气 • ${al.yearName}年(${al.zodiac}) ${al.lunarMonth}${al.lunarDay} • ${al.dayGz}日 (${al.officer})</div>
-                <div style="font-size:22px;font-weight:900;color:#fde68a;">${al.solarTerm.zh} • ${al.solarTerm.en}</div>
-                <div style="font-size:12.5px;color:var(--text-secondary);">Next Term: <strong style="color:#fff;">${al.nextSolarTerm.zh} (${al.nextSolarTerm.en})</strong> in ${al.daysToNext}d • 冲煞: <strong style="color:#fda4af;">${al.chongSha}</strong></div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;font-size:12px;">
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:#fda4af;">二十四节气 • ${al.yearName}年(${al.zodiac}) ${al.lunarMonth}${al.lunarDay} • ${al.dayGz}日 (${al.officer})</div>
+                <div style="font-size:calc(22px * var(--page-fs));font-weight:900;color:#fde68a;">${al.solarTerm.zh} • ${al.solarTerm.en}</div>
+                <div style="font-size:calc(12.5px * var(--page-fs));color:var(--text-secondary);">Next Term: <strong style="color:#fff;">${al.nextSolarTerm.zh} (${al.nextSolarTerm.en})</strong> in ${al.daysToNext}d • 冲煞: <strong style="color:#fda4af;">${al.chongSha}</strong></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;font-size:calc(12px * var(--page-fs));">
                   <span style="padding:4px 9px;border-radius:8px;background:rgba(16,185,129,0.2);color:#6ee7b7;font-weight:700;">宜: ${al.yi}</span>
                   <span style="padding:4px 9px;border-radius:8px;background:rgba(244,63,94,0.2);color:#fda4af;font-weight:700;">忌: ${al.ji}</span>
                 </div>
               </div>
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:6px;">
-                <div style="font-size:11px;font-weight:800;color:#fde68a;">吉神方位 • LUCKY DEITY DIRECTIONS</div>
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:#fde68a;">吉神方位 • LUCKY DEITY DIRECTIONS</div>
                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;">
                   <div class="e-cell"><div class="e-cell-k">财神 Wealth</div><div class="e-cell-v" style="color:#fde68a;">${al.wealthDir}</div></div>
                   <div class="e-cell"><div class="e-cell-k">喜神 Joy</div><div class="e-cell-v" style="color:#fda4af;">${al.joyDir}</div></div>
                   <div class="e-cell"><div class="e-cell-k">福神 Bless</div><div class="e-cell-v" style="color:#6ee7b7;">${al.blessDir}</div></div>
                 </div>
-                <div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;">Lucky Numbers: <strong style="color:#fff;">${al.luckyNums}</strong> • Colors: <strong style="color:#fda4af;">${al.luckyColor}</strong></div>
+                <div style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);margin-top:4px;">Lucky Numbers: <strong style="color:#fff;">${al.luckyNums}</strong> • Colors: <strong style="color:#fda4af;">${al.luckyColor}</strong></div>
               </div>
             </div>
             <div class="glass-panel">
-              <div style="font-size:11px;font-weight:800;color:#fda4af;margin-bottom:8px;">十二时辰 • 12 SHICHEN AUSPICIOUS WINDOWS (${al.dayGz}日)</div>
+              <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:#fda4af;margin-bottom:8px;">十二时辰 • 12 SHICHEN AUSPICIOUS WINDOWS (${al.dayGz}日)</div>
               <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;">
-                ${al.shichen.map((s, i) => `<div class="e-cell ${i===curIdx?'active':''}" style="padding:6px 4px;border-color:${s.good?'rgba(52,211,153,0.32)':'rgba(244,63,94,0.22)'};"><div class="e-cell-v" style="font-size:11px;color:${s.good?'#a7f3d0':'#fda4af'};">${s.text}</div></div>`).join('')}
+                ${al.shichen.map((s, i) => `<div class="e-cell ${i===curIdx?'active':''}" style="padding:6px 4px;border-color:${s.good?'rgba(52,211,153,0.32)':'rgba(244,63,94,0.22)'};"><div class="e-cell-v" style="font-size:calc(11px * var(--page-fs));color:${s.good?'#a7f3d0':'#fda4af'};">${s.text}</div></div>`).join('')}
               </div>
             </div>
           `;
@@ -10463,15 +11127,15 @@
             </div>
             <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:12px;">
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:6px;">
-                <div style="font-size:11px;font-weight:800;color:#fdba74;text-transform:uppercase;">Daily Auspiciousness Windows</div>
-                <div style="display:flex;justify-content:space-between;font-size:12.5px;"><span style="color:#6ee7b7;font-weight:700;">நல்ல நேரம் (Nalla Neram)</span><span class="tabular">07:45–08:45 • 16:45–17:45</span></div>
-                <div style="display:flex;justify-content:space-between;font-size:12.5px;"><span style="color:#fda4af;font-weight:700;">ராகு காலம் (Rahu Kalam)</span><span class="tabular">${rahuByDay[dow]}</span></div>
-                <div style="display:flex;justify-content:space-between;font-size:12.5px;"><span style="color:#fcd34d;font-weight:700;">எமகண்டம் (Yamagandam)</span><span class="tabular">${yamaByDay[dow]}</span></div>
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:#fdba74;text-transform:uppercase;">Daily Auspiciousness Windows</div>
+                <div style="display:flex;justify-content:space-between;font-size:calc(12.5px * var(--page-fs));"><span style="color:#6ee7b7;font-weight:700;">நல்ல நேரம் (Nalla Neram)</span><span class="tabular">07:45–08:45 • 16:45–17:45</span></div>
+                <div style="display:flex;justify-content:space-between;font-size:calc(12.5px * var(--page-fs));"><span style="color:#fda4af;font-weight:700;">ராகு காலம் (Rahu Kalam)</span><span class="tabular">${rahuByDay[dow]}</span></div>
+                <div style="display:flex;justify-content:space-between;font-size:calc(12.5px * var(--page-fs));"><span style="color:#fcd34d;font-weight:700;">எமகண்டம் (Yamagandam)</span><span class="tabular">${yamaByDay[dow]}</span></div>
               </div>
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:6px;">
-                <div style="font-size:11px;font-weight:800;color:#fdba74;text-transform:uppercase;">Driver Guidance (சூலம் &amp; சந்திராஷ்டமம்)</div>
-                <div style="font-size:12.5px;"><strong>Soolam (சூலம்):</strong> North (வடக்கு) — Pariharam: Milk</div>
-                <div style="font-size:12.5px;"><strong>Chandrashtamam:</strong> Makara Rasi (மகரம்)</div>
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:#fdba74;text-transform:uppercase;">Driver Guidance (சூலம் &amp; சந்திராஷ்டமம்)</div>
+                <div style="font-size:calc(12.5px * var(--page-fs));"><strong>Soolam (சூலம்):</strong> North (வடக்கு) — Pariharam: Milk</div>
+                <div style="font-size:calc(12.5px * var(--page-fs));"><strong>Chandrashtamam:</strong> Makara Rasi (மகரம்)</div>
               </div>
             </div>
           `;
@@ -10485,17 +11149,17 @@
         const body = document.getElementById('matrixModalBody');
         body.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-            <div style="font-size:12px;font-weight:800;color:var(--accent);text-transform:uppercase;">7 One-Tap Matrix Presets</div>
+            <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">7 One-Tap Matrix Presets</div>
             <button type="button" class="btn-primary" id="enterLiveDragBtn">${RT.editMode ? '✓ Finish Live Drag & Resize' : '✥ Enter Live Drag & Resize Mode'}</button>
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:8px;">
             ${MATRIX_PRESETS.map(p => `<button type="button" class="btn-ghost" data-preset="${p.id}" style="justify-content:flex-start;">⊞ ${p.name}</button>`).join('')}
           </div>
-          <div style="font-size:12px;font-weight:800;color:var(--accent);text-transform:uppercase;margin-top:6px;">Toggle Homepage Elements</div>
+          <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;margin-top:6px;">Toggle Homepage Elements</div>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
             ${Object.keys(MODULE_META).map(id => `
               <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;">
-                <span style="font-size:13px;font-weight:700;">${MODULE_META[id].title}</span>
+                <span style="font-size:calc(13px * var(--page-fs));font-weight:700;">${MODULE_META[id].title}</span>
                 <button type="button" class="${S.layout[id].on?'btn-primary':'btn-ghost'}" data-toggle-mod="${id}" style="height:30px;padding:0 12px;">${S.layout[id].on?'ON':'OFF'}</button>
               </div>
             `).join('')}
@@ -10635,8 +11299,8 @@
           subEl.textContent = `${r.fileName || 'index.html'} • ${fmtBytes(r.sizeBytes)}`;
           bodyEl.innerHTML = `
             <div class="upd-alert-box ok">
-              <div style="font-size:13.5px;font-weight:800;color:#6ee7b7;">Verified Hot-Updatable Cockpit Release</div>
-              <div style="font-size:12px;color:var(--text-secondary);">${esc(r.reason)}</div>
+              <div style="font-size:calc(13.5px * var(--page-fs));font-weight:800;color:#6ee7b7;">Verified Hot-Updatable Cockpit Release</div>
+              <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">${esc(r.reason)}</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
                 <span class="mini-chip accent">Current: v${esc(CURRENT_MANIFEST.htmlVersion)}</span>
                 <span class="mini-chip live-ok">New: v${esc(r.htmlVersion)}</span>
@@ -10645,7 +11309,7 @@
             </div>
             ${r.notes ? `
               <div>
-                <div style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Release Notes</div>
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;margin-bottom:5px;">Release Notes</div>
                 <div class="upd-notes-box">${esc(r.notes)}</div>
               </div>
             ` : ''}
@@ -10660,8 +11324,8 @@
           subEl.textContent = `${r.fileName || 'Selected file'} cannot be hot-updated`;
           bodyEl.innerHTML = `
             <div class="upd-alert-box err">
-              <div style="font-size:13.5px;font-weight:800;color:#fda4af;">Cannot Install via Single-File HTML Updater</div>
-              <div style="font-size:12.5px;color:var(--text-primary);line-height:1.45;">${esc(r.reason || 'This file is not marked as hot-updatable.')}</div>
+              <div style="font-size:calc(13.5px * var(--page-fs));font-weight:800;color:#fda4af;">Cannot Install via Single-File HTML Updater</div>
+              <div style="font-size:calc(12.5px * var(--page-fs));color:var(--text-primary);line-height:1.45;">${esc(r.reason || 'This file is not marked as hot-updatable.')}</div>
               ${r.ok ? `
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
                   <span class="mini-chip">File Version: v${esc(r.htmlVersion)}</span>
@@ -10673,7 +11337,7 @@
             </div>
             ${r.notes ? `
               <div>
-                <div style="font-size:11px;font-weight:800;color:#fda4af;text-transform:uppercase;margin-bottom:5px;">Release / Developer Notes</div>
+                <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:#fda4af;text-transform:uppercase;margin-bottom:5px;">Release / Developer Notes</div>
                 <div class="upd-notes-box">${esc(r.notes)}</div>
               </div>
             ` : ''}
@@ -10727,7 +11391,7 @@
           body.innerHTML = `
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:12px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                <span style="font-size:13px;font-weight:700;">Permata Color Scheme</span>
+                <span style="font-size:calc(13px * var(--page-fs));font-weight:700;">Permata Color Scheme</span>
                 <select class="inp" id="setThemeSel">
                   ${window.PermataStandbyBridge ? `<option value="permata_app" ${S.themeId==='permata_app'?'selected':''}>★ Follow Permata App Theme</option>` : ''}
                   ${Object.values(PERMATA_THEMES).map(t => `<option value="${t.id}" ${t.id===S.themeId?'selected':''}>${t.name}</option>`).join('')}
@@ -10735,8 +11399,8 @@
               </div>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
                 <div>
-                  <div style="font-size:13px;font-weight:700;">Exclusive Ethnic Preference</div>
-                  <div style="font-size:11px;color:var(--text-secondary);">Hides all other ethnic widgets &amp; calendar overlays</div>
+                  <div style="font-size:calc(13px * var(--page-fs));font-weight:700;">Exclusive Ethnic Preference</div>
+                  <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Hides all other ethnic widgets &amp; calendar overlays</div>
                 </div>
                 <select class="inp" id="setEthnicSel">
                   <option value="malay" ${S.ethnic==='malay'?'selected':''}>Malay / Islamic (Waktu Solat)</option>
@@ -10746,23 +11410,23 @@
                 </select>
               </div>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                <span style="font-size:13px;font-weight:700;">Public Holidays Country</span>
+                <span style="font-size:calc(13px * var(--page-fs));font-weight:700;">Public Holidays Country</span>
                 <select class="inp" id="setHolSel">
                   ${HOLIDAY_COUNTRIES.map(c => `<option value="${c.code}" ${c.code===S.holidayCountry?'selected':''}>${c.name}</option>`).join('')}
                 </select>
               </div>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
                 <div>
-                  <div style="font-size:13px;font-weight:700;">Auto GPS Time Zone (Cross-Border)</div>
-                  <div style="font-size:11px;color:var(--text-secondary);">Active: ${esc(RT.gpsTz || DEVICE_LOCAL_TZ || 'System Default')} (${formatUtcOffset(getTimeZoneOffsetMinutes(RT.gpsTz || DEVICE_LOCAL_TZ || 'UTC', new Date()))})</div>
+                  <div style="font-size:calc(13px * var(--page-fs));font-weight:700;">Auto GPS Time Zone (Cross-Border)</div>
+                  <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Active: ${esc(RT.gpsTz || DEVICE_LOCAL_TZ || 'System Default')} (${formatUtcOffset(getTimeZoneOffsetMinutes(RT.gpsTz || DEVICE_LOCAL_TZ || 'UTC', new Date()))})</div>
                 </div>
                 <button type="button" class="${S.autoTzOn?'btn-primary':'btn-ghost'}" id="setAutoTzToggle" style="height:34px;">${S.autoTzOn?'ON':'OFF'}</button>
               </div>
               <div style="display:flex;flex-direction:column;gap:8px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                   <div>
-                    <div style="font-size:13px;font-weight:700;">Dual Time Zone Pill</div>
-                    <div style="font-size:11px;color:var(--text-secondary);" id="setDualTzCount">${DUAL_TIMEZONES.length} World Time Zones (All IANA + UTC)</div>
+                    <div style="font-size:calc(13px * var(--page-fs));font-weight:700;">Dual Time Zone Pill</div>
+                    <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);" id="setDualTzCount">${DUAL_TIMEZONES.length} World Time Zones (All IANA + UTC)</div>
                   </div>
                   <div style="display:flex;gap:8px;align-items:center;">
                     <button type="button" class="${S.dualTzOn?'btn-primary':'btn-ghost'}" id="setDualTzToggle" style="height:34px;">${S.dualTzOn?'ON':'OFF'}</button>
@@ -10782,20 +11446,20 @@
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:12px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <div>
-                  <div style="font-size:13px;font-weight:800;">Cockpit Scenic Backdrop Style (${BACKDROP_STYLES.length} Styles)</div>
-                  <div style="font-size:11px;color:var(--text-secondary);">Active artwork: ${esc(effMeta ? effMeta.name : eff)}</div>
+                  <div style="font-size:calc(13px * var(--page-fs));font-weight:800;">Cockpit Scenic Backdrop Style (${BACKDROP_STYLES.length} Styles)</div>
+                  <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Active artwork: ${esc(effMeta ? effMeta.name : eff)}</div>
                 </div>
                 <button type="button" class="${S.backdropMotion?'btn-primary':'btn-ghost'}" id="setBdMotionToggle" style="height:34px;">Ambient Motion: ${S.backdropMotion?'ON':'OFF'}</button>
               </div>
               <div class="bd-select-row">
                 <div style="display:flex;flex-direction:column;gap:4px;">
-                  <label style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">Ambient Motion Style (${BACKDROP_MOTIONS.length})</label>
+                  <label style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">Ambient Motion Style (${BACKDROP_MOTIONS.length})</label>
                   <select class="inp" id="setBdMotionStyleSel" style="height:36px;">
                     ${BACKDROP_MOTIONS.map(m => `<option value="${m.id}" ${(S.backdropMotionStyle||'auto')===m.id?'selected':''}>${m.name}</option>`).join('')}
                   </select>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:4px;">
-                  <label style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">Particle Shape (${BACKDROP_SHAPES.length})</label>
+                  <label style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">Particle Shape (${BACKDROP_SHAPES.length})</label>
                   <select class="inp" id="setBdShapeSel" style="height:36px;">
                     ${BACKDROP_SHAPES.map(sh => `<option value="${sh.id}" ${(S.backdropParticleShape||'auto')===sh.id?'selected':''}>${sh.name}</option>`).join('')}
                   </select>
@@ -10839,36 +11503,50 @@
           `;
         } else if (RT.settingsTab === 'fonts') {
           const f = S.fonts || defaultState.fonts;
+          const renderFontRow = sc => {
+            const val = Math.max(75, Math.min(160, Number(f[sc.key] || 100)));
+            return `
+              <div class="font-row">
+                <div>
+                  <div class="font-row-title">${sc.label}</div>
+                  <div class="font-row-sub">${sc.sub}</div>
+                </div>
+                <button type="button" class="font-step-btn" data-font-step="${sc.key}:-5">−</button>
+                <input type="range" class="cockpit-range" data-font-range="${sc.key}" min="75" max="160" step="5" value="${val}">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="font-step-btn" data-font-step="${sc.key}:5">+</button>
+                  <span class="font-pct-badge tabular" id="fontPct_${sc.key}">${val}%</span>
+                </div>
+              </div>
+            `;
+          };
+          const cockpitScopes = FONT_SCOPES.filter(x => x.group === 'cockpit');
+          const modalScopes = FONT_SCOPES.filter(x => x.group === 'modal');
           body.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-              <div style="font-size:12px;color:var(--text-secondary);">Auto IHU Scale: <strong style="color:var(--accent);" class="tabular">${Math.round((RT.uiScale || 1) * 100)}%</strong> • Adjust overall or individual elements live</div>
-              <button type="button" class="btn-ghost" id="resetFontsBtn" style="height:34px;">↺ Reset All Fonts (100%)</button>
+              <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">Auto IHU Scale: <strong style="color:var(--accent);" class="tabular">${Math.round((RT.uiScale || 1) * 100)}%</strong> • Each Cockpit &amp; Modal page has standalone font sizing</div>
+              <button type="button" class="btn-ghost" id="resetFontsBtn" style="height:34px;">↺ Reset All (100%)</button>
             </div>
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
-              ${FONT_SCOPES.map(sc => {
-                const val = Math.max(75, Math.min(160, Number(f[sc.key] || 100)));
-                return `
-                  <div class="font-row">
-                    <div>
-                      <div class="font-row-title">${sc.label}</div>
-                      <div class="font-row-sub">${sc.sub}</div>
-                    </div>
-                    <button type="button" class="font-step-btn" data-font-step="${sc.key}:-5">−</button>
-                    <input type="range" class="cockpit-range" data-font-range="${sc.key}" min="75" max="160" step="5" value="${val}">
-                    <div style="display:flex;align-items:center;gap:6px;">
-                      <button type="button" class="font-step-btn" data-font-step="${sc.key}:5">+</button>
-                      <span class="font-pct-badge tabular" id="fontPct_${sc.key}">${val}%</span>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
+              <div class="font-section-hdr">
+                <span>🖥 Cockpit Dashboard Elements (${cockpitScopes.length})</span>
+                <button type="button" class="mini-chip" data-reset-font-group="cockpit" style="padding:2px 8px;font-size:calc(10px * var(--page-fs));">↺ Reset Cockpit</button>
+              </div>
+              ${cockpitScopes.map(renderFontRow).join('')}
+            </div>
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+              <div class="font-section-hdr">
+                <span>🪟 Element Modal Pages (${modalScopes.length})</span>
+                <button type="button" class="mini-chip" data-reset-font-group="modal" style="padding:2px 8px;font-size:calc(10px * var(--page-fs));">↺ Reset Modals</button>
+              </div>
+              ${modalScopes.map(renderFontRow).join('')}
             </div>
           `;
         } else if (RT.settingsTab === 'units') {
           body.innerHTML = `
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:12px;">
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:13px;font-weight:700;">Drive &amp; Telemetry Units</span>
+                <span style="font-size:calc(13px * var(--page-fs));font-weight:700;">Drive &amp; Telemetry Units</span>
                 <select class="inp" id="setDriveUnitSel">
                   <option value="metric" ${S.driveUnit==='metric'?'selected':''}>Metric (km/h, km, m)</option>
                   <option value="imperial" ${S.driveUnit==='imperial'?'selected':''}>Imperial (mph, mi, ft)</option>
@@ -10876,19 +11554,19 @@
                 </select>
               </div>
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:13px;font-weight:700;">Weather Units</span>
+                <span style="font-size:calc(13px * var(--page-fs));font-weight:700;">Weather Units</span>
                 <select class="inp" id="setWeatherUnitSel">
                   <option value="metric" ${S.weatherUnit==='metric'?'selected':''}>Metric (°C, km/h, hPa)</option>
                   <option value="imperial" ${S.weatherUnit==='imperial'?'selected':''}>Imperial (°F, mph, inHg)</option>
                   <option value="si" ${S.weatherUnit==='si'?'selected':''}>SI (°C, m/s, hPa)</option>
                 </select>
               </div>
-              <div style="font-size:11.5px;font-weight:800;color:var(--accent);text-transform:uppercase;margin-top:4px;">5-Zone Atmospheric Forecast Regions (Malaysia States &amp; World Capitals)</div>
+              <div style="font-size:calc(11.5px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;margin-top:4px;">5-Zone Atmospheric Forecast Regions (Malaysia States &amp; World Capitals)</div>
               ${[0,1,2,3,4].map(zi => {
                 const curId = (S.weatherZones && S.weatherZones[zi]) || (zi === 0 ? 'auto' : 'kl');
                 return `
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                    <span style="font-size:12.5px;font-weight:700;">Weather Zone ${zi + 1}${zi===0?' (Primary)':''}</span>
+                    <span style="font-size:calc(12.5px * var(--page-fs));font-weight:700;">Weather Zone ${zi + 1}${zi===0?' (Primary)':''}</span>
                     <select class="inp" data-set-wzone="${zi}" style="height:34px;max-width:290px;">
                       ${buildRegionOptionsHtml(curId, true, '')}
                     </select>
@@ -10911,8 +11589,8 @@
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <div>
-                  <div style="font-size:13.5px;font-weight:800;">Cockpit HTML Hot-Updater</div>
-                  <div style="font-size:11px;color:var(--text-secondary);">Update pure <code>index.html</code> releases without recompiling Permata Auto APK</div>
+                  <div style="font-size:calc(13.5px * var(--page-fs));font-weight:800;">Cockpit HTML Hot-Updater</div>
+                  <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Update pure <code>index.html</code> releases without recompiling Permata Auto APK</div>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   ${info.hasOverride ? `<button type="button" class="btn-danger" id="updRestoreBtn" style="height:34px;">↺ Restore Built-in</button>` : ''}
@@ -10934,23 +11612,23 @@
                 </div>
               </div>
               ${info.hasOverride ? `
-                <div style="font-size:11px;color:var(--text-secondary);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                   <span>Override: <strong>v${esc(info.overrideVersion || CURRENT_MANIFEST.htmlVersion)}</strong> (${esc(info.overrideSourceName || 'index.html')}, ${fmtBytes(info.overrideSizeBytes)})</span>
                   <span>Updated: ${esc(updatedStr)}</span>
                 </div>
               ` : ''}
               ${info.pendingReload ? `
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(16,185,129,0.14);border:1px solid rgba(52,211,153,0.4);">
-                  <span style="font-size:11.5px;font-weight:700;color:#6ee7b7;">✓ New index.html staged — switches live on next Web Browser visit or tap Reload.</span>
-                  <button type="button" class="btn-primary" id="updReloadStagedBtn" style="height:30px;padding:0 10px;font-size:11.5px;">Reload Now</button>
+                  <span style="font-size:calc(11.5px * var(--page-fs));font-weight:700;color:#6ee7b7;">✓ New index.html staged — switches live on next Web Browser visit or tap Reload.</span>
+                  <button type="button" class="btn-primary" id="updReloadStagedBtn" style="height:30px;padding:0 10px;font-size:calc(11.5px * var(--page-fs));">Reload Now</button>
                 </div>
               ` : ''}
             </div>
 
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div style="font-size:12.5px;font-weight:800;">Internal Local File Browser (.html)</div>
-                ${inBridge ? `<button type="button" class="btn-ghost" id="fbRefreshBtn" style="height:30px;padding:0 10px;font-size:11.5px;">↻ Refresh</button>` : ''}
+                <div style="font-size:calc(12.5px * var(--page-fs));font-weight:800;">Internal Local File Browser (.html)</div>
+                ${inBridge ? `<button type="button" class="btn-ghost" id="fbRefreshBtn" style="height:30px;padding:0 10px;font-size:calc(11.5px * var(--page-fs));">↻ Refresh</button>` : ''}
               </div>
 
               ${inBridge ? `
@@ -10960,34 +11638,34 @@
                   `).join('')}
                 </div>
                 <div class="fb-path-bar">
-                  <button type="button" class="btn-ghost" id="fbUpBtn" style="height:30px;padding:0 10px;font-size:11.5px;" ${list && list.parentPath ? '' : 'disabled'}>⬆ Up</button>
+                  <button type="button" class="btn-ghost" id="fbUpBtn" style="height:30px;padding:0 10px;font-size:calc(11.5px * var(--page-fs));" ${list && list.parentPath ? '' : 'disabled'}>⬆ Up</button>
                   <div class="fb-path-text" title="${esc(RT.fbPath)}">${esc(RT.fbPath || '/')}</div>
                 </div>
                 ${list && !list.ok ? `
                   <div class="upd-alert-box err" style="padding:10px 12px;">
-                    <div style="font-size:12px;font-weight:700;color:#fda4af;">${esc(list.error || 'Cannot read directory')}</div>
-                    ${info.appUpdatesPath ? `<div style="font-size:11px;color:var(--text-secondary);">Tip: Place <code>index.html</code> inside <strong>App Updates</strong> (<code>${esc(info.appUpdatesPath)}</code>) which works on all Android versions without extra permissions.</div>` : ''}
+                    <div style="font-size:calc(12px * var(--page-fs));font-weight:700;color:#fda4af;">${esc(list.error || 'Cannot read directory')}</div>
+                    ${info.appUpdatesPath ? `<div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Tip: Place <code>index.html</code> inside <strong>App Updates</strong> (<code>${esc(info.appUpdatesPath)}</code>) which works on all Android versions without extra permissions.</div>` : ''}
                   </div>
                 ` : `
                   <div class="fb-list">
                     ${items.length ? items.map(it => `
                       <button type="button" class="fb-row ${it.isDir ? '' : 'is-html'}" ${it.isDir ? `data-fb-dir="${esc(it.path)}"` : `data-fb-file="${esc(it.path)}"`}>
                         <div class="fb-row-left">
-                          <span style="font-size:16px;">${it.isDir ? '📁' : '📄'}</span>
+                          <span style="font-size:calc(16px * var(--page-fs));">${it.isDir ? '📁' : '📄'}</span>
                           <span class="fb-row-name">${esc(it.name)}</span>
                         </div>
                         <span class="fb-row-meta tabular">${it.isDir ? 'Folder ›' : `${fmtBytes(it.size)} · ${esc(it.modified)}`}</span>
                       </button>
                     `).join('') : `
-                      <div style="padding:16px;text-align:center;font-size:12px;color:var(--text-secondary);">
+                      <div style="padding:16px;text-align:center;font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">
                         No subfolders or <code>.html</code> files found in this folder.
-                        ${!info.hasAllFilesAccess && info.appUpdatesPath ? `<div style="margin-top:6px;font-size:11px;color:var(--accent);">Android 11+ scoped storage may hide non-media files in Download — copy <code>index.html</code> to <strong>📂 App Updates</strong> or tap <strong>📁 Pick File</strong>.</div>` : ''}
+                        ${!info.hasAllFilesAccess && info.appUpdatesPath ? `<div style="margin-top:6px;font-size:calc(11px * var(--page-fs));color:var(--accent);">Android 11+ scoped storage may hide non-media files in Download — copy <code>index.html</code> to <strong>📂 App Updates</strong> or tap <strong>📁 Pick File</strong>.</div>` : ''}
                       </div>
                     `}
                   </div>
                 `}
               ` : `
-                <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;">
+                <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);line-height:1.5;">
                   Running in standalone browser preview (outside Permata Auto Android WebView). Tap <strong>📁 Pick File</strong> above to test manifest validation on any local <code>index.html</code> file!
                 </div>
               `}
@@ -11434,7 +12112,7 @@
               </select>
             </div>
             <div>
-              <div style="font-size:11px;font-weight:800;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase;">Accent Color</div>
+              <div style="font-size:calc(11px * var(--page-fs));font-weight:800;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase;">Accent Color</div>
               <input type="hidden" id="scInpColor" value="${esc(curColor)}">
               <div class="sc-swatch-row">
                 ${SC_COLOR_PRESETS.map(col => `<button type="button" class="sc-swatch ${curColor.toLowerCase()===col.toLowerCase()?'active':''}" data-sc-color="${col}" style="background:${col};" aria-label="${col}"></button>`).join('')}
@@ -11444,6 +12122,7 @@
           </div>
         `;
         openModal('shortcutModal');
+        syncAllModalFontVars();
       }
 
       function moveShortcutRelative(scId, delta) {
@@ -11568,6 +12247,7 @@
         if (id === 'ethnicModal') renderEthnicModal();
         if (id === 'matrixModal') renderMatrixModal();
         if (id === 'settingsModal') renderSettingsModal();
+        syncAllModalFontVars();
         syncCanvasLoop();
       }
       function closeModal(id) {
@@ -11709,9 +12389,24 @@
           openModal(om); return;
         }
 
+        // In-modal standalone A- / A+ quick font size buttons
+        const mFStep = t.closest('[data-modal-fstep]')?.dataset.modalFstep;
+        if (mFStep) {
+          e.stopPropagation();
+          const [mId, dStr] = mFStep.split(':');
+          const key = getModalFontScopeKey(mId);
+          if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
+          S.fonts[key] = Math.max(75, Math.min(160, Number(S.fonts[key] || 100) + Number(dStr)));
+          saveState();
+          applyFontScales();
+          const sc = FONT_SCOPES.find(x => x.key === key);
+          showToast(`🔤 ${sc ? sc.label.replace(/^Modal:\s*/, '') : 'Page'} font: ${S.fonts[key]}%`);
+          return;
+        }
+
         // Time modal tabs & calendar controls
         const tTab = t.closest('#timeTabs [data-tab]')?.dataset.tab;
-        if (tTab) { RT.timeTab = tTab; renderTimeModal(); return; }
+        if (tTab) { RT.timeTab = tTab; renderTimeModal(); syncAllModalFontVars(); return; }
         if (t.id === 'calPrevM') { RT.calView = new Date(RT.calView.getFullYear(), RT.calView.getMonth()-1, 1); renderTimeModal(); return; }
         if (t.id === 'calNextM') { RT.calView = new Date(RT.calView.getFullYear(), RT.calView.getMonth()+1, 1); renderTimeModal(); return; }
         if (t.id === 'calTodayM') { const n=new Date(); RT.calView=new Date(n.getFullYear(),n.getMonth(),1); RT.calSel={y:n.getFullYear(),m:n.getMonth(),d:n.getDate()}; renderTimeModal(); return; }
@@ -11790,12 +12485,21 @@
           fetchWeather(regId, true); showToast(`Refreshing Zone ${zIdx + 1} weather...`); return;
         }
 
-        // Drive modal tabs, unit, POIs & 12-Trip Log
+        // Drive modal tabs, unit, POIs & 100-Trip Log
         const dTab = t.closest('#driveTabs [data-dtab]')?.dataset.dtab;
         if (dTab) {
           RT.driveTab = dTab;
+          RT.confirmClearTrips = false;
           renderDriveModal();
+          syncAllModalFontVars();
           if (dTab === 'map') openSurroundingPoisRealtime(false);
+          return;
+        }
+        const mapCtrl = t.closest('[data-map-ctrl]')?.dataset.mapCtrl;
+        if (mapCtrl) {
+          e.stopPropagation();
+          const [kind, act] = mapCtrl.split(':');
+          stepNavMapZoom(kind, act);
           return;
         }
         if (t.id === 'poiRefreshLiveBtn') {
@@ -11805,12 +12509,64 @@
         }
         const dU = t.closest('[data-d-unit]')?.dataset.dUnit;
         if (dU) { S.driveUnit = dU; saveState(); renderMatrix(); renderDriveModal(); return; }
-        if (t.id === 'saveCurrentTripBtn') { saveCurrentTripToHistory(); return; }
+        if (t.id === 'saveCurrentTripBtn') { S.tripHistoryCleared = false; saveCurrentTripToHistory(); return; }
         if (t.id === 'resetTripBtn') {
           RT.tripKm = 0; RT.maxKmh = 0; RT.tripSec = 0;
           RT.tripStartLat = RT.lat; RT.tripStartLon = RT.lon; RT.tripStartPlace = RT.gpsPlace || '';
           RT.currentTripPoints = [[RT.lat, RT.lon]];
           updateLiveDrive(); renderDriveModal(); return;
+        }
+        const delTripId = t.closest('[data-trip-del]')?.dataset.tripDel;
+        if (delTripId) {
+          e.stopPropagation();
+          if (Array.isArray(S.tripHistory)) {
+            S.tripHistory = S.tripHistory.filter(x => x.id !== delTripId);
+            if (S.tripHistory.length === 0) S.tripHistoryCleared = true;
+            if (RT.selectedTripId === delTripId) {
+              RT.selectedTripId = S.tripHistory[0]?.id || '';
+              if (RT.tripMapCam) RT.tripMapCam.userMoved = false;
+            }
+            saveState();
+            renderDriveModal();
+            showToast('🗑 Trip deleted from history');
+          }
+          return;
+        }
+        if (t.id === 'clearAllTripsBtn') {
+          e.stopPropagation();
+          const count = Array.isArray(S.tripHistory) ? S.tripHistory.length : 0;
+          if (!count) return;
+          if (!RT.confirmClearTrips) {
+            RT.confirmClearTrips = true;
+            clearTimeout(RT.confirmClearTripsTimer);
+            RT.confirmClearTripsTimer = setTimeout(() => {
+              RT.confirmClearTrips = false;
+              if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'trip') {
+                renderDriveModal();
+              }
+            }, 4500);
+            renderDriveModal();
+            return;
+          }
+          clearTimeout(RT.confirmClearTripsTimer);
+          RT.confirmClearTrips = false;
+          S.tripHistory = [];
+          S.tripHistoryCleared = true;
+          RT.selectedTripId = '';
+          saveState();
+          renderDriveModal();
+          showToast('🗑 All Trip Log history cleared');
+          return;
+        }
+        if (t.id === 'restoreSeedTripsBtn') {
+          S.tripHistory = buildSeedTrips();
+          S.tripHistoryCleared = false;
+          RT.selectedTripId = S.tripHistory[0]?.id || '';
+          if (RT.tripMapCam) RT.tripMapCam.userMoved = false;
+          saveState();
+          renderDriveModal();
+          showToast('↺ Restored 100 sample trips');
+          return;
         }
         if (t.id === 'poiReorderToggleBtn') {
           RT.poiReorderMode = !RT.poiReorderMode;
@@ -11851,7 +12607,12 @@
           return;
         }
         const tripRowBtn = t.closest('[data-trip-id]');
-        if (tripRowBtn) { RT.selectedTripId = tripRowBtn.dataset.tripId; renderDriveModal(); return; }
+        if (tripRowBtn) {
+          RT.selectedTripId = tripRowBtn.dataset.tripId;
+          if (RT.tripMapCam) RT.tripMapCam.userMoved = false;
+          renderDriveModal();
+          return;
+        }
         const gmBtn = t.closest('[data-set-globe-mode]');
         if (gmBtn) {
           e.stopPropagation();
@@ -11951,6 +12712,14 @@
           const lbl = document.getElementById('fontPct_' + key);
           if (rng) rng.value = String(S.fonts[key]);
           if (lbl) lbl.textContent = S.fonts[key] + '%';
+          return;
+        }
+        const resetGrp = t.closest('[data-reset-font-group]')?.dataset.resetFontGroup;
+        if (resetGrp) {
+          if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
+          FONT_SCOPES.filter(x => x.group === resetGrp).forEach(sc => { S.fonts[sc.key] = 100; });
+          saveState(); applyFontScales(); renderSettingsModal();
+          showToast(resetGrp === 'cockpit' ? '↺ Cockpit element fonts reset to 100%' : '↺ All modal page fonts reset to 100%');
           return;
         }
         if (t.id === 'resetFontsBtn') {
