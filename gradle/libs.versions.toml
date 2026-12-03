@@ -1,6 +1,6 @@
 [versions]
 # App
-appVersionCode = "408"
+appVersionCode = "409"
 appVersionName = "1.0.0"
 
 # Build tooling
