@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.7.0","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.7.0: Removed +/- buttons from Drive 3D Globe and upgraded double-click/double-tap at globe center to smoothly cycle 5 detailed zoom levels (3D Globe → Country → State → City → Street Nav → 3D Globe) utilizing Day/Night navigation street maps; expanded One-Tap Matrix Presets from 7 to 25 curated 12x4 layouts with visual mini-grid previews; overhauled Surrounding & POIs with 2-tier progressive radius OSM queries (2.5 km immediate neighborhood ring first + 8 km sparse ring), resilient Overpass mirror failover, strict real-time GPS distance sorting, and removal of faraway fallback pollution."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.7.1","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.7.1: Added 6th homepage element (Vehicle & Journey Care) with G-Force/Eco pulse, oil & roadtax countdowns, 1-tap Petrol/R&R/Dimmer & 24 card themes; expanded Matrix Layout Studio to 36 curated 12x4 presets with strict active-preset highlighting; unified 6-element color coding across cards, legend, preset previews, and toggles."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -64,6 +64,8 @@
       --fs-modal-matrix: 1;
       --fs-modal-settings: 1;
       --fs-modal-dialogs: 1;
+      --fs-vehicle: 1;
+      --fs-modal-vehicle: 1;
       --page-fs: 1;
 
       /* Cockpit Backdrop Opacity */
@@ -3139,6 +3141,282 @@
       border-color: rgba(15, 23, 42, 0.18);
       color: #0f172a;
     }
+  
+    /* =========================================================================
+       14. v3.7.1: 6TH ELEMENT (VEHICLE & JOURNEY CARE), 36 PRESETS & COLOR LEGEND
+       ========================================================================= */
+    .mod-id-dot {
+      width: calc(8px * var(--ui-scale));
+      height: calc(8px * var(--ui-scale));
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+    .preset-legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .preset-legend-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: calc(11px * var(--page-fs));
+      font-weight: 800;
+      background: rgba(6, 10, 18, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+    .preset-card-btn {
+      position: relative;
+    }
+    .preset-card-btn.active {
+      background: var(--accent-soft) !important;
+      border: 2px solid var(--accent) !important;
+      box-shadow: 0 0 18px var(--accent-glow), inset 0 0 12px var(--accent-soft);
+    }
+    .preset-active-badge {
+      position: absolute;
+      top: 5px;
+      right: 6px;
+      padding: 1.5px 6px;
+      border-radius: 999px;
+      font-size: 9px;
+      font-weight: 900;
+      letter-spacing: 0.05em;
+      background: var(--accent);
+      color: #060911;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    }
+    .preset-status-pill {
+      font-size: calc(11px * var(--page-fs));
+      font-weight: 800;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-secondary);
+    }
+    .preset-status-pill.matched {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .mod-toggle-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 11px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-left-width: 4px;
+    }
+    .mod-toggle-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: calc(12.5px * var(--page-fs));
+      font-weight: 800;
+      color: var(--text-primary);
+      min-width: 0;
+    }
+    .mod-toggle-btn {
+      min-width: 52px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      font-size: calc(11px * var(--page-fs));
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: var(--text-secondary);
+      transition: all 0.14s ease;
+    }
+    .mod-toggle-btn.on {
+      color: #060911;
+      border-color: transparent;
+      box-shadow: 0 0 12px rgba(255, 255, 255, 0.18);
+    }
+
+    /* Vehicle & Journey Care Card (6th Element) */
+    .veh-body {
+      flex: 1;
+      min-height: 0;
+      padding: 2px calc(13px * var(--ui-scale)) calc(10px * var(--ui-scale));
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: calc(7px * var(--ui-scale));
+      cursor: pointer;
+    }
+    .veh-hero {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: calc(10px * var(--ui-scale));
+      padding: calc(7px * var(--ui-scale)) calc(10px * var(--ui-scale));
+      border-radius: calc(13px * var(--ui-scale));
+      background: linear-gradient(135deg, rgba(226, 232, 240, 0.12), rgba(148, 163, 184, 0.04));
+      border: 1px solid rgba(226, 232, 240, 0.24);
+      flex-shrink: 0;
+    }
+    .veh-gball-wrap {
+      width: calc(46px * var(--ui-scale));
+      height: calc(46px * var(--ui-scale));
+      aspect-ratio: 1 / 1;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(56, 189, 248, 0.14), rgba(6, 10, 18, 0.85));
+      border: 1px solid rgba(226, 232, 240, 0.34);
+      position: relative;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .veh-gball-wrap::before,
+    .veh-gball-wrap::after {
+      content: "";
+      position: absolute;
+      background: rgba(226, 232, 240, 0.18);
+    }
+    .veh-gball-wrap::before { width: 80%; height: 1px; }
+    .veh-gball-wrap::after { height: 80%; width: 1px; }
+    .veh-gball-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #38bdf8;
+      box-shadow: 0 0 10px #38bdf8;
+      transition: transform 0.2s ease;
+      position: relative;
+      z-index: 2;
+    }
+    .veh-hero-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .veh-hero-title {
+      font-size: calc(13px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .veh-hero-sub {
+      font-size: calc(10.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 700;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .veh-eco-badge {
+      padding: calc(4px * var(--ui-scale)) calc(8px * var(--ui-scale));
+      border-radius: 10px;
+      background: rgba(16, 185, 129, 0.18);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #6ee7b7;
+      font-size: calc(12px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 900;
+      text-align: center;
+      flex-shrink: 0;
+    }
+    .veh-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: calc(6px * var(--ui-scale));
+      flex: 1;
+      min-height: 0;
+    }
+    .veh-tile {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: calc(11px * var(--ui-scale));
+      padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      min-width: 0;
+    }
+    .veh-tile.warn {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(251, 191, 36, 0.42);
+    }
+    .veh-tile.danger {
+      background: rgba(244, 63, 94, 0.16);
+      border-color: rgba(251, 113, 133, 0.48);
+    }
+    .veh-k {
+      font-size: calc(9.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .veh-v {
+      font-size: calc(12.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .veh-actions {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: calc(5px * var(--ui-scale));
+      flex-shrink: 0;
+    }
+    .veh-act-btn {
+      height: calc(28px * var(--ui-scale));
+      border-radius: calc(9px * var(--ui-scale));
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      color: var(--text-primary);
+      font-size: calc(10.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      transition: all 0.14s ease;
+    }
+    .veh-act-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .veh-act-btn.dim-on { background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+    body.cabin-dimmer .cockpit-shell::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 95;
+      background: rgba(2, 4, 10, 0.42);
+      pointer-events: none;
+    }
+    @container (max-height: 195px) {
+      .veh-grid { display: none; }
+    }
+    @container (max-width: 280px) {
+      .veh-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
   </style>
 </head>
 <body>
@@ -3437,6 +3715,28 @@
           </div>
 
           <input type="file" id="updaterFallbackInput" accept=".html,.htm,text/html" style="display:none;">
+
+          
+          <!-- ===============================================================
+               MODAL 10: VEHICLE & JOURNEY CARE (6TH ELEMENT)
+               =============================================================== -->
+          <div class="modal-backdrop" id="vehicleModal" role="dialog" aria-modal="true">
+            <div class="modal-box medium">
+              <div class="modal-content-layer">
+                <div class="modal-head">
+                  <div>
+                    <h2 class="modal-title">🚘 Vehicle &amp; Journey Care</h2>
+                    <div class="modal-sub">Malaysia Car Service Countdown, Eco Driving &amp; Highway Emergency</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="modal-quick-fs" id="vehicleModalQuickFs"></div>
+                    <button type="button" class="close-btn" data-close="vehicleModal">✕</button>
+                  </div>
+                </div>
+                <div class="modal-body" id="vehicleModalBody"></div>
+              </div>
+            </div>
+          </div>
 
           <!-- NON-INTRUSIVE TOAST -->
           <div class="toast" id="toastEl" role="status" aria-live="polite">
@@ -4011,256 +4311,155 @@
       };
 
       const MATRIX_PRESETS = [
-        {
-          id: 'balanced', name: 'Cockpit Balanced',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 2 },
-            weather  : { on: true , c:  6, r: 1, w:  4, h: 2 },
-            ethnic   : { on: true , c: 10, r: 1, w:  3, h: 2 },
-            drive    : { on: true , c:  1, r: 3, w:  5, h: 2 },
-            shortcuts: { on: true , c:  6, r: 3, w:  7, h: 2 }
-          }
-        },
-        {
-          id: 'driver', name: 'Driver Focus (LHD)',
-          layout: {
-            drive    : { on: true , c:  1, r: 1, w:  7, h: 2 },
-            clock    : { on: true , c:  8, r: 1, w:  5, h: 2 },
-            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
-            ethnic   : { on: true , c:  5, r: 3, w:  4, h: 2 },
-            shortcuts: { on: true , c:  9, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'rhd_driver', name: 'Driver Focus (RHD MY)',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 2 },
-            drive    : { on: true , c:  6, r: 1, w:  7, h: 2 },
-            shortcuts: { on: true , c:  1, r: 3, w:  4, h: 2 },
-            ethnic   : { on: true , c:  5, r: 3, w:  4, h: 2 },
-            weather  : { on: true , c:  9, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'reels', name: 'Media & Reels Wide',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 2 },
-            weather  : { on: true , c:  1, r: 3, w:  5, h: 2 },
-            shortcuts: { on: true , c:  6, r: 1, w:  7, h: 3 },
-            ethnic   : { on: true , c:  6, r: 4, w:  4, h: 1 },
-            drive    : { on: true , c: 10, r: 4, w:  3, h: 1 }
-          }
-        },
-        {
-          id: 'split', name: 'Time & Weather Split',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  6, h: 2 },
-            weather  : { on: true , c:  7, r: 1, w:  6, h: 2 },
-            drive    : { on: true , c:  1, r: 3, w:  6, h: 2 },
-            shortcuts: { on: true , c:  7, r: 3, w:  6, h: 2 },
-            ethnic   : { on: false, c:  1, r: 1, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'topbanner', name: 'Top Banner + Bottom Row',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w: 12, h: 2 },
-            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
-            drive    : { on: true , c:  5, r: 3, w:  4, h: 2 },
-            shortcuts: { on: true , c:  9, r: 3, w:  4, h: 2 },
-            ethnic   : { on: false, c:  1, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'lefthero', name: 'Left Column + Right Hero',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
-            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
-            shortcuts: { on: true , c:  5, r: 1, w:  8, h: 2 },
-            drive    : { on: true , c:  5, r: 3, w:  4, h: 2 },
-            ethnic   : { on: true , c:  9, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'zen', name: 'Minimal Zen',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  7, h: 4 },
-            weather  : { on: true , c:  8, r: 1, w:  5, h: 2 },
-            ethnic   : { on: true , c:  8, r: 3, w:  5, h: 2 },
-            drive    : { on: false, c:  1, r: 3, w:  5, h: 2 },
-            shortcuts: { on: false, c:  6, r: 3, w:  7, h: 2 }
-          }
-        },
-        {
-          id: 'grand_tourer', name: 'Grand Tourer Telemetry',
-          layout: {
-            drive    : { on: true , c:  1, r: 1, w:  7, h: 4 },
-            clock    : { on: true , c:  8, r: 1, w:  5, h: 2 },
-            weather  : { on: true , c:  8, r: 3, w:  5, h: 2 },
-            ethnic   : { on: false, c:  8, r: 3, w:  5, h: 2 },
-            shortcuts: { on: false, c:  8, r: 3, w:  5, h: 2 }
-          }
-        },
-        {
-          id: 'rhd_tourer', name: 'RHD Telemetry Hero',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 2 },
-            shortcuts: { on: true , c:  1, r: 3, w:  5, h: 2 },
-            drive    : { on: true , c:  6, r: 1, w:  7, h: 4 },
-            weather  : { on: false, c:  1, r: 3, w:  5, h: 2 },
-            ethnic   : { on: false, c:  1, r: 3, w:  5, h: 2 }
-          }
-        },
-        {
-          id: 'highway_ribbon', name: 'Highway Cruise Ribbon',
-          layout: {
-            drive    : { on: true , c:  1, r: 1, w: 12, h: 2 },
-            clock    : { on: true , c:  1, r: 3, w:  3, h: 2 },
-            weather  : { on: true , c:  4, r: 3, w:  3, h: 2 },
-            ethnic   : { on: true , c:  7, r: 3, w:  3, h: 2 },
-            shortcuts: { on: true , c: 10, r: 3, w:  3, h: 2 }
-          }
-        },
-        {
-          id: 'heritage_hub', name: 'Malaysian Heritage Hero',
-          layout: {
-            ethnic   : { on: true , c:  1, r: 1, w:  5, h: 4 },
-            clock    : { on: true , c:  6, r: 1, w:  4, h: 2 },
-            weather  : { on: true , c: 10, r: 1, w:  3, h: 2 },
-            drive    : { on: true , c:  6, r: 3, w:  4, h: 2 },
-            shortcuts: { on: true , c: 10, r: 3, w:  3, h: 2 }
-          }
-        },
-        {
-          id: 'weather_cmd', name: 'Weather Command Center',
-          layout: {
-            weather  : { on: true , c:  1, r: 1, w:  6, h: 3 },
-            ethnic   : { on: true , c:  1, r: 4, w:  6, h: 1 },
-            clock    : { on: true , c:  7, r: 1, w:  6, h: 2 },
-            drive    : { on: true , c:  7, r: 3, w:  3, h: 2 },
-            shortcuts: { on: true , c: 10, r: 3, w:  3, h: 2 }
-          }
-        },
-        {
-          id: 'cinema_deck', name: 'Cinema & App Deck',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
-            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
-            shortcuts: { on: true , c:  5, r: 1, w:  8, h: 4 },
-            drive    : { on: false, c:  1, r: 3, w:  4, h: 2 },
-            ethnic   : { on: false, c:  1, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'passenger_lounge', name: 'Passenger Media Lounge',
-          layout: {
-            shortcuts: { on: true , c:  1, r: 1, w:  6, h: 2 },
-            drive    : { on: true , c:  7, r: 1, w:  6, h: 2 },
-            clock    : { on: true , c:  1, r: 3, w:  4, h: 2 },
-            weather  : { on: true , c:  5, r: 3, w:  4, h: 2 },
-            ethnic   : { on: true , c:  9, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'command_center', name: 'Executive Command',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
-            drive    : { on: true , c:  5, r: 1, w:  4, h: 2 },
-            weather  : { on: true , c:  9, r: 1, w:  4, h: 2 },
-            shortcuts: { on: true , c:  1, r: 3, w:  8, h: 2 },
-            ethnic   : { on: true , c:  9, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'center_drive', name: 'Center Drive Towers',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
-            weather  : { on: true , c:  1, r: 3, w:  4, h: 2 },
-            drive    : { on: true , c:  5, r: 1, w:  4, h: 4 },
-            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 2 },
-            shortcuts: { on: true , c:  9, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'top_strip_dual', name: 'Top Info Strip + Dual Hero',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 1 },
-            weather  : { on: true , c:  5, r: 1, w:  4, h: 1 },
-            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 1 },
-            drive    : { on: true , c:  1, r: 2, w:  6, h: 3 },
-            shortcuts: { on: true , c:  7, r: 2, w:  6, h: 3 }
-          }
-        },
-        {
-          id: 'bottom_dock', name: 'Wide App Dock Bottom',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 3 },
-            drive    : { on: true , c:  5, r: 1, w:  5, h: 3 },
-            weather  : { on: true , c: 10, r: 1, w:  3, h: 3 },
-            shortcuts: { on: true , c:  1, r: 4, w: 12, h: 1 },
-            ethnic   : { on: false, c: 10, r: 1, w:  3, h: 3 }
-          }
-        },
-        {
-          id: 'triple_pillar', name: 'Three Tall Pillars',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            drive    : { on: true , c:  5, r: 1, w:  4, h: 4 },
-            shortcuts: { on: true , c:  9, r: 1, w:  4, h: 4 },
-            weather  : { on: false, c:  1, r: 1, w:  4, h: 2 },
-            ethnic   : { on: false, c:  9, r: 1, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'cultural_trio', name: 'Time, Weather & Heritage',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            weather  : { on: true , c:  5, r: 1, w:  4, h: 4 },
-            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 4 },
-            drive    : { on: false, c:  5, r: 1, w:  4, h: 2 },
-            shortcuts: { on: false, c:  9, r: 1, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'night_pure', name: 'Night Drive Pure',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  6, h: 4 },
-            drive    : { on: true , c:  7, r: 1, w:  6, h: 4 },
-            weather  : { on: false, c:  1, r: 3, w:  6, h: 2 },
-            ethnic   : { on: false, c:  7, r: 3, w:  6, h: 2 },
-            shortcuts: { on: false, c:  7, r: 3, w:  6, h: 2 }
-          }
-        },
-        {
-          id: 'drive_apps_duo', name: 'Drive & Quick Launch Duo',
-          layout: {
-            drive    : { on: true , c:  1, r: 1, w:  6, h: 4 },
-            shortcuts: { on: true , c:  7, r: 1, w:  6, h: 4 },
-            clock    : { on: false, c:  1, r: 1, w:  6, h: 2 },
-            weather  : { on: false, c:  7, r: 1, w:  6, h: 2 },
-            ethnic   : { on: false, c:  7, r: 3, w:  6, h: 2 }
-          }
-        },
-        {
-          id: 'chrono_weather', name: 'Chronograph & Climate Duo',
-          layout: {
-            clock    : { on: true , c:  1, r: 1, w:  8, h: 4 },
-            weather  : { on: true , c:  9, r: 1, w:  4, h: 4 },
-            drive    : { on: false, c:  1, r: 3, w:  6, h: 2 },
-            ethnic   : { on: false, c:  9, r: 3, w:  4, h: 2 },
-            shortcuts: { on: false, c:  9, r: 3, w:  4, h: 2 }
-          }
-        },
-        {
-          id: 'full_telemetry', name: 'Full-Screen Drive Cluster',
-          layout: {
-            drive    : { on: true , c:  1, r: 1, w: 12, h: 4 },
-            clock    : { on: false, c:  1, r: 1, w:  5, h: 2 },
-            weather  : { on: false, c:  6, r: 1, w:  4, h: 2 },
-            ethnic   : { on: false, c: 10, r: 1, w:  3, h: 2 },
-            shortcuts: { on: false, c:  6, r: 3, w:  7, h: 2 }
-          }
-        }
+        // --- 6-MODULE COMPLETE LAYOUTS (1-11) ---
+        { id: 'six_classic', name: '6-Module Classic Cockpit', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:5,r:1,w:4,h:2}, ethnic:{on:true,c:9,r:1,w:4,h:2},
+          drive:{on:true,c:1,r:3,w:4,h:2}, shortcuts:{on:true,c:5,r:3,w:4,h:2}, vehicle:{on:true,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'six_lhd', name: '6-Module Driver Focus (LHD)', layout: {
+          drive:{on:true,c:1,r:1,w:6,h:2}, clock:{on:true,c:7,r:1,w:3,h:2}, weather:{on:true,c:10,r:1,w:3,h:2},
+          vehicle:{on:true,c:1,r:3,w:4,h:2}, shortcuts:{on:true,c:5,r:3,w:5,h:2}, ethnic:{on:true,c:10,r:3,w:3,h:2}
+        }},
+        { id: 'six_rhd', name: '6-Module Driver Focus (RHD MY)', layout: {
+          weather:{on:true,c:1,r:1,w:3,h:2}, clock:{on:true,c:4,r:1,w:3,h:2}, drive:{on:true,c:7,r:1,w:6,h:2},
+          ethnic:{on:true,c:1,r:3,w:3,h:2}, shortcuts:{on:true,c:4,r:3,w:5,h:2}, vehicle:{on:true,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'six_cmd_lhd', name: '6-Module Command Deck', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:1}, weather:{on:true,c:5,r:1,w:4,h:1}, ethnic:{on:true,c:9,r:1,w:4,h:1},
+          drive:{on:true,c:1,r:2,w:5,h:3}, shortcuts:{on:true,c:6,r:2,w:4,h:3}, vehicle:{on:true,c:10,r:2,w:3,h:3}
+        }},
+        { id: 'six_cmd_rhd', name: '6-Module RHD Command Deck', layout: {
+          ethnic:{on:true,c:1,r:1,w:4,h:1}, weather:{on:true,c:5,r:1,w:4,h:1}, clock:{on:true,c:9,r:1,w:4,h:1},
+          vehicle:{on:true,c:1,r:2,w:3,h:3}, shortcuts:{on:true,c:4,r:2,w:4,h:3}, drive:{on:true,c:8,r:2,w:5,h:3}
+        }},
+        { id: 'six_media', name: '6-Module Media & Reels Suite', layout: {
+          clock:{on:true,c:1,r:1,w:5,h:2}, weather:{on:true,c:1,r:3,w:5,h:1}, ethnic:{on:true,c:1,r:4,w:5,h:1},
+          shortcuts:{on:true,c:6,r:1,w:7,h:2}, drive:{on:true,c:6,r:3,w:4,h:2}, vehicle:{on:true,c:10,r:3,w:3,h:2}
+        }},
+        { id: 'six_gt', name: '6-Module Highway Grand Tourer', layout: {
+          drive:{on:true,c:1,r:1,w:8,h:2}, vehicle:{on:true,c:9,r:1,w:4,h:2},
+          clock:{on:true,c:1,r:3,w:3,h:2}, weather:{on:true,c:4,r:3,w:3,h:2}, ethnic:{on:true,c:7,r:3,w:3,h:2}, shortcuts:{on:true,c:10,r:3,w:3,h:2}
+        }},
+        { id: 'six_sidebars', name: '6-Module Twin Sidebars', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:1,r:3,w:4,h:2},
+          drive:{on:true,c:5,r:1,w:4,h:3}, vehicle:{on:true,c:5,r:4,w:4,h:1},
+          shortcuts:{on:true,c:9,r:1,w:4,h:2}, ethnic:{on:true,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'six_appdock', name: '6-Module Wide App Dock', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:2}, drive:{on:true,c:5,r:1,w:5,h:2}, weather:{on:true,c:10,r:1,w:3,h:2},
+          vehicle:{on:true,c:1,r:3,w:6,h:1}, ethnic:{on:true,c:7,r:3,w:6,h:1}, shortcuts:{on:true,c:1,r:4,w:12,h:1}
+        }},
+        { id: 'six_heritage', name: '6-Module Heritage & Tour', layout: {
+          ethnic:{on:true,c:1,r:1,w:4,h:3}, weather:{on:true,c:1,r:4,w:4,h:1},
+          clock:{on:true,c:5,r:1,w:4,h:2}, vehicle:{on:true,c:5,r:3,w:4,h:2},
+          drive:{on:true,c:9,r:1,w:4,h:2}, shortcuts:{on:true,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'six_chrono', name: '6-Module Chrono Tower', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:4}, drive:{on:true,c:5,r:1,w:5,h:2}, weather:{on:true,c:10,r:1,w:3,h:2},
+          shortcuts:{on:true,c:5,r:3,w:4,h:2}, vehicle:{on:true,c:9,r:3,w:4,h:1}, ethnic:{on:true,c:9,r:4,w:4,h:1}
+        }},
+        // --- 5-MODULE COCKPIT LAYOUTS (12-25) ---
+        { id: 'balanced', name: 'Cockpit Balanced (Classic 5)', layout: {
+          clock:{on:true,c:1,r:1,w:5,h:2}, weather:{on:true,c:6,r:1,w:4,h:2}, ethnic:{on:true,c:10,r:1,w:3,h:2},
+          drive:{on:true,c:1,r:3,w:5,h:2}, shortcuts:{on:true,c:6,r:3,w:7,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'driver', name: 'Driver Focus (LHD)', layout: {
+          drive:{on:true,c:1,r:1,w:7,h:2}, clock:{on:true,c:8,r:1,w:5,h:2},
+          weather:{on:true,c:1,r:3,w:4,h:2}, ethnic:{on:true,c:5,r:3,w:4,h:2}, shortcuts:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'rhd_driver', name: 'Driver Focus (RHD MY)', layout: {
+          clock:{on:true,c:1,r:1,w:5,h:2}, drive:{on:true,c:6,r:1,w:7,h:2},
+          shortcuts:{on:true,c:1,r:3,w:4,h:2}, ethnic:{on:true,c:5,r:3,w:4,h:2}, weather:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'driver_care_lhd', name: 'Driver + Car Care (LHD)', layout: {
+          drive:{on:true,c:1,r:1,w:7,h:2}, vehicle:{on:true,c:8,r:1,w:5,h:2},
+          clock:{on:true,c:1,r:3,w:4,h:2}, weather:{on:true,c:5,r:3,w:4,h:2}, shortcuts:{on:true,c:9,r:3,w:4,h:2}, ethnic:{on:false,c:9,r:1,w:4,h:2}
+        }},
+        { id: 'driver_care_rhd', name: 'Driver + Car Care (RHD MY)', layout: {
+          vehicle:{on:true,c:1,r:1,w:5,h:2}, drive:{on:true,c:6,r:1,w:7,h:2},
+          shortcuts:{on:true,c:1,r:3,w:4,h:2}, weather:{on:true,c:5,r:3,w:4,h:2}, clock:{on:true,c:9,r:3,w:4,h:2}, ethnic:{on:false,c:1,r:1,w:4,h:2}
+        }},
+        { id: 'reels', name: 'Media & Reels Wide', layout: {
+          clock:{on:true,c:1,r:1,w:5,h:2}, weather:{on:true,c:1,r:3,w:5,h:2},
+          shortcuts:{on:true,c:6,r:1,w:7,h:3}, ethnic:{on:true,c:6,r:4,w:4,h:1}, drive:{on:true,c:10,r:4,w:3,h:1}, vehicle:{on:false,c:10,r:4,w:3,h:1}
+        }},
+        { id: 'lefthero', name: 'Left Column + Right Hero', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:1,r:3,w:4,h:2},
+          shortcuts:{on:true,c:5,r:1,w:8,h:2}, drive:{on:true,c:5,r:3,w:4,h:2}, ethnic:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'highway_ribbon', name: 'Highway Cruise Ribbon', layout: {
+          drive:{on:true,c:1,r:1,w:12,h:2}, clock:{on:true,c:1,r:3,w:3,h:2}, weather:{on:true,c:4,r:3,w:3,h:2},
+          ethnic:{on:true,c:7,r:3,w:3,h:2}, shortcuts:{on:true,c:10,r:3,w:3,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'heritage_hub', name: 'Malaysian Heritage Hero', layout: {
+          ethnic:{on:true,c:1,r:1,w:5,h:4}, clock:{on:true,c:6,r:1,w:4,h:2}, weather:{on:true,c:10,r:1,w:3,h:2},
+          drive:{on:true,c:6,r:3,w:4,h:2}, shortcuts:{on:true,c:10,r:3,w:3,h:2}, vehicle:{on:false,c:10,r:3,w:3,h:2}
+        }},
+        { id: 'weather_cmd', name: 'Weather Command Center', layout: {
+          weather:{on:true,c:1,r:1,w:6,h:3}, ethnic:{on:true,c:1,r:4,w:6,h:1}, clock:{on:true,c:7,r:1,w:6,h:2},
+          drive:{on:true,c:7,r:3,w:3,h:2}, shortcuts:{on:true,c:10,r:3,w:3,h:2}, vehicle:{on:false,c:10,r:3,w:3,h:2}
+        }},
+        { id: 'passenger_lounge', name: 'Passenger Media Lounge', layout: {
+          shortcuts:{on:true,c:1,r:1,w:6,h:2}, drive:{on:true,c:7,r:1,w:6,h:2},
+          clock:{on:true,c:1,r:3,w:4,h:2}, weather:{on:true,c:5,r:3,w:4,h:2}, ethnic:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'command_center', name: 'Executive Command', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:2}, drive:{on:true,c:5,r:1,w:4,h:2}, weather:{on:true,c:9,r:1,w:4,h:2},
+          shortcuts:{on:true,c:1,r:3,w:8,h:2}, ethnic:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'center_drive', name: 'Center Drive Towers', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:1,r:3,w:4,h:2}, drive:{on:true,c:5,r:1,w:4,h:4},
+          ethnic:{on:true,c:9,r:1,w:4,h:2}, shortcuts:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'top_strip_dual', name: 'Top Info Strip + Dual Hero', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:1}, weather:{on:true,c:5,r:1,w:4,h:1}, ethnic:{on:true,c:9,r:1,w:4,h:1},
+          drive:{on:true,c:1,r:2,w:6,h:3}, shortcuts:{on:true,c:7,r:2,w:6,h:3}, vehicle:{on:false,c:7,r:2,w:6,h:3}
+        }},
+        // --- 4-MODULE, TRIO, DUO & FULL-SCREEN LAYOUTS (26-36) ---
+        { id: 'split', name: 'Time & Weather Quad', layout: {
+          clock:{on:true,c:1,r:1,w:6,h:2}, weather:{on:true,c:7,r:1,w:6,h:2},
+          drive:{on:true,c:1,r:3,w:6,h:2}, shortcuts:{on:true,c:7,r:3,w:6,h:2}, ethnic:{on:false,c:1,r:1,w:4,h:2}, vehicle:{on:false,c:7,r:3,w:6,h:2}
+        }},
+        { id: 'roadtrip_quad', name: 'Roadtrip Telemetry Quad', layout: {
+          drive:{on:true,c:1,r:1,w:6,h:2}, vehicle:{on:true,c:7,r:1,w:6,h:2},
+          clock:{on:true,c:1,r:3,w:6,h:2}, weather:{on:true,c:7,r:3,w:6,h:2}, ethnic:{on:false,c:1,r:1,w:4,h:2}, shortcuts:{on:false,c:7,r:3,w:6,h:2}
+        }},
+        { id: 'topbanner', name: 'Top Banner + Bottom Row', layout: {
+          clock:{on:true,c:1,r:1,w:12,h:2}, weather:{on:true,c:1,r:3,w:4,h:2}, drive:{on:true,c:5,r:3,w:4,h:2},
+          shortcuts:{on:true,c:9,r:3,w:4,h:2}, ethnic:{on:false,c:1,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }},
+        { id: 'bottom_dock', name: 'Wide App Dock Bottom', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:3}, drive:{on:true,c:5,r:1,w:5,h:3}, weather:{on:true,c:10,r:1,w:3,h:3},
+          shortcuts:{on:true,c:1,r:4,w:12,h:1}, ethnic:{on:false,c:10,r:1,w:3,h:3}, vehicle:{on:false,c:10,r:1,w:3,h:3}
+        }},
+        { id: 'zen', name: 'Minimal Zen', layout: {
+          clock:{on:true,c:1,r:1,w:7,h:4}, weather:{on:true,c:8,r:1,w:5,h:2}, ethnic:{on:true,c:8,r:3,w:5,h:2},
+          drive:{on:false,c:1,r:3,w:5,h:2}, shortcuts:{on:false,c:6,r:3,w:7,h:2}, vehicle:{on:false,c:8,r:3,w:5,h:2}
+        }},
+        { id: 'grand_tourer', name: 'Grand Tourer Telemetry', layout: {
+          drive:{on:true,c:1,r:1,w:7,h:4}, clock:{on:true,c:8,r:1,w:5,h:2}, vehicle:{on:true,c:8,r:3,w:5,h:2},
+          weather:{on:false,c:8,r:3,w:5,h:2}, ethnic:{on:false,c:8,r:3,w:5,h:2}, shortcuts:{on:false,c:8,r:3,w:5,h:2}
+        }},
+        { id: 'rhd_tourer', name: 'RHD Telemetry Hero', layout: {
+          clock:{on:true,c:1,r:1,w:5,h:2}, shortcuts:{on:true,c:1,r:3,w:5,h:2}, drive:{on:true,c:6,r:1,w:7,h:4},
+          weather:{on:false,c:1,r:3,w:5,h:2}, ethnic:{on:false,c:1,r:3,w:5,h:2}, vehicle:{on:false,c:1,r:3,w:5,h:2}
+        }},
+        { id: 'cinema_deck', name: 'Cinema & App Deck', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:1,r:3,w:4,h:2}, shortcuts:{on:true,c:5,r:1,w:8,h:4},
+          drive:{on:false,c:1,r:3,w:4,h:2}, ethnic:{on:false,c:1,r:3,w:4,h:2}, vehicle:{on:false,c:1,r:3,w:4,h:2}
+        }},
+        { id: 'triple_pillar', name: 'Three Tall Pillars', layout: {
+          clock:{on:true,c:1,r:1,w:4,h:4}, drive:{on:true,c:5,r:1,w:4,h:4}, shortcuts:{on:true,c:9,r:1,w:4,h:4},
+          weather:{on:false,c:1,r:1,w:4,h:2}, ethnic:{on:false,c:9,r:1,w:4,h:2}, vehicle:{on:false,c:9,r:1,w:4,h:2}
+        }},
+        { id: 'night_pure', name: 'Night Drive Pure Duo', layout: {
+          clock:{on:true,c:1,r:1,w:6,h:4}, drive:{on:true,c:7,r:1,w:6,h:4},
+          weather:{on:false,c:1,r:3,w:6,h:2}, ethnic:{on:false,c:7,r:3,w:6,h:2}, shortcuts:{on:false,c:7,r:3,w:6,h:2}, vehicle:{on:false,c:7,r:3,w:6,h:2}
+        }},
+        { id: 'full_telemetry', name: 'Full-Screen Drive Cluster', layout: {
+          drive:{on:true,c:1,r:1,w:12,h:4}, clock:{on:false,c:1,r:1,w:5,h:2}, weather:{on:false,c:6,r:1,w:4,h:2},
+          ethnic:{on:false,c:10,r:1,w:3,h:2}, shortcuts:{on:false,c:6,r:3,w:7,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
+        }}
       ];
 
       const DEFAULT_SHORTCUTS = [
@@ -4425,7 +4624,7 @@
         speedoScene: 0,   // 0..9 (10 individual Speedometer scenes)
         compassScene: 0,  // 0..9 (10 individual 3D Half-Cut Compass scenes)
         globeScene: 0,    // 0..9 (10 individual Globe scenes)
-        cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0 }, // 0..23 standalone per card
+        cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 }, // 0..23 standalone per card
         poiCatOrder: [],  // Persisted user drag-and-drop sequence of the 25 POI categories
         tripHistoryMigratedV366: true,
         tripHistoryCleared: false,
@@ -4456,7 +4655,9 @@
           modal_ethnic: 100,
           modal_matrix: 100,
           modal_settings: 100,
-          modal_dialogs: 100
+          modal_dialogs: 100,
+          vehicle: 100,
+          modal_vehicle: 100
         },
         layout: JSON.parse(JSON.stringify(MATRIX_PRESETS[0].layout)),
         shortcuts: JSON.parse(JSON.stringify(DEFAULT_SHORTCUTS)),
@@ -4757,6 +4958,7 @@
         { key: 'weather',            group: 'cockpit', label: 'Weather & Climate Card',           sub: 'Main cockpit temperature, mini hourly strip & metrics',          cssVar: '--fs-weather' },
         { key: 'ethnic',             group: 'cockpit', label: 'Malaysian Heritage Card',          sub: 'Main cockpit Waktu Solat, Tong Shu & Tamil Panchangam card',     cssVar: '--fs-ethnic' },
         { key: 'drive',              group: 'cockpit', label: 'Drive, Globe & Telemetry Card',    sub: 'Main cockpit speedometer, 3D compass, altitude & odometer',      cssVar: '--fs-drive' },
+        { key: 'vehicle',            group: 'cockpit', label: 'Vehicle & Journey Care Card',     sub: 'Main cockpit G-force, Eco score, oil/roadtax & quick bar',        cssVar: '--fs-vehicle' },
         { key: 'shortcuts',          group: 'cockpit', label: 'Quick Launch Hub Card',            sub: 'Main cockpit category pills, shortcut titles & badges',          cssVar: '--fs-shortcuts' },
         // Group 2: Standalone Element Modal Pages
         { key: 'modal_calendar',     group: 'modal',   label: 'Modal: Calendar & Holidays',       sub: 'Monthly grid dates, public holidays & selected date inspector',  cssVar: '--fs-modal-calendar' },
@@ -4768,6 +4970,7 @@
         { key: 'modal_ethnic',       group: 'modal',   label: 'Modal: Ethnic Heritage Companion', sub: 'Full Solat schedule, Tong Shu almanac & Tamil Panchangam',       cssVar: '--fs-modal-ethnic' },
         { key: 'modal_matrix',       group: 'modal',   label: 'Modal: Matrix Layout Studio',      sub: '12×4 grid presets & homepage module switches',                   cssVar: '--fs-modal-matrix' },
         { key: 'modal_settings',     group: 'modal',   label: 'Modal: Cockpit Settings',          sub: 'General, Backdrop, Fonts, Units & Update drawer pages',          cssVar: '--fs-modal-settings' },
+        { key: 'modal_vehicle',      group: 'modal',   label: 'Modal: Vehicle & Journey Care',   sub: 'Service countdown editor, Eco telemetry & highway emergency',     cssVar: '--fs-modal-vehicle' },
         { key: 'modal_dialogs',      group: 'modal',   label: 'Modal: Shortcut & Update Dialogs', sub: 'Add/Edit Shortcut popup & HTML update confirmation dialog',      cssVar: '--fs-modal-dialogs' }
       ];
 
@@ -4781,6 +4984,7 @@
         }
         if (modalId === 'ethnicModal') return 'modal_ethnic';
         if (modalId === 'matrixModal') return 'modal_matrix';
+        if (modalId === 'vehicleModal') return 'modal_vehicle';
         if (modalId === 'settingsModal') return 'modal_settings';
         if (modalId === 'shortcutModal' || modalId === 'updaterDialogModal') return 'modal_dialogs';
         return 'overall';
@@ -4805,7 +5009,8 @@
           ['matrixModal', 'matrixModalQuickFs'],
           ['settingsModal', 'settingsModalQuickFs'],
           ['shortcutModal', 'shortcutModalQuickFs'],
-          ['updaterDialogModal', 'updaterModalQuickFs']
+          ['updaterDialogModal', 'updaterModalQuickFs'],
+          ['vehicleModal', 'vehicleModalQuickFs']
         ];
         pairs.forEach(([mId, qId]) => {
           const modalEl = document.getElementById(mId);
@@ -5557,7 +5762,8 @@
         weather:   { title: 'Weather & Climate' },
         shortcuts: { title: 'Quick Launch Hub' },
         drive:     { title: 'Drive & 3D Compass' },
-        ethnic:    { title: 'Malaysian Heritage' }
+        ethnic:    { title: 'Malaysian Heritage' },
+        vehicle:   { title: 'Vehicle & Journey Care' }
       };
 
       const CARD_DESIGN_THEMES = [
@@ -5687,7 +5893,7 @@
       }
 
       function renderMatrix() {
-        const order = ['clock', 'weather', 'ethnic', 'drive', 'shortcuts'];
+        const order = ['clock', 'weather', 'ethnic', 'drive', 'shortcuts', 'vehicle'];
         const parts = [];
         order.forEach(id => {
           const cfg = S.layout[id];
@@ -14171,6 +14377,521 @@
       renderMatrix();
       refreshStaleWeather(false);
       startLoops();
+    
+      /* =======================================================================
+         v3.7.1 EXTENSION: 6TH ELEMENT (VEHICLE & JOURNEY CARE),
+         36 MATRIX PRESETS WITH STRICT ACTIVE HIGHLIGHT & 6-COLOR ELEMENT LEGEND
+         ======================================================================= */
+      (function initPermataV371() {
+        const MOD_COLORS = {
+          clock:     { hex: '#38bdf8', fill: 'rgba(56,189,248,0.34)',  short: 'Clock',    label: 'Clock & Calendar' },
+          weather:   { hex: '#f59e0b', fill: 'rgba(245,158,11,0.34)',  short: 'Weather',  label: 'Weather & Climate' },
+          ethnic:    { hex: '#10b981', fill: 'rgba(16,185,129,0.34)',  short: 'Heritage', label: 'Malaysian Heritage' },
+          drive:     { hex: '#f43f5e', fill: 'rgba(244,63,94,0.34)',   short: 'Drive',    label: 'Drive & 3D Compass' },
+          shortcuts: { hex: '#a855f7', fill: 'rgba(168,85,247,0.34)',  short: 'Apps',     label: 'Quick Launch Hub' },
+          vehicle:   { hex: '#e2e8f0', fill: 'rgba(226,232,240,0.34)', short: 'Vehicle',  label: 'Vehicle & Journey Care' }
+        };
+        const MOD_ORDER = ['clock', 'weather', 'ethnic', 'drive', 'shortcuts', 'vehicle'];
+
+        // Ensure v3.7.1 state defaults exist for upgraded profiles
+        if (!S.vehicleCare || typeof S.vehicleCare !== 'object') {
+          S.vehicleCare = {
+            oilIntervalKm: 10000,
+            oilLeftKm: 2450,
+            roadtaxDate: '2027-06-15',
+            tyreNote: '220 kPa • Checked OK',
+            tngNote: 'RFID Active • RM 65.00',
+            cabinDim: false,
+            ecoScore: 94,
+            lastSyncedTripKm: 0
+          };
+        }
+        if (!S.layout.vehicle) {
+          S.layout.vehicle = { on: true, c: 9, r: 3, w: 4, h: 2 };
+        }
+        if (!S.cardThemes) S.cardThemes = { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 };
+        if (typeof S.cardThemes.vehicle !== 'number') S.cardThemes.vehicle = 0;
+        if (!S.fonts) S.fonts = {};
+        if (typeof S.fonts.vehicle !== 'number') S.fonts.vehicle = 100;
+        if (typeof S.fonts.modal_vehicle !== 'number') S.fonts.modal_vehicle = 100;
+        document.body.classList.toggle('cabin-dimmer', !!S.vehicleCare.cabinDim);
+
+        function getDaysUntilIso(iso) {
+          if (!iso) return null;
+          const p = String(iso).split('-').map(Number);
+          if (p.length !== 3 || p.some(isNaN)) return null;
+          const now = new Date();
+          const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+          const t1 = new Date(p[0], p[1] - 1, p[2]).getTime();
+          return Math.round((t1 - t0) / 86400000);
+        }
+
+        function getDriveStateBadge() {
+          if (RT.tripState === 'driving') return { txt: 'RECORDING DRIVE', bg: 'rgba(16,185,129,0.22)', bd: 'rgba(52,211,153,0.52)', col: '#6ee7b7' };
+          if (RT.tripState === 'arming')  return { txt: 'VERIFYING CAR',   bg: 'rgba(245,158,11,0.22)', bd: 'rgba(251,191,36,0.52)', col: '#fde68a' };
+          return { txt: 'STANDBY', bg: 'rgba(226,232,240,0.12)', bd: 'rgba(226,232,240,0.32)', col: '#e2e8f0' };
+        }
+
+        function buildVehicleCardHtml() {
+          const vc = S.vehicleCare;
+          const th = getCardTheme('vehicle');
+          const st = getDriveStateBadge();
+          const rtDays = getDaysUntilIso(vc.roadtaxDate);
+          const oilKm = Math.max(0, Math.round(vc.oilLeftKm || 0));
+          const oilCls = oilKm <= 500 ? 'danger' : (oilKm <= 1200 ? 'warn' : '');
+          const rtCls = rtDays !== null ? (rtDays <= 14 ? 'danger' : (rtDays <= 45 ? 'warn' : '')) : '';
+          const rtTxt = rtDays === null ? 'Set Date' : (rtDays < 0 ? 'Expired ' + Math.abs(rtDays) + 'd' : rtDays + ' days left');
+          return `
+            <div class="widget-head">
+              <div class="widget-kicker">
+                <span class="mod-id-dot" style="background:#e2e8f0;box-shadow:0 0 8px #e2e8f0;"></span>
+                <span>Vehicle &amp; Care</span>
+              </div>
+              <div class="widget-head-right">
+                <span class="card-theme-pill" id="cardThemePill_vehicle" style="display:${th.isDefault ? 'none' : 'inline-flex'}">${esc(th.icon + ' ' + th.short)}</span>
+                <span class="mini-chip" id="vehDriveStatePill" style="background:${st.bg};border-color:${st.bd};color:${st.col};">${st.txt}</span>
+              </div>
+            </div>
+            <div class="veh-body" id="vehCardBody">
+              <div class="veh-hero">
+                <div class="veh-gball-wrap" title="Live G-Force / Braking &amp; Cornering Pulse">
+                  <div class="veh-gball-dot" id="vehGBallDot"></div>
+                </div>
+                <div class="veh-hero-info">
+                  <div class="veh-hero-title" id="vehHeroTitle">Eco Drive Smoothness</div>
+                  <div class="veh-hero-sub tabular" id="vehHeroSub">0.00 G • Trip ${fmtDist(RT.tripKm || 0)}</div>
+                </div>
+                <div class="veh-eco-badge tabular" id="vehEcoBadge">${Math.round(vc.ecoScore || 94)}<div style="font-size:8px;opacity:0.85;">ECO</div></div>
+              </div>
+              <div class="veh-grid">
+                <div class="veh-tile ${oilCls}" id="vehOilTile">
+                  <span class="veh-k">🛢 Oil Service</span>
+                  <span class="veh-v tabular" id="vehOilVal">${oilKm.toLocaleString()} km</span>
+                </div>
+                <div class="veh-tile ${rtCls}" id="vehRtTile">
+                  <span class="veh-k">🪪 Roadtax / Ins</span>
+                  <span class="veh-v tabular" id="vehRtVal">${esc(rtTxt)}</span>
+                </div>
+                <div class="veh-tile">
+                  <span class="veh-k">🛞 Tyre &amp; Batt</span>
+                  <span class="veh-v">${esc(vc.tyreNote || 'Checked OK')}</span>
+                </div>
+                <div class="veh-tile">
+                  <span class="veh-k">💳 TnG / RFID</span>
+                  <span class="veh-v">${esc(vc.tngNote || 'Active')}</span>
+                </div>
+              </div>
+              <div class="veh-actions">
+                <button type="button" class="veh-act-btn" data-veh-act="petrol">⛽ Petrol</button>
+                <button type="button" class="veh-act-btn" data-veh-act="rr">🛣 R&amp;R</button>
+                <button type="button" class="veh-act-btn" data-veh-act="save">💾 Save</button>
+                <button type="button" class="veh-act-btn ${vc.cabinDim ? 'dim-on' : ''}" data-veh-act="dimmer">🌙 Dim</button>
+              </div>
+            </div>`;
+        }
+
+        // Hook buildModuleInnerHtml to support the 6th element ('vehicle')
+        if (typeof buildModuleInnerHtml === 'function') {
+          const _origBuildMod = buildModuleInnerHtml;
+          buildModuleInnerHtml = function (id) {
+            if (id === 'vehicle') return buildVehicleCardHtml();
+            return _origBuildMod(id);
+          };
+        }
+
+        // Decorate all 6 cockpit card headers with their matched color code dot
+        function decorateAllCardColorDots() {
+          document.querySelectorAll('#matrixGrid .widget-card[data-mod]').forEach(card => {
+            const mod = card.getAttribute('data-mod');
+            const meta = MOD_COLORS[mod];
+            const kicker = card.querySelector('.widget-kicker');
+            if (!meta || !kicker || kicker.querySelector('.mod-id-dot')) return;
+            const dot = document.createElement('span');
+            dot.className = 'mod-id-dot';
+            dot.style.background = meta.hex;
+            dot.style.boxShadow = '0 0 8px ' + meta.hex;
+            kicker.insertBefore(dot, kicker.firstChild);
+          });
+        }
+
+        if (typeof renderMatrix === 'function') {
+          const _origRenderMatrix = renderMatrix;
+          renderMatrix = function () {
+            _origRenderMatrix();
+            decorateAllCardColorDots();
+          };
+        }
+
+        // Strict active preset matcher: returns matched preset ID or null if user has custom layout
+        function getMatchedMatrixPresetId() {
+          for (let i = 0; i < MATRIX_PRESETS.length; i++) {
+            const pre = MATRIX_PRESETS[i];
+            let ok = true;
+            for (let j = 0; j < MOD_ORDER.length; j++) {
+              const id = MOD_ORDER[j];
+              const cur = S.layout[id] || { on: false };
+              const tgt = pre.layout[id] || { on: false };
+              const curOn = (id === 'ethnic' && S.ethnic === 'none') ? false : !!cur.on;
+              const tgtOn = !!tgt.on;
+              if (curOn !== tgtOn) { ok = false; break; }
+              if (curOn && (Number(cur.c) !== tgt.c || Number(cur.r) !== tgt.r || Number(cur.w) !== tgt.w || Number(cur.h) !== tgt.h)) {
+                ok = false; break;
+              }
+            }
+            if (ok) return pre.id;
+          }
+          return null;
+        }
+
+        function buildPresetMiniSvg(layout) {
+          const rects = [];
+          MOD_ORDER.forEach(id => {
+            const box = layout[id];
+            if (!box || !box.on) return;
+            const col = MOD_COLORS[id];
+            const x = ((box.c - 1) / 12) * 120 + 1;
+            const y = ((box.r - 1) / 4) * 40 + 1;
+            const w = Math.max(2, (box.w / 12) * 120 - 2);
+            const h = Math.max(2, (box.h / 4) * 40 - 2);
+            rects.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${col.fill}" stroke="${col.hex}" stroke-width="1.2"/>`);
+          });
+          return `<svg class="preset-mini-svg" viewBox="0 0 120 40" preserveAspectRatio="none">${rects.join('')}</svg>`;
+        }
+
+        function renderV371MatrixStudio(targetBodyEl, isSettingsTab) {
+          if (!targetBodyEl) return;
+          const activeId = getMatchedMatrixPresetId();
+          const activePre = activeId ? MATRIX_PRESETS.find(p => p.id === activeId) : null;
+          const legendHtml = MOD_ORDER.map(id => {
+            const m = MOD_COLORS[id];
+            return `<span class="preset-legend-chip" style="border-color:${m.hex}66;"><span class="mod-id-dot" style="background:${m.hex};box-shadow:0 0 7px ${m.hex};"></span>${esc(m.label)}</span>`;
+          }).join('');
+
+          const presetsHtml = MATRIX_PRESETS.map((p, idx) => {
+            const isAct = p.id === activeId;
+            return `
+              <button type="button" class="preset-card-btn ${isAct ? 'active' : ''}" data-v371-preset="${esc(p.id)}" title="${esc(p.name)}">
+                ${isAct ? '<span class="preset-active-badge">ACTIVE</span>' : ''}
+                ${buildPresetMiniSvg(p.layout)}
+                <span class="preset-card-lbl">${idx + 1}. ${esc(p.name)}</span>
+              </button>`;
+          }).join('');
+
+          const togglesHtml = MOD_ORDER.map(id => {
+            const m = MOD_COLORS[id];
+            const isOn = (id === 'ethnic' && S.ethnic === 'none') ? false : !!(S.layout[id] && S.layout[id].on);
+            return `
+              <div class="mod-toggle-card" style="border-left-color:${m.hex};">
+                <div class="mod-toggle-name">
+                  <span class="mod-id-dot" style="background:${m.hex};box-shadow:0 0 8px ${m.hex};"></span>
+                  <span>${esc(m.label)}</span>
+                </div>
+                <button type="button" class="mod-toggle-btn ${isOn ? 'on' : ''}" data-v371-toggle="${id}" style="${isOn ? 'background:' + m.hex + ';' : ''}">${isOn ? 'ON' : 'OFF'}</button>
+              </div>`;
+          }).join('');
+
+          targetBodyEl.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">
+                36 One-Tap Matrix Presets (12×4 Grid)
+              </div>
+              <span class="preset-status-pill ${activePre ? 'matched' : ''}">
+                ${activePre ? '✓ Active: ' + esc(activePre.name) : '✦ Custom Manual Layout'}
+              </span>
+            </div>
+            <div class="preset-legend-bar" aria-label="Homepage Element Color Key">${legendHtml}</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:8px;">
+              ${presetsHtml}
+            </div>
+            <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;margin-top:4px;">
+              Toggle Homepage Elements (Color-Matched)
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;">
+              ${togglesHtml}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
+              <button type="button" class="btn-primary" data-v371-edit="1">⊞ ${RT.editMode ? 'Exit Live Drag &amp; Resize Mode' : 'Enter Live Drag &amp; Resize Mode'}</button>
+              ${isSettingsTab ? '' : '<button type="button" class="btn-ghost" data-close="matrixModal">Done</button>'}
+            </div>`;
+        }
+
+        function renderVehicleModal() {
+          const body = document.getElementById('vehicleModalBody');
+          if (!body) return;
+          const vc = S.vehicleCare;
+          const rtDays = getDaysUntilIso(vc.roadtaxDate);
+          const st = getDriveStateBadge();
+          body.innerHTML = `
+            <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:12px;font-weight:800;color:var(--text-secondary);">AUTO-DRIVE TELEMETRY STATUS</div>
+                <div style="font-size:18px;font-weight:900;margin-top:2px;color:${st.col};">${st.txt}</div>
+                <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">Live Trip: ${fmtDist(RT.tripKm || 0)} • Eco Smoothness: <strong>${Math.round(vc.ecoScore || 94)}/100</strong></div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-primary" data-veh-act="petrol">⛽ Nearest Petrol</button>
+                <button type="button" class="btn-ghost" data-veh-act="rr">🛣 Nearest R&amp;R</button>
+                <button type="button" class="btn-ghost" data-veh-act="dimmer">🌙 Dimmer: ${vc.cabinDim ? 'ON' : 'OFF'}</button>
+              </div>
+            </div>
+            <div class="glass-panel" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+              <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;">
+                <span>🛢 Engine Oil Remaining (km)</span>
+                <input type="number" class="inp" id="vehInpOil" min="0" max="50000" value="${Math.round(vc.oilLeftKm || 0)}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;">
+                <span>🪪 Roadtax / Insurance Expiry ${rtDays !== null ? '(' + rtDays + 'd)' : ''}</span>
+                <input type="date" class="inp" id="vehInpRt" value="${esc(vc.roadtaxDate || '')}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;">
+                <span>🛞 Tyre Pressure &amp; Battery Note</span>
+                <input type="text" class="inp" id="vehInpTyre" value="${esc(vc.tyreNote || '')}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700;">
+                <span>💳 Touch 'n Go / RFID Note</span>
+                <input type="text" class="inp" id="vehInpTng" value="${esc(vc.tngNote || '')}">
+              </label>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+              <button type="button" class="btn-ghost" id="vehResetOilBtn">↺ Reset Oil to 10,000 km</button>
+              <button type="button" class="btn-primary" id="vehSaveCareBtn">💾 Save Vehicle Care</button>
+            </div>
+            <div class="glass-panel">
+              <div style="font-size:12px;font-weight:800;color:var(--accent);text-transform:uppercase;margin-bottom:8px;">🇲🇾 Malaysia Highway &amp; Emergency Quick Reference</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;font-size:12px;">
+                <div class="d-stat"><div class="d-stat-k">PLUS Highway Assist</div><div class="d-stat-v">1800-88-0000</div></div>
+                <div class="d-stat"><div class="d-stat-k">MERS Emergency</div><div class="d-stat-v">999</div></div>
+                <div class="d-stat"><div class="d-stat-k">LLM Traffic Hotline</div><div class="d-stat-v">1800-88-7752</div></div>
+              </div>
+            </div>`;
+        }
+
+        function openVehicleModal() {
+          const m = document.getElementById('vehicleModal');
+          if (!m) return;
+          renderVehicleModal();
+          m.classList.add('open');
+          syncAllModalFontVars();
+        }
+
+        // Intercept Matrix Modal & Settings Modules tab cleanly
+        const matrixModalEl = document.getElementById('matrixModal');
+        const matrixModalBody = document.getElementById('matrixModalBody');
+        if (matrixModalEl && matrixModalBody) {
+          let syncingMatrix = false;
+          const syncMatrixUi = () => {
+            if (syncingMatrix || !matrixModalEl.classList.contains('open')) return;
+            syncingMatrix = true;
+            renderV371MatrixStudio(matrixModalBody, false);
+            setTimeout(() => { syncingMatrix = false; }, 20);
+          };
+          new MutationObserver(syncMatrixUi).observe(matrixModalEl, { attributes: true, attributeFilter: ['class'] });
+          new MutationObserver(() => {
+            if (!syncingMatrix && matrixModalEl.classList.contains('open') && !matrixModalBody.querySelector('[data-v371-preset]')) {
+              syncMatrixUi();
+            }
+          }).observe(matrixModalBody, { childList: true });
+        }
+
+        const settingsModalBody = document.getElementById('settingsModalBody');
+        if (settingsModalBody) {
+          let syncingSetMod = false;
+          new MutationObserver(() => {
+            if (syncingSetMod || RT.settingsTab !== 'modules') return;
+            if (!settingsModalBody.querySelector('[data-v371-preset]')) {
+              syncingSetMod = true;
+              renderV371MatrixStudio(settingsModalBody, true);
+              setTimeout(() => { syncingSetMod = false; }, 20);
+            }
+          }).observe(settingsModalBody, { childList: true });
+        }
+
+        // Unified click & double-click handlers for Matrix Studio (36 presets + 6 toggles) & Vehicle Care
+        document.addEventListener('click', function (e) {
+          const pBtn = e.target.closest('[data-v371-preset]');
+          if (pBtn) {
+            e.stopPropagation();
+            const pid = pBtn.getAttribute('data-v371-preset');
+            const pre = MATRIX_PRESETS.find(x => x.id === pid);
+            if (!pre) return;
+            S.layout = JSON.parse(JSON.stringify(pre.layout));
+            if (pre.layout.ethnic && pre.layout.ethnic.on && S.ethnic === 'none') S.ethnic = 'malay';
+            saveState();
+            renderMatrix();
+            if (matrixModalEl && matrixModalEl.classList.contains('open')) renderV371MatrixStudio(matrixModalBody, false);
+            if (RT.settingsTab === 'modules' && document.getElementById('settingsModal')?.classList.contains('open')) renderV371MatrixStudio(settingsModalBody, true);
+            showToast('⊞ Layout applied: ' + pre.name);
+            return;
+          }
+
+          const tBtn = e.target.closest('[data-v371-toggle]');
+          if (tBtn) {
+            e.stopPropagation();
+            const id = tBtn.getAttribute('data-v371-toggle');
+            if (!S.layout[id]) S.layout[id] = { on: true, c: 1, r: 1, w: 4, h: 2 };
+            if (id === 'ethnic' && S.ethnic === 'none') {
+              S.ethnic = 'malay';
+              S.layout.ethnic.on = true;
+            } else {
+              S.layout[id].on = !S.layout[id].on;
+            }
+            saveState();
+            renderMatrix();
+            if (matrixModalEl && matrixModalEl.classList.contains('open')) renderV371MatrixStudio(matrixModalBody, false);
+            if (RT.settingsTab === 'modules' && document.getElementById('settingsModal')?.classList.contains('open')) renderV371MatrixStudio(settingsModalBody, true);
+            return;
+          }
+
+          const edBtn = e.target.closest('[data-v371-edit]');
+          if (edBtn) {
+            e.stopPropagation();
+            RT.editMode = !RT.editMode;
+            const topEd = document.getElementById('topEditToggleBtn');
+            if (topEd) topEd.classList.toggle('active', RT.editMode);
+            if (matrixModalEl) matrixModalEl.classList.remove('open');
+            const sm = document.getElementById('settingsModal');
+            if (sm) sm.classList.remove('open');
+            renderMatrix();
+            showToast(RT.editMode ? '⊞ Live Drag & Resize Mode ON' : '⊞ Live Drag & Resize Mode OFF');
+            return;
+          }
+
+          const vaBtn = e.target.closest('[data-veh-act]');
+          if (vaBtn) {
+            e.stopPropagation();
+            const act = vaBtn.getAttribute('data-veh-act');
+            if (act === 'dimmer') {
+              S.vehicleCare.cabinDim = !S.vehicleCare.cabinDim;
+              document.body.classList.toggle('cabin-dimmer', !!S.vehicleCare.cabinDim);
+              saveState();
+              renderMatrix();
+              if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
+              showToast(S.vehicleCare.cabinDim ? '🌙 Night Cabin Dimmer ON' : '☀ Cabin Brightness Normal');
+              return;
+            }
+            if (act === 'save') {
+              if (typeof saveCurrentTripToHistory === 'function') {
+                saveCurrentTripToHistory(false);
+              } else {
+                showToast('💾 Open Trip Log to save trip');
+              }
+              return;
+            }
+            if (act === 'petrol' || act === 'rr') {
+              const vm = document.getElementById('vehicleModal');
+              if (vm) vm.classList.remove('open');
+              RT.poiActiveCat = act === 'petrol' ? 'fuel' : 'rest';
+              RT.driveTab = 'map';
+              const dm = document.getElementById('driveModal');
+              if (dm) dm.classList.add('open');
+              const mapTab = document.querySelector('#driveTabs [data-dtab="map"]');
+              if (mapTab) mapTab.click();
+              showToast(act === 'petrol' ? '⛽ Showing Nearest Petrol Stations' : '🛣 Showing Nearest Highway R&R');
+              return;
+            }
+          }
+
+          if (e.target.closest('#vehSaveCareBtn')) {
+            e.stopPropagation();
+            const oil = Number(document.getElementById('vehInpOil')?.value);
+            if (!isNaN(oil) && oil >= 0) S.vehicleCare.oilLeftKm = oil;
+            S.vehicleCare.roadtaxDate = document.getElementById('vehInpRt')?.value || '';
+            S.vehicleCare.tyreNote = document.getElementById('vehInpTyre')?.value || '';
+            S.vehicleCare.tngNote = document.getElementById('vehInpTng')?.value || '';
+            saveState();
+            renderMatrix();
+            renderVehicleModal();
+            showToast('💾 Vehicle & Journey Care saved');
+            return;
+          }
+
+          if (e.target.closest('#vehResetOilBtn')) {
+            e.stopPropagation();
+            S.vehicleCare.oilLeftKm = 10000;
+            saveState();
+            renderMatrix();
+            renderVehicleModal();
+            showToast('🛢 Oil service interval reset to 10,000 km');
+            return;
+          }
+
+          const vehCardBody = e.target.closest('#vehCardBody');
+          if (vehCardBody && !RT.editMode && !e.target.closest('button')) {
+            if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
+            RT.vehOpenTimer = setTimeout(() => {
+              RT.vehOpenTimer = null;
+              openVehicleModal();
+            }, 240);
+          }
+        }, true);
+
+        document.addEventListener('dblclick', function (e) {
+          const vCard = e.target.closest('.widget-card[data-mod="vehicle"]');
+          if (vCard && !RT.editMode && !e.target.closest('button')) {
+            if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
+            e.stopPropagation();
+            cycleCardTheme('vehicle');
+          }
+        }, true);
+
+        // Live 1-second G-Force / Eco Smoothness & Auto-Decrementing Oil Service updater
+        let prevSpd = RT.speedKmh || 0;
+        let prevHdg = RT.heading || 0;
+        setInterval(function () {
+          const curSpd = Number(RT.speedKmh || 0);
+          const curHdg = Number(RT.heading || 0);
+          const dSpdMs = (curSpd - prevSpd) / 3.6;
+          let dHdg = curHdg - prevHdg;
+          if (dHdg > 180) dHdg -= 360;
+          if (dHdg < -180) dHdg += 360;
+          const latG = Math.max(-0.85, Math.min(0.85, (curSpd / 3.6) * (dHdg * Math.PI / 180) / 9.81));
+          const lonG = Math.max(-0.85, Math.min(0.85, dSpdMs / 9.81));
+          const totalG = Math.sqrt(latG * latG + lonG * lonG);
+          prevSpd = curSpd;
+          prevHdg = curHdg;
+
+          if (curSpd >= 10) {
+            const deltaEco = totalG > 0.35 ? -0.6 : 0.12;
+            S.vehicleCare.ecoScore = Math.max(40, Math.min(100, Number(S.vehicleCare.ecoScore || 94) + deltaEco));
+          }
+          // Auto-decrement oil remaining km from live trip delta
+          const curTrip = Number(RT.tripKm || 0);
+          const lastSync = Number(S.vehicleCare.lastSyncedTripKm || 0);
+          if (curTrip > lastSync && (curTrip - lastSync) < 5) {
+            S.vehicleCare.oilLeftKm = Math.max(0, Number(S.vehicleCare.oilLeftKm || 0) - (curTrip - lastSync));
+            S.vehicleCare.lastSyncedTripKm = curTrip;
+          } else if (curTrip < lastSync) {
+            S.vehicleCare.lastSyncedTripKm = curTrip;
+          }
+
+          const dot = document.getElementById('vehGBallDot');
+          if (dot) {
+            const px = Math.round(latG * 18);
+            const py = Math.round(-lonG * 18);
+            dot.style.transform = 'translate(' + px + 'px,' + py + 'px)';
+            dot.style.background = totalG > 0.35 ? '#f43f5e' : (totalG > 0.18 ? '#f59e0b' : '#38bdf8');
+          }
+          const sub = document.getElementById('vehHeroSub');
+          if (sub) sub.textContent = totalG.toFixed(2) + ' G • Trip ' + fmtDist(curTrip);
+          const eco = document.getElementById('vehEcoBadge');
+          if (eco) eco.innerHTML = Math.round(S.vehicleCare.ecoScore || 94) + '<div style="font-size:8px;opacity:0.85;">ECO</div>';
+          const oil = document.getElementById('vehOilVal');
+          if (oil) oil.textContent = Math.max(0, Math.round(S.vehicleCare.oilLeftKm || 0)).toLocaleString() + ' km';
+          const pill = document.getElementById('vehDriveStatePill');
+          if (pill) {
+            const st = getDriveStateBadge();
+            pill.textContent = st.txt;
+            pill.style.background = st.bg;
+            pill.style.borderColor = st.bd;
+            pill.style.color = st.col;
+          }
+        }, 1000);
+
+        // Initial apply on boot
+        applyFontScales();
+        renderMatrix();
+      })();
+
     })();
   </script>
 </body>
