@@ -291,6 +291,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			if (addon instanceof PermataActivityAddon)
 				((PermataActivityAddon) addon).onActivityCreate(this);
 		}
+		notifyCockpitTelemetry("onAppActivityActive", isCarActivity());
 
 		String[] perms = getRequiredPermissions();
 		a.checkPermissions(perms).onCompletion((result, fail) -> {
@@ -437,11 +438,13 @@ public class MainActivityDelegate extends ActivityDelegate
 			if (addon instanceof PermataActivityAddon)
 				((PermataActivityAddon) addon).onActivityResume(this);
 		}
+		notifyCockpitTelemetry("onAppActivityActive", isCarActivity());
 	}
 
 	@Override
 	protected void onActivityPause() {
 		super.onActivityPause();
+		notifyCockpitTelemetry("onAppActivityPaused", null);
 		for (PermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof PermataActivityAddon)
 				((PermataActivityAddon) addon).onActivityPause(this);
@@ -457,6 +460,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		getPrefs().removeBroadcastListener(this);
 		if (speechListener != null) speechListener.destroy();
 
+		notifyCockpitTelemetry("onAppActivityDestroyed", null);
 		for (PermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof PermataActivityAddon)
 				((PermataActivityAddon) addon).onActivityDestroy(this);
@@ -475,6 +479,26 @@ public class MainActivityDelegate extends ActivityDelegate
 						(b != PermataApplication.get().getPreferenceStore());
 			});
 			if (leaks) Log.e(new IllegalStateException("Listener leaks detected!"));
+		}
+	}
+
+	private void notifyCockpitTelemetry(@NonNull String methodName, @Nullable Boolean isCarMode) {
+		try {
+			Context appCtx = getContext().getApplicationContext();
+			int token = System.identityHashCode(this);
+			Class<?> cls = Class.forName("my.app.permata.addon.web.CockpitTelemetryEngine");
+			if ("onAppActivityActive".equals(methodName)) {
+				cls.getMethod(methodName, Context.class, int.class, boolean.class)
+						.invoke(null, appCtx, token, Boolean.TRUE.equals(isCarMode));
+			} else if ("onAppActivityDestroyed".equals(methodName)) {
+				cls.getMethod(methodName, Context.class, int.class)
+						.invoke(null, appCtx, token);
+			} else {
+				cls.getMethod(methodName, Context.class)
+						.invoke(null, appCtx);
+			}
+		} catch (Throwable ignored) {
+			// Web addon not present or telemetry engine unavailable
 		}
 	}
 
