@@ -1,22 +1,12 @@
 package my.app.permata.addon.web;
 
-import android.Manifest;
-import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.graphics.Color;
-import android.location.Address;
-import android.location.Geocoder;
-import android.location.Location;
-import android.location.LocationListener;
-import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Environment;
-import android.os.Looper;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -24,8 +14,6 @@ import android.webkit.WebResourceResponse;
 import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
-import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 
 import org.json.JSONArray;
@@ -48,9 +36,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TimeZone;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -64,7 +49,7 @@ import my.app.utils.log.Log;
  * telemetry streamer, and safe local index.html hot-updater for the Permata Auto
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
-public final class StandbyBridge {
+public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -75,7 +60,7 @@ public final class StandbyBridge {
 	 * index.html files depend on. Hot-updates declaring bridgeApi > BRIDGE_API_VERSION
 	 * are automatically blocked with an APK-upgrade notice.
 	 */
-	public static final int BRIDGE_API_VERSION = 2;
+	public static final int BRIDGE_API_VERSION = 3;
 
 	private static final String ASSET_PREFIX = "standby/";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
@@ -93,10 +78,6 @@ public final class StandbyBridge {
 	private static final int MAX_STATE_BYTES = 256 * 1024;
 	private static final int MAX_HTML_BYTES = 2 * 1024 * 1024; // 2 MB cap
 
-	private static final long GPS_UPDATE_INTERVAL_MS = 1000L;
-	private static final float GPS_MIN_DISTANCE_M = 0f;
-	private static final long GEOCODE_MIN_INTERVAL_MS = 60_000L;
-	private static final float GEOCODE_MIN_DISTANCE_M = 3_000f;
 
 	private static final Pattern META_TAG_PATTERN = Pattern.compile(
 			"<meta\\b[^>]*\\bname\\s*=\\s*[\"\']permata-cockpit-manifest[\"\'][^>]*>",
@@ -118,12 +99,6 @@ public final class StandbyBridge {
 			Pattern.CASE_INSENSITIVE
 	);
 
-	private static final ExecutorService GEOCODE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
-		Thread t = new Thread(r, "PermataStandbyGeocode");
-		t.setDaemon(true);
-		return t;
-	});
-
 	private static volatile boolean bundledReconciled;
 	@Nullable
 	private static volatile ManifestInfo cachedBundledManifest;
@@ -133,38 +108,10 @@ public final class StandbyBridge {
 	private final WeakReference<WebBrowserFragment> fragmentRef;
 	private final SharedPreferences prefs;
 
+	private final CockpitTelemetryEngine telemetryEngine;
 	private volatile boolean standbyOriginActive;
 	private volatile boolean pendingStandbyReload;
-	private boolean locationUpdatesActive;
-	@Nullable
-	private Location lastLocation;
-	@Nullable
-	private Location lastGeocodedLocation;
-	private long lastGeocodeAttemptMs;
-	@Nullable
-	private volatile String cachedPlaceName;
-	@Nullable
-	private volatile String cachedCountryCode;
-
-	private final LocationListener locationListener = new LocationListener() {
-		@Override
-		public void onLocationChanged(@NonNull Location location) {
-			handleLocationFix(location);
-		}
-
-		@Override
-		public void onProviderEnabled(@NonNull String provider) {
-		}
-
-		@Override
-		public void onProviderDisabled(@NonNull String provider) {
-		}
-
-		@Deprecated
-		@Override
-		public void onStatusChanged(String provider, int status, Bundle extras) {
-		}
-	};
+	private volatile boolean cockpitVisible;
 
 	public StandbyBridge(@NonNull Context ctx,
 						 @NonNull PermataWebView webView,
@@ -173,6 +120,8 @@ public final class StandbyBridge {
 		this.webViewRef = new WeakReference<>(webView);
 		this.fragmentRef = new WeakReference<>(fragment);
 		this.prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+		this.telemetryEngine = CockpitTelemetryEngine.getInstance(appCtx);
+		this.telemetryEngine.attachListener(this, webView.isCar());
 	}
 
 	public static boolean isStandbyUri(@Nullable Uri uri) {
@@ -197,8 +146,11 @@ public final class StandbyBridge {
 	void onUrlUpdated(@Nullable String url) {
 		boolean active = isStandbyUrl(url);
 		this.standbyOriginActive = active;
+		// Option #3 Hybrid: Never stop app-scoped native GPS on navigation.
+		// Only pause JS pushing when the Cockpit origin is not active.
 		if (!active) {
-			stopLocationUpdates();
+			this.cockpitVisible = false;
+			telemetryEngine.setCockpitVisible(false);
 		}
 	}
 
@@ -217,237 +169,66 @@ public final class StandbyBridge {
 	}
 
 	// =========================================================================
-	// Lifecycle-Aware 1 Hz Native GPS Push & Reverse Geocoding
+	// Option #3 Hybrid: Cockpit Visibility & Native Telemetry Synchronization
 	// =========================================================================
 
-	@SuppressLint("MissingPermission")
+	public void onCockpitVisibilityChanged(boolean visible) {
+		this.cockpitVisible = visible && standbyOriginActive;
+		telemetryEngine.setCockpitVisible(this.cockpitVisible);
+
+		PermataWebView wv = webViewRef.get();
+		if (wv == null) return;
+		final boolean isVis = this.cockpitVisible;
+		wv.post(() -> {
+			PermataWebView view = webViewRef.get();
+			if (view == null || !isStandbyUrl(view.getUrl())) return;
+			view.evaluateJavascript(
+					"if(window.PermataCockpit&&window.PermataCockpit.onVisibility){window.PermataCockpit.onVisibility("
+							+ (isVis ? "true" : "false") + ");}",
+					null);
+			if (isVis) {
+				pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
+			}
+		});
+	}
+
+	public void detachFromEngine() {
+		this.cockpitVisible = false;
+		telemetryEngine.flushActiveTripNow();
+		telemetryEngine.detachListener(this);
+	}
+
 	public void startLocationUpdates() {
-		if (!standbyOriginActive || locationUpdatesActive) return;
-		boolean fine = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION);
-		boolean coarse = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION);
-		if (!fine && !coarse) return;
-
-		LocationManager lm = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
-		if (lm == null) return;
-
-		boolean registered = false;
-		if (fine) {
-			registered |= registerProviderSafe(lm, LocationManager.GPS_PROVIDER);
-		}
-		registered |= registerProviderSafe(lm, LocationManager.NETWORK_PROVIDER);
-		if (!registered) {
-			registered = registerProviderSafe(lm, LocationManager.PASSIVE_PROVIDER);
-		}
-		locationUpdatesActive = registered;
-
-		Location seed = getBestLastKnownLocation(lm, fine);
-		if (seed != null) {
-			handleLocationFix(seed);
-		}
+		if (!standbyOriginActive) return;
+		onCockpitVisibilityChanged(true);
 	}
 
 	public void stopLocationUpdates() {
-		if (!locationUpdatesActive) return;
-		locationUpdatesActive = false;
-		try {
-			LocationManager lm = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
-			if (lm != null) {
-				lm.removeUpdates(locationListener);
-			}
-		} catch (Exception ex) {
-			Log.d(ex, "StandbyBridge: failed removing location updates");
-		}
+		// Option #3 Hybrid: Never stop native GPS when switching tabs or web pages;
+		// flush active trip checkpoint and pause Cockpit JS/canvas pushing only.
+		telemetryEngine.flushActiveTripNow();
+		onCockpitVisibilityChanged(false);
 	}
 
-	@SuppressLint("MissingPermission")
-	private boolean registerProviderSafe(@NonNull LocationManager lm, @NonNull String provider) {
-		try {
-			if (lm.getProvider(provider) == null) return false;
-			lm.requestLocationUpdates(
-					provider,
-					GPS_UPDATE_INTERVAL_MS,
-					GPS_MIN_DISTANCE_M,
-					locationListener,
-					Looper.getMainLooper());
-			return true;
-		} catch (SecurityException | IllegalArgumentException ex) {
-			Log.d(ex, "StandbyBridge: provider unavailable: ", provider);
-			return false;
-		}
+	@Override
+	public void onTelemetryUpdated(@NonNull String telemetryJson, boolean hasCompletedQueue) {
+		if (!standbyOriginActive || !cockpitVisible) return;
+		pushTelemetrySnapshotToWebView(telemetryJson);
 	}
 
-	private boolean hasPermission(@NonNull String perm) {
-		return ContextCompat.checkSelfPermission(appCtx, perm) == PackageManager.PERMISSION_GRANTED;
-	}
-
-	private void handleLocationFix(@NonNull Location loc) {
-		if (!standbyOriginActive) {
-			stopLocationUpdates();
-			return;
-		}
-		Location prev = this.lastLocation;
-		if (prev != null
-				&& LocationManager.GPS_PROVIDER.equals(prev.getProvider())
-				&& !LocationManager.GPS_PROVIDER.equals(loc.getProvider())
-				&& (loc.getTime() - prev.getTime()) < 4000L) {
-			return;
-		}
-		this.lastLocation = loc;
-		maybeReverseGeocode(loc);
-		pushLocationToWebView(loc);
-	}
-
-	private void pushLocationToWebView(@NonNull Location loc) {
+	private void pushTelemetrySnapshotToWebView(@NonNull String telemetryJson) {
 		PermataWebView wv = webViewRef.get();
 		if (wv == null || !standbyOriginActive) return;
-		String json = buildLocationJson(loc);
-		if (json.isEmpty()) return;
-		String safeJson = json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+		final String safeJson = telemetryJson.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
 		wv.post(() -> {
 			PermataWebView view = webViewRef.get();
 			if (view == null || !standbyOriginActive || !isStandbyUrl(view.getUrl())) return;
 			view.evaluateJavascript(
-					"if(window.PermataLocation&&window.PermataLocation.onUpdate){window.PermataLocation.onUpdate(" +
-							safeJson + ");}",
+					"if(window.PermataCockpit&&window.PermataCockpit.onNativeSync){window.PermataCockpit.onNativeSync("
+							+ safeJson + ");}else if(window.PermataLocation&&window.PermataLocation.onUpdate){window.PermataLocation.onUpdate("
+							+ safeJson + ");}",
 					null);
 		});
-	}
-
-	private void maybeReverseGeocode(@NonNull Location loc) {
-		if (!Geocoder.isPresent()) return;
-		long now = System.currentTimeMillis();
-		boolean movedEnough = (lastGeocodedLocation == null)
-				|| (loc.distanceTo(lastGeocodedLocation) >= GEOCODE_MIN_DISTANCE_M);
-		if (!movedEnough) return;
-		if ((lastGeocodeAttemptMs != 0L) && (now - lastGeocodeAttemptMs) < GEOCODE_MIN_INTERVAL_MS) {
-			return;
-		}
-		lastGeocodeAttemptMs = now;
-		final Location snapshot = new Location(loc);
-
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-			Api33GeocoderHelper.reverseGeocode(appCtx, snapshot.getLatitude(), snapshot.getLongitude(),
-					address -> onGeocodeResolved(snapshot, address));
-		} else {
-			GEOCODE_EXECUTOR.execute(() -> {
-				try {
-					Geocoder geocoder = new Geocoder(appCtx, Locale.getDefault());
-					@SuppressWarnings("deprecation")
-					List<Address> list = geocoder.getFromLocation(snapshot.getLatitude(), snapshot.getLongitude(), 1);
-					Address addr = (list != null && !list.isEmpty()) ? list.get(0) : null;
-					onGeocodeResolved(snapshot, addr);
-				} catch (Exception ignored) {
-				}
-			});
-		}
-	}
-
-	private void onGeocodeResolved(@NonNull Location loc, @Nullable Address address) {
-		if (address == null) return;
-		String place = formatPlaceName(address);
-		String country = address.getCountryCode();
-		boolean changed = false;
-		if (place != null && !place.isEmpty() && !place.equals(cachedPlaceName)) {
-			cachedPlaceName = place;
-			changed = true;
-		}
-		if (country != null && !country.isEmpty() && !country.equalsIgnoreCase(cachedCountryCode)) {
-			cachedCountryCode = country.toUpperCase(Locale.US);
-			changed = true;
-		}
-		lastGeocodedLocation = loc;
-		if (changed) {
-			Location latest = (this.lastLocation != null) ? this.lastLocation : loc;
-			pushLocationToWebView(latest);
-		}
-	}
-
-	@Nullable
-	private static String formatPlaceName(@NonNull Address a) {
-		String primary = firstNonEmpty(a.getLocality(), a.getSubLocality(), a.getSubAdminArea());
-		String secondary = firstNonEmpty(a.getAdminArea(), a.getCountryName());
-		if (primary != null && secondary != null && !primary.equalsIgnoreCase(secondary)) {
-			return primary + ", " + secondary;
-		}
-		return (primary != null) ? primary : secondary;
-	}
-
-	@Nullable
-	private static String firstNonEmpty(@Nullable String... vals) {
-		for (String v : vals) {
-			if (v != null) {
-				String t = v.trim();
-				if (!t.isEmpty()) return t;
-			}
-		}
-		return null;
-	}
-
-	private interface AddressCallback {
-		void onAddress(@Nullable Address address);
-	}
-
-	@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-	private static final class Api33GeocoderHelper {
-		static void reverseGeocode(@NonNull Context ctx, double lat, double lon,
-								   @NonNull AddressCallback cb) {
-			try {
-				Geocoder geocoder = new Geocoder(ctx, Locale.getDefault());
-				geocoder.getFromLocation(lat, lon, 1, new Geocoder.GeocodeListener() {
-					@Override
-					public void onGeocode(@NonNull List<Address> addresses) {
-						cb.onAddress(addresses.isEmpty() ? null : addresses.get(0));
-					}
-
-					@Override
-					public void onError(@Nullable String errorMessage) {
-					}
-				});
-			} catch (Exception ignored) {
-			}
-		}
-	}
-
-	@Nullable
-	@SuppressLint("MissingPermission")
-	private static Location getBestLastKnownLocation(@NonNull LocationManager lm, boolean fine) {
-		Location best = null;
-		String[] providers = fine
-				? new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER}
-				: new String[]{LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER};
-
-		for (String provider : providers) {
-			try {
-				Location loc = lm.getLastKnownLocation(provider);
-				if (loc != null && (best == null || loc.getTime() > best.getTime())) {
-					best = loc;
-				}
-			} catch (SecurityException | IllegalArgumentException ignored) {
-			}
-		}
-		return best;
-	}
-
-	@NonNull
-	private String buildLocationJson(@NonNull Location loc) {
-		try {
-			JSONObject o = new JSONObject();
-			o.put("lat", loc.getLatitude());
-			o.put("lon", loc.getLongitude());
-			if (loc.hasAltitude()) o.put("alt", loc.getAltitude());
-			if (loc.hasSpeed()) o.put("speedKmh", loc.getSpeed() * 3.6f);
-			if (loc.hasBearing()) o.put("heading", loc.getBearing());
-			if (loc.hasAccuracy()) o.put("accuracy", loc.getAccuracy());
-			o.put("provider", loc.getProvider() != null ? loc.getProvider() : "unknown");
-			o.put("timeMs", System.currentTimeMillis());
-			if (cachedPlaceName != null) o.put("placeName", cachedPlaceName);
-			if (cachedCountryCode != null) o.put("countryCode", cachedCountryCode);
-			o.put("deviceTz", TimeZone.getDefault().getID());
-			return o.toString();
-		} catch (Exception ex) {
-			Log.d(ex, "StandbyBridge: failed building location JSON");
-			return "";
-		}
 	}
 
 	// =========================================================================
@@ -824,9 +605,6 @@ public final class StandbyBridge {
 		if (path.contains("..") || path.contains("\\")) {
 			return makeTextResponse(403, "Forbidden", "text/plain", "Forbidden");
 		}
-		if ("favicon.ico".equalsIgnoreCase(path)) {
-			return makeTextResponse(204, "No Content", "image/x-icon", "");
-		}
 
 		InputStream in = null;
 		if (OVERRIDE_FILE_NAME.equals(path)) {
@@ -1017,30 +795,24 @@ public final class StandbyBridge {
 
 			if (isStandbyUri(parsed)) {
 				String p = parsed.getPath();
-				String lowerPath = (p != null) ? p.toLowerCase(Locale.US) : "";
-				if (lowerPath.startsWith("/iptv") || lowerPath.equals("/tv") || lowerPath.startsWith("/tv/")) {
-					openNativeTabFallback(view.getContext(), "tv_fragment", "tv", "favorites", "favorites_fragment");
-					return;
-				}
-				if (lowerPath.startsWith("/favorite") || lowerPath.startsWith("/favourite") || lowerPath.equals("/fav")) {
-					openNativeTabFallback(view.getContext(), "favorites", "favorites_fragment", "favourites", "favourites_fragment");
-					return;
-				}
-				if (lowerPath.startsWith("/folder")) {
-					openNativeTabFallback(view.getContext(), "folders", "folders_fragment", "folder", "folder_fragment");
-					return;
-				}
-				if (lowerPath.startsWith("/playlist")) {
-					openNativeTabFallback(view.getContext(), "playlists", "playlists_fragment", "playlist", "playlist_fragment");
-					return;
-				}
-				if (lowerPath.startsWith("/youtube") || lowerPath.equals("/yt")) {
-					openNativeTabFallback(view.getContext(), "youtube", "youtube_fragment");
-					return;
-				}
-				if (lowerPath.startsWith("/settings")) {
-					openNativeTabFallback(view.getContext(), "settings", "settings_fragment");
-					return;
+				if (p != null) {
+					String lp = p.toLowerCase(Locale.US);
+					if (lp.startsWith("/iptv")) {
+						openNativeTabFallback(view.getContext(), "tv_fragment", "favorites_fragment");
+						return;
+					}
+					if (lp.startsWith("/favorites")) {
+						openNativeTabFallback(view.getContext(), "favorites_fragment");
+						return;
+					}
+					if (lp.startsWith("/folder")) {
+						openNativeTabFallback(view.getContext(), "folders_fragment");
+						return;
+					}
+					if (lp.startsWith("/playlist")) {
+						openNativeTabFallback(view.getContext(), "playlists_fragment");
+						return;
+					}
 				}
 			}
 			frag.loadUrl(trimmed);
@@ -1060,7 +832,6 @@ public final class StandbyBridge {
 					}
 				}
 			}
-			Log.w("StandbyBridge: no matching native fragment ID found for " + Arrays.toString(idNames));
 		});
 	}
 
@@ -1093,23 +864,52 @@ public final class StandbyBridge {
 	@NonNull
 	public String getLocationJson() {
 		if (!isTrustedOrigin()) return "";
-		try {
-			Location current = this.lastLocation;
-			if (current == null) {
-				boolean fine = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION);
-				boolean coarse = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION);
-				if (!fine && !coarse) return "";
-				LocationManager lm = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
-				if (lm == null) return "";
-				current = getBestLastKnownLocation(lm, fine);
-			}
-			if (current == null) return "";
-			maybeReverseGeocode(current);
-			return buildLocationJson(current);
-		} catch (Exception ex) {
-			Log.d(ex, "StandbyBridge: unable to read last-known location");
-			return "";
-		}
+		return telemetryEngine.buildTelemetrySnapshotJson();
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String getNativeTelemetryJson() {
+		if (!isTrustedOrigin()) return "";
+		return telemetryEngine.buildTelemetrySnapshotJson();
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String consumeNativeCompletedTripsJson() {
+		if (!isTrustedOrigin()) return "[]";
+		return telemetryEngine.consumeCompletedTripsJson();
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String saveNativeTripNow() {
+		if (!isTrustedOrigin()) return "";
+		return telemetryEngine.saveTripManuallyNow();
+	}
+
+	@JavascriptInterface
+	public void resetNativeTrip() {
+		if (!isTrustedOrigin()) return;
+		telemetryEngine.resetActiveTripNow();
+	}
+
+	@JavascriptInterface
+	public boolean hasBackgroundWebPage() {
+		if (!isTrustedOrigin()) return false;
+		WebBrowserFragment frag = fragmentRef.get();
+		return frag != null && frag.hasBackgroundWebPage();
+	}
+
+	@JavascriptInterface
+	public void resumeBackgroundWebPage() {
+		if (!isTrustedOrigin()) return;
+		PermataWebView wv = webViewRef.get();
+		if (wv == null) return;
+		wv.post(() -> {
+			WebBrowserFragment frag = fragmentRef.get();
+			if (frag != null) frag.resumeBackgroundWebPage();
+		});
 	}
 
 	// =========================================================================
