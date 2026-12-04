@@ -5997,7 +5997,8 @@
         if (name.includes('sapphire') || name.includes('blue') || name.includes('navy')) return 'aurora';
         return 'horizon_grid';
       }
-      function buildBackdropSvg(id) {
+
+           function buildBackdropSvg(id) {
         if (id === 'none') return '';
         if (id === 'snow_mist') {
           return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
@@ -11997,7 +11998,7 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
           octx.strokeStyle = dayMap ? 'rgba(15, 23, 42, 0.08)' : 'rgba(125, 211, 252, 0.08)';
           octx.lineWidth = 0.7;
           for (let lo = Math.floor((centerLon - spanLon) / step) * step; lo <= centerLon + spanLon; lo += step) {
-                        const p = proj(lo, centerLat);
+                      const p = proj(lo, centerLat);
             octx.beginPath(); octx.moveTo(p.x, 0); octx.lineTo(p.x, rectH); octx.stroke();
           }
           for (let la = Math.floor((centerLat - spanLon) / step) * step; la <= centerLat + spanLon; la += step) {
