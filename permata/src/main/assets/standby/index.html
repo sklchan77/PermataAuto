@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.7.3","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.7.3: Fixed Vehicle & Care Petrol and R&R buttons to dynamically resolve, click, highlight, and scroll to the exact matching Surrounding & POIs category pill; retains 6-Module Classic Cockpit default, smooth free Drag & Resize, Save/Delete Custom Presets, and beautified Vehicle & Care card."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.7.4","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.7.4: Upgraded Cockpit Homepage Grid from 12x4 to 12x8 (with automatic saved layout migration & 36 verified 12x8 presets); added auto-hiding Element Card title bars (default 10s, configurable 1-60s in Settings, wakes on any touch/click); added live GPS auto-centering for Drive 3D Globe, Country, State, City & Street maps so the car pointer never drifts out of view; added per-card Content Pan & Zoom (50%-180% scale + X/Y pan) to fine-tune resized cards; overhauled Trip Log with Write-Ahead Live Checkpointing, instant ignition-off/Android Auto kill survival, lifecycle flush, and automatic recovery on next launch."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -501,7 +501,7 @@
       padding: calc(12px * var(--ui-scale)) calc(14px * var(--ui-scale)) calc(14px * var(--ui-scale));
       display: grid;
       grid-template-columns: repeat(12, minmax(0, 1fr));
-      grid-template-rows: repeat(4, minmax(0, 1fr));
+      grid-template-rows: repeat(8, minmax(0, 1fr));
       gap: calc(12px * var(--ui-scale));
       overflow: hidden;
     }
@@ -3141,15 +3141,10 @@
       border-color: rgba(15, 23, 42, 0.18);
       color: #0f172a;
     }
-  
-    
-    
 
-  
-    /* PERMATA_V373_CSS_START */
     /* =========================================================================
-       14. v3.7.3: 6-MODULE DEFAULT, FREE DRAG/RESIZE, CUSTOM PRESETS,
-           BEAUTIFIED VEHICLE & CARE CARD + EXACT PETROL/R&R POI LINKING
+       14. v3.7.3: 6-MODULE DEFAULT, FREE DRAG/RESIZE, CUSTOM PRESETS &
+           BEAUTIFIED VEHICLE & JOURNEY CARE TELEMETRY CARD
        ========================================================================= */
     .mod-id-dot {
       width: calc(8px * var(--ui-scale));
@@ -3182,21 +3177,6 @@
     }
     .preset-card-btn {
       position: relative;
-      padding: 8px 9px;
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.11);
-      color: var(--text-primary);
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      text-align: left;
-      transition: all 0.14s ease;
-    }
-    .preset-card-btn:hover {
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
-      transform: translateY(-1px);
     }
     .preset-card-btn.active {
       background: var(--accent-soft) !important;
@@ -3307,7 +3287,7 @@
       background-image:
         linear-gradient(to right, rgba(56, 189, 248, 0.10) 1px, transparent 1px),
         linear-gradient(to bottom, rgba(56, 189, 248, 0.10) 1px, transparent 1px);
-      background-size: calc(100% / 12) calc(100% / 4);
+      background-size: calc(100% / 12) calc(100% / 8);
     }
     .matrix-snap-ghost {
       pointer-events: none;
@@ -3630,8 +3610,112 @@
       .veh-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .veh-eco-ring-box { display: none; }
     }
-    /* PERMATA_V373_CSS_END */
 
+    /* =========================================================================
+       15. v3.7.4: ELEMENT CARD TITLE AUTO-HIDE & PER-CARD CONTENT PAN/ZOOM
+       ========================================================================= */
+    .widget-card > .widget-head {
+      max-height: calc(52px * var(--ui-scale));
+      opacity: 1;
+      overflow: hidden;
+      transition: max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                  padding-top 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                  padding-bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 0.22s ease;
+    }
+    .cockpit-shell.card-heads-hidden .widget-card:not(.edit-mode):not(.panzoom-mode) > .widget-head {
+      max-height: 0 !important;
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    .card-panzoom-stage {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+    .card-panzoom-inner {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      transform-origin: center center;
+      will-change: transform;
+    }
+    .widget-card.panzoom-mode {
+      border: 2px solid #22d3ee !important;
+      box-shadow: 0 0 24px rgba(34, 211, 238, 0.34) !important;
+      touch-action: none;
+    }
+    .card-panzoom-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 38;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px;
+      background: rgba(6, 10, 18, 0.14);
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+    .card-panzoom-overlay:active { cursor: grabbing; }
+    .widget-card.panzoom-mode .card-panzoom-overlay { display: flex; }
+    .pz-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      justify-content: center;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: rgba(6, 10, 20, 0.90);
+      border: 1px solid rgba(34, 211, 238, 0.55);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+      pointer-events: auto;
+    }
+    .pz-btn {
+      height: 25px;
+      min-width: 26px;
+      padding: 0 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f8fafc;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pz-btn:hover { background: rgba(34, 211, 238, 0.25); border-color: #22d3ee; color: #22d3ee; }
+    .pz-btn.done { background: #22d3ee; border-color: #22d3ee; color: #060911; }
+    .pz-lbl {
+      font-size: 10.5px;
+      font-weight: 800;
+      color: #67e8f9;
+      padding: 0 4px;
+      white-space: nowrap;
+    }
+    .pz-hint-pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 800;
+      background: rgba(6, 10, 20, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #cbd5e1;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body>
@@ -3810,7 +3894,7 @@
               <div class="modal-content-layer">
                 <div class="modal-head">
                   <div>
-                    <h2 class="modal-title">⊞ Matrix Layout Studio (12×4 Grid)</h2>
+                    <h2 class="modal-title">⊞ Matrix Layout Studio (12×8 Grid)</h2>
                     <div class="modal-sub">Choose a 1-tap preset, toggle modules, or enter Live Drag &amp; Resize Mode</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:8px;">
@@ -3931,12 +4015,6 @@
 
           <input type="file" id="updaterFallbackInput" accept=".html,.htm,text/html" style="display:none;">
 
-          
-          
-          
-
-          
-          <!-- PERMATA_V373_MODAL_START -->
           <!-- ===============================================================
                MODAL 10: VEHICLE & JOURNEY CARE (6TH ELEMENT)
                =============================================================== -->
@@ -3957,14 +4035,15 @@
               </div>
             </div>
           </div>
+
           <!-- FLOATING LIVE LAYOUT EDIT HUD -->
           <div class="matrix-edit-hud" id="matrixEditHud" role="toolbar" aria-label="Live Layout Edit Controls">
-            <span style="font-size:11.5px;font-weight:900;color:var(--accent);padding:0 4px;">⊞ Drag Cards Freely • Drag ⤡ to Resize</span>
+            <span style="font-size:11.5px;font-weight:900;color:var(--accent);padding:0 4px;" id="matrixEditHudTitle">⊞ 12×8 Grid • Drag Cards or ⤡ Resize</span>
+            <button type="button" class="hud-chip-btn" data-v374-toggle-panzoom="1" id="hudPanZoomBtn">🔍 Pan &amp; Zoom Content</button>
             <button type="button" class="hud-chip-btn" data-v373-hud-save="1">💾 Save Preset</button>
             <button type="button" class="hud-chip-btn" data-v373-hud-pack="1">↺ Fix Overlaps</button>
             <button type="button" class="hud-chip-btn primary" data-v373-hud-done="1">✓ Done</button>
           </div>
-          <!-- PERMATA_V373_MODAL_END -->
 
           <!-- NON-INTRUSIVE TOAST -->
           <div class="toast" id="toastEl" role="status" aria-live="polite">
@@ -4539,155 +4618,402 @@
       };
 
       const MATRIX_PRESETS = [
-        // --- 6-MODULE COMPLETE LAYOUTS (1-11, #1 IS DEFAULT ON INSTALL & RESET) ---
-        { id: 'six_classic', name: '6-Module Classic Cockpit', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:5,r:1,w:4,h:2}, ethnic:{on:true,c:9,r:1,w:4,h:2},
-          drive:{on:true,c:1,r:3,w:4,h:2}, shortcuts:{on:true,c:5,r:3,w:4,h:2}, vehicle:{on:true,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'six_lhd', name: '6-Module Driver Focus (LHD)', layout: {
-          drive:{on:true,c:1,r:1,w:6,h:2}, clock:{on:true,c:7,r:1,w:3,h:2}, weather:{on:true,c:10,r:1,w:3,h:2},
-          vehicle:{on:true,c:1,r:3,w:4,h:2}, shortcuts:{on:true,c:5,r:3,w:5,h:2}, ethnic:{on:true,c:10,r:3,w:3,h:2}
-        }},
-        { id: 'six_rhd', name: '6-Module Driver Focus (RHD MY)', layout: {
-          weather:{on:true,c:1,r:1,w:3,h:2}, clock:{on:true,c:4,r:1,w:3,h:2}, drive:{on:true,c:7,r:1,w:6,h:2},
-          ethnic:{on:true,c:1,r:3,w:3,h:2}, shortcuts:{on:true,c:4,r:3,w:5,h:2}, vehicle:{on:true,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'six_cmd_lhd', name: '6-Module Command Deck', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:1}, weather:{on:true,c:5,r:1,w:4,h:1}, ethnic:{on:true,c:9,r:1,w:4,h:1},
-          drive:{on:true,c:1,r:2,w:5,h:3}, shortcuts:{on:true,c:6,r:2,w:4,h:3}, vehicle:{on:true,c:10,r:2,w:3,h:3}
-        }},
-        { id: 'six_cmd_rhd', name: '6-Module RHD Command Deck', layout: {
-          ethnic:{on:true,c:1,r:1,w:4,h:1}, weather:{on:true,c:5,r:1,w:4,h:1}, clock:{on:true,c:9,r:1,w:4,h:1},
-          vehicle:{on:true,c:1,r:2,w:3,h:3}, shortcuts:{on:true,c:4,r:2,w:4,h:3}, drive:{on:true,c:8,r:2,w:5,h:3}
-        }},
-        { id: 'six_media', name: '6-Module Media & Reels Suite', layout: {
-          clock:{on:true,c:1,r:1,w:5,h:2}, weather:{on:true,c:1,r:3,w:5,h:1}, ethnic:{on:true,c:1,r:4,w:5,h:1},
-          shortcuts:{on:true,c:6,r:1,w:7,h:2}, drive:{on:true,c:6,r:3,w:4,h:2}, vehicle:{on:true,c:10,r:3,w:3,h:2}
-        }},
-        { id: 'six_gt', name: '6-Module Highway Grand Tourer', layout: {
-          drive:{on:true,c:1,r:1,w:8,h:2}, vehicle:{on:true,c:9,r:1,w:4,h:2},
-          clock:{on:true,c:1,r:3,w:3,h:2}, weather:{on:true,c:4,r:3,w:3,h:2}, ethnic:{on:true,c:7,r:3,w:3,h:2}, shortcuts:{on:true,c:10,r:3,w:3,h:2}
-        }},
-        { id: 'six_sidebars', name: '6-Module Twin Sidebars', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:1,r:3,w:4,h:2},
-          drive:{on:true,c:5,r:1,w:4,h:3}, vehicle:{on:true,c:5,r:4,w:4,h:1},
-          shortcuts:{on:true,c:9,r:1,w:4,h:2}, ethnic:{on:true,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'six_appdock', name: '6-Module Wide App Dock', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:2}, drive:{on:true,c:5,r:1,w:5,h:2}, weather:{on:true,c:10,r:1,w:3,h:2},
-          vehicle:{on:true,c:1,r:3,w:6,h:1}, ethnic:{on:true,c:7,r:3,w:6,h:1}, shortcuts:{on:true,c:1,r:4,w:12,h:1}
-        }},
-        { id: 'six_heritage', name: '6-Module Heritage & Tour', layout: {
-          ethnic:{on:true,c:1,r:1,w:4,h:3}, weather:{on:true,c:1,r:4,w:4,h:1},
-          clock:{on:true,c:5,r:1,w:4,h:2}, vehicle:{on:true,c:5,r:3,w:4,h:2},
-          drive:{on:true,c:9,r:1,w:4,h:2}, shortcuts:{on:true,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'six_chrono', name: '6-Module Chrono Tower', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:4}, drive:{on:true,c:5,r:1,w:5,h:2}, weather:{on:true,c:10,r:1,w:3,h:2},
-          shortcuts:{on:true,c:5,r:3,w:4,h:2}, vehicle:{on:true,c:9,r:3,w:4,h:1}, ethnic:{on:true,c:9,r:4,w:4,h:1}
-        }},
-        // --- 5-MODULE COCKPIT LAYOUTS (12-25) ---
-        { id: 'balanced', name: 'Cockpit Balanced (Classic 5)', layout: {
-          clock:{on:true,c:1,r:1,w:5,h:2}, weather:{on:true,c:6,r:1,w:4,h:2}, ethnic:{on:true,c:10,r:1,w:3,h:2},
-          drive:{on:true,c:1,r:3,w:5,h:2}, shortcuts:{on:true,c:6,r:3,w:7,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'driver', name: 'Driver Focus (LHD)', layout: {
-          drive:{on:true,c:1,r:1,w:7,h:2}, clock:{on:true,c:8,r:1,w:5,h:2},
-          weather:{on:true,c:1,r:3,w:4,h:2}, ethnic:{on:true,c:5,r:3,w:4,h:2}, shortcuts:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'rhd_driver', name: 'Driver Focus (RHD MY)', layout: {
-          clock:{on:true,c:1,r:1,w:5,h:2}, drive:{on:true,c:6,r:1,w:7,h:2},
-          shortcuts:{on:true,c:1,r:3,w:4,h:2}, ethnic:{on:true,c:5,r:3,w:4,h:2}, weather:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'driver_care_lhd', name: 'Driver + Car Care (LHD)', layout: {
-          drive:{on:true,c:1,r:1,w:7,h:2}, vehicle:{on:true,c:8,r:1,w:5,h:2},
-          clock:{on:true,c:1,r:3,w:4,h:2}, weather:{on:true,c:5,r:3,w:4,h:2}, shortcuts:{on:true,c:9,r:3,w:4,h:2}, ethnic:{on:false,c:9,r:1,w:4,h:2}
-        }},
-        { id: 'driver_care_rhd', name: 'Driver + Car Care (RHD MY)', layout: {
-          vehicle:{on:true,c:1,r:1,w:5,h:2}, drive:{on:true,c:6,r:1,w:7,h:2},
-          shortcuts:{on:true,c:1,r:3,w:4,h:2}, weather:{on:true,c:5,r:3,w:4,h:2}, clock:{on:true,c:9,r:3,w:4,h:2}, ethnic:{on:false,c:1,r:1,w:4,h:2}
-        }},
-        { id: 'reels', name: 'Media & Reels Wide', layout: {
-          clock:{on:true,c:1,r:1,w:5,h:2}, weather:{on:true,c:1,r:3,w:5,h:2},
-          shortcuts:{on:true,c:6,r:1,w:7,h:3}, ethnic:{on:true,c:6,r:4,w:4,h:1}, drive:{on:true,c:10,r:4,w:3,h:1}, vehicle:{on:false,c:10,r:4,w:3,h:1}
-        }},
-        { id: 'lefthero', name: 'Left Column + Right Hero', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:1,r:3,w:4,h:2},
-          shortcuts:{on:true,c:5,r:1,w:8,h:2}, drive:{on:true,c:5,r:3,w:4,h:2}, ethnic:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'highway_ribbon', name: 'Highway Cruise Ribbon', layout: {
-          drive:{on:true,c:1,r:1,w:12,h:2}, clock:{on:true,c:1,r:3,w:3,h:2}, weather:{on:true,c:4,r:3,w:3,h:2},
-          ethnic:{on:true,c:7,r:3,w:3,h:2}, shortcuts:{on:true,c:10,r:3,w:3,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'heritage_hub', name: 'Malaysian Heritage Hero', layout: {
-          ethnic:{on:true,c:1,r:1,w:5,h:4}, clock:{on:true,c:6,r:1,w:4,h:2}, weather:{on:true,c:10,r:1,w:3,h:2},
-          drive:{on:true,c:6,r:3,w:4,h:2}, shortcuts:{on:true,c:10,r:3,w:3,h:2}, vehicle:{on:false,c:10,r:3,w:3,h:2}
-        }},
-        { id: 'weather_cmd', name: 'Weather Command Center', layout: {
-          weather:{on:true,c:1,r:1,w:6,h:3}, ethnic:{on:true,c:1,r:4,w:6,h:1}, clock:{on:true,c:7,r:1,w:6,h:2},
-          drive:{on:true,c:7,r:3,w:3,h:2}, shortcuts:{on:true,c:10,r:3,w:3,h:2}, vehicle:{on:false,c:10,r:3,w:3,h:2}
-        }},
-        { id: 'passenger_lounge', name: 'Passenger Media Lounge', layout: {
-          shortcuts:{on:true,c:1,r:1,w:6,h:2}, drive:{on:true,c:7,r:1,w:6,h:2},
-          clock:{on:true,c:1,r:3,w:4,h:2}, weather:{on:true,c:5,r:3,w:4,h:2}, ethnic:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'command_center', name: 'Executive Command', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:2}, drive:{on:true,c:5,r:1,w:4,h:2}, weather:{on:true,c:9,r:1,w:4,h:2},
-          shortcuts:{on:true,c:1,r:3,w:8,h:2}, ethnic:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'center_drive', name: 'Center Drive Towers', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:1,r:3,w:4,h:2}, drive:{on:true,c:5,r:1,w:4,h:4},
-          ethnic:{on:true,c:9,r:1,w:4,h:2}, shortcuts:{on:true,c:9,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'top_strip_dual', name: 'Top Info Strip + Dual Hero', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:1}, weather:{on:true,c:5,r:1,w:4,h:1}, ethnic:{on:true,c:9,r:1,w:4,h:1},
-          drive:{on:true,c:1,r:2,w:6,h:3}, shortcuts:{on:true,c:7,r:2,w:6,h:3}, vehicle:{on:false,c:7,r:2,w:6,h:3}
-        }},
-        // --- 4-MODULE, TRIO, DUO & FULL-SCREEN LAYOUTS (26-36) ---
-        { id: 'split', name: 'Time & Weather Quad', layout: {
-          clock:{on:true,c:1,r:1,w:6,h:2}, weather:{on:true,c:7,r:1,w:6,h:2},
-          drive:{on:true,c:1,r:3,w:6,h:2}, shortcuts:{on:true,c:7,r:3,w:6,h:2}, ethnic:{on:false,c:1,r:1,w:4,h:2}, vehicle:{on:false,c:7,r:3,w:6,h:2}
-        }},
-        { id: 'roadtrip_quad', name: 'Roadtrip Telemetry Quad', layout: {
-          drive:{on:true,c:1,r:1,w:6,h:2}, vehicle:{on:true,c:7,r:1,w:6,h:2},
-          clock:{on:true,c:1,r:3,w:6,h:2}, weather:{on:true,c:7,r:3,w:6,h:2}, ethnic:{on:false,c:1,r:1,w:4,h:2}, shortcuts:{on:false,c:7,r:3,w:6,h:2}
-        }},
-        { id: 'topbanner', name: 'Top Banner + Bottom Row', layout: {
-          clock:{on:true,c:1,r:1,w:12,h:2}, weather:{on:true,c:1,r:3,w:4,h:2}, drive:{on:true,c:5,r:3,w:4,h:2},
-          shortcuts:{on:true,c:9,r:3,w:4,h:2}, ethnic:{on:false,c:1,r:3,w:4,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }},
-        { id: 'bottom_dock', name: 'Wide App Dock Bottom', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:3}, drive:{on:true,c:5,r:1,w:5,h:3}, weather:{on:true,c:10,r:1,w:3,h:3},
-          shortcuts:{on:true,c:1,r:4,w:12,h:1}, ethnic:{on:false,c:10,r:1,w:3,h:3}, vehicle:{on:false,c:10,r:1,w:3,h:3}
-        }},
-        { id: 'zen', name: 'Minimal Zen', layout: {
-          clock:{on:true,c:1,r:1,w:7,h:4}, weather:{on:true,c:8,r:1,w:5,h:2}, ethnic:{on:true,c:8,r:3,w:5,h:2},
-          drive:{on:false,c:1,r:3,w:5,h:2}, shortcuts:{on:false,c:6,r:3,w:7,h:2}, vehicle:{on:false,c:8,r:3,w:5,h:2}
-        }},
-        { id: 'grand_tourer', name: 'Grand Tourer Telemetry', layout: {
-          drive:{on:true,c:1,r:1,w:7,h:4}, clock:{on:true,c:8,r:1,w:5,h:2}, vehicle:{on:true,c:8,r:3,w:5,h:2},
-          weather:{on:false,c:8,r:3,w:5,h:2}, ethnic:{on:false,c:8,r:3,w:5,h:2}, shortcuts:{on:false,c:8,r:3,w:5,h:2}
-        }},
-        { id: 'rhd_tourer', name: 'RHD Telemetry Hero', layout: {
-          clock:{on:true,c:1,r:1,w:5,h:2}, shortcuts:{on:true,c:1,r:3,w:5,h:2}, drive:{on:true,c:6,r:1,w:7,h:4},
-          weather:{on:false,c:1,r:3,w:5,h:2}, ethnic:{on:false,c:1,r:3,w:5,h:2}, vehicle:{on:false,c:1,r:3,w:5,h:2}
-        }},
-        { id: 'cinema_deck', name: 'Cinema & App Deck', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:2}, weather:{on:true,c:1,r:3,w:4,h:2}, shortcuts:{on:true,c:5,r:1,w:8,h:4},
-          drive:{on:false,c:1,r:3,w:4,h:2}, ethnic:{on:false,c:1,r:3,w:4,h:2}, vehicle:{on:false,c:1,r:3,w:4,h:2}
-        }},
-        { id: 'triple_pillar', name: 'Three Tall Pillars', layout: {
-          clock:{on:true,c:1,r:1,w:4,h:4}, drive:{on:true,c:5,r:1,w:4,h:4}, shortcuts:{on:true,c:9,r:1,w:4,h:4},
-          weather:{on:false,c:1,r:1,w:4,h:2}, ethnic:{on:false,c:9,r:1,w:4,h:2}, vehicle:{on:false,c:9,r:1,w:4,h:2}
-        }},
-        { id: 'night_pure', name: 'Night Drive Pure Duo', layout: {
-          clock:{on:true,c:1,r:1,w:6,h:4}, drive:{on:true,c:7,r:1,w:6,h:4},
-          weather:{on:false,c:1,r:3,w:6,h:2}, ethnic:{on:false,c:7,r:3,w:6,h:2}, shortcuts:{on:false,c:7,r:3,w:6,h:2}, vehicle:{on:false,c:7,r:3,w:6,h:2}
-        }},
-        { id: 'full_telemetry', name: 'Full-Screen Drive Cluster', layout: {
-          drive:{on:true,c:1,r:1,w:12,h:4}, clock:{on:false,c:1,r:1,w:5,h:2}, weather:{on:false,c:6,r:1,w:4,h:2},
-          ethnic:{on:false,c:10,r:1,w:3,h:2}, shortcuts:{on:false,c:6,r:3,w:7,h:2}, vehicle:{on:false,c:9,r:3,w:4,h:2}
-        }}
+        {
+          id: 'six_classic', name: '6-Module Classic Cockpit',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            weather  : { on: true , c:  5, r: 1, w:  4, h: 4 },
+            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 4 },
+            drive    : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            shortcuts: { on: true , c:  5, r: 5, w:  4, h: 4 },
+            vehicle  : { on: true , c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'six_lhd', name: '6-Module Driver Focus (LHD)',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w:  6, h: 4 },
+            clock    : { on: true , c:  7, r: 1, w:  3, h: 4 },
+            weather  : { on: true , c: 10, r: 1, w:  3, h: 4 },
+            vehicle  : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            shortcuts: { on: true , c:  5, r: 5, w:  5, h: 4 },
+            ethnic   : { on: true , c: 10, r: 5, w:  3, h: 4 }
+          }
+        },
+        {
+          id: 'six_rhd', name: '6-Module Driver Focus (RHD MY)',
+          layout: {
+            weather  : { on: true , c:  1, r: 1, w:  3, h: 4 },
+            clock    : { on: true , c:  4, r: 1, w:  3, h: 4 },
+            drive    : { on: true , c:  7, r: 1, w:  6, h: 4 },
+            ethnic   : { on: true , c:  1, r: 5, w:  3, h: 4 },
+            shortcuts: { on: true , c:  4, r: 5, w:  5, h: 4 },
+            vehicle  : { on: true , c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'six_cmd_lhd', name: '6-Module Command Deck',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
+            weather  : { on: true , c:  5, r: 1, w:  4, h: 2 },
+            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 2 },
+            drive    : { on: true , c:  1, r: 3, w:  5, h: 6 },
+            shortcuts: { on: true , c:  6, r: 3, w:  4, h: 6 },
+            vehicle  : { on: true , c: 10, r: 3, w:  3, h: 6 }
+          }
+        },
+        {
+          id: 'six_cmd_rhd', name: '6-Module RHD Command Deck',
+          layout: {
+            ethnic   : { on: true , c:  1, r: 1, w:  4, h: 2 },
+            weather  : { on: true , c:  5, r: 1, w:  4, h: 2 },
+            clock    : { on: true , c:  9, r: 1, w:  4, h: 2 },
+            vehicle  : { on: true , c:  1, r: 3, w:  3, h: 6 },
+            shortcuts: { on: true , c:  4, r: 3, w:  4, h: 6 },
+            drive    : { on: true , c:  8, r: 3, w:  5, h: 6 }
+          }
+        },
+        {
+          id: 'six_media', name: '6-Module Media & Reels Suite',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
+            weather  : { on: true , c:  1, r: 5, w:  5, h: 2 },
+            ethnic   : { on: true , c:  1, r: 7, w:  5, h: 2 },
+            shortcuts: { on: true , c:  6, r: 1, w:  7, h: 4 },
+            drive    : { on: true , c:  6, r: 5, w:  4, h: 4 },
+            vehicle  : { on: true , c: 10, r: 5, w:  3, h: 4 }
+          }
+        },
+        {
+          id: 'six_gt', name: '6-Module Highway Grand Tourer',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w:  8, h: 4 },
+            vehicle  : { on: true , c:  9, r: 1, w:  4, h: 4 },
+            clock    : { on: true , c:  1, r: 5, w:  3, h: 4 },
+            weather  : { on: true , c:  4, r: 5, w:  3, h: 4 },
+            ethnic   : { on: true , c:  7, r: 5, w:  3, h: 4 },
+            shortcuts: { on: true , c: 10, r: 5, w:  3, h: 4 }
+          }
+        },
+        {
+          id: 'six_sidebars', name: '6-Module Twin Sidebars',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            drive    : { on: true , c:  5, r: 1, w:  4, h: 6 },
+            vehicle  : { on: true , c:  5, r: 7, w:  4, h: 2 },
+            shortcuts: { on: true , c:  9, r: 1, w:  4, h: 4 },
+            ethnic   : { on: true , c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'six_appdock', name: '6-Module Wide App Dock',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            drive    : { on: true , c:  5, r: 1, w:  5, h: 4 },
+            weather  : { on: true , c: 10, r: 1, w:  3, h: 4 },
+            vehicle  : { on: true , c:  1, r: 5, w:  6, h: 2 },
+            ethnic   : { on: true , c:  7, r: 5, w:  6, h: 2 },
+            shortcuts: { on: true , c:  1, r: 7, w: 12, h: 2 }
+          }
+        },
+        {
+          id: 'six_heritage', name: '6-Module Heritage & Tour',
+          layout: {
+            ethnic   : { on: true , c:  1, r: 1, w:  4, h: 6 },
+            weather  : { on: true , c:  1, r: 7, w:  4, h: 2 },
+            clock    : { on: true , c:  5, r: 1, w:  4, h: 4 },
+            vehicle  : { on: true , c:  5, r: 5, w:  4, h: 4 },
+            drive    : { on: true , c:  9, r: 1, w:  4, h: 4 },
+            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'six_chrono', name: '6-Module Chrono Tower',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 8 },
+            drive    : { on: true , c:  5, r: 1, w:  5, h: 4 },
+            weather  : { on: true , c: 10, r: 1, w:  3, h: 4 },
+            shortcuts: { on: true , c:  5, r: 5, w:  4, h: 4 },
+            vehicle  : { on: true , c:  9, r: 5, w:  4, h: 2 },
+            ethnic   : { on: true , c:  9, r: 7, w:  4, h: 2 }
+          }
+        },
+        {
+          id: 'balanced', name: 'Cockpit Balanced (Classic 5)',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
+            weather  : { on: true , c:  6, r: 1, w:  4, h: 4 },
+            ethnic   : { on: true , c: 10, r: 1, w:  3, h: 4 },
+            drive    : { on: true , c:  1, r: 5, w:  5, h: 4 },
+            shortcuts: { on: true , c:  6, r: 5, w:  7, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'driver', name: 'Driver Focus (LHD)',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w:  7, h: 4 },
+            clock    : { on: true , c:  8, r: 1, w:  5, h: 4 },
+            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            ethnic   : { on: true , c:  5, r: 5, w:  4, h: 4 },
+            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'rhd_driver', name: 'Driver Focus (RHD MY)',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
+            drive    : { on: true , c:  6, r: 1, w:  7, h: 4 },
+            shortcuts: { on: true , c:  1, r: 5, w:  4, h: 4 },
+            ethnic   : { on: true , c:  5, r: 5, w:  4, h: 4 },
+            weather  : { on: true , c:  9, r: 5, w:  4, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'driver_care_lhd', name: 'Driver + Car Care (LHD)',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w:  7, h: 4 },
+            vehicle  : { on: true , c:  8, r: 1, w:  5, h: 4 },
+            clock    : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            weather  : { on: true , c:  5, r: 5, w:  4, h: 4 },
+            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 },
+            ethnic   : { on: false, c:  9, r: 1, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'driver_care_rhd', name: 'Driver + Car Care (RHD MY)',
+          layout: {
+            vehicle  : { on: true , c:  1, r: 1, w:  5, h: 4 },
+            drive    : { on: true , c:  6, r: 1, w:  7, h: 4 },
+            shortcuts: { on: true , c:  1, r: 5, w:  4, h: 4 },
+            weather  : { on: true , c:  5, r: 5, w:  4, h: 4 },
+            clock    : { on: true , c:  9, r: 5, w:  4, h: 4 },
+            ethnic   : { on: false, c:  1, r: 1, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'reels', name: 'Media & Reels Wide',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
+            weather  : { on: true , c:  1, r: 5, w:  5, h: 4 },
+            shortcuts: { on: true , c:  6, r: 1, w:  7, h: 6 },
+            ethnic   : { on: true , c:  6, r: 7, w:  4, h: 2 },
+            drive    : { on: true , c: 10, r: 7, w:  3, h: 2 },
+            vehicle  : { on: false, c: 10, r: 7, w:  3, h: 2 }
+          }
+        },
+        {
+          id: 'lefthero', name: 'Left Column + Right Hero',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            shortcuts: { on: true , c:  5, r: 1, w:  8, h: 4 },
+            drive    : { on: true , c:  5, r: 5, w:  4, h: 4 },
+            ethnic   : { on: true , c:  9, r: 5, w:  4, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'highway_ribbon', name: 'Highway Cruise Ribbon',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w: 12, h: 4 },
+            clock    : { on: true , c:  1, r: 5, w:  3, h: 4 },
+            weather  : { on: true , c:  4, r: 5, w:  3, h: 4 },
+            ethnic   : { on: true , c:  7, r: 5, w:  3, h: 4 },
+            shortcuts: { on: true , c: 10, r: 5, w:  3, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'heritage_hub', name: 'Malaysian Heritage Hero',
+          layout: {
+            ethnic   : { on: true , c:  1, r: 1, w:  5, h: 8 },
+            clock    : { on: true , c:  6, r: 1, w:  4, h: 4 },
+            weather  : { on: true , c: 10, r: 1, w:  3, h: 4 },
+            drive    : { on: true , c:  6, r: 5, w:  4, h: 4 },
+            shortcuts: { on: true , c: 10, r: 5, w:  3, h: 4 },
+            vehicle  : { on: false, c: 10, r: 5, w:  3, h: 4 }
+          }
+        },
+        {
+          id: 'weather_cmd', name: 'Weather Command Center',
+          layout: {
+            weather  : { on: true , c:  1, r: 1, w:  6, h: 6 },
+            ethnic   : { on: true , c:  1, r: 7, w:  6, h: 2 },
+            clock    : { on: true , c:  7, r: 1, w:  6, h: 4 },
+            drive    : { on: true , c:  7, r: 5, w:  3, h: 4 },
+            shortcuts: { on: true , c: 10, r: 5, w:  3, h: 4 },
+            vehicle  : { on: false, c: 10, r: 5, w:  3, h: 4 }
+          }
+        },
+        {
+          id: 'passenger_lounge', name: 'Passenger Media Lounge',
+          layout: {
+            shortcuts: { on: true , c:  1, r: 1, w:  6, h: 4 },
+            drive    : { on: true , c:  7, r: 1, w:  6, h: 4 },
+            clock    : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            weather  : { on: true , c:  5, r: 5, w:  4, h: 4 },
+            ethnic   : { on: true , c:  9, r: 5, w:  4, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'command_center', name: 'Executive Command',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            drive    : { on: true , c:  5, r: 1, w:  4, h: 4 },
+            weather  : { on: true , c:  9, r: 1, w:  4, h: 4 },
+            shortcuts: { on: true , c:  1, r: 5, w:  8, h: 4 },
+            ethnic   : { on: true , c:  9, r: 5, w:  4, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'center_drive', name: 'Center Drive Towers',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            drive    : { on: true , c:  5, r: 1, w:  4, h: 8 },
+            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 4 },
+            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'top_strip_dual', name: 'Top Info Strip + Dual Hero',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
+            weather  : { on: true , c:  5, r: 1, w:  4, h: 2 },
+            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 2 },
+            drive    : { on: true , c:  1, r: 3, w:  6, h: 6 },
+            shortcuts: { on: true , c:  7, r: 3, w:  6, h: 6 },
+            vehicle  : { on: false, c:  7, r: 3, w:  6, h: 6 }
+          }
+        },
+        {
+          id: 'split', name: 'Time & Weather Quad',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  6, h: 4 },
+            weather  : { on: true , c:  7, r: 1, w:  6, h: 4 },
+            drive    : { on: true , c:  1, r: 5, w:  6, h: 4 },
+            shortcuts: { on: true , c:  7, r: 5, w:  6, h: 4 },
+            ethnic   : { on: false, c:  1, r: 1, w:  4, h: 4 },
+            vehicle  : { on: false, c:  7, r: 5, w:  6, h: 4 }
+          }
+        },
+        {
+          id: 'roadtrip_quad', name: 'Roadtrip Telemetry Quad',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w:  6, h: 4 },
+            vehicle  : { on: true , c:  7, r: 1, w:  6, h: 4 },
+            clock    : { on: true , c:  1, r: 5, w:  6, h: 4 },
+            weather  : { on: true , c:  7, r: 5, w:  6, h: 4 },
+            ethnic   : { on: false, c:  1, r: 1, w:  4, h: 4 },
+            shortcuts: { on: false, c:  7, r: 5, w:  6, h: 4 }
+          }
+        },
+        {
+          id: 'topbanner', name: 'Top Banner + Bottom Row',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w: 12, h: 4 },
+            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            drive    : { on: true , c:  5, r: 5, w:  4, h: 4 },
+            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 },
+            ethnic   : { on: false, c:  1, r: 5, w:  4, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'bottom_dock', name: 'Wide App Dock Bottom',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 6 },
+            drive    : { on: true , c:  5, r: 1, w:  5, h: 6 },
+            weather  : { on: true , c: 10, r: 1, w:  3, h: 6 },
+            shortcuts: { on: true , c:  1, r: 7, w: 12, h: 2 },
+            ethnic   : { on: false, c: 10, r: 1, w:  3, h: 6 },
+            vehicle  : { on: false, c: 10, r: 1, w:  3, h: 6 }
+          }
+        },
+        {
+          id: 'zen', name: 'Minimal Zen',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  7, h: 8 },
+            weather  : { on: true , c:  8, r: 1, w:  5, h: 4 },
+            ethnic   : { on: true , c:  8, r: 5, w:  5, h: 4 },
+            drive    : { on: false, c:  1, r: 5, w:  5, h: 4 },
+            shortcuts: { on: false, c:  6, r: 5, w:  7, h: 4 },
+            vehicle  : { on: false, c:  8, r: 5, w:  5, h: 4 }
+          }
+        },
+        {
+          id: 'grand_tourer', name: 'Grand Tourer Telemetry',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w:  7, h: 8 },
+            clock    : { on: true , c:  8, r: 1, w:  5, h: 4 },
+            vehicle  : { on: true , c:  8, r: 5, w:  5, h: 4 },
+            weather  : { on: false, c:  8, r: 5, w:  5, h: 4 },
+            ethnic   : { on: false, c:  8, r: 5, w:  5, h: 4 },
+            shortcuts: { on: false, c:  8, r: 5, w:  5, h: 4 }
+          }
+        },
+        {
+          id: 'rhd_tourer', name: 'RHD Telemetry Hero',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
+            shortcuts: { on: true , c:  1, r: 5, w:  5, h: 4 },
+            drive    : { on: true , c:  6, r: 1, w:  7, h: 8 },
+            weather  : { on: false, c:  1, r: 5, w:  5, h: 4 },
+            ethnic   : { on: false, c:  1, r: 5, w:  5, h: 4 },
+            vehicle  : { on: false, c:  1, r: 5, w:  5, h: 4 }
+          }
+        },
+        {
+          id: 'cinema_deck', name: 'Cinema & App Deck',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
+            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
+            shortcuts: { on: true , c:  5, r: 1, w:  8, h: 8 },
+            drive    : { on: false, c:  1, r: 5, w:  4, h: 4 },
+            ethnic   : { on: false, c:  1, r: 5, w:  4, h: 4 },
+            vehicle  : { on: false, c:  1, r: 5, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'triple_pillar', name: 'Three Tall Pillars',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  4, h: 8 },
+            drive    : { on: true , c:  5, r: 1, w:  4, h: 8 },
+            shortcuts: { on: true , c:  9, r: 1, w:  4, h: 8 },
+            weather  : { on: false, c:  1, r: 1, w:  4, h: 4 },
+            ethnic   : { on: false, c:  9, r: 1, w:  4, h: 4 },
+            vehicle  : { on: false, c:  9, r: 1, w:  4, h: 4 }
+          }
+        },
+        {
+          id: 'night_pure', name: 'Night Drive Pure Duo',
+          layout: {
+            clock    : { on: true , c:  1, r: 1, w:  6, h: 8 },
+            drive    : { on: true , c:  7, r: 1, w:  6, h: 8 },
+            weather  : { on: false, c:  1, r: 5, w:  6, h: 4 },
+            ethnic   : { on: false, c:  7, r: 5, w:  6, h: 4 },
+            shortcuts: { on: false, c:  7, r: 5, w:  6, h: 4 },
+            vehicle  : { on: false, c:  7, r: 5, w:  6, h: 4 }
+          }
+        },
+        {
+          id: 'full_telemetry', name: 'Full-Screen Drive Cluster',
+          layout: {
+            drive    : { on: true , c:  1, r: 1, w: 12, h: 8 },
+            clock    : { on: false, c:  1, r: 1, w:  5, h: 4 },
+            weather  : { on: false, c:  6, r: 1, w:  4, h: 4 },
+            ethnic   : { on: false, c: 10, r: 1, w:  3, h: 4 },
+            shortcuts: { on: false, c:  6, r: 5, w:  7, h: 4 },
+            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+          }
+        }
       ];
 
       const DEFAULT_SHORTCUTS = [
@@ -4852,8 +5178,8 @@
         speedoScene: 0,   // 0..9 (10 individual Speedometer scenes)
         compassScene: 0,  // 0..9 (10 individual 3D Half-Cut Compass scenes)
         globeScene: 0,    // 0..9 (10 individual Globe scenes)
-        cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 },
-        customPresets: [], // 0..23 standalone per card
+        cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 }, // 0..23 standalone per card
+        customPresets: [],
         poiCatOrder: [],  // Persisted user drag-and-drop sequence of the 25 POI categories
         tripHistoryMigratedV366: true,
         tripHistoryCleared: false,
@@ -4865,6 +5191,18 @@
         cardGlassAlpha: 72,
         backdropMotion: true,
         topbarHidden: false,
+        gridMigrated12x8: true,
+        cardTitleAutoHide: true,
+        cardTitleHideSec: 10,
+        cardViews: {
+          clock:     { z: 1, x: 0, y: 0 },
+          weather:   { z: 1, x: 0, y: 0 },
+          ethnic:    { z: 1, x: 0, y: 0 },
+          drive:     { z: 1, x: 0, y: 0 },
+          shortcuts: { z: 1, x: 0, y: 0 },
+          vehicle:   { z: 1, x: 0, y: 0 }
+        },
+        activeTrip: null,
         shortcutsMigratedV360: true,
         shortcutsMigratedV367: true,
         fonts: {
@@ -4911,10 +5249,35 @@
           if (raw) {
             const parsed = JSON.parse(raw);
             const merged = Object.assign({}, defaultState, parsed, {
-              layout: Object.assign({}, defaultState.layout, parsed.layout || {}, (parsed.layout && !parsed.layout.vehicle ? { vehicle: { on: false, c: 9, r: 3, w: 4, h: 2 } } : {})),
+              layout: Object.assign({}, defaultState.layout, parsed.layout || {}, (parsed.layout && !parsed.layout.vehicle ? { vehicle: { on: false, c: 9, r: 5, w: 4, h: 4 } } : {})),
               fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {}),
-              cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {})
+              cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {}),
+              cardViews: Object.assign({}, JSON.parse(JSON.stringify(defaultState.cardViews)), parsed.cardViews || {})
             });
+            // One-time seamless migration of legacy 12x4 layouts & customPresets to 12x8 grid
+            if (!parsed.gridMigrated12x8) {
+              const upgradeLayoutTo8 = layObj => {
+                if (!layObj || typeof layObj !== 'object') return;
+                const vals = Object.values(layObj).filter(v => v && typeof v.r === 'number' && typeof v.h === 'number');
+                const maxRow = vals.reduce((mx, v) => Math.max(mx, v.r + v.h - 1), 0);
+                if (maxRow > 0 && maxRow <= 4) {
+                  Object.keys(layObj).forEach(k => {
+                    const g = layObj[k];
+                    if (g && typeof g.r === 'number' && typeof g.h === 'number') {
+                      g.r = (g.r - 1) * 2 + 1;
+                      g.h = g.h * 2;
+                    }
+                  });
+                }
+              };
+              upgradeLayoutTo8(merged.layout);
+              if (Array.isArray(merged.customPresets)) {
+                merged.customPresets.forEach(cp => { if (cp && cp.layout) upgradeLayoutTo8(cp.layout); });
+              }
+              merged.gridMigrated12x8 = true;
+            }
+            merged.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(Number(merged.cardTitleHideSec ?? 10))));
+            if (typeof parsed.cardTitleAutoHide !== 'boolean') merged.cardTitleAutoHide = true;
             // Ensure 5 weather zones are always populated
             if (!Array.isArray(merged.weatherZones) || merged.weatherZones.length < 5) {
               merged.weatherZones = [
@@ -4981,9 +5344,33 @@
         } catch (e) {}
         return JSON.parse(JSON.stringify(defaultState));
       }
+      const ACTIVE_TRIP_STORE_KEY = 'permata_active_trip_v1';
+
+      function decimatePoints(pts, maxPts) {
+        if (!Array.isArray(pts) || pts.length <= maxPts) {
+          return Array.isArray(pts) ? pts.map(p => [Number(p[0].toFixed(5)), Number(p[1].toFixed(5))]) : [];
+        }
+        const out = [];
+        const step = (pts.length - 1) / (maxPts - 1);
+        for (let i = 0; i < maxPts; i++) {
+          const p = pts[Math.min(pts.length - 1, Math.round(i * step))];
+          out.push([Number(p[0].toFixed(5)), Number(p[1].toFixed(5))]);
+        }
+        return out;
+      }
+
       function saveState() {
         try {
-          const json = JSON.stringify(S);
+          let json = JSON.stringify(S);
+          // Guard Android SharedPreferences 256 KB limit (StandbyBridge.MAX_STATE_BYTES) so state saves NEVER silently drop
+          if (json.length > 215000 && Array.isArray(S.tripHistory)) {
+            S.tripHistory.forEach((tr, idx) => {
+              if (tr && Array.isArray(tr.points) && tr.points.length > (idx < 15 ? 24 : 8)) {
+                tr.points = decimatePoints(tr.points, idx < 15 ? 24 : 8);
+              }
+            });
+            json = JSON.stringify(S);
+          }
           localStorage.setItem(STORE_KEY, json);
           if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.saveStateJson === 'function') {
             window.PermataStandbyBridge.saveStateJson(json);
@@ -5107,7 +5494,17 @@
         tsDate: null,
         tsCalOpen: false,
         tsCalView: null,
-        topbarHandleTimer: null
+        topbarHandleTimer: null,
+        cardHeadHideTimer: null,
+        cardAdjustMode: false,
+        cardAdjustTarget: 'ALL',
+        globeFollowGps: true,
+        globeManualPanUntil: 0,
+        activeTripId: '',
+        lastTripCheckpointMs: 0,
+        lastTripCheckpointKm: 0,
+        lastGpsFixTickMs: 0,
+        tripParkedFlushed: false
       };
 
       function haversineKm(lat1, lon1, lat2, lon2) {
@@ -5187,7 +5584,7 @@
         { key: 'weather',            group: 'cockpit', label: 'Weather & Climate Card',           sub: 'Main cockpit temperature, mini hourly strip & metrics',          cssVar: '--fs-weather' },
         { key: 'ethnic',             group: 'cockpit', label: 'Malaysian Heritage Card',          sub: 'Main cockpit Waktu Solat, Tong Shu & Tamil Panchangam card',     cssVar: '--fs-ethnic' },
         { key: 'drive',              group: 'cockpit', label: 'Drive, Globe & Telemetry Card',    sub: 'Main cockpit speedometer, 3D compass, altitude & odometer',      cssVar: '--fs-drive' },
-        { key: 'vehicle',            group: 'cockpit', label: 'Vehicle & Journey Care Card',     sub: 'Main cockpit G-force, Eco score, oil/roadtax & quick bar',        cssVar: '--fs-vehicle' },
+        { key: 'vehicle',            group: 'cockpit', label: 'Vehicle & Journey Care Card',     sub: 'Main cockpit G-force radar, Eco ring, oil/roadtax & quick bar',  cssVar: '--fs-vehicle' },
         { key: 'shortcuts',          group: 'cockpit', label: 'Quick Launch Hub Card',            sub: 'Main cockpit category pills, shortcut titles & badges',          cssVar: '--fs-shortcuts' },
         // Group 2: Standalone Element Modal Pages
         { key: 'modal_calendar',     group: 'modal',   label: 'Modal: Calendar & Holidays',       sub: 'Monthly grid dates, public holidays & selected date inspector',  cssVar: '--fs-modal-calendar' },
@@ -7345,6 +7742,7 @@
           baseLon = RT.lon; baseLat = RT.lat; defaultSpan = 0.014;
         }
 
+        syncGlobeAutoCenter(false);
         const spanLon = (RT.globeSpanLon && RT.globeSpanLon > 0) ? Math.max(0.003, Math.min(120, RT.globeSpanLon)) : defaultSpan;
         const centerLon = (RT.globeCenterLon != null ? RT.globeCenterLon : baseLon);
         const centerLat = Math.max(-80, Math.min(80, RT.globeCenterLat != null ? RT.globeCenterLat : baseLat));
@@ -7767,6 +8165,7 @@
         const gSc = getGlobeScene();
         const accent = gSc.rimStroke || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
 
+        syncGlobeAutoCenter(false);
         // View center = live GPS location + user drag rotation
         const viewLonDeg = RT.lon + (RT.globeDragLon || 0);
         const viewLatDeg = Math.max(-75, Math.min(75, RT.lat + (RT.globeDragLat || 0)));
@@ -8000,31 +8399,53 @@
       function getGlobeDefaultFlatCamera(mode) {
         const info = detectGpsCountryAndState(RT.lat, RT.lon);
         if (mode === 'country') {
-          if (info.isMalaysia) {
-            return RT.lon < 107 ? { lon: 102.05, lat: 4.05, span: 6.8 } : { lon: 114.6, lat: 4.2, span: 10.5 };
-          }
-          if (info.countryObj) {
-            const co = info.countryObj;
-            return {
-              lon: (co.minLon + co.maxLon) / 2,
-              lat: (co.minLat + co.maxLat) / 2,
-              span: Math.max(3.0, Math.min(36.0, (co.maxLon - co.minLon) * 1.45))
-            };
-          }
-          return { lon: RT.lon, lat: RT.lat, span: 14.0 };
+          let span = 14.0;
+          if (info.isMalaysia) span = RT.lon < 107 ? 6.8 : 10.5;
+          else if (info.countryObj) span = Math.max(3.0, Math.min(36.0, (info.countryObj.maxLon - info.countryObj.minLon) * 1.45));
+          return { lon: RT.lon, lat: RT.lat, span };
         }
         if (mode === 'state') {
-          if (info.isPenang) return { lon: 100.345, lat: 5.368, span: 0.46 };
-          if (info.isMalaysia && MY_STATES_POLY[info.state]) {
+          let span = 0.52;
+          if (info.isPenang) span = 0.46;
+          else if (info.isMalaysia && MY_STATES_POLY[info.state]) {
             const rings = MY_STATES_POLY[info.state];
-            let mnLo = 180, mxLo = -180, mnLa = 90, mxLa = -90;
-            rings.forEach(r => { for (let i = 0; i < r.length; i += 2) { mnLo = Math.min(mnLo, r[i]); mxLo = Math.max(mxLo, r[i]); mnLa = Math.min(mnLa, r[i+1]); mxLa = Math.max(mxLa, r[i+1]); } });
-            return { lon: (mnLo + mxLo) / 2, lat: (mnLa + mxLa) / 2, span: Math.max(0.35, Math.min(4.8, (mxLo - mnLo) * 1.45)) };
+            let mnLo = 180, mxLo = -180;
+            rings.forEach(r => { for (let i = 0; i < r.length; i += 2) { mnLo = Math.min(mnLo, r[i]); mxLo = Math.max(mxLo, r[i]); } });
+            span = Math.max(0.35, Math.min(4.8, (mxLo - mnLo) * 1.45));
           }
-          return { lon: RT.lon, lat: RT.lat, span: 0.52 };
+          return { lon: RT.lon, lat: RT.lat, span };
         }
         if (mode === 'city') return { lon: RT.lon, lat: RT.lat, span: 0.068 };
         return { lon: RT.lon, lat: RT.lat, span: 0.014 };
+      }
+
+      function syncGlobeAutoCenter(forceNow) {
+        if (!RT.globeFollowGps && !forceNow) return;
+        if (RT.globeDragging && !forceNow) return;
+        const now = Date.now();
+        if (!forceNow && now < (RT.globeManualPanUntil || 0)) return;
+        if (RT.globeZoomMode === 'globe') {
+          const dLo = RT.globeDragLon || 0, dLa = RT.globeDragLat || 0;
+          if (forceNow || (Math.abs(dLo) < 0.25 && Math.abs(dLa) < 0.25)) {
+            RT.globeDragLon = 0; RT.globeDragLat = 0; RT.globeVelLon = 0; RT.globeVelLat = 0;
+          } else {
+            RT.globeDragLon = dLo * 0.78;
+            RT.globeDragLat = dLa * 0.78;
+          }
+        } else {
+          const prevLo = RT.globeCenterLon, prevLa = RT.globeCenterLat;
+          if (forceNow || prevLo == null || prevLa == null) {
+            RT.globeCenterLon = RT.lon;
+            RT.globeCenterLat = RT.lat;
+          } else {
+            // Smoothly follow live GPS pointer so it NEVER leaves center while driving
+            const diffLo = RT.lon - prevLo, diffLa = RT.lat - prevLa;
+            if (Math.abs(diffLo) > 0.00001 || Math.abs(diffLa) > 0.00001) {
+              RT.globeCenterLon = Math.abs(diffLo) < 0.0002 ? RT.lon : (prevLo + diffLo * 0.55);
+              RT.globeCenterLat = Math.abs(diffLa) < 0.0002 ? RT.lat : (prevLa + diffLa * 0.55);
+            }
+          }
+        }
       }
 
       function stepGlobeMapZoom(dir) {
@@ -8054,6 +8475,7 @@
         const info = detectGpsCountryAndState(RT.lat, RT.lon);
         RT.globeZoomMode = GLOBE_ZOOM_CYCLE.includes(mode) ? mode : 'globe';
         RT.globeDragLon = 0; RT.globeDragLat = 0; RT.globeVelLon = 0; RT.globeVelLat = 0;
+        RT.globeFollowGps = true; RT.globeManualPanUntil = 0;
         if (RT.globeZoomMode === 'globe') {
           RT.globeSpanLon = 0; RT.globeCenterLon = null; RT.globeCenterLat = null;
         } else {
@@ -8157,6 +8579,7 @@
           RT.globeDragging = false;
           if (moved) {
             RT.globeJustDragged = true;
+            RT.globeManualPanUntil = Date.now() + 8000;
             setTimeout(() => { RT.globeJustDragged = false; }, 160);
           } else {
             const now = Date.now();
@@ -10589,7 +11012,7 @@
           ['Poliklinik BP Bayan Baru',       'Persiaran Mahsuri',        5.3236, 100.2861],
           ['Klinik Primer Sungai Ara',       'Jalan Dato Ismail Hashim', 5.3254, 100.2725]
         ]},
-        { id: 'highway',    icon: '🛣', label: 'Highway', items: [
+        { id: 'highway',    icon: '🛣', label: 'Highway & R&R', items: [
           ['Penang Second Bridge Ramp (E28)','Batu Maung Interchange',   5.2804, 100.2862],
           ['Tun Dr Lim Chong Eu Expy',       'Bayan Lepas Coastal Entry',5.3088, 100.2940],
           ['Penang First Bridge Approach',   'Gelugor Interchange',      5.3552, 100.3125],
@@ -11049,7 +11472,8 @@
         }
         if (need('train')) sparseClauses.push(`nwr(around:12000,${latS},${lonS})["railway"~"^(station|halt|subway_entrance|tram_stop)$"];`);
         if (need('highway')) {
-          sparseClauses.push(`nwr(around:8000,${latS},${lonS})["highway"~"^(motorway_junction|services|rest_area)$"];`);
+          sparseClauses.push(`nwr(around:15000,${latS},${lonS})["highway"~"^(services|rest_area)$"];`);
+          sparseClauses.push(`nwr(around:8000,${latS},${lonS})["highway"="motorway_junction"];`);
           sparseClauses.push(`nwr(around:8000,${latS},${lonS})["barrier"="toll_booth"];`);
         }
         if (need('poi')) sparseClauses.push(`nwr(around:8000,${latS},${lonS})["shop"="mall"];`);
@@ -11131,8 +11555,23 @@
         if (!listEl) return;
         const allCats = getDynamicPoisForGps();
         const allItemsFlat = allCats.flatMap(c => c.items);
-        let selectedPoi = allItemsFlat.find(x => x.id === RT.selectedPoiId) || allItemsFlat[0];
+        const catScopeItems = RT.poiActiveCat === 'ALL'
+          ? allItemsFlat
+          : (allCats.find(c => c.id === RT.poiActiveCat)?.items || allItemsFlat);
+        const prevSelId = RT.selectedPoiId;
+        let selectedPoi = catScopeItems.find(x => x.id === RT.selectedPoiId) || catScopeItems[0] || allItemsFlat[0];
         if (selectedPoi) RT.selectedPoiId = selectedPoi.id;
+        // If live OSM fetch replaced the selected POI (e.g. offline seed -> live OSM) and user is not typing, refresh selected card cleanly while keeping scrollLeft
+        const searchFocused = document.activeElement && document.activeElement.id === 'poiSearchInp';
+        if (alsoRedrawMap && selectedPoi && selectedPoi.id !== prevSelId && !searchFocused) {
+          const bar = document.getElementById('poiCatBar');
+          const savedScrollLeft = bar ? bar.scrollLeft : 0;
+          RT.poiMapCam.userMoved = false;
+          renderDriveModal();
+          const newBar = document.getElementById('poiCatBar');
+          if (newBar) newBar.scrollLeft = savedScrollLeft;
+          return;
+        }
         const q = String(RT.poiSearch || '').trim().toLowerCase();
         const visibleCats = allCats
           .filter(c => RT.poiActiveCat === 'ALL' || c.id === RT.poiActiveCat)
@@ -11800,19 +12239,28 @@
         wrapEl.addEventListener('pointercancel', endDrag);
       }
 
+      function clearPersistedActiveTrip() {
+        S.activeTrip = null;
+        try { localStorage.removeItem(ACTIVE_TRIP_STORE_KEY); } catch (e) {}
+      }
+
       function resetActiveTripBuffers(lat, lon, place) {
         RT.tripState = 'idle';
+        RT.activeTripId = '';
         RT.tripKm = 0; RT.maxKmh = 0; RT.tripSec = 0; RT.tripIdleSec = 0;
         RT.tripArmKm = 0; RT.tripArmSec = 0; RT.tripArmLowSpeedSec = 0;
         RT.tripArmStartLat = null; RT.tripArmStartLon = null; RT.tripArmStartPlace = '';
         RT.tripArmPoints = [];
+        RT.lastTripCheckpointMs = 0; RT.lastTripCheckpointKm = 0;
+        RT.tripParkedFlushed = false;
         RT.tripStartLat = lat != null ? lat : null;
         RT.tripStartLon = lon != null ? lon : null;
         RT.tripStartPlace = place || '';
         RT.currentTripPoints = (lat != null && lon != null) ? [[lat, lon]] : [];
+        clearPersistedActiveTrip();
       }
 
-      function saveCurrentTripToHistory(isAutoSave) {
+      function buildCurrentTripRecord(isAutoSave, isInProgress) {
         const now = getZonedWallDate(new Date(), getActiveClockTimeZone());
         const sLat = Number(((RT.tripStartLat != null ? RT.tripStartLat : (RT.currentTripPoints[0]?.[0] ?? RT.lat))).toFixed(6));
         const sLon = Number(((RT.tripStartLon != null ? RT.tripStartLon : (RT.currentTripPoints[0]?.[1] ?? RT.lon))).toFixed(6));
@@ -11821,17 +12269,19 @@
 
         const straightKm = haversineKm(sLat, sLon, eLat, eLon);
         const dist = Math.max(0.1, Number(RT.tripKm || 0), straightKm);
-        const durMin = Math.max(1, Math.round((RT.tripSec || 60) / 60));
-        const avgKmh = Math.max(1, Math.round(dist / Math.max(0.016, durMin / 60)));
+        const durSec = Math.max(10, Math.round(RT.tripSec || 60));
+        const durMin = Math.max(1, Math.round(durSec / 60));
+        const avgKmh = Math.max(1, Math.round(dist / Math.max(0.016, durSec / 3600)));
 
         let pts = Array.isArray(RT.currentTripPoints) && RT.currentTripPoints.length >= 2
-          ? RT.currentTripPoints.map(p => [Number(p[0].toFixed(6)), Number(p[1].toFixed(6))])
+          ? decimatePoints(RT.currentTripPoints, 36)
           : [[sLat, sLon], [eLat, eLon]];
         pts[0] = [sLat, sLon];
         pts[pts.length - 1] = [eLat, eLon];
 
-        const newTrip = normalizeTripRecord({
-          id: 'tr_' + Date.now(),
+        if (!RT.activeTripId) RT.activeTripId = 'tr_' + Date.now();
+        return normalizeTripRecord({
+          id: RT.activeTripId,
           dateStr: `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`,
           timeStr: `${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
           origin: RT.tripStartPlace || `Start (${fmtCoord(sLat, sLon, 4)})`,
@@ -11842,18 +12292,104 @@
           endLon: eLon,
           distKm: Number(dist.toFixed(1)),
           durationMin: durMin,
+          durationSec: durSec,
           avgKmh,
           maxKmh: Math.max(avgKmh, Math.round(RT.maxKmh || 0)),
           elevGainM: Math.max(0, Math.round(RT.altM || 0)),
           autoSaved: !!isAutoSave,
+          inProgress: !!isInProgress,
+          lastUpdateMs: Date.now(),
+          lastSpeedKmh: Number((RT.speedKmh || 0).toFixed(1)),
           points: pts
         });
+      }
+
+      // Write-Ahead Live Trip Checkpointing: continuously upserts active trip into S.tripHistory[0]
+      // AND S.activeTrip + localStorage so turning off the car / immediate Android Auto kill NEVER loses the last trip!
+      function checkpointActiveTrip(forceFlush) {
+        if (RT.tripState !== 'driving') return;
+        const distNow = Math.max(Number(RT.tripKm || 0), (RT.tripStartLat != null ? haversineKm(RT.tripStartLat, RT.tripStartLon, RT.lat, RT.lon) : 0));
+        if (!forceFlush && distNow < 0.08 && RT.tripSec < 8) return;
+
+        const nowMs = Date.now();
+        const elapsedSinceSave = nowMs - (RT.lastTripCheckpointMs || 0);
+        const kmSinceSave = Math.abs(distNow - (RT.lastTripCheckpointKm || 0));
+        if (!forceFlush && elapsedSinceSave < 5000 && kmSinceSave < 0.10) return;
+
+        const liveRec = buildCurrentTripRecord(true, true);
         if (!Array.isArray(S.tripHistory)) S.tripHistory = [];
-        S.tripHistory.unshift(newTrip);
+        const exIdx = S.tripHistory.findIndex(x => x && x.id === liveRec.id);
+        if (exIdx >= 0) S.tripHistory[exIdx] = liveRec;
+        else S.tripHistory.unshift(liveRec);
+        S.tripHistory = S.tripHistory.slice(0, 100);
+        S.tripHistoryCleared = false;
+        S.activeTrip = liveRec;
+
+        RT.lastTripCheckpointMs = nowMs;
+        RT.lastTripCheckpointKm = distNow;
+        try { localStorage.setItem(ACTIVE_TRIP_STORE_KEY, JSON.stringify(liveRec)); } catch (e) {}
+        saveState();
+      }
+
+      function recoverActiveTripOnBoot() {
+        let rec = S.activeTrip || null;
+        try {
+          const raw = localStorage.getItem(ACTIVE_TRIP_STORE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && (!rec || (parsed.lastUpdateMs || 0) >= (rec.lastUpdateMs || 0))) {
+              rec = parsed;
+            }
+          }
+        } catch (e) {}
+        if (!rec || !rec.id) return;
+
+        const ageMs = Date.now() - Number(rec.lastUpdateMs || 0);
+        const wasParked = Number(rec.lastSpeedKmh || 0) < 5;
+        const shouldFinalize = ageMs >= 45000 || (wasParked && ageMs >= 10000);
+
+        if (shouldFinalize) {
+          // Driver turned off the car / Android Auto terminated — finalize the pre-saved trip cleanly!
+          const finalRec = normalizeTripRecord(Object.assign({}, rec, { inProgress: false, autoSaved: true }));
+          if (!Array.isArray(S.tripHistory)) S.tripHistory = [];
+          const exIdx = S.tripHistory.findIndex(x => x && x.id === finalRec.id);
+          if (exIdx >= 0) S.tripHistory[exIdx] = finalRec;
+          else S.tripHistory.unshift(finalRec);
+          S.tripHistory = S.tripHistory.slice(0, 100);
+          S.tripHistoryCleared = false;
+          RT.selectedTripId = finalRec.id;
+          clearPersistedActiveTrip();
+          saveState();
+          setTimeout(() => showToast(`🚗 Last drive (${finalRec.distKm} km) auto-saved to Trip Log`), 900);
+        } else {
+          // Brief WebView reload mid-drive (<45s) — seamlessly restore active trip without resetting to zero!
+          RT.tripState = 'driving';
+          RT.activeTripId = rec.id;
+          RT.tripKm = Number(rec.distKm || 0);
+          RT.tripSec = Number(rec.durationSec || (rec.durationMin || 1) * 60);
+          RT.maxKmh = Number(rec.maxKmh || 0);
+          RT.tripStartLat = rec.startLat;
+          RT.tripStartLon = rec.startLon;
+          RT.tripStartPlace = rec.origin || '';
+          RT.currentTripPoints = Array.isArray(rec.points) && rec.points.length ? rec.points.slice() : [[rec.startLat, rec.startLon]];
+          RT.lastTripCheckpointMs = Number(rec.lastUpdateMs || Date.now());
+          RT.lastTripCheckpointKm = RT.tripKm;
+        }
+      }
+
+      function saveCurrentTripToHistory(isAutoSave) {
+        const newTrip = buildCurrentTripRecord(isAutoSave, false);
+        if (!Array.isArray(S.tripHistory)) S.tripHistory = [];
+        const exIdx = S.tripHistory.findIndex(x => x && x.id === newTrip.id);
+        if (exIdx >= 0) {
+          S.tripHistory[exIdx] = newTrip;
+        } else {
+          S.tripHistory.unshift(newTrip);
+        }
         S.tripHistory = S.tripHistory.slice(0, 100);
         S.tripHistoryCleared = false;
         RT.selectedTripId = newTrip.id;
-        resetActiveTripBuffers(eLat, eLon, RT.gpsPlace || '');
+        resetActiveTripBuffers(newTrip.endLat, newTrip.endLon, RT.gpsPlace || '');
         saveState();
         updateLiveDrive();
         if (document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'trip') {
@@ -11941,7 +12477,10 @@
         } else if (RT.driveTab === 'map') {
           const allCats = getDynamicPoisForGps();
           const allItemsFlat = allCats.flatMap(c => c.items);
-          let selectedPoi = allItemsFlat.find(x => x.id === RT.selectedPoiId) || allItemsFlat[0];
+          const catScopeItems = RT.poiActiveCat === 'ALL'
+            ? allItemsFlat
+            : (allCats.find(c => c.id === RT.poiActiveCat)?.items || allItemsFlat);
+          let selectedPoi = catScopeItems.find(x => x.id === RT.selectedPoiId) || catScopeItems[0] || allItemsFlat[0];
           RT.selectedPoiId = selectedPoi.id;
           const siblingPois = allCats.find(c => c.id === selectedPoi.catId)?.items || [];
 
@@ -12628,6 +13167,27 @@
                 <select class="inp" id="setDualTzSel" style="height:36px;width:100%;">
                   ${buildDualTzOptionsHtml(S.dualTz, '')}
                 </select>
+              </div>
+              <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-size:calc(13px * var(--page-fs));font-weight:700;">Auto-Hide Element Card Title Bars</div>
+                    <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Hides all homepage card headers after inactivity &amp; wakes on any click/touch</div>
+                  </div>
+                  <button type="button" class="${S.cardTitleAutoHide?'btn-primary':'btn-ghost'}" id="setCardHeadHideToggle" style="height:34px;">${S.cardTitleAutoHide?'ON':'OFF'}</button>
+                </div>
+                <div class="font-row" style="opacity:${S.cardTitleAutoHide?1:0.55};">
+                  <div>
+                    <div class="font-row-title">Auto-Hide Timeout (1 – 60 sec)</div>
+                    <div class="font-row-sub">Default: 10 seconds without click/touch</div>
+                  </div>
+                  <button type="button" class="font-step-btn" data-cardhead-step="-1">−</button>
+                  <input type="range" class="cockpit-range" id="setCardHeadHideSec" min="1" max="60" step="1" value="${Math.max(1, Math.min(60, Number(S.cardTitleHideSec || 10)))}">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <button type="button" class="font-step-btn" data-cardhead-step="1">+</button>
+                    <span class="font-pct-badge tabular" id="lblCardHeadHideSec">${Math.max(1, Math.min(60, Number(S.cardTitleHideSec || 10)))}s</span>
+                  </div>
+                </div>
               </div>
             </div>
           `;
@@ -13817,6 +14377,7 @@
         }
         if (t.id === 'dmCenterGlobeBtn') {
           RT.globeDragLon = 0; RT.globeDragLat = 0; RT.globeVelLon = 0; RT.globeVelLat = 0;
+          RT.globeFollowGps = true; RT.globeManualPanUntil = 0;
           if (RT.globeZoomMode !== 'globe') {
             const cam = getGlobeDefaultFlatCamera(RT.globeZoomMode);
             RT.globeCenterLon = RT.lon; RT.globeCenterLat = RT.lat; RT.globeSpanLon = cam.span;
@@ -13886,6 +14447,24 @@
         const sTab = t.closest('#settingsTabs [data-stab]')?.dataset.stab;
         if (sTab) { RT.settingsTab = sTab; if (sTab === 'update') refreshUpdaterBridgeState(RT.fbPath); renderSettingsModal(); return; }
         if (t.id === 'setAutoTzToggle') { S.autoTzOn = !S.autoTzOn; saveState(); updateLiveClock(); renderSettingsModal(); return; }
+        if (t.id === 'setCardHeadHideToggle') {
+          S.cardTitleAutoHide = !S.cardTitleAutoHide;
+          saveState();
+          if (typeof resetCardHeadAutoHideTimer === 'function') resetCardHeadAutoHideTimer();
+          renderSettingsModal();
+          return;
+        }
+        const chStep = t.closest('[data-cardhead-step]')?.dataset.cardheadStep;
+        if (chStep) {
+          S.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(Number(S.cardTitleHideSec || 10) + Number(chStep))));
+          saveState();
+          const rng = document.getElementById('setCardHeadHideSec');
+          const lbl = document.getElementById('lblCardHeadHideSec');
+          if (rng) rng.value = String(S.cardTitleHideSec);
+          if (lbl) lbl.textContent = S.cardTitleHideSec + 's';
+          if (typeof resetCardHeadAutoHideTimer === 'function') resetCardHeadAutoHideTimer();
+          return;
+        }
         if (t.id === 'setBdMotionToggle') { S.backdropMotion = !S.backdropMotion; saveState(); applyBackdropVisuals(); renderSettingsModal(); return; }
         const bdPick = t.closest('[data-bd-id]')?.dataset.bdId;
         if (bdPick) { S.backdropId = bdPick; saveState(); applyBackdropVisuals(); renderSettingsModal(); return; }
@@ -13978,6 +14557,7 @@
         if (t.id === 'setWDualToggle') { S.weatherDualOn = !S.weatherDualOn; saveState(); renderMatrix(); renderSettingsModal(); return; }
         if (t.id === 'openMatrixFromSet') { closeModal('settingsModal'); openModal('matrixModal'); return; }
         if (t.id === 'resetAllSettingsBtn') {
+          try { localStorage.removeItem(ACTIVE_TRIP_STORE_KEY); } catch (ex2) {}
           try {
             localStorage.removeItem(STORE_KEY);
             if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.saveStateJson === 'function') {
@@ -14082,6 +14662,14 @@
           saveState(); applyBackdropVisuals();
           const lbl = document.getElementById('lblCardGlass');
           if (lbl) lbl.textContent = S.cardGlassAlpha + '%';
+          return;
+        }
+        if (t.id === 'setCardHeadHideSec') {
+          S.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(Number(t.value || 10))));
+          saveState();
+          const lbl = document.getElementById('lblCardHeadHideSec');
+          if (lbl) lbl.textContent = S.cardTitleHideSec + 's';
+          if (typeof resetCardHeadAutoHideTimer === 'function') resetCardHeadAutoHideTimer();
           return;
         }
         if (t.id === 'setDualTzSearch') {
@@ -14302,7 +14890,14 @@
         RT.demoDrive = !RT.demoDrive;
         this.classList.toggle('active-drive', RT.demoDrive);
         this.textContent = RT.demoDrive ? '🚗 Demo Drive: ON' : '🚗 Demo Drive: OFF';
-        if (!RT.demoDrive) { RT.speedKmh = 0; updateLiveDrive(); }
+        if (!RT.demoDrive) {
+          RT.speedKmh = 0;
+          if (RT.tripState === 'driving' && RT.tripKm >= 0.1) {
+            saveCurrentTripToHistory(true);
+          } else {
+            updateLiveDrive();
+          }
+        }
       });
       window.addEventListener('resize', () => { updateScale(); if (typeof drawAllVisibleDayNightMaps === 'function') drawAllVisibleDayNightMaps(); });
 
@@ -14366,27 +14961,51 @@
                 RT.currentTripPoints.push([RT.lat, RT.lon]);
                 if (RT.currentTripPoints.length > 80) RT.currentTripPoints.splice(1, 1);
               }
+              checkpointActiveTrip(false);
+              syncGlobeAutoCenter(false);
               updateLiveDrive();
             } else {
               if (RT.gpsLive && RT.speedKmh > 0 && (Date.now() - RT.lastGpsFixMs) > GPS_STALE_MS) {
                 RT.speedKmh = 0;
+                if (RT.tripState === 'driving' && !RT.tripParkedFlushed) {
+                  RT.tripParkedFlushed = true;
+                  checkpointActiveTrip(true);
+                }
                 updateLiveDrive();
               }
-              // Auto-save confirmed car trip after 180s (3 min) continuous stop (parked / arrived)
-              if (RT.tripState === 'driving' && RT.speedKmh < 2.5) {
-                if ((Date.now() - RT.lastGpsFixMs) > 1500) {
-                  RT.tripIdleSec = (RT.tripIdleSec || 0) + 1;
-                }
-                if (RT.tripIdleSec >= 180) {
-                  if (RT.tripKm >= 0.35 && RT.tripSec >= 30) {
-                    saveCurrentTripToHistory(true);
-                  } else {
-                    resetActiveTripBuffers(RT.lat, RT.lon, RT.gpsPlace || '');
-                    updateLiveDrive();
+              // Continuous live checkpoint while driving & fast 45s parked auto-finalization
+              if (RT.tripState === 'driving') {
+                checkpointActiveTrip(false);
+                if (RT.speedKmh < 3.0) {
+                  if (!RT.tripParkedFlushed) {
+                    RT.tripParkedFlushed = true;
+                    checkpointActiveTrip(true);
                   }
+                  if ((Date.now() - RT.lastGpsFixMs) > 1500) {
+                    RT.tripIdleSec = (RT.tripIdleSec || 0) + 1;
+                  }
+                  if (RT.tripIdleSec >= 45) {
+                    if (RT.tripKm >= 0.15 && RT.tripSec >= 15) {
+                      saveCurrentTripToHistory(true);
+                    } else {
+                      resetActiveTripBuffers(RT.lat, RT.lon, RT.gpsPlace || '');
+                      updateLiveDrive();
+                    }
+                  }
+                } else {
+                  RT.tripParkedFlushed = false;
                 }
-              } else if (RT.tripState === 'arming' && (Date.now() - RT.lastGpsFixMs) > 12000) {
+              } else if (RT.tripState === 'arming' && (Date.now() - RT.lastGpsFixMs) > 18000) {
                 resetActiveTripBuffers(RT.lat, RT.lon, RT.gpsPlace || '');
+              }
+              // Smooth auto-recenter back to car pointer after manual pan grace period expires
+              if (!RT.globeDragging && Date.now() >= (RT.globeManualPanUntil || 0)) {
+                const needRecenter = (RT.globeZoomMode === 'globe' && (Math.abs(RT.globeDragLon || 0) > 0.25 || Math.abs(RT.globeDragLat || 0) > 0.25))
+                  || (RT.globeZoomMode !== 'globe' && RT.globeCenterLon != null && (Math.abs(RT.globeCenterLon - RT.lon) > 0.0001 || Math.abs(RT.globeCenterLat - RT.lat) > 0.0001));
+                if (needRecenter) {
+                  syncGlobeAutoCenter(false);
+                  drawAllVisibleGlobes(performance.now());
+                }
               }
             }
             // Passive staleness check for 15-min weather refresh (zero extra timers)
@@ -14406,17 +15025,36 @@
         hideTopbarHandle();
       }
 
+      function flushTripBeforeBackgroundOrKill() {
+        if (RT.tripState === 'driving') {
+          checkpointActiveTrip(true);
+        } else if (RT.tripState === 'arming' && (RT.tripArmKm >= 0.15 || (RT.tripArmStartLat != null && haversineKm(RT.tripArmStartLat, RT.tripArmStartLon, RT.lat, RT.lon) >= 0.15))) {
+          // Promote short car drive before imminent Android Auto session kill
+          RT.tripState = 'driving';
+          RT.tripStartLat = RT.tripArmStartLat != null ? RT.tripArmStartLat : RT.lat;
+          RT.tripStartLon = RT.tripArmStartLon != null ? RT.tripArmStartLon : RT.lon;
+          RT.tripStartPlace = RT.tripArmStartPlace || RT.gpsPlace || '';
+          RT.tripKm = Math.max(RT.tripArmKm || 0, haversineKm(RT.tripStartLat, RT.tripStartLon, RT.lat, RT.lon));
+          RT.tripSec = Math.max(15, RT.tripArmSec || 15);
+          RT.currentTripPoints = RT.tripArmPoints.length >= 2 ? RT.tripArmPoints.slice() : [[RT.tripStartLat, RT.tripStartLon], [RT.lat, RT.lon]];
+          checkpointActiveTrip(true);
+        }
+      }
+
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+          flushTripBeforeBackgroundOrKill();
           stopLoops();
         } else {
           updateLiveClock();
           updateLiveEthnicCard();
           refreshStaleWeather(false);
-          // Surrounding & POIs refreshes only on page open or manual Sync tap
           startLoops();
         }
       });
+      window.addEventListener('pagehide', flushTripBeforeBackgroundOrKill);
+      window.addEventListener('beforeunload', flushTripBeforeBackgroundOrKill);
+      document.addEventListener('freeze', flushTripBeforeBackgroundOrKill);
 
       window.addEventListener('online', () => refreshStaleWeather(false));
 
@@ -14442,14 +15080,21 @@
         if (!loc || typeof loc.lat !== 'number' || typeof loc.lon !== 'number') return;
         if (RT.demoDrive && !isSeed) return;
 
+        const nowFixMs = Date.now();
+        const dtSec = RT.lastGpsFixTickMs ? Math.max(0.5, Math.min(30, (nowFixMs - RT.lastGpsFixTickMs) / 1000)) : 1;
+        if (!isSeed) RT.lastGpsFixTickMs = nowFixMs;
+
         const acc = (typeof loc.accuracy === 'number') ? loc.accuracy : 999;
         const rawSpeed = (typeof loc.speedKmh === 'number' && loc.speedKmh >= 0) ? loc.speedKmh : 0;
-        const cleanSpeed = rawSpeed < 1.5 ? 0 : rawSpeed;
-        const inCarMode = !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isCarMode === 'function' && window.PermataStandbyBridge.isCarMode());
         const dKmRaw = (RT.lastTripLat != null && RT.lastTripLon != null) ? haversineKm(RT.lastTripLat, RT.lastTripLon, loc.lat, loc.lon) : 0;
-        const validStep = !isSeed && RT.lastTripLat != null && acc <= 35 && dKmRaw >= 0.003 && dKmRaw <= 0.25;
+        const impliedKmh = dtSec > 0 ? (dKmRaw / (dtSec / 3600)) : 0;
+        const effSpeed = rawSpeed >= 1.5 ? rawSpeed : (acc <= 40 && dKmRaw >= 0.012 && impliedKmh <= 240 ? impliedKmh : 0);
+        const cleanSpeed = effSpeed < 1.5 ? 0 : effSpeed;
+        const inCarMode = !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isCarMode === 'function' && window.PermataStandbyBridge.isCarMode());
+        // Robust step filter: supports batched Android Auto GPS updates (up to 3 km / 260 km/h sanity) & urban canopy accuracy <= 75m
+        const validStep = !isSeed && RT.lastTripLat != null && acc <= 75 && dKmRaw >= 0.003 && dKmRaw <= 3.0 && impliedKmh <= 260;
 
-        // Confirmed Car-Drive Auto-Start & Walking-Proof State Machine
+        // Confirmed Car-Drive Auto-Start & Walking-Proof State Machine with Live Write-Ahead Checkpointing
         if (isSeed) {
           if (RT.tripState === 'idle') {
             RT.lastStationaryLat = loc.lat;
@@ -14460,21 +15105,21 @@
             RT.tripStartPlace = RT.lastStationaryPlace;
           }
         } else if (RT.tripState === 'idle') {
-          const armThreshold = inCarMode ? 12 : 15; // Walking is 3–7 km/h, jogging 8–12 km/h
-          if (cleanSpeed < 10 && acc <= 40) {
+          const armThreshold = inCarMode ? 11 : 14; // Walking is 3–7 km/h, jogging 8–11 km/h
+          if (cleanSpeed < 9 && acc <= 65) {
             RT.lastStationaryLat = loc.lat;
             RT.lastStationaryLon = loc.lon;
             RT.lastStationaryPlace = loc.placeName || RT.gpsPlace || '';
             RT.tripStartLat = loc.lat;
             RT.tripStartLon = loc.lon;
             RT.tripStartPlace = RT.lastStationaryPlace;
-          } else if (cleanSpeed >= armThreshold && acc <= 35) {
+          } else if (cleanSpeed >= armThreshold && acc <= 75) {
             RT.tripState = 'arming';
             RT.tripArmStartLat = RT.lastStationaryLat != null ? RT.lastStationaryLat : loc.lat;
             RT.tripArmStartLon = RT.lastStationaryLon != null ? RT.lastStationaryLon : loc.lon;
             RT.tripArmStartPlace = RT.lastStationaryPlace || loc.placeName || RT.gpsPlace || '';
             RT.tripArmKm = validStep ? dKmRaw : 0;
-            RT.tripArmSec = 1;
+            RT.tripArmSec = Math.round(dtSec);
             RT.tripArmLowSpeedSec = 0;
             RT.tripArmPoints = [[RT.tripArmStartLat, RT.tripArmStartLon]];
             if (haversineKm(RT.tripArmStartLat, RT.tripArmStartLon, loc.lat, loc.lon) >= 0.02) {
@@ -14485,58 +15130,66 @@
           if (validStep) {
             RT.tripArmKm += dKmRaw;
             const lastArm = RT.tripArmPoints[RT.tripArmPoints.length - 1];
-            if (!lastArm || haversineKm(lastArm[0], lastArm[1], loc.lat, loc.lon) >= 0.05) {
+            if (!lastArm || haversineKm(lastArm[0], lastArm[1], loc.lat, loc.lon) >= 0.04) {
               RT.tripArmPoints.push([loc.lat, loc.lon]);
             }
           }
-          if (cleanSpeed >= (inCarMode ? 15 : 18)) {
-            RT.tripArmSec += 1;
+          if (cleanSpeed >= (inCarMode ? 13 : 16)) {
+            RT.tripArmSec += dtSec;
             RT.tripArmLowSpeedSec = 0;
-          } else if (cleanSpeed < 10) {
-            RT.tripArmLowSpeedSec += 1;
+          } else if (cleanSpeed < 9) {
+            RT.tripArmLowSpeedSec += dtSec;
           }
           const dispKm = (RT.tripArmStartLat != null) ? haversineKm(RT.tripArmStartLat, RT.tripArmStartLon, loc.lat, loc.lon) : RT.tripArmKm;
           const effKm = Math.max(RT.tripArmKm, dispKm);
           const confirmedCarDrive =
-            (cleanSpeed >= 25 && RT.tripArmSec >= 4 && effKm >= 0.10) ||
-            (RT.tripArmSec >= 8 && effKm >= 0.15) ||
-            (inCarMode && RT.tripArmSec >= 6 && effKm >= 0.10);
+            (cleanSpeed >= 24 && RT.tripArmSec >= 3 && effKm >= 0.08) ||
+            (RT.tripArmSec >= 5 && effKm >= 0.12) ||
+            (inCarMode && RT.tripArmSec >= 4 && effKm >= 0.08);
 
           if (confirmedCarDrive) {
-            // Promote buffered arming track into active confirmed car trip (zero start-point loss)
             RT.tripState = 'driving';
+            RT.activeTripId = 'tr_' + Date.now();
             RT.tripStartLat = RT.tripArmStartLat != null ? RT.tripArmStartLat : loc.lat;
             RT.tripStartLon = RT.tripArmStartLon != null ? RT.tripArmStartLon : loc.lon;
             RT.tripStartPlace = RT.tripArmStartPlace || loc.placeName || RT.gpsPlace || '';
             RT.tripKm = Number(effKm.toFixed(3));
-            RT.tripSec = RT.tripArmSec;
+            RT.tripSec = Math.max(4, Math.round(RT.tripArmSec));
             RT.tripIdleSec = 0;
+            RT.tripParkedFlushed = false;
             RT.maxKmh = Math.max(RT.maxKmh || 0, cleanSpeed);
             RT.currentTripPoints = RT.tripArmPoints.length >= 2 ? RT.tripArmPoints.slice() : [[RT.tripStartLat, RT.tripStartLon], [loc.lat, loc.lon]];
-            showToast('🚗 Car drive detected — Trip Log recording started');
-          } else if (RT.tripArmLowSpeedSec >= 12) {
-            // False start (walking / brief GPS spike) — discard cleanly
+            checkpointActiveTrip(true);
+            showToast('🚗 Car drive detected — Live Trip Log pre-saving active');
+          } else if (RT.tripArmLowSpeedSec >= 15) {
             resetActiveTripBuffers(loc.lat, loc.lon, loc.placeName || RT.gpsPlace || '');
           }
         } else if (RT.tripState === 'driving') {
           if (validStep) {
             RT.tripKm += dKmRaw;
-            if (cleanSpeed >= 2) RT.tripSec += 1;
+            if (cleanSpeed >= 2) RT.tripSec += dtSec;
             const lastPt = RT.currentTripPoints[RT.currentTripPoints.length - 1];
-            if (!lastPt || haversineKm(lastPt[0], lastPt[1], loc.lat, loc.lon) >= 0.12) {
+            if (!lastPt || haversineKm(lastPt[0], lastPt[1], loc.lat, loc.lon) >= 0.10) {
               RT.currentTripPoints.push([loc.lat, loc.lon]);
-              if (RT.currentTripPoints.length > 100) RT.currentTripPoints.splice(1, 1);
+              if (RT.currentTripPoints.length > 90) RT.currentTripPoints = decimatePoints(RT.currentTripPoints, 48);
             }
           }
           if (cleanSpeed > RT.maxKmh) RT.maxKmh = cleanSpeed;
           if (cleanSpeed >= 5) {
             RT.tripIdleSec = 0;
-          } else if (cleanSpeed < 2.5) {
-            RT.tripIdleSec = (RT.tripIdleSec || 0) + 1;
+            RT.tripParkedFlushed = false;
+            checkpointActiveTrip(false);
+          } else if (cleanSpeed < 3.0) {
+            RT.tripIdleSec = (RT.tripIdleSec || 0) + dtSec;
+            // Immediately write-ahead save when car slows to a stop (pulling into parking / turning off ignition!)
+            if (!RT.tripParkedFlushed) {
+              RT.tripParkedFlushed = true;
+              checkpointActiveTrip(true);
+            }
           }
         }
 
-        if (acc <= 50 || RT.lastTripLat == null) {
+        if (acc <= 75 || RT.lastTripLat == null) {
           RT.lastTripLat = loc.lat;
           RT.lastTripLon = loc.lon;
         }
@@ -14569,6 +15222,7 @@
         }
 
         if (!isSeed) {
+          syncGlobeAutoCenter(false);
           updateLiveDrive();
           if (placeChanged && S.weatherRegion1 === 'auto') {
             updateLiveWeatherCard();
@@ -14599,6 +15253,7 @@
       applyActiveTheme();
       applyBackdropVisuals();
       hydrateWeatherCache();
+      recoverActiveTripOnBoot();
       hydrateAndroidLocation();
       applyViewport(S.vp || 'car');
       applyTopbarVisibility(!!S.topbarHidden);
@@ -14607,20 +15262,35 @@
       refreshStaleWeather(false);
       startLoops();
     
-      
-      
-
-    
-      /* PERMATA_V373_JS_START */
       /* =======================================================================
-         v3.7.3 EXTENSION:
-         1) Fixed Vehicle & Care Petrol / R&R exact Surrounding & POIs category link
-         2) 6-Module Classic Cockpit default on first install & reset
-         3) Smooth Pointer-Based Free Drag & Corner Resize (Touch + Mouse)
-         4) Save & Delete Manual Custom Layouts as Presets
-         5) Beautified Vehicle & Journey Care Card (G-Force Radar + Eco Ring)
+         v3.7.4 EXTENSION:
+         1) 12x8 Cockpit Grid (36 Presets, Free Drag/Resize, Auto-Pack, Custom Save/Delete)
+         2) Element Cards Title Bar Auto-Hide (Default 10s, 1-60s in Settings, Wakes on Touch/Click)
+         3) Per-Card Content Pan & Zoom (Fine-tune resized cards + 2-finger pinch + Reset)
+         4) Beautified Vehicle & Journey Care Card + Exact Petrol/Highway R&R POI Links
          ======================================================================= */
-      (function initPermataV373() {
+      function resetCardHeadAutoHideTimer() {
+        const shell = document.getElementById('cockpitShell');
+        if (!shell) return;
+        clearTimeout(RT.cardHeadHideTimer);
+        RT.cardHeadHideTimer = null;
+        shell.classList.remove('card-heads-hidden');
+        const holdOpen = !S.cardTitleAutoHide || RT.editMode || RT.cardAdjustMode || RT.scManageMode;
+        if (holdOpen) return;
+        const sec = Math.max(1, Math.min(60, Math.round(Number(S.cardTitleHideSec || 10))));
+        RT.cardHeadHideTimer = setTimeout(() => {
+          RT.cardHeadHideTimer = null;
+          if (!S.cardTitleAutoHide || RT.editMode || RT.cardAdjustMode || RT.scManageMode) return;
+          shell.classList.add('card-heads-hidden');
+          setTimeout(() => {
+            if (typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
+          }, 300);
+        }, sec * 1000);
+      }
+
+      (function initPermataV374() {
+        const GRID_COLS = 12;
+        const GRID_ROWS = 8;
         const MOD_COLORS = {
           clock:     { hex: '#38bdf8', fill: 'rgba(56,189,248,0.34)',  short: 'Clock',    label: 'Clock & Calendar' },
           weather:   { hex: '#f59e0b', fill: 'rgba(245,158,11,0.34)',  short: 'Weather',  label: 'Weather & Climate' },
@@ -14652,10 +15322,30 @@
         if (!Array.isArray(S.customPresets)) S.customPresets = [];
         if (!S.cardThemes) S.cardThemes = { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 };
         if (typeof S.cardThemes.vehicle !== 'number') S.cardThemes.vehicle = 0;
+        if (!S.cardViews || typeof S.cardViews !== 'object') S.cardViews = {};
+        MOD_ORDER.forEach(m => {
+          const v = S.cardViews[m];
+          if (!v || typeof v !== 'object') S.cardViews[m] = { z: 1, x: 0, y: 0 };
+          else S.cardViews[m] = {
+            z: Math.max(0.5, Math.min(1.8, Number(v.z || 1))),
+            x: Math.max(-260, Math.min(260, Number(v.x || 0))),
+            y: Math.max(-260, Math.min(260, Number(v.y || 0)))
+          };
+        });
         if (!S.fonts) S.fonts = {};
         if (typeof S.fonts.vehicle !== 'number') S.fonts.vehicle = 100;
         if (typeof S.fonts.modal_vehicle !== 'number') S.fonts.modal_vehicle = 100;
         document.body.classList.toggle('cabin-dimmer', !!S.vehicleCare.cabinDim);
+
+        // Wake all Element Card title bars on any user touch, click, or keypress on the cockpit page
+        const shellEl = document.getElementById('cockpitShell');
+        if (shellEl) {
+          const onAnyCockpitActivity = () => resetCardHeadAutoHideTimer();
+          shellEl.addEventListener('pointerdown', onAnyCockpitActivity, { passive: true, capture: true });
+          shellEl.addEventListener('touchstart', onAnyCockpitActivity, { passive: true, capture: true });
+          shellEl.addEventListener('click', onAnyCockpitActivity, { passive: true, capture: true });
+          window.addEventListener('keydown', onAnyCockpitActivity, { passive: true });
+        }
 
         function getDaysUntilIso(iso) {
           if (!iso) return null;
@@ -14680,97 +15370,31 @@
           return 'Spirited Driving';
         }
 
-        /* =====================================================================
-           EXACT SURROUNDING & POIS CATEGORY LINKER (PETROL & HIGHWAY R&R)
-           ===================================================================== */
-        function findPoiCategoryPill(kind) {
-          const pills = Array.from(document.querySelectorAll('#poiCatBar .poi-cat-pill, #driveModalBody .poi-cat-pill'));
-          const candidates = pills.filter(el => {
-            const txt = (el.textContent || '').trim();
-            const vals = Object.values(el.dataset || {}).join(' ');
-            if (/^all\b/i.test(txt) || /\bALL\b/.test(vals)) return false;
-            return true;
-          });
-          const tiers = kind === 'petrol'
-            ? [
-                /petrol|fuel|gas\s*station|⛽/i,
-                /ev\s*charg|charging|diesel|energy/i
-              ]
-            : [
-                /r\s*&\s*r|rnr|rest\s*(area|stop|&)|rehat|lay-?by|rsa/i,
-                /highway|expressway|toll|plaza|🛣/i,
-                /rest\b|service\s*area|pit\s*stop/i
-              ];
-          for (let t = 0; t < tiers.length; t++) {
-            const rx = tiers[t];
-            const hit = candidates.find(el => {
-              const txt = (el.textContent || '').trim();
-              const vals = Object.values(el.dataset || {}).join(' ');
-              return rx.test(txt) || rx.test(vals);
-            });
-            if (hit) return hit;
-          }
-          return null;
-        }
-
-        function getPillCatId(pill) {
-          if (!pill || !pill.dataset) return '';
-          return pill.dataset.poicat || pill.dataset.poiCat || pill.dataset.pcat || pill.dataset.cat || Object.values(pill.dataset)[0] || '';
-        }
-
-        function jumpToPoiCategory(kind) {
+        function openPoiCategoryDirectly(catId, toastText) {
           const vm = document.getElementById('vehicleModal');
           if (vm) vm.classList.remove('open');
-
-          RT.poiReorderMode = false;
-          RT.poiJustDragged = false;
           RT.poiSearch = '';
-          RT.selectedPoiId = '';
-          RT.driveTab = 'cockpit'; // Guarantee a fresh Surrounding & POIs mount on tab click
-
+          RT.poiActiveCat = catId;
+          const allCats = getDynamicPoisForGps();
+          const targetCatObj = allCats.find(c => c.id === catId);
+          RT.selectedPoiId = (targetCatObj && targetCatObj.items && targetCatObj.items.length) ? targetCatObj.items[0].id : '';
+          RT.poiMapCam.userMoved = false;
+          RT.driveTab = 'map';
           const dm = document.getElementById('driveModal');
           if (dm) dm.classList.add('open');
-          const mapTab = document.querySelector('#driveTabs [data-dtab="map"]');
-          if (mapTab) mapTab.click();
-
-          const applyTarget = (attempt) => {
-            const searchInp = document.getElementById('poiSearchInp');
-            if (searchInp && searchInp.value) searchInp.value = '';
-
-            const pill = findPoiCategoryPill(kind);
-            if (!pill) {
-              if (attempt < 6) {
-                requestAnimationFrame(() => applyTarget(attempt + 1));
-                return;
-              }
-              if (searchInp) {
-                searchInp.value = kind === 'petrol' ? 'Petrol' : 'R&R';
-                searchInp.dispatchEvent(new Event('input', { bubbles: true }));
-              }
-              showToast(kind === 'petrol' ? '⛽ Filtered POIs: Petrol' : '🛣 Filtered POIs: R&R');
-              return;
+          document.querySelectorAll('#driveTabs [data-dtab]').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.dtab === 'map');
+          });
+          renderDriveModal();
+          syncAllModalFontVars();
+          requestAnimationFrame(() => {
+            const activePill = document.querySelector(`#poiCatBar [data-poi-cat="${catId}"]`);
+            if (activePill && typeof activePill.scrollIntoView === 'function') {
+              try { activePill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch (_) {}
             }
-
-            const catId = getPillCatId(pill);
-            const label = (pill.textContent || '').replace(/\s+/g, ' ').trim();
-            if (!pill.classList.contains('active')) {
-              pill.click();
-            }
-
-            requestAnimationFrame(() => {
-              if (catId && RT.poiActiveCat !== catId) {
-                RT.poiActiveCat = catId;
-                if (typeof renderDriveModal === 'function') renderDriveModal();
-              }
-              const activePill = findPoiCategoryPill(kind) || document.querySelector('#poiCatBar .poi-cat-pill.active');
-              if (activePill && typeof activePill.scrollIntoView === 'function') {
-                activePill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-              }
-              showToast((kind === 'petrol' ? '⛽ Linked: ' : '🛣 Linked: ') + (label || catId));
-            });
-          };
-
-          applyTarget(0);
+          });
+          openSurroundingPoisRealtime(false);
+          if (toastText) showToast(toastText);
         }
 
         function buildVehicleCardHtml() {
@@ -14884,17 +15508,175 @@
           };
         }
 
-        function decorateAllCardColorDots() {
+        function getCardView(modId) {
+          if (!S.cardViews) S.cardViews = {};
+          if (!S.cardViews[modId]) S.cardViews[modId] = { z: 1, x: 0, y: 0 };
+          return S.cardViews[modId];
+        }
+
+        function applyCardPanZoomTransform(cardEl, modId) {
+          const inner = cardEl ? cardEl.querySelector('.card-panzoom-inner') : null;
+          if (!inner) return;
+          const v = getCardView(modId);
+          const z = Math.max(0.5, Math.min(1.8, Number(v.z || 1)));
+          const x = Math.max(-260, Math.min(260, Math.round(Number(v.x || 0))));
+          const y = Math.max(-260, Math.min(260, Math.round(Number(v.y || 0))));
+          v.z = z; v.x = x; v.y = y;
+          if (Math.abs(z - 1) < 0.005 && x === 0 && y === 0) {
+            inner.style.transform = '';
+          } else {
+            inner.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${z.toFixed(3)})`;
+          }
+          const lbl = cardEl.querySelector('.pz-lbl');
+          if (lbl) lbl.textContent = `${Math.round(z * 100)}% • ${x >= 0 ? '+' : ''}${x},${y >= 0 ? '+' : ''}${y}`;
+        }
+
+        function decorateCardsWithColorDotsAndPanZoom() {
           document.querySelectorAll('#matrixGrid .widget-card[data-mod]').forEach(card => {
             const mod = card.getAttribute('data-mod');
             const meta = MOD_COLORS[mod];
             const kicker = card.querySelector('.widget-kicker');
-            if (!meta || !kicker || kicker.querySelector('.mod-id-dot')) return;
-            const dot = document.createElement('span');
-            dot.className = 'mod-id-dot';
-            dot.style.background = meta.hex;
-            dot.style.boxShadow = '0 0 8px ' + meta.hex;
-            kicker.insertBefore(dot, kicker.firstChild);
+            if (meta && kicker && !kicker.querySelector('.mod-id-dot')) {
+              const dot = document.createElement('span');
+              dot.className = 'mod-id-dot';
+              dot.style.background = meta.hex;
+              dot.style.boxShadow = '0 0 8px ' + meta.hex;
+              kicker.insertBefore(dot, kicker.firstChild);
+            }
+
+            // Wrap card body content (excluding scene-art, widget-head, edit-overlay) inside pan/zoom stage
+            if (!card.querySelector('.card-panzoom-stage')) {
+              const stage = document.createElement('div');
+              stage.className = 'card-panzoom-stage';
+              const inner = document.createElement('div');
+              inner.className = 'card-panzoom-inner';
+              const bodyNodes = Array.from(card.children).filter(ch =>
+                !ch.classList.contains('card-scene-art') &&
+                !ch.classList.contains('widget-head') &&
+                !ch.classList.contains('edit-overlay') &&
+                !ch.classList.contains('card-panzoom-overlay')
+              );
+              bodyNodes.forEach(n => inner.appendChild(n));
+              stage.appendChild(inner);
+              const editOv = card.querySelector('.edit-overlay');
+              if (editOv) card.insertBefore(stage, editOv);
+              else card.appendChild(stage);
+            }
+
+            // Inject Pan/Zoom interactive overlay (visible when RT.cardAdjustMode is active)
+            let pzOv = card.querySelector('.card-panzoom-overlay');
+            if (!pzOv) {
+              pzOv = document.createElement('div');
+              pzOv.className = 'card-panzoom-overlay';
+              pzOv.setAttribute('data-pz-mod', mod);
+              const v = getCardView(mod);
+              pzOv.innerHTML = `
+                <div class="pz-bar">
+                  <button type="button" class="pz-btn" data-pz-zoom="${mod}:-0.08" title="Zoom out content">−</button>
+                  <span class="pz-lbl tabular">${Math.round((v.z || 1) * 100)}% • ${v.x || 0},${v.y || 0}</span>
+                  <button type="button" class="pz-btn" data-pz-zoom="${mod}:0.08" title="Zoom in content">+</button>
+                  <button type="button" class="pz-btn" data-pz-reset="${mod}" title="Reset pan & zoom">↺</button>
+                  <button type="button" class="pz-btn done" data-pz-done="1" title="Done adjusting">✓</button>
+                </div>
+                <span class="pz-hint-pill">✥ Drag to Pan • Pinch / Scroll to Zoom</span>
+              `;
+              card.appendChild(pzOv);
+            }
+
+            const isPz = !!RT.cardAdjustMode && (RT.cardAdjustTarget === 'ALL' || RT.cardAdjustTarget === mod);
+            card.classList.toggle('panzoom-mode', isPz);
+            applyCardPanZoomTransform(card, mod);
+
+            // Bind pointer drag + pinch + wheel inside Pan/Zoom overlay
+            if (!pzOv.__pzBound) {
+              pzOv.__pzBound = true;
+              let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0, pinchD0 = 0, pinchZ0 = 1;
+              pzOv.addEventListener('pointerdown', e => {
+                if (e.target.closest('.pz-bar')) return;
+                if (e.pointerType === 'touch' && !e.isPrimary) return;
+                e.preventDefault(); e.stopPropagation();
+                const v = getCardView(mod);
+                dragging = true; sx = e.clientX; sy = e.clientY; ox = v.x || 0; oy = v.y || 0;
+                try { pzOv.setPointerCapture(e.pointerId); } catch (_) {}
+              });
+              pzOv.addEventListener('pointermove', e => {
+                if (!dragging || pinchD0 > 0) return;
+                e.preventDefault(); e.stopPropagation();
+                const v = getCardView(mod);
+                v.x = Math.max(-260, Math.min(260, Math.round(ox + (e.clientX - sx))));
+                v.y = Math.max(-260, Math.min(260, Math.round(oy + (e.clientY - sy))));
+                applyCardPanZoomTransform(card, mod);
+              });
+              const endPzDrag = e => {
+                if (!dragging) return;
+                dragging = false;
+                try { pzOv.releasePointerCapture(e.pointerId); } catch (_) {}
+                saveState();
+              };
+              pzOv.addEventListener('pointerup', endPzDrag);
+              pzOv.addEventListener('pointercancel', endPzDrag);
+              pzOv.addEventListener('wheel', e => {
+                e.preventDefault(); e.stopPropagation();
+                const v = getCardView(mod);
+                v.z = Math.max(0.5, Math.min(1.8, Number((v.z + (e.deltaY < 0 ? 0.06 : -0.06)).toFixed(3))));
+                applyCardPanZoomTransform(card, mod);
+                saveState();
+              }, { passive: false });
+              pzOv.addEventListener('touchstart', e => {
+                if (e.touches.length === 2) {
+                  e.stopPropagation();
+                  const t0 = e.touches[0], t1 = e.touches[1];
+                  pinchD0 = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                  pinchZ0 = getCardView(mod).z || 1;
+                }
+              }, { passive: true });
+              pzOv.addEventListener('touchmove', e => {
+                if (e.touches.length === 2 && pinchD0 > 0) {
+                  e.preventDefault(); e.stopPropagation();
+                  const t0 = e.touches[0], t1 = e.touches[1];
+                  const d = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                  const v = getCardView(mod);
+                  v.z = Math.max(0.5, Math.min(1.8, Number((pinchZ0 * (d / pinchD0)).toFixed(3))));
+                  applyCardPanZoomTransform(card, mod);
+                }
+              }, { passive: false });
+              pzOv.addEventListener('touchend', () => {
+                if (pinchD0 > 0) { pinchD0 = 0; saveState(); }
+              });
+            }
+
+            // Direct 2-finger pinch anytime on any card body (excluding interactive 3D Globe)
+            const stageEl = card.querySelector('.card-panzoom-stage');
+            if (stageEl && !stageEl.__directPinchBound) {
+              stageEl.__directPinchBound = true;
+              let d0 = 0, z0 = 1;
+              stageEl.addEventListener('touchstart', e => {
+                if (RT.editMode || RT.cardAdjustMode) return;
+                if (e.touches.length === 2 && !e.target.closest('[data-globe-drag]')) {
+                  e.stopPropagation();
+                  const t0 = e.touches[0], t1 = e.touches[1];
+                  d0 = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                  z0 = getCardView(mod).z || 1;
+                }
+              }, { passive: true });
+              stageEl.addEventListener('touchmove', e => {
+                if (e.touches.length === 2 && d0 > 0) {
+                  e.preventDefault(); e.stopPropagation();
+                  const t0 = e.touches[0], t1 = e.touches[1];
+                  const d = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+                  const v = getCardView(mod);
+                  v.z = Math.max(0.5, Math.min(1.8, Number((z0 * (d / d0)).toFixed(3))));
+                  applyCardPanZoomTransform(card, mod);
+                }
+              }, { passive: false });
+              stageEl.addEventListener('touchend', () => {
+                if (d0 > 0) {
+                  d0 = 0;
+                  saveState();
+                  showToast(`🔍 ${MOD_COLORS[mod]?.short || mod} Zoom: ${Math.round((getCardView(mod).z || 1) * 100)}%`);
+                }
+              });
+            }
           });
         }
 
@@ -14912,14 +15694,14 @@
 
         function autoPackLayout() {
           const active = MOD_ORDER.filter(id => !(id === 'ethnic' && S.ethnic === 'none') && S.layout[id] && S.layout[id].on);
-          const grid = Array.from({ length: 4 }, () => Array(12).fill(false));
+          const grid = Array.from({ length: GRID_ROWS }, () => Array(GRID_COLS).fill(false));
           const mark = (c, r, w, h) => {
             for (let rr = r - 1; rr < r - 1 + h; rr++)
               for (let cc = c - 1; cc < c - 1 + w; cc++)
-                if (rr >= 0 && rr < 4 && cc >= 0 && cc < 12) grid[rr][cc] = true;
+                if (rr >= 0 && rr < GRID_ROWS && cc >= 0 && cc < GRID_COLS) grid[rr][cc] = true;
           };
           const canFit = (c, r, w, h) => {
-            if (c < 1 || r < 1 || c + w - 1 > 12 || r + h - 1 > 4) return false;
+            if (c < 1 || r < 1 || c + w - 1 > GRID_COLS || r + h - 1 > GRID_ROWS) return false;
             for (let rr = r - 1; rr < r - 1 + h; rr++)
               for (let cc = c - 1; cc < c - 1 + w; cc++)
                 if (grid[rr][cc]) return false;
@@ -14927,16 +15709,16 @@
           };
           active.forEach(id => {
             const cfg = S.layout[id];
-            cfg.w = Math.max(2, Math.min(12, Number(cfg.w) || 4));
-            cfg.h = Math.max(1, Math.min(4, Number(cfg.h) || 2));
-            cfg.c = Math.max(1, Math.min(13 - cfg.w, Number(cfg.c) || 1));
-            cfg.r = Math.max(1, Math.min(5 - cfg.h, Number(cfg.r) || 1));
+            cfg.w = Math.max(2, Math.min(GRID_COLS, Number(cfg.w) || 4));
+            cfg.h = Math.max(1, Math.min(GRID_ROWS, Number(cfg.h) || 4));
+            cfg.c = Math.max(1, Math.min(GRID_COLS + 1 - cfg.w, Number(cfg.c) || 1));
+            cfg.r = Math.max(1, Math.min(GRID_ROWS + 1 - cfg.h, Number(cfg.r) || 1));
             if (canFit(cfg.c, cfg.r, cfg.w, cfg.h)) { mark(cfg.c, cfg.r, cfg.w, cfg.h); return; }
             let placed = false;
             for (let tryW = cfg.w; tryW >= 2 && !placed; tryW--) {
               for (let tryH = cfg.h; tryH >= 1 && !placed; tryH--) {
-                for (let r = 1; r <= 5 - tryH && !placed; r++) {
-                  for (let c = 1; c <= 13 - tryW && !placed; c++) {
+                for (let r = 1; r <= GRID_ROWS + 1 - tryH && !placed; r++) {
+                  for (let c = 1; c <= GRID_COLS + 1 - tryW && !placed; c++) {
                     if (canFit(c, r, tryW, tryH)) {
                       cfg.c = c; cfg.r = r; cfg.w = tryW; cfg.h = tryH;
                       mark(c, r, tryW, tryH);
@@ -14949,15 +15731,25 @@
           });
           saveState();
           renderMatrix();
-          showToast('↺ Layout auto-packed with zero overlaps');
+          showToast('↺ 12×8 Layout auto-packed with zero overlaps');
         }
 
         function setupSmoothFreeDragAndResize() {
           const gridEl = document.getElementById('matrixGrid');
           const hudEl = document.getElementById('matrixEditHud');
+          const hudTitle = document.getElementById('matrixEditHudTitle');
+          const hudPzBtn = document.getElementById('hudPanZoomBtn');
           if (!gridEl) return;
           gridEl.classList.toggle('matrix-edit-active', !!RT.editMode);
-          if (hudEl) hudEl.classList.toggle('open', !!RT.editMode);
+          if (hudEl) hudEl.classList.toggle('open', !!(RT.editMode || RT.cardAdjustMode));
+          if (hudTitle) {
+            hudTitle.textContent = RT.cardAdjustMode
+              ? '🔍 Card Pan & Zoom Mode • Drag to Pan, Pinch/Scroll to Zoom'
+              : '⊞ 12×8 Grid • Drag Cards Freely or Drag ⤡ to Resize';
+          }
+          if (hudPzBtn) {
+            hudPzBtn.textContent = RT.cardAdjustMode ? '⊞ Back to Grid Drag' : '🔍 Pan & Zoom Content';
+          }
           if (!RT.editMode) return;
 
           let ghost = document.getElementById('matrixSnapGhost');
@@ -14989,6 +15781,15 @@
                 b.setAttribute('data-v373-resize', raw);
               }
             });
+            const szBar = overlay.querySelector('.edit-size-bar');
+            if (szBar && !szBar.querySelector('[data-v374-adjust-card]')) {
+              const pzBtn = document.createElement('button');
+              pzBtn.type = 'button';
+              pzBtn.className = 'sz-btn';
+              pzBtn.setAttribute('data-v374-adjust-card', id);
+              pzBtn.textContent = '🔍 Pan/Zoom';
+              szBar.appendChild(pzBtn);
+            }
 
             overlay.onpointerdown = function (e) {
               if (!RT.editMode) return;
@@ -14997,8 +15798,8 @@
               e.stopPropagation();
 
               const rect = gridEl.getBoundingClientRect();
-              const cellW = Math.max(10, rect.width / 12);
-              const cellH = Math.max(10, rect.height / 4);
+              const cellW = Math.max(10, rect.width / GRID_COLS);
+              const cellH = Math.max(10, rect.height / GRID_ROWS);
               const startX = e.clientX, startY = e.clientY;
               const startC = cfg.c, startR = cfg.r, w = cfg.w, h = cfg.h;
               let curC = startC, curR = startR;
@@ -15018,8 +15819,8 @@
                 const dx = ev.clientX - startX;
                 const dy = ev.clientY - startY;
                 card.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0) scale(1.02)';
-                curC = Math.max(1, Math.min(13 - w, Math.round(startC + dx / cellW)));
-                curR = Math.max(1, Math.min(5 - h, Math.round(startR + dy / cellH)));
+                curC = Math.max(1, Math.min(GRID_COLS + 1 - w, Math.round(startC + dx / cellW)));
+                curR = Math.max(1, Math.min(GRID_ROWS + 1 - h, Math.round(startR + dy / cellH)));
 
                 const cand = { c: curC, r: curR, w: w, h: h };
                 const hits = getActiveCardsExcluding(id).filter(oid => boxesOverlap(cand, S.layout[oid]));
@@ -15080,8 +15881,8 @@
                 e.stopPropagation();
 
                 const rect = gridEl.getBoundingClientRect();
-                const cellW = Math.max(10, rect.width / 12);
-                const cellH = Math.max(10, rect.height / 4);
+                const cellW = Math.max(10, rect.width / GRID_COLS);
+                const cellH = Math.max(10, rect.height / GRID_ROWS);
                 const startX = e.clientX, startY = e.clientY;
                 const startW = cfg.w, startH = cfg.h;
                 let newW = startW, newH = startH;
@@ -15098,8 +15899,8 @@
                 const onMove = function (ev) {
                   const dx = ev.clientX - startX;
                   const dy = ev.clientY - startY;
-                  newW = Math.max(2, Math.min(13 - cfg.c, Math.round(startW + dx / cellW)));
-                  newH = Math.max(1, Math.min(5 - cfg.r, Math.round(startH + dy / cellH)));
+                  newW = Math.max(2, Math.min(GRID_COLS + 1 - cfg.c, Math.round(startW + dx / cellW)));
+                  newH = Math.max(1, Math.min(GRID_ROWS + 1 - cfg.r, Math.round(startH + dy / cellH)));
                   ghost.style.gridColumn = cfg.c + ' / span ' + newW;
                   ghost.style.gridRow = cfg.r + ' / span ' + newH;
                   ghost.textContent = 'Resize → ' + newW + ' × ' + newH;
@@ -15134,8 +15935,9 @@
           const _origRenderMatrix = renderMatrix;
           renderMatrix = function () {
             _origRenderMatrix();
-            decorateAllCardColorDots();
+            decorateCardsWithColorDotsAndPanZoom();
             setupSmoothFreeDragAndResize();
+            resetCardHeadAutoHideTimer();
           };
         }
 
@@ -15170,21 +15972,21 @@
             const box = layout && layout[id];
             if (!box || !box.on) return;
             const col = MOD_COLORS[id];
-            const x = ((box.c - 1) / 12) * 120 + 1;
-            const y = ((box.r - 1) / 4) * 40 + 1;
-            const w = Math.max(2, (box.w / 12) * 120 - 2);
-            const h = Math.max(2, (box.h / 4) * 40 - 2);
-            rects.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${col.fill}" stroke="${col.hex}" stroke-width="1.2"/>`);
+            const x = ((box.c - 1) / GRID_COLS) * 120 + 1;
+            const y = ((box.r - 1) / GRID_ROWS) * 48 + 1;
+            const w = Math.max(2, (box.w / GRID_COLS) * 120 - 2);
+            const h = Math.max(2, (box.h / GRID_ROWS) * 48 - 2);
+            rects.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="2.2" fill="${col.fill}" stroke="${col.hex}" stroke-width="1.2"/>`);
           });
-          return `<svg class="preset-mini-svg" viewBox="0 0 120 40" preserveAspectRatio="none">${rects.join('')}</svg>`;
+          return `<svg class="preset-mini-svg" viewBox="0 0 120 48" preserveAspectRatio="none">${rects.join('')}</svg>`;
         }
 
         function cloneNormalizedCurrentLayout() {
           const out = {};
           MOD_ORDER.forEach(id => {
-            const src = S.layout[id] || { on: false, c: 1, r: 1, w: 4, h: 2 };
+            const src = S.layout[id] || { on: false, c: 1, r: 1, w: 4, h: 4 };
             const isOn = (id === 'ethnic' && S.ethnic === 'none') ? false : !!src.on;
-            out[id] = { on: isOn, c: Number(src.c) || 1, r: Number(src.r) || 1, w: Number(src.w) || 4, h: Number(src.h) || 2 };
+            out[id] = { on: isOn, c: Number(src.c) || 1, r: Number(src.r) || 1, w: Number(src.w) || 4, h: Number(src.h) || 4 };
           });
           return out;
         }
@@ -15206,13 +16008,13 @@
         function refreshMatrixStudioIfOpen() {
           const mm = document.getElementById('matrixModal');
           const mb = document.getElementById('matrixModalBody');
-          if (mm && mm.classList.contains('open') && mb) renderV373MatrixStudio(mb, false);
+          if (mm && mm.classList.contains('open') && mb) renderV374MatrixStudio(mb, false);
           const sm = document.getElementById('settingsModal');
           const sb = document.getElementById('settingsModalBody');
-          if (sm && sm.classList.contains('open') && RT.settingsTab === 'modules' && sb) renderV373MatrixStudio(sb, true);
+          if (sm && sm.classList.contains('open') && RT.settingsTab === 'modules' && sb) renderV374MatrixStudio(sb, true);
         }
 
-        function renderV373MatrixStudio(targetBodyEl, isSettingsTab) {
+        function renderV374MatrixStudio(targetBodyEl, isSettingsTab) {
           if (!targetBodyEl) return;
           const activePre = getMatchedPresetObj();
           const activeId = activePre ? activePre.id : null;
@@ -15261,7 +16063,7 @@
           targetBodyEl.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">
-                Element Color Key &amp; Active Layout
+                Element Color Key &amp; Active Layout (12×8 Grid)
               </div>
               <span class="preset-status-pill ${activePre ? 'matched' : ''}">
                 ${activePre ? '✓ Active: ' + esc(activePre.name) : '✦ Custom Unsaved Layout'}
@@ -15270,9 +16072,11 @@
             <div class="preset-legend-bar" aria-label="Homepage Element Color Key">${legendHtml}</div>
 
             <div class="custom-save-bar">
-              <input type="text" class="inp" id="v373CustomPresetInp" placeholder="Name your current layout (e.g. Penang Highway)..." style="flex:1;min-width:190px;height:36px;">
-              <button type="button" class="btn-primary" data-v373-save-custom="1" style="height:36px;">💾 Save Current Layout</button>
-              <button type="button" class="btn-ghost" data-v373-edit="1" style="height:36px;">⊞ ${RT.editMode ? 'Exit Drag Mode' : 'Live Drag &amp; Resize'}</button>
+              <input type="text" class="inp" id="v373CustomPresetInp" placeholder="Name your current layout (e.g. Penang Highway)..." style="flex:1;min-width:170px;height:36px;">
+              <button type="button" class="btn-primary" data-v373-save-custom="1" style="height:36px;">💾 Save Preset</button>
+              <button type="button" class="btn-ghost" data-v373-edit="1" style="height:36px;">⊞ ${RT.editMode ? 'Exit Drag' : 'Live Drag &amp; Resize'}</button>
+              <button type="button" class="btn-ghost" data-v374-toggle-panzoom="1" style="height:36px;">🔍 Pan &amp; Zoom Cards</button>
+              <button type="button" class="btn-ghost" data-v374-reset-all-pz="1" style="height:36px;" title="Reset all card content pan & zoom to 100%">↺ Reset Zoom</button>
             </div>
 
             <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">
@@ -15284,7 +16088,7 @@
 
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
               <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">
-                36 Built-In One-Tap Matrix Presets (12×4 Grid)
+                36 Built-In One-Tap Matrix Presets (12×8 Grid)
               </div>
               <button type="button" class="mini-chip accent" data-v373-reset-default="1" style="cursor:pointer;">↺ Reset to 6-Module Default</button>
             </div>
@@ -15319,8 +16123,8 @@
                 <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">Live Trip: <strong>${fmtDist(RT.tripKm || 0)}</strong> • Eco Score: <strong style="color:#6ee7b7;">${eco}/100</strong> • Peak G: <strong style="color:#7dd3fc;">${Number(vc.peakG || 0).toFixed(2)} G</strong></div>
               </div>
               <div style="display:flex;gap:7px;flex-wrap:wrap;">
-                <button type="button" class="btn-primary" data-veh-act="petrol">⛽ Petrol</button>
-                <button type="button" class="btn-ghost" data-veh-act="rr">🛣 R&amp;R</button>
+                <button type="button" class="btn-primary" data-veh-act="petrol">⛽ Nearest Petrol</button>
+                <button type="button" class="btn-ghost" data-veh-act="rr">🛣 Highway &amp; R&amp;R</button>
                 <button type="button" class="btn-ghost" data-veh-act="dimmer">🌙 Dim: ${vc.cabinDim ? 'ON' : 'OFF'}</button>
               </div>
             </div>
@@ -15382,7 +16186,7 @@
           const syncM = () => {
             if (syncingM || !matrixModalEl.classList.contains('open')) return;
             syncingM = true;
-            renderV373MatrixStudio(matrixModalBody, false);
+            renderV374MatrixStudio(matrixModalBody, false);
             setTimeout(() => { syncingM = false; }, 20);
           };
           new MutationObserver(syncM).observe(matrixModalEl, { attributes: true, attributeFilter: ['class'] });
@@ -15398,13 +16202,80 @@
             if (syncingS || RT.settingsTab !== 'modules') return;
             if (!settingsModalBody.querySelector('[data-v373-preset]')) {
               syncingS = true;
-              renderV373MatrixStudio(settingsModalBody, true);
+              renderV374MatrixStudio(settingsModalBody, true);
               setTimeout(() => { syncingS = false; }, 20);
             }
           }).observe(settingsModalBody, { childList: true });
         }
 
         document.addEventListener('click', function (e) {
+          // Per-card Pan & Zoom controls
+          const pzZoom = e.target.closest('[data-pz-zoom]')?.getAttribute('data-pz-zoom');
+          if (pzZoom) {
+            e.preventDefault(); e.stopPropagation();
+            const [mod, dStr] = pzZoom.split(':');
+            const v = getCardView(mod);
+            v.z = Math.max(0.5, Math.min(1.8, Number(((v.z || 1) + Number(dStr)).toFixed(3))));
+            saveState();
+            const card = document.querySelector(`.widget-card[data-mod="${mod}"]`);
+            applyCardPanZoomTransform(card, mod);
+            return;
+          }
+          const pzReset = e.target.closest('[data-pz-reset]')?.getAttribute('data-pz-reset');
+          if (pzReset) {
+            e.preventDefault(); e.stopPropagation();
+            S.cardViews[pzReset] = { z: 1, x: 0, y: 0 };
+            saveState();
+            const card = document.querySelector(`.widget-card[data-mod="${pzReset}"]`);
+            applyCardPanZoomTransform(card, pzReset);
+            showToast(`↺ Reset ${MOD_COLORS[pzReset]?.short || pzReset} pan & zoom to 100%`);
+            return;
+          }
+          if (e.target.closest('[data-pz-done]')) {
+            e.preventDefault(); e.stopPropagation();
+            RT.cardAdjustMode = false;
+            RT.cardAdjustTarget = 'ALL';
+            renderMatrix();
+            showToast('✓ Card content pan & zoom saved');
+            return;
+          }
+          if (e.target.closest('[data-v374-toggle-panzoom]')) {
+            e.preventDefault(); e.stopPropagation();
+            if (RT.cardAdjustMode) {
+              RT.cardAdjustMode = false;
+              RT.cardAdjustTarget = 'ALL';
+              RT.editMode = true;
+            } else {
+              RT.editMode = false;
+              RT.cardAdjustMode = true;
+              RT.cardAdjustTarget = 'ALL';
+            }
+            if (matrixModalEl) matrixModalEl.classList.remove('open');
+            const sm = document.getElementById('settingsModal');
+            if (sm) sm.classList.remove('open');
+            renderMatrix();
+            showToast(RT.cardAdjustMode ? '🔍 Pan & Zoom Mode ON — drag to pan, pinch/scroll or ± to zoom' : '⊞ Returned to 12×8 Grid Drag & Resize');
+            return;
+          }
+          const adjOne = e.target.closest('[data-v374-adjust-card]')?.getAttribute('data-v374-adjust-card');
+          if (adjOne) {
+            e.preventDefault(); e.stopPropagation();
+            RT.editMode = false;
+            RT.cardAdjustMode = true;
+            RT.cardAdjustTarget = adjOne;
+            renderMatrix();
+            showToast(`🔍 Adjust ${MOD_COLORS[adjOne]?.short || adjOne}: Drag to pan, Pinch/± to zoom`);
+            return;
+          }
+          if (e.target.closest('[data-v374-reset-all-pz]')) {
+            e.preventDefault(); e.stopPropagation();
+            MOD_ORDER.forEach(m => { S.cardViews[m] = { z: 1, x: 0, y: 0 }; });
+            saveState();
+            renderMatrix();
+            showToast('↺ All 6 cards pan & zoom reset to 100%');
+            return;
+          }
+
           const delBtn = e.target.closest('[data-v373-del-custom]');
           if (delBtn) {
             e.preventDefault();
@@ -15428,12 +16299,13 @@
           if (e.target.closest('[data-v373-hud-save]')) {
             e.stopPropagation();
             RT.editMode = false;
+            RT.cardAdjustMode = false;
             const topEd = document.getElementById('topEditToggleBtn');
             if (topEd) topEd.classList.remove('active');
             renderMatrix();
             if (matrixModalEl) {
               matrixModalEl.classList.add('open');
-              renderV373MatrixStudio(matrixModalBody, false);
+              renderV374MatrixStudio(matrixModalBody, false);
               setTimeout(() => document.getElementById('v373CustomPresetInp')?.focus(), 60);
             }
             return;
@@ -15446,6 +16318,8 @@
           if (e.target.closest('[data-v373-hud-done]')) {
             e.stopPropagation();
             RT.editMode = false;
+            RT.cardAdjustMode = false;
+            RT.cardAdjustTarget = 'ALL';
             const topEd = document.getElementById('topEditToggleBtn');
             if (topEd) topEd.classList.remove('active');
             renderMatrix();
@@ -15460,7 +16334,7 @@
             saveState();
             renderMatrix();
             refreshMatrixStudioIfOpen();
-            showToast('↺ Reset to 6-Module Classic Cockpit default');
+            showToast('↺ Reset to 6-Module Classic Cockpit (12×8) default');
             return;
           }
 
@@ -15483,7 +16357,7 @@
           if (tBtn) {
             e.stopPropagation();
             const id = tBtn.getAttribute('data-v373-toggle');
-            if (!S.layout[id]) S.layout[id] = { on: true, c: 1, r: 1, w: 4, h: 2 };
+            if (!S.layout[id]) S.layout[id] = { on: true, c: 1, r: 1, w: 4, h: 4 };
             if (id === 'ethnic' && S.ethnic === 'none') {
               S.ethnic = 'malay';
               S.layout.ethnic.on = true;
@@ -15504,11 +16378,11 @@
             const cfg = S.layout[id];
             if (!cfg) return;
             if (axis === 'w') {
-              cfg.w = Math.max(2, Math.min(12, cfg.w + delta));
-              if (cfg.c + cfg.w - 1 > 12) cfg.c = Math.max(1, 13 - cfg.w);
+              cfg.w = Math.max(2, Math.min(GRID_COLS, cfg.w + delta));
+              if (cfg.c + cfg.w - 1 > GRID_COLS) cfg.c = Math.max(1, GRID_COLS + 1 - cfg.w);
             } else {
-              cfg.h = Math.max(1, Math.min(4, cfg.h + delta));
-              if (cfg.r + cfg.h - 1 > 4) cfg.r = Math.max(1, 5 - cfg.h);
+              cfg.h = Math.max(1, Math.min(GRID_ROWS, cfg.h + delta));
+              if (cfg.r + cfg.h - 1 > GRID_ROWS) cfg.r = Math.max(1, GRID_ROWS + 1 - cfg.h);
             }
             saveState();
             renderMatrix();
@@ -15517,6 +16391,7 @@
 
           if (e.target.closest('[data-v373-edit]')) {
             e.stopPropagation();
+            RT.cardAdjustMode = false;
             RT.editMode = !RT.editMode;
             const topEd = document.getElementById('topEditToggleBtn');
             if (topEd) topEd.classList.toggle('active', RT.editMode);
@@ -15524,7 +16399,7 @@
             const sm = document.getElementById('settingsModal');
             if (sm) sm.classList.remove('open');
             renderMatrix();
-            showToast(RT.editMode ? '⊞ Free Drag & Resize Mode ON' : '⊞ Free Drag & Resize Mode OFF');
+            showToast(RT.editMode ? '⊞ 12×8 Free Drag & Resize Mode ON' : '⊞ Free Drag & Resize Mode OFF');
             return;
           }
 
@@ -15546,8 +16421,12 @@
               else showToast('💾 Open Trip Log to save trip');
               return;
             }
-            if (act === 'petrol' || act === 'rr') {
-              jumpToPoiCategory(act);
+            if (act === 'petrol') {
+              openPoiCategoryDirectly('petrol', '⛽ Surrounding & POIs → Petrol');
+              return;
+            }
+            if (act === 'rr') {
+              openPoiCategoryDirectly('highway', '🛣 Surrounding & POIs → Highway & R&R');
               return;
             }
           }
@@ -15590,7 +16469,7 @@
           }
 
           const vehCardBody = e.target.closest('#vehCardBody');
-          if (vehCardBody && !RT.editMode && !e.target.closest('button')) {
+          if (vehCardBody && !RT.editMode && !RT.cardAdjustMode && !e.target.closest('button')) {
             if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
             RT.vehOpenTimer = setTimeout(() => {
               RT.vehOpenTimer = null;
@@ -15601,7 +16480,7 @@
 
         document.addEventListener('dblclick', function (e) {
           const vCard = e.target.closest('.widget-card[data-mod="vehicle"]');
-          if (vCard && !RT.editMode && !e.target.closest('button')) {
+          if (vCard && !RT.editMode && !RT.cardAdjustMode && !e.target.closest('button')) {
             if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
             e.stopPropagation();
             cycleCardTheme('vehicle');
@@ -15683,8 +16562,8 @@
 
         applyFontScales();
         renderMatrix();
+        resetCardHeadAutoHideTimer();
       })();
-      /* PERMATA_V373_JS_END */
 
     })();
   </script>
