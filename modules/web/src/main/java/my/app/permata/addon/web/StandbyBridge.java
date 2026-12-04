@@ -1,7 +1,9 @@
 package my.app.permata.addon.web;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.graphics.Color;
 import android.net.Uri;
@@ -14,6 +16,7 @@ import android.webkit.WebResourceResponse;
 import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 
 import org.json.JSONArray;
@@ -497,6 +500,10 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			}
 		}
 		return hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE);
+	}
+
+	private boolean hasPermission(@NonNull String perm) {
+		return ContextCompat.checkSelfPermission(appCtx, perm) == PackageManager.PERMISSION_GRANTED;
 	}
 
 	private boolean writeOverrideAtomically(@NonNull String htmlContent,
