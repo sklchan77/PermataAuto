@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.7.6","bridgeApi":2,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.7.6: Enabled scrollbar-free touch & pointer drag-to-pan scrolling on Quick Launch Hub icons and categories (all shortcuts accessible with kinetic momentum and accidental-tap protection); minimized default spacing between Cockpit Homepage Element Cards (6px) and inner Mini-Cards (3px) with live adjustable sliders (0-24px card gap, 0-16px mini-card gap) in both Settings and Matrix Layout Studio."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.8.0","bridgeApi":3,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.8.0 (Option #3 Hybrid): Full Bridge API v3 integration with Permata Auto native app-scoped CockpitTelemetryEngine and Dual-WebView architecture. GPS, 3-stage Trip Logger, G-Force & Eco Score run continuously at 1 Hz in native Java while browsing Douyin/TikTok/Web, watching YouTube, IPTV, or Local Media, and sync seamlessly into the live Cockpit Homepage with 0 ms zero-reload resume; added 1-tap Resume Web topbar button; upgraded Countdown Timer & Stopwatch to wall-clock timestamps."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -4031,6 +4031,7 @@
               </span>
             </div>
             <div class="topbar-actions">
+              <button type="button" class="tb-btn" id="topResumeWebBtn" style="display:none;" title="Return to paused web page">↩ Web</button>
               <button type="button" class="tb-btn" id="topEditToggleBtn">⊞ Layout</button>
               <button type="button" class="tb-btn" id="topSettingsBtn">⚙ Settings</button>
               <button type="button" class="tb-btn tb-hide-btn" id="topHideBarBtn" title="Hide top bar" aria-label="Hide top bar">
@@ -5764,7 +5765,12 @@
         dwellStartMs: 0,
         tripMoveSec: 0,
         tripActiveSumKmh: 0,
-        tripJamCount: 0
+        tripJamCount: 0,
+        nativeEngineActive: !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.getNativeTelemetryJson === 'function'),
+        cockpitHiddenNative: false,
+        timerEndMs: 0,
+        swStartEpochMs: 0,
+        swBaseMs: 0
       };
 
       function haversineKm(lat1, lon1, lat2, lon2) {
@@ -5991,14 +5997,13 @@
         if (name.includes('sapphire') || name.includes('blue') || name.includes('navy')) return 'aurora';
         return 'horizon_grid';
       }
-
       function buildBackdropSvg(id) {
         if (id === 'none') return '';
         if (id === 'snow_mist') {
           return `<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
             <defs>
               <linearGradient id="bdSky" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>
                 <stop offset="55%" stop-color="var(--accent-2)" stop-opacity="0.10"/>
                 <stop offset="100%" stop-color="var(--bg-base)" stop-opacity="0.02"/>
               </linearGradient>
@@ -11992,13 +11997,13 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
           octx.strokeStyle = dayMap ? 'rgba(15, 23, 42, 0.08)' : 'rgba(125, 211, 252, 0.08)';
           octx.lineWidth = 0.7;
           for (let lo = Math.floor((centerLon - spanLon) / step) * step; lo <= centerLon + spanLon; lo += step) {
-            const p = proj(lo, centerLat);
+                        const p = proj(lo, centerLat);
             octx.beginPath(); octx.moveTo(p.x, 0); octx.lineTo(p.x, rectH); octx.stroke();
           }
           for (let la = Math.floor((centerLat - spanLon) / step) * step; la <= centerLat + spanLon; la += step) {
             const p = proj(centerLon, la);
             octx.beginPath(); octx.moveTo(0, p.y); octx.lineTo(rectW, p.y); octx.stroke();
-                      }
+          }
 
           // 3. Keyless Detailed Day / Night Street Navigation Tiles (Zoom 2–17)
           const tilesDrawn = drawOnlineTilesLayer(octx, rectW, rectH, centerLon, centerLat, spanLon, dayMap);
@@ -12951,7 +12956,7 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
                 </div>
               </div>
               <div class="tabular" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">
-                <span>${RT.tripState === 'driving' ? (RT.tripJamDwell ? `<span class="mini-chip" style="background:rgba(245,158,11,0.22);border-color:rgba(251,191,36,0.55);color:#fde68a;">● TRAFFIC / STOP DWELL (${Math.floor((RT.tripIdleSec||0)/60)}m ${pad2(Math.round((RT.tripIdleSec||0)%60))}s • Jam-Safe • Pre-Saved)</span>` : `<span class="mini-chip live-ok">● RECORDING DRIVE (Pre-Saved • Jam-Safe 5m Dwell)</span>`) : (RT.tripState === 'arming' ? `<span class="mini-chip accent">● VERIFYING DRIVE (${Math.round(RT.tripArmSec)}s / ${(RT.tripArmKm*1000).toFixed(0)}m • Lookback Active)</span>` : `<span class="mini-chip">● STANDBY (30s Pre-Trip Buffer • Walk/Drift Proof)</span>`)}</span>
+                <span>${RT.tripState === 'driving' ? (RT.tripJamDwell ? `<span class="mini-chip" style="background:rgba(245,158,11,0.22);border-color:rgba(251,191,36,0.55);color:#fde68a;">● TRAFFIC / STOP DWELL (${Math.floor((RT.tripIdleSec||0)/60)}m ${pad2(Math.round((RT.tripIdleSec||0)%60))}s • ${RT.nativeEngineActive ? 'Native BG' : 'Jam-Safe'} • Pre-Saved)</span>` : `<span class="mini-chip live-ok">● ${RT.nativeEngineActive ? 'NATIVE BG RECORDING' : 'RECORDING DRIVE'} (Pre-Saved • Jam-Safe)</span>`) : (RT.tripState === 'arming' ? `<span class="mini-chip accent">● VERIFYING DRIVE (${Math.round(RT.tripArmSec)}s / ${(RT.tripArmKm*1000).toFixed(0)}m • Lookback Active)</span>` : `<span class="mini-chip">● ${RT.nativeEngineActive ? 'NATIVE BG STANDBY' : 'STANDBY'} (30s Pre-Trip Buffer • Walk/Drift Proof)</span>`)}</span>
                 <span>🟢 <strong style="color:#6ee7b7;">Start (A):</strong> ${fmtCoord(curStartLat, curStartLon, 5)} · 🔴 <strong style="color:#fda4af;">GPS (B):</strong> ${fmtCoord(RT.lat, RT.lon, 5)}</span>
               </div>
             </div>
@@ -13795,7 +13800,7 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
       let lastBgDrawMs = 0;
 
       function needsBackdropAnim() {
-        return !document.hidden && !!S.backdropMotion && resolveEffectiveBackdropId() !== 'none' && Number(S.backdropOpacity || 0) > 0;
+        return !document.hidden && !RT.cockpitHiddenNative && !!S.backdropMotion && resolveEffectiveBackdropId() !== 'none' && Number(S.backdropOpacity || 0) > 0;
       }
 
       function hasVisibleGlobe() {
@@ -13806,7 +13811,7 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
       function syncCanvasLoop() {
         const wOpen = document.getElementById('weatherModal')?.classList.contains('open');
         const eOpen = document.getElementById('ethnicModal')?.classList.contains('open');
-        const need = !document.hidden && (wOpen || eOpen || needsBackdropAnim() || hasVisibleGlobe());
+        const need = !document.hidden && !RT.cockpitHiddenNative && (wOpen || eOpen || needsBackdropAnim() || hasVisibleGlobe());
         if (need && !RT.rafId) {
           RT.rafId = requestAnimationFrame(animLoop);
         } else if (!need && RT.rafId) {
@@ -14522,9 +14527,13 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
         const delT = t.closest('[data-del-task]')?.dataset.delTask;
         if (delT) { S.tasks = S.tasks.filter(x => x.id !== delT); saveState(); renderTimeModal(); return; }
         const tmPre = t.closest('[data-tm-preset]')?.dataset.tmPreset;
-        if (tmPre) { RT.timerSec = RT.timerTotal = Number(tmPre); RT.timerRunning = false; renderTimeModal(); return; }
-        if (t.id === 'tmStartBtn') { RT.timerRunning = !RT.timerRunning; renderTimeModal(); return; }
-        if (t.id === 'tmResetBtn') { RT.timerRunning = false; RT.timerSec = RT.timerTotal; renderTimeModal(); return; }
+        if (tmPre) { RT.timerSec = RT.timerTotal = Number(tmPre); RT.timerRunning = false; RT.timerEndMs = 0; renderTimeModal(); return; }
+        if (t.id === 'tmStartBtn') {
+          RT.timerRunning = !RT.timerRunning;
+          RT.timerEndMs = RT.timerRunning ? (Date.now() + Math.max(0, RT.timerSec) * 1000) : 0;
+          renderTimeModal(); return;
+        }
+        if (t.id === 'tmResetBtn') { RT.timerRunning = false; RT.timerEndMs = 0; RT.timerSec = RT.timerTotal; renderTimeModal(); return; }
         if (t.id === 'addAlarmBtn') {
           const tm = document.getElementById('newAlarmTime').value, lb = document.getElementById('newAlarmLbl').value.trim() || 'Car Alarm';
           if (tm) { S.alarms.push({ id:'a'+Date.now(), time:tm, label:lb, on:true }); saveState(); renderTimeModal(); }
@@ -14534,13 +14543,26 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
         if (togA) { const a = S.alarms.find(x=>x.id===togA); if(a) a.on=!a.on; saveState(); renderTimeModal(); return; }
         const delA = t.closest('[data-del-alarm]')?.dataset.delAlarm;
         if (delA) { S.alarms = S.alarms.filter(x=>x.id!==delA); saveState(); renderTimeModal(); return; }
-        if (t.id === 'swToggleBtn') { RT.swRunning = !RT.swRunning; syncStopwatchLoop(); renderTimeModal(); return; }
+        if (t.id === 'swToggleBtn') {
+          if (!RT.swRunning) {
+            RT.swRunning = true;
+            RT.swBaseMs = RT.swMs;
+            RT.swStartEpochMs = Date.now();
+          } else {
+            RT.swMs = RT.swStartEpochMs ? (RT.swBaseMs + (Date.now() - RT.swStartEpochMs)) : RT.swMs;
+            RT.swRunning = false;
+            RT.swStartEpochMs = 0;
+          }
+          syncStopwatchLoop(); renderTimeModal(); return;
+        }
         if (t.id === 'swLapBtn') {
-          const totS = Math.floor(RT.swMs/1000), ms = Math.floor((RT.swMs%1000)/10);
+          const curMs = (RT.swRunning && RT.swStartEpochMs) ? (RT.swBaseMs + (Date.now() - RT.swStartEpochMs)) : RT.swMs;
+          RT.swMs = curMs;
+          const totS = Math.floor(curMs/1000), ms = Math.floor((curMs%1000)/10);
           RT.swLaps.unshift(`${pad2(Math.floor(totS/60))}:${pad2(totS%60)}.${pad2(ms)}`);
           renderTimeModal(); return;
         }
-        if (t.id === 'swResetBtn') { RT.swRunning = false; RT.swMs = 0; RT.swLaps = []; syncStopwatchLoop(); renderTimeModal(); return; }
+        if (t.id === 'swResetBtn') { RT.swRunning = false; RT.swMs = 0; RT.swBaseMs = 0; RT.swStartEpochMs = 0; RT.swLaps = []; syncStopwatchLoop(); renderTimeModal(); return; }
 
         // Weather modal unit, 5 zones & manual refresh
         const wU = t.closest('[data-w-unit]')?.dataset.wUnit;
@@ -14609,10 +14631,27 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
         }
         const dU = t.closest('[data-d-unit]')?.dataset.dUnit;
         if (dU) { S.driveUnit = dU; saveState(); renderMatrix(); renderDriveModal(); return; }
-        if (t.id === 'saveCurrentTripBtn') { S.tripHistoryCleared = false; saveCurrentTripToHistory(); return; }
+        if (t.id === 'saveCurrentTripBtn') {
+          S.tripHistoryCleared = false;
+          if (RT.nativeEngineActive && !RT.demoDrive && window.PermataStandbyBridge && typeof window.PermataStandbyBridge.saveNativeTripNow === 'function') {
+            try {
+              const raw = window.PermataStandbyBridge.saveNativeTripNow();
+              drainNativeCompletedTrips(true);
+              hydrateAndroidLocation();
+              updateLiveDrive();
+              renderDriveModal();
+              if (raw) showToast('💾 Saved native GPS trip to Trip Log');
+              return;
+            } catch (ex) {}
+          }
+          saveCurrentTripToHistory(); return;
+        }
         if (t.id === 'resetTripBtn') {
+          if (RT.nativeEngineActive && !RT.demoDrive && window.PermataStandbyBridge && typeof window.PermataStandbyBridge.resetNativeTrip === 'function') {
+            try { window.PermataStandbyBridge.resetNativeTrip(); } catch (ex) {}
+          }
           resetActiveTripBuffers(RT.lat, RT.lon, RT.gpsPlace || '');
-          updateLiveDrive(); renderDriveModal(); return;
+          updateLiveDrive(); renderDriveModal(); showToast('↺ Trip odometer reset'); return;
         }
         const delTripId = t.closest('[data-trip-del]')?.dataset.tripDel;
         if (delTripId) {
@@ -15246,6 +15285,11 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
       }
 
       document.getElementById('topSettingsBtn').addEventListener('click', () => openModal('settingsModal'));
+      document.getElementById('topResumeWebBtn')?.addEventListener('click', () => {
+        if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.resumeBackgroundWebPage === 'function') {
+          window.PermataStandbyBridge.resumeBackgroundWebPage();
+        }
+      });
       document.getElementById('topEditToggleBtn').addEventListener('click', () => {
         if (RT.editMode) { RT.editMode = false; document.getElementById('topEditToggleBtn').classList.remove('active'); renderMatrix(); }
         else openModal('matrixModal');
@@ -15266,11 +15310,11 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
       window.addEventListener('resize', () => { updateScale(); if (typeof drawAllVisibleDayNightMaps === 'function') drawAllVisibleDayNightMaps(); });
 
       function syncStopwatchLoop() {
-        if (RT.swRunning && !document.hidden) {
+        if (RT.swRunning && !document.hidden && !RT.cockpitHiddenNative) {
           if (!RT.swId) {
             RT.swId = setInterval(() => {
               if (!RT.swRunning) { syncStopwatchLoop(); return; }
-              RT.swMs += 50;
+              RT.swMs = RT.swStartEpochMs ? (RT.swBaseMs + (Date.now() - RT.swStartEpochMs)) : (RT.swMs + 50);
               const el = document.getElementById('swDisp');
               if (el) {
                 const s = Math.floor(RT.swMs/1000), ms = Math.floor((RT.swMs%1000)/10);
@@ -15296,12 +15340,13 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
               updateLiveEthnicCard();
               if (document.getElementById('ethnicModal')?.classList.contains('open')) renderEthnicModal();
             }
-            // Countdown timer
-            if (RT.timerRunning && RT.timerSec > 0) {
-              RT.timerSec--;
+            // Wall-clock accurate Countdown timer (stays exact while Cockpit is hidden behind Douyin/YouTube/IPTV)
+            if (RT.timerRunning) {
+              const remSec = RT.timerEndMs ? Math.max(0, Math.ceil((RT.timerEndMs - Date.now()) / 1000)) : Math.max(0, RT.timerSec - 1);
+              RT.timerSec = remSec;
               const el = document.getElementById('tmDisp');
               if (el) el.textContent = `${pad2(Math.floor(RT.timerSec/60))}:${pad2(RT.timerSec%60)}`;
-              if (RT.timerSec === 0) { RT.timerRunning = false; showToast('⏳ Timer Finished!'); }
+              if (RT.timerSec === 0) { RT.timerRunning = false; RT.timerEndMs = 0; showToast('⏳ Timer Finished!'); }
             }
             // Demo Drive OR Stale-Fix Guard for Real GPS inside tunnels / carparks
             if (RT.demoDrive) {
@@ -15329,7 +15374,7 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
               syncGlobeAutoCenter(false);
               updateLiveDrive();
             } else {
-              if (RT.gpsLive && RT.speedKmh > 0 && (Date.now() - RT.lastGpsFixMs) > GPS_STALE_MS) {
+              if (!RT.nativeEngineActive && RT.gpsLive && RT.speedKmh > 0 && (Date.now() - RT.lastGpsFixMs) > GPS_STALE_MS) {
                 RT.speedKmh = 0;
                 if (RT.tripState === 'driving' && !RT.tripParkedFlushed) {
                   RT.tripParkedFlushed = true;
@@ -15337,8 +15382,8 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
                 }
                 updateLiveDrive();
               }
-              // Traffic-Jam-Immune Adaptive Dwell + Instant Ignition-Off Write-Ahead Checkpointing
-              if (RT.tripState === 'driving') {
+              // Traffic-Jam-Immune Adaptive Dwell (handled natively in Java when Option #3 engine is active)
+              if (!RT.nativeEngineActive && RT.tripState === 'driving') {
                 checkpointActiveTrip(false);
                 const isUrbanJam = (RT.tripJamCount >= 2) || (RT.tripSec >= 120 && (RT.tripKm / Math.max(0.03, RT.tripSec / 3600)) < 22);
                 const dwellLimitSec = isUrbanJam ? 360 : 300; // 5 min normal, 6 min in heavy urban traffic jams
@@ -15368,7 +15413,7 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
                   RT.tripParkedFlushed = false;
                   RT.tripJamDwell = false;
                 }
-              } else if (RT.tripState === 'arming' && (Date.now() - RT.lastGpsFixMs) > 20000) {
+              } else if (!RT.nativeEngineActive && RT.tripState === 'arming' && (Date.now() - RT.lastGpsFixMs) > 20000) {
                 resetActiveTripBuffers(RT.lat, RT.lon, RT.gpsPlace || '');
               }
               // Smooth auto-recenter back to car pointer after manual pan grace period expires
@@ -15642,16 +15687,181 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
         }
       }
 
+      function syncResumeWebButton() {
+        const btn = document.getElementById('topResumeWebBtn');
+        if (!btn) return;
+        let show = false;
+        try {
+          if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.hasBackgroundWebPage === 'function') {
+            show = !!window.PermataStandbyBridge.hasBackgroundWebPage();
+          }
+        } catch (e) {}
+        btn.style.display = show ? 'inline-flex' : 'none';
+      }
+
+      function mergeTripsIntoHistory(records, silentToast) {
+        if (!Array.isArray(records) || !records.length) return 0;
+        if (!Array.isArray(S.tripHistory)) S.tripHistory = [];
+        let added = 0;
+        // Process oldest -> newest so newest lands at index 0
+        for (let i = records.length - 1; i >= 0; i--) {
+          const rec = normalizeTripRecord(records[i]);
+          if (!rec || !rec.id) continue;
+          const exIdx = S.tripHistory.findIndex(x => x && x.id === rec.id);
+          if (exIdx >= 0) {
+            S.tripHistory[exIdx] = rec;
+          } else {
+            S.tripHistory.unshift(rec);
+            added++;
+          }
+        }
+        S.tripHistory = S.tripHistory.slice(0, 100);
+        S.tripHistoryCleared = false;
+        if (S.tripHistory.length) RT.selectedTripId = S.tripHistory[0].id;
+        saveState();
+        if (added > 0 && !silentToast) {
+          showToast(`🚗 Synced ${added} background trip${added > 1 ? 's' : ''} to Trip Log`);
+        }
+        return added;
+      }
+
+      function drainNativeCompletedTrips(silentToast) {
+        if (!window.PermataStandbyBridge || typeof window.PermataStandbyBridge.consumeNativeCompletedTripsJson !== 'function') return 0;
+        try {
+          const raw = window.PermataStandbyBridge.consumeNativeCompletedTripsJson();
+          if (!raw || raw === '[]') return 0;
+          const arr = JSON.parse(raw);
+          const cnt = mergeTripsIntoHistory(arr, silentToast);
+          if (cnt > 0 && document.getElementById('driveModal')?.classList.contains('open') && RT.driveTab === 'trip') {
+            renderDriveModal();
+          }
+          return cnt;
+        } catch (e) {
+          return 0;
+        }
+      }
+
+      function applyNativeTelemetrySnapshot(snap, isSeed) {
+        if (!snap || typeof snap.lat !== 'number' || typeof snap.lon !== 'number') return;
+        if (RT.demoDrive && !isSeed) return;
+        if (!snap.nativeEngine) {
+          processNativeLocation(snap, isSeed);
+          return;
+        }
+
+        RT.nativeEngineActive = true;
+        RT.lat = snap.lat;
+        RT.lon = snap.lon;
+        RT.gpsLive = !!snap.gpsLive;
+        RT.lastGpsFixMs = Number(snap.timeMs || Date.now());
+        RT.speedKmh = Number(snap.speedKmh || 0);
+        RT.smoothSpeedKmh = Number(snap.smoothSpeedKmh ?? RT.speedKmh);
+        if (typeof snap.alt === 'number') RT.altM = snap.alt;
+        if (typeof snap.heading === 'number' && snap.heading >= 0) RT.heading = snap.heading;
+
+        let placeChanged = false;
+        if (snap.placeName && snap.placeName !== RT.gpsPlace) {
+          RT.gpsPlace = snap.placeName;
+          placeChanged = true;
+        }
+        let borderCrossed = false;
+        if (snap.countryCode && snap.countryCode !== RT.gpsCountryCode) {
+          if (RT.gpsCountryCode) borderCrossed = true;
+          RT.gpsCountryCode = snap.countryCode;
+        }
+        if (snap.deviceTz && isValidTimeZone(snap.deviceTz) && RT.gpsTzSource !== 'gps') {
+          applyDetectedGpsTimeZone(snap.deviceTz, 'device');
+        }
+
+        // Authoritative native 3-stage Trip Logger state (survives Douyin/YouTube/IPTV/Media/kills!)
+        if (snap.trip && typeof snap.trip === 'object') {
+          const tr = snap.trip;
+          RT.tripState = tr.state || 'idle';
+          RT.activeTripId = tr.id || '';
+          RT.tripKm = Number(tr.distKm || 0);
+          RT.maxKmh = Number(tr.maxKmh || 0);
+          RT.tripSec = Number(tr.durSec || 0);
+          RT.tripIdleSec = Number(tr.idleSec || 0);
+          RT.tripJamDwell = !!tr.jamDwell;
+          RT.tripJamCount = Number(tr.jamCount || 0);
+          RT.tripArmSec = Number(tr.armSec || 0);
+          RT.tripArmKm = Number(tr.armKm || 0);
+          RT.tripStartLat = typeof tr.startLat === 'number' ? tr.startLat : RT.lat;
+          RT.tripStartLon = typeof tr.startLon === 'number' ? tr.startLon : RT.lon;
+          RT.tripStartPlace = tr.startPlace || '';
+          if (Array.isArray(tr.points) && tr.points.length) {
+            RT.currentTripPoints = tr.points;
+          }
+          if (S.vehicleCare) {
+            if (typeof tr.peakG === 'number' && tr.peakG > Number(S.vehicleCare.peakG || 0)) {
+              S.vehicleCare.peakG = tr.peakG;
+            }
+            if (typeof tr.ecoScore === 'number' && tr.ecoScore >= 40 && tr.ecoScore <= 100) {
+              S.vehicleCare.ecoScore = tr.ecoScore;
+            }
+          }
+        }
+
+        if (snap.hasCompletedTrips) {
+          drainNativeCompletedTrips(false);
+        }
+
+        if (!isSeed) {
+          syncGlobeAutoCenter(false);
+          updateLiveDrive();
+          if (placeChanged && S.weatherRegion1 === 'auto') {
+            updateLiveWeatherCard();
+            if (document.getElementById('weatherModal')?.classList.contains('open')) renderWeatherModal();
+          }
+          refreshStaleWeather(borderCrossed);
+        }
+      }
+
       window.PermataLocation = {
-        onUpdate(loc) { processNativeLocation(loc, false); }
+        onUpdate(loc) { applyNativeTelemetrySnapshot(loc, false); }
+      };
+
+      window.PermataCockpit = {
+        onVisibility(visible) {
+          RT.cockpitHiddenNative = !visible;
+          if (!visible) {
+            stopLoops();
+          } else {
+            syncResumeWebButton();
+            drainNativeCompletedTrips(false);
+            hydrateAndroidLocation();
+            updateLiveClock();
+            updateLiveEthnicCard();
+            updateLiveDrive();
+            if (RT.timerRunning && RT.timerEndMs) {
+              RT.timerSec = Math.max(0, Math.ceil((RT.timerEndMs - Date.now()) / 1000));
+            }
+            if (RT.swRunning && RT.swStartEpochMs) {
+              RT.swMs = RT.swBaseMs + (Date.now() - RT.swStartEpochMs);
+            }
+            refreshStaleWeather(false);
+            startLoops();
+            syncGlobeAutoCenter(true);
+            requestAnimationFrame(() => {
+              if (typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
+            });
+          }
+        },
+        onNativeSync(snap) {
+          applyNativeTelemetrySnapshot(snap, false);
+        }
       };
 
       function hydrateAndroidLocation() {
-        if (!window.PermataStandbyBridge || typeof window.PermataStandbyBridge.getLocationJson !== 'function') return;
+        if (!window.PermataStandbyBridge) return;
         try {
-          const rawLoc = window.PermataStandbyBridge.getLocationJson();
-          if (!rawLoc) return;
-          processNativeLocation(JSON.parse(rawLoc), true);
+          drainNativeCompletedTrips(true);
+          const raw = (typeof window.PermataStandbyBridge.getNativeTelemetryJson === 'function')
+            ? window.PermataStandbyBridge.getNativeTelemetryJson()
+            : (typeof window.PermataStandbyBridge.getLocationJson === 'function'
+              ? window.PermataStandbyBridge.getLocationJson() : '');
+          if (!raw) return;
+          applyNativeTelemetrySnapshot(JSON.parse(raw), true);
         } catch (e) {}
       }
 
@@ -15662,8 +15872,9 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
       applyActiveTheme();
       applyBackdropVisuals();
       hydrateWeatherCache();
-      recoverActiveTripOnBoot();
+      if (!RT.nativeEngineActive) recoverActiveTripOnBoot();
       hydrateAndroidLocation();
+      syncResumeWebButton();
       applyViewport(S.vp || 'car');
       applyTopbarVisibility(!!S.topbarHidden);
       updateResponsiveScale();
@@ -17678,6 +17889,16 @@ le","CHL",0,[[-68.63,-52.64,-68.63,-54.87,-67.56,-54.87,-66.96,-54.9,-67.29,-55.
               return;
             }
             if (act === 'save') {
+              if (RT.nativeEngineActive && !RT.demoDrive && window.PermataStandbyBridge && typeof window.PermataStandbyBridge.saveNativeTripNow === 'function') {
+                try {
+                  window.PermataStandbyBridge.saveNativeTripNow();
+                  drainNativeCompletedTrips(true);
+                  hydrateAndroidLocation();
+                  updateLiveDrive();
+                  showToast('💾 Saved native GPS trip to Trip Log');
+                  return;
+                } catch (ex) {}
+              }
               if (typeof saveCurrentTripToHistory === 'function') saveCurrentTripToHistory(false);
               else showToast('💾 Open Trip Log to save trip');
               return;
