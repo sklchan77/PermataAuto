@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.2","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.2 (Pure HTML Hot-Update for Bridge API v4): 10 elegant double-click color schemes & scenes for Vehicle G-Force Dial; 1x1 to 12x12 full-card mini-card resizing & 1-tap solo fill across all 6 Element Cards; automatic proportional content auto-scaling inside every mini-card; standalone reset buttons for every Element Card & Mini-Card plus Master Element & Master Mini-Card resets; fully consolidated, standardized 6-tab Cockpit Settings suite."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.3","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.3 (Pure HTML Hot-Update for Bridge API v4): Fixed empty mini-cards in Weather (Hourly Strip), Ethnic/Tong Shu (Daily Almanac) and Vehicle & Care (Service & Care) caused by legacy @container max-height rules firing after .mini-card became a CSS size container; refined horizontal strip responsiveness (Weather Metrics 4-col, Vehicle Quick Actions 4-col) and micro/narrow density thresholds for 1x1-12x12 mini-card scaling."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -1013,7 +1013,7 @@
       flex-shrink: 0;
     }
 
-    @container (max-width: 320px) {
+    @container (max-width: 190px) {
       .clock-analog-wrap { flex-direction: column; gap: 4px; }
       .analog-side-info { align-items: center; text-align: center; flex: 0 1 auto; }
       .analog-svg-box { height: min(58cqh, 66cqw); max-width: 68cqw; }
@@ -1183,12 +1183,9 @@
       gap: calc(6px * var(--ui-scale));
       flex-shrink: 0;
     }
-    @container (max-width: 340px) {
+    @container (max-width: 195px) {
       .weather-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .weather-right { display: none; }
-    }
-    @container (max-height: 205px) {
-      .weather-hourly-mini { display: none; }
     }
     .w-metric {
       background: rgba(255, 255, 255, 0.05);
@@ -1883,11 +1880,8 @@
       gap: 4px;
       flex-shrink: 0;
     }
-    @container (max-width: 340px) {
+    @container (max-width: 230px) {
       .ethnic-grid-mini { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    }
-    @container (max-height: 185px) {
-      .ethnic-facts-grid { display: none; }
     }
     .e-cell {
       background: rgba(255, 255, 255, 0.05);
@@ -3508,13 +3502,13 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    @container (max-width: 245px) {
+    @container (max-width: 185px) {
       .veh-deck { grid-template-columns: 1fr; padding: 4px; }
       .veh-hud-side { display: none; }
     }
-    @container (max-height: 122px) {
+    @container (max-height: 92px) {
       .veh-hud-xyz-strip { display: none; }
-      .veh-eco-ring-box { width: calc(36px * var(--ui-scale)); height: calc(36px * var(--ui-scale)); }
+      .veh-eco-ring-box { width: calc(32px * var(--ui-scale)); height: calc(32px * var(--ui-scale)); }
     }
     .veh-modal-dial-wrap {
       width: min(270px, 78vw);
@@ -3714,11 +3708,10 @@
       background: rgba(15, 23, 42, 0.07);
       border-color: rgba(15, 23, 42, 0.15);
     }
-    @container (max-height: 195px) {
-      .veh-grid { display: none; }
-    }
-    @container (max-width: 280px) {
+    @container (max-width: 185px) {
       .veh-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @container (max-width: 165px) {
       .veh-eco-ring-box { display: none; }
     }
 
@@ -4440,12 +4433,19 @@
     .mini-card[data-mini-mod="weather"][data-mini-id="metrics"] .w-m-val {
       font-size: calc(12.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-weather)) !important;
     }
+    .mini-card[data-mini-mod="weather"][data-mini-id="hourly"] .w-hr-item {
+      padding: calc(4px * var(--mc-scale)) calc(3px * var(--mc-scale)) !important;
+      gap: calc(2px * var(--mc-scale)) !important;
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="metrics"] .w-metric {
+      padding: calc(3.5px * var(--mc-scale)) calc(6px * var(--mc-scale)) !important;
+    }
     .mini-card[data-mini-mod="weather"].mc-tall .weather-metrics-grid,
-    .mini-card[data-mini-mod="weather"].mc-compact .weather-metrics-grid {
+    .mini-card[data-mini-mod="weather"].mc-narrow .weather-metrics-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .mini-card[data-mini-mod="weather"].mc-tall .weather-hourly-mini,
-    .mini-card[data-mini-mod="weather"].mc-compact .weather-hourly-mini {
+    .mini-card[data-mini-mod="weather"].mc-narrow .weather-hourly-mini {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
@@ -4475,8 +4475,12 @@
     .mini-card[data-mini-mod="ethnic"] .ethnic-chip {
       font-size: calc(10.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
     }
+    .mini-card[data-mini-mod="ethnic"] .e-fact-box {
+      padding: calc(4.5px * var(--mc-scale)) calc(7px * var(--mc-scale)) !important;
+      gap: calc(1.5px * var(--mc-scale)) !important;
+    }
     .mini-card[data-mini-mod="ethnic"].mc-tall .ethnic-grid-mini,
-    .mini-card[data-mini-mod="ethnic"].mc-compact .ethnic-grid-mini {
+    .mini-card[data-mini-mod="ethnic"].mc-narrow .ethnic-grid-mini {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
@@ -4598,9 +4602,17 @@
     .mini-card[data-mini-mod="vehicle"][data-mini-id="actions"] .veh-act-btn {
       font-size: calc(10px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
     }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-tile {
+      padding: calc(4px * var(--mc-scale)) calc(7px * var(--mc-scale)) !important;
+      gap: calc(2px * var(--mc-scale)) !important;
+    }
     .mini-card[data-mini-mod="vehicle"].mc-tall .veh-actions,
-    .mini-card[data-mini-mod="vehicle"].mc-compact .veh-actions {
+    .mini-card[data-mini-mod="vehicle"].mc-narrow .veh-actions {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .mini-card[data-mini-mod="vehicle"].mc-tall .veh-grid,
+    .mini-card[data-mini-mod="vehicle"].mc-narrow .veh-grid {
+      grid-template-columns: 1fr;
     }
 
     /* IHU Sensor Mini-Cards (Both Drive & Vehicle) */
@@ -18387,10 +18399,12 @@
             const sy = h / (meta.refH || 90);
             const sc = Math.max(0.38, Math.min(2.25, Math.min(sx, sy)));
             mc.style.setProperty('--mc-scale', sc.toFixed(3));
-            const minDim = Math.min(w, h);
             const ratio = w / Math.max(1, h);
-            mc.classList.toggle('mc-micro', minDim < 58);
-            mc.classList.toggle('mc-compact', minDim >= 58 && minDim < 102);
+            const isMicro = w < 68 || h < 26 || (w < 96 && h < 72);
+            const isNarrow = w < 178;
+            mc.classList.toggle('mc-micro', isMicro);
+            mc.classList.toggle('mc-narrow', isNarrow);
+            mc.classList.toggle('mc-compact', !isMicro && w < 145 && h < 110);
             mc.classList.toggle('mc-wide', ratio > 1.80);
             mc.classList.toggle('mc-tall', ratio < 0.72);
             mc.classList.toggle('mc-hero', w >= 255 && h >= 195);
