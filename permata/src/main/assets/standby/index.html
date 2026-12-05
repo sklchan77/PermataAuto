@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.8.0","bridgeApi":3,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.8.0 (Option #3 Hybrid): Full Bridge API v3 integration with Permata Auto native app-scoped CockpitTelemetryEngine and Dual-WebView architecture. GPS, 3-stage Trip Logger, G-Force & Eco Score run continuously at 1 Hz in native Java while browsing Douyin/TikTok/Web, watching YouTube, IPTV, or Local Media, and sync seamlessly into the live Cockpit Homepage with 0 ms zero-reload resume; added 1-tap Resume Web topbar button; upgraded Countdown Timer & Stopwatch to wall-clock timestamps."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.0","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.0 (Bridge API v4): Hardware Sensor Fusion (Accelerometer + Gyroscope + Barometer) with GPS-assisted mount auto-alignment, pickup detector & GPS fallback; 15 Hz zero-lag live Speedometer, instant 0 km/h MAG/GPS 3D Compass, and cold-boot onCockpitReady() handshake; 6 standalone Show/Hide Modern Car IHU Sensor Mini-Cards (2D G-Force Radar, Pitch & Roll Inclinometer, Accel/Brake Load Bar + Harsh Counters, 0-60/0-100 Auto Launch Timer, Road Roughness Meter, Barometer & Climb Rate) available in both Vehicle & Care and Drive & Telemetry cards."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -1404,10 +1404,10 @@
       display: block;
     }
     .speed-needle-g {
-      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform 0.10s linear;
     }
     .speed-arc-active {
-      transition: stroke-dashoffset 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: stroke-dashoffset 0.10s linear;
     }
     .speed-readout {
       position: absolute;
@@ -1649,7 +1649,7 @@
       position: absolute;
       inset: 3%;
       border-radius: 50%;
-      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform 0.09s linear;
     }
     .half-compass-ring svg { width: 100%; height: 100%; display: block; }
     .compass-heading-pill {
@@ -3978,6 +3978,236 @@
       margin-left: 4px;
       vertical-align: middle;
     }
+
+    /* =========================================================================
+       17. v3.9.0: MODERN CAR IHU HARDWARE SENSOR MINI-CARDS & 15 Hz BADGES
+       ========================================================================= */
+    .imu-src-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1.5px 6px;
+      border-radius: 999px;
+      font-size: calc(8.5px * var(--ui-scale) * var(--fs-overall));
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: rgba(56, 189, 248, 0.18);
+      border: 1px solid rgba(56, 189, 248, 0.48);
+      color: #7dd3fc;
+      white-space: nowrap;
+    }
+    .imu-src-badge.src-imu {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: rgba(52, 211, 153, 0.62);
+      color: #6ee7b7;
+    }
+    .imu-src-badge.src-align {
+      background: rgba(245, 158, 11, 0.22);
+      border-color: rgba(251, 191, 36, 0.58);
+      color: #fde68a;
+    }
+    .imu-src-badge.src-gps {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.48);
+      color: #7dd3fc;
+    }
+    .ihu-sensor-card {
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+      border-radius: calc(12px * var(--ui-scale));
+      background: linear-gradient(155deg, rgba(16, 26, 46, 0.84), rgba(7, 12, 24, 0.92));
+      border: 1px solid rgba(148, 163, 184, 0.20);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 3px;
+      overflow: hidden;
+    }
+    .widget-card.card-theme-light .ihu-sensor-card {
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.82), rgba(226, 232, 240, 0.80));
+      border-color: rgba(15, 23, 42, 0.16);
+    }
+    .ihu-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .ihu-title {
+      font-size: calc(9px * var(--ui-scale) * var(--fs-overall));
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ihu-val-lg {
+      font-size: calc(13.5px * var(--ui-scale) * var(--fs-overall));
+      font-weight: 900;
+      color: var(--text-primary);
+      line-height: 1.08;
+      white-space: nowrap;
+    }
+    .ihu-sub {
+      font-size: calc(9px * var(--ui-scale) * var(--fs-overall));
+      font-weight: 700;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ihu-slope-row {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      align-items: center;
+    }
+    .ihu-slope-cell {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .ihu-slope-svg {
+      width: calc(34px * var(--ui-scale));
+      height: calc(24px * var(--ui-scale));
+      flex-shrink: 0;
+      display: block;
+    }
+    .ihu-slope-svg g {
+      transition: transform 0.10s linear;
+    }
+    .ihu-pedal-track {
+      position: relative;
+      width: 100%;
+      height: calc(10px * var(--ui-scale));
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .ihu-pedal-mid {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: rgba(255, 255, 255, 0.38);
+      transform: translateX(-50%);
+      z-index: 2;
+    }
+    .ihu-pedal-brake {
+      position: absolute;
+      right: 50%;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      background: linear-gradient(270deg, #f59e0b, #f43f5e);
+      transition: width 0.08s linear;
+    }
+    .ihu-pedal-accel {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      background: linear-gradient(90deg, #10b981, #38bdf8);
+      transition: width 0.08s linear;
+    }
+    .ihu-rough-track {
+      width: 100%;
+      height: calc(8px * var(--ui-scale));
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .ihu-rough-fill {
+      height: 100%;
+      width: 6%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #10b981, #f59e0b, #f43f5e);
+      transition: width 0.12s linear;
+    }
+    .ihu-perf-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      text-align: center;
+    }
+    .ihu-perf-box {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 7px;
+      padding: 2px 3px;
+    }
+    .ihu-drv-g-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+    }
+    .ihu-drv-g-svg {
+      aspect-ratio: 1 / 1;
+      height: min(100%, calc(66px * var(--ui-scale)));
+      width: auto;
+      max-width: 52%;
+      flex-shrink: 0;
+    }
+    .ihu-toggle-chip {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      font-size: calc(11px * var(--page-fs));
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.14s ease;
+    }
+    .ihu-toggle-chip.on {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+      box-shadow: 0 0 10px var(--accent-glow);
+    }
+    .mini-hide-btn {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: rgba(244, 63, 94, 0.28);
+      border: 1px solid rgba(251, 113, 133, 0.65);
+      color: #ffe4e6;
+      font-size: 10px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 30;
+    }
+    .mini-hide-btn:hover {
+      background: #f43f5e;
+      color: #ffffff;
+    }
   </style>
 </head>
 <body>
@@ -5424,6 +5654,11 @@
         tripHistoryMigratedV366: true,
         tripHistoryMigratedV375: true,
         miniLayouts: {},
+        miniVis: {
+          vehicle: { deck: true, care: true, actions: true, slope: false, pedal: false, rough: false, perf: false, baro: false },
+          drive:   { speedo: true, globe: true, altitude: true, compass: true, stats: true, gforce: false, slope: false, perf: false, pedal: false, baro: false, rough: false }
+        },
+        imuEnabled: true,
         tripHistoryCleared: false,
         scCat: 'All',
         backdropId: 'auto',
@@ -5497,7 +5732,11 @@
               fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {}),
               cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {}),
               cardViews: Object.assign({}, JSON.parse(JSON.stringify(defaultState.cardViews)), parsed.cardViews || {}),
-              miniLayouts: Object.assign({}, parsed.miniLayouts || {})
+              miniLayouts: Object.assign({}, parsed.miniLayouts || {}),
+              miniVis: {
+                vehicle: Object.assign({}, defaultState.miniVis.vehicle, (parsed.miniVis && parsed.miniVis.vehicle) || {}),
+                drive:   Object.assign({}, defaultState.miniVis.drive,   (parsed.miniVis && parsed.miniVis.drive)   || {})
+              }
             });
             // One-time seamless migration of legacy 12x4 layouts & customPresets to 12x8 grid
             if (!parsed.gridMigrated12x8) {
@@ -5770,7 +6009,16 @@
         cockpitHiddenNative: false,
         timerEndMs: 0,
         swStartEpochMs: 0,
-        swBaseMs: 0
+        swBaseMs: 0,
+        sensors: {
+          latG: 0, lonG: 0, totalG: 0, peakG: 0, ecoScore: 94,
+          pitchDeg: 0, rollDeg: 0, roughness: 0,
+          baroHpa: 0, baroAltM: 18, climbMpm: 0,
+          harshBrakes: 0, hardAccels: 0,
+          perfState: 0, perf060: 0, perf0100: 0, perfBest: 0, perfElapsed: 0,
+          imuMode: 0, hasBaro: false, headingSrc: 0,
+          lastFastMs: 0
+        }
       };
 
       function haversineKm(lat1, lon1, lat2, lon2) {
@@ -9334,7 +9582,8 @@
         }
 
         const hDeg = Math.round(((RT.heading % 360) + 360) % 360);
-        set('dCardHeading', `${hDeg}° ${degToCardinal(hDeg)}`);
+        const hTag = (RT.sensors && RT.sensors.headingSrc === 1 && !RT.demoDrive) ? ' · MAG' : '';
+        set('dCardHeading', `${hDeg}° ${degToCardinal(hDeg)}${hTag}`);
         const ring = document.getElementById('dCardCompassRing');
         if (ring) ring.style.transform = `rotate(${-RT.heading}deg)`;
 
@@ -9353,7 +9602,7 @@
         if (mSp) {
           mSp.textContent = sp.val;
           set('dmSpeedUnit', sp.unit);
-          set('dmHeading', `${hDeg}° ${degToCardinal(hDeg)}`);
+          set('dmHeading', `${hDeg}° ${degToCardinal(hDeg)}${hTag}`);
           set('dmCoords', `${Math.abs(RT.lat).toFixed(4)}°${RT.lat >= 0 ? 'N' : 'S'}, ${Math.abs(RT.lon).toFixed(4)}°${RT.lon >= 0 ? 'E' : 'W'}`);
           set('dmAlt', fmtAlt(RT.altM));
           set('dmAltZone', altZone);
@@ -12784,6 +13033,9 @@
                 </div>
               </div>
             </div>
+            <div class="glass-panel" id="dmIhuSensorBar" style="margin-top:12px;display:flex;flex-direction:column;gap:8px;">
+              ${typeof buildIhuSensorPanelHtml === 'function' ? buildIhuSensorPanelHtml('drive') : ''}
+            </div>
           `;
           body.querySelectorAll('[data-globe-drag]').forEach(bindInteractiveGlobe);
           updateLiveDrive();
@@ -15826,6 +16078,7 @@
             updateLiveClock();
             updateLiveEthnicCard();
             updateLiveDrive();
+            if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
             if (RT.timerRunning && RT.timerEndMs) {
               RT.timerSec = Math.max(0, Math.ceil((RT.timerEndMs - Date.now()) / 1000));
             }
@@ -15841,7 +16094,54 @@
           }
         },
         onNativeSync(snap) {
+          if (snap && typeof snap.imuEnabled === 'boolean') S.imuEnabled = snap.imuEnabled;
+          if (snap && typeof snap.imuMode === 'number') RT.sensors.imuMode = snap.imuMode;
+          if (snap && typeof snap.hasBaro === 'boolean') RT.sensors.hasBaro = snap.hasBaro;
+          if (snap && typeof snap.headingSrc === 'number') RT.sensors.headingSrc = snap.headingSrc;
           applyNativeTelemetrySnapshot(snap, false);
+        },
+        onFastSensors() {
+          if (RT.demoDrive || RT.cockpitHiddenNative) return;
+          const a = arguments;
+          if (a.length < 22) return;
+          const s = RT.sensors;
+          RT.speedKmh = Number(a[0]) || 0;
+          RT.heading = Number(a[1]) || 0;
+          s.latG = Number(a[2]) || 0;
+          s.lonG = Number(a[3]) || 0;
+          s.totalG = Number(a[4]) || 0;
+          s.peakG = Number(a[5]) || 0;
+          s.ecoScore = Number(a[6]) || 94;
+          s.pitchDeg = Number(a[7]) || 0;
+          s.rollDeg = Number(a[8]) || 0;
+          s.roughness = Number(a[9]) || 0;
+          s.baroHpa = Number(a[10]) || 0;
+          s.baroAltM = Number(a[11]) || RT.altM;
+          s.climbMpm = Number(a[12]) || 0;
+          s.harshBrakes = Number(a[13]) || 0;
+          s.hardAccels = Number(a[14]) || 0;
+          s.perfState = Number(a[15]) || 0;
+          s.perf060 = Number(a[16]) || 0;
+          s.perf0100 = Number(a[17]) || 0;
+          s.perfBest = Number(a[18]) || 0;
+          if (a.length >= 23) {
+            s.perfElapsed = Number(a[19]) || 0;
+            s.imuMode = Number(a[20]) || 0;
+            s.hasBaro = !!Number(a[21]);
+            s.headingSrc = Number(a[22]) || 0;
+          } else {
+            s.perfElapsed = 0;
+            s.imuMode = Number(a[19]) || 0;
+            s.hasBaro = !!Number(a[20]);
+            s.headingSrc = Number(a[21]) || 0;
+          }
+          if (s.hasBaro && s.baroHpa > 300) RT.altM = s.baroAltM;
+          if (S.vehicleCare) {
+            if (s.peakG > Number(S.vehicleCare.peakG || 0)) S.vehicleCare.peakG = Number(s.peakG.toFixed(2));
+            if (s.ecoScore >= 40 && s.ecoScore <= 100) S.vehicleCare.ecoScore = s.ecoScore;
+          }
+          s.lastFastMs = Date.now();
+          if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
         }
       };
 
@@ -16175,7 +16475,10 @@
                 <div class="veh-deck-mid">
                   <div class="veh-grade-line" id="vehHeroTitle">${getEcoGradeLabel(eco)}</div>
                   <div class="veh-g-meta tabular" id="vehHeroSub">0.00 G • Trip ${fmtDist(RT.tripKm || 0)}</div>
-                  <span class="veh-peak-pill tabular" id="vehPeakPill">Peak ${Number(vc.peakG || 0).toFixed(2)} G</span>
+                  <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                    <span class="veh-peak-pill tabular" id="vehPeakPill">Peak ${Number(vc.peakG || 0).toFixed(2)} G</span>
+                    <span class="imu-src-badge src-gps" id="vehImuSrcBadge" title="Live G-force sensor source (IMU = Accel+Gyro, ALIGN = Learning mount angle, GPS = GPS fallback)">GPS</span>
+                  </div>
                 </div>
                 <div class="veh-eco-ring-box" title="Eco Driving Smoothness Score">
                   <svg viewBox="0 0 54 54">
@@ -16410,6 +16713,66 @@
                               "minW": 140,
                               "minH": 28,
                               "label": "Trip Stats"
+                    },
+                    "gforce": {
+                              "c": 1,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 4,
+                              "minW": 110,
+                              "minH": 48,
+                              "label": "2D G-Force Radar"
+                    },
+                    "slope": {
+                              "c": 7,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 4,
+                              "minW": 110,
+                              "minH": 44,
+                              "label": "Pitch & Roll Slope"
+                    },
+                    "perf": {
+                              "c": 1,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 4,
+                              "minW": 115,
+                              "minH": 44,
+                              "label": "0-100 Launch Timer"
+                    },
+                    "pedal": {
+                              "c": 7,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 4,
+                              "minW": 110,
+                              "minH": 42,
+                              "label": "Accel / Brake Load"
+                    },
+                    "baro": {
+                              "c": 1,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 5,
+                              "minW": 100,
+                              "minH": 42,
+                              "label": "Barometer & Climb"
+                    },
+                    "rough": {
+                              "c": 7,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 5,
+                              "minW": 100,
+                              "minH": 40,
+                              "label": "Road Roughness"
                     }
           },
           "shortcuts": {
@@ -16464,6 +16827,56 @@
                               "minW": 135,
                               "minH": 28,
                               "label": "Quick Actions"
+                    },
+                    "slope": {
+                              "c": 1,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 3,
+                              "minW": 110,
+                              "minH": 44,
+                              "label": "Pitch & Roll Slope"
+                    },
+                    "pedal": {
+                              "c": 7,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 3,
+                              "minW": 110,
+                              "minH": 42,
+                              "label": "Accel / Brake Load"
+                    },
+                    "rough": {
+                              "c": 1,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 4,
+                              "minW": 100,
+                              "minH": 40,
+                              "label": "Road Roughness"
+                    },
+                    "perf": {
+                              "c": 7,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 4,
+                              "minW": 115,
+                              "minH": 44,
+                              "label": "0-100 Launch Timer"
+                    },
+                    "baro": {
+                              "c": 1,
+                              "r": 9,
+                              "w": 6,
+                              "h": 4,
+                              "prio": 4,
+                              "minW": 100,
+                              "minH": 42,
+                              "label": "Barometer & Climb"
                     }
           }
 };
@@ -16511,10 +16924,288 @@
 
           const ov = document.createElement('div');
           ov.className = 'mini-edit-overlay';
-          ov.innerHTML = `<span class="mini-edit-pill">✥ ${esc(cfg.label)} (${cfg.w}×${cfg.h})</span><div class="mini-resize-handle" data-mini-resize="${modId}:${miniId}" title="Drag to resize mini-card">⤡</div>`;
+          const canHide = (modId === 'vehicle' || modId === 'drive') && cfg.prio > 1;
+          ov.innerHTML = `<span class="mini-edit-pill">✥ ${esc(cfg.label)} (${cfg.w}×${cfg.h})</span>${canHide ? `<button type="button" class="mini-hide-btn" data-mini-hide="${modId}:${miniId}" title="Hide this mini-card">✕</button>` : ''}<div class="mini-resize-handle" data-mini-resize="${modId}:${miniId}" title="Drag to resize mini-card">⤡</div>`;
           el.appendChild(ov);
           return el;
         }
+
+        const IHU_SENSOR_META = {
+          vehicle: [
+            { id: 'deck',    icon: '🎯', label: 'G-Force & Eco' },
+            { id: 'care',    icon: '🔧', label: 'Service & Care' },
+            { id: 'actions', icon: '⚡', label: 'Quick Actions' },
+            { id: 'slope',   icon: '⛰', label: 'Pitch & Roll' },
+            { id: 'pedal',   icon: '🚦', label: 'Accel / Brake Bar' },
+            { id: 'rough',   icon: '〰', label: 'Road Roughness' },
+            { id: 'perf',    icon: '⏱', label: '0–100 Launch' },
+            { id: 'baro',    icon: '🧭', label: 'Baro & Climb' }
+          ],
+          drive: [
+            { id: 'speedo',   icon: '🏎', label: 'Speedometer' },
+            { id: 'globe',    icon: '🌍', label: '3D GPS Globe' },
+            { id: 'altitude', icon: '🏔', label: 'Altitude' },
+            { id: 'compass',  icon: '🧭', label: '3D Compass' },
+            { id: 'stats',    icon: '🛣', label: 'Trip Stats' },
+            { id: 'gforce',   icon: '🎯', label: '2D G-Force' },
+            { id: 'slope',    icon: '⛰', label: 'Pitch & Roll' },
+            { id: 'perf',     icon: '⏱', label: '0–100 Launch' },
+            { id: 'pedal',    icon: '🚦', label: 'Accel / Brake Bar' },
+            { id: 'baro',     icon: '🧭', label: 'Baro & Climb' },
+            { id: 'rough',    icon: '〰', label: 'Road Roughness' }
+          ]
+        };
+
+        function isMiniVisible(modId, miniId) {
+          if (modId !== 'vehicle' && modId !== 'drive') return true;
+          if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+          if (!S.miniVis[modId]) S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId]);
+          return S.miniVis[modId][miniId] !== false;
+        }
+
+        function autoPackMiniLayoutForMod(modId) {
+          if (modId !== 'vehicle' && modId !== 'drive') return;
+          const def = DEFAULT_MINI_LAYOUTS[modId];
+          const visIds = IHU_SENSOR_META[modId].map(x => x.id).filter(id => isMiniVisible(modId, id));
+          if (!visIds.length) return;
+
+          // If exact default set is active, restore clean hand-crafted defaults
+          const defSet = Object.keys(defaultState.miniVis[modId]).filter(k => defaultState.miniVis[modId][k]);
+          if (visIds.length === defSet.length && visIds.every(k => defSet.includes(k))) {
+            if (S.miniLayouts && S.miniLayouts[modId]) delete S.miniLayouts[modId];
+            saveState();
+            return;
+          }
+
+          // Smart non-overlapping 12x12 auto-packing for custom mini-card combinations
+          const packed = {};
+          const extras = visIds.filter(id => !defSet.includes(id));
+          const core = visIds.filter(id => defSet.includes(id));
+
+          if (modId === 'vehicle') {
+            const topRows = extras.length ? 8 : 12;
+            const nCore = core.length;
+            if (nCore > 0) {
+              let rCur = 1;
+              core.forEach((id, idx) => {
+                const h = (idx === nCore - 1) ? Math.max(2, topRows - rCur + 1) : Math.max(2, Math.floor(topRows / nCore));
+                packed[id] = { c: 1, r: rCur, w: 12, h: Math.min(h, 13 - rCur) };
+                rCur += packed[id].h;
+              });
+            }
+            if (extras.length) {
+              const startR = nCore ? (topRows + 1) : 1;
+              const availH = 12 - startR + 1;
+              const cols = extras.length === 1 ? 1 : (extras.length <= 2 ? 2 : (extras.length <= 4 ? 2 : 3));
+              const rows = Math.ceil(extras.length / cols);
+              const cellW = Math.floor(12 / cols);
+              const cellH = Math.max(2, Math.floor(availH / rows));
+              extras.forEach((id, i) => {
+                const rr = Math.floor(i / cols);
+                const cc = i % cols;
+                const isLastCol = (cc === cols - 1) || (i === extras.length - 1 && rr === rows - 1);
+                const w = isLastCol ? (12 - cc * cellW) : cellW;
+                const h = (rr === rows - 1) ? Math.max(2, 12 - (startR + rr * cellH) + 1) : cellH;
+                packed[id] = { c: cc * cellW + 1, r: startR + rr * cellH, w: Math.max(2, w), h: Math.max(2, h) };
+              });
+            }
+          } else {
+            // Drive & Telemetry: keep primary instruments on top rows (r=1..8) and pack added IHU mini-cards cleanly below (r=9..12)
+            const topH = extras.length ? 8 : 12;
+            const hasSpd = core.includes('speedo');
+            const hasGlb = core.includes('globe');
+            const hasAlt = core.includes('altitude');
+            const hasCmp = core.includes('compass');
+            const hasSts = core.includes('stats');
+            const mainH = hasSts ? Math.max(5, topH - 2) : topH;
+            if (hasSpd) {
+              const wSpd = (hasGlb || hasAlt || hasCmp) ? 6 : 12;
+              packed.speedo = { c: 1, r: 1, w: wSpd, h: mainH };
+            }
+            const rightC = hasSpd ? 7 : 1;
+            const rightW = hasSpd ? 6 : 12;
+            const topRightH = hasCmp ? Math.max(3, Math.ceil(mainH * 0.56)) : mainH;
+            if (hasGlb && hasAlt) {
+              const gW = Math.max(3, Math.round(rightW * 0.65));
+              packed.globe = { c: rightC, r: 1, w: gW, h: topRightH };
+              packed.altitude = { c: rightC + gW, r: 1, w: rightW - gW, h: topRightH };
+            } else if (hasGlb) {
+              packed.globe = { c: rightC, r: 1, w: rightW, h: topRightH };
+            } else if (hasAlt) {
+              packed.altitude = { c: rightC, r: 1, w: rightW, h: topRightH };
+            }
+            if (hasCmp) {
+              const cR = (hasGlb || hasAlt) ? (topRightH + 1) : 1;
+              packed.compass = { c: rightC, r: cR, w: rightW, h: Math.max(2, mainH - cR + 1) };
+            }
+            if (hasSts) {
+              packed.stats = { c: 1, r: mainH + 1, w: 12, h: Math.max(2, topH - mainH) };
+            }
+            if (extras.length) {
+              const startR = core.length ? (topH + 1) : 1;
+              const availH = 12 - startR + 1;
+              const cols = extras.length === 1 ? 1 : (extras.length <= 2 ? 2 : 3);
+              const rows = Math.ceil(extras.length / cols);
+              const cellW = Math.floor(12 / cols);
+              const cellH = Math.max(2, Math.floor(availH / rows));
+              extras.forEach((id, i) => {
+                const rr = Math.floor(i / cols);
+                const cc = i % cols;
+                const isLastCol = (cc === cols - 1) || (i === extras.length - 1 && rr === rows - 1);
+                const w = isLastCol ? (12 - cc * cellW) : cellW;
+                const h = (rr === rows - 1) ? Math.max(2, 12 - (startR + rr * cellH) + 1) : cellH;
+                packed[id] = { c: cc * cellW + 1, r: startR + rr * cellH, w: Math.max(2, w), h: Math.max(2, h) };
+              });
+            }
+          }
+
+          if (!S.miniLayouts) S.miniLayouts = {};
+          S.miniLayouts[modId] = Object.assign({}, S.miniLayouts[modId] || {}, packed);
+          saveState();
+        }
+
+        function buildIhuSensorMiniNode(modId, sensorId) {
+          const p = modId === 'drive' ? 'drv' : 'veh';
+          const wrap = document.createElement('div');
+          wrap.className = 'ihu-sensor-card';
+          if (sensorId === 'gforce') {
+            wrap.innerHTML = `
+              <div class="ihu-head">
+                <span class="ihu-title">🎯 2D G-Force</span>
+                <span class="imu-src-badge src-gps" id="${p}ImuSrcBadge">GPS</span>
+              </div>
+              <div class="ihu-drv-g-wrap">
+                <svg class="ihu-drv-g-svg" viewBox="0 0 60 60">
+                  <circle cx="30" cy="30" r="27" fill="rgba(4,8,18,0.88)" stroke="rgba(148,163,184,0.34)" stroke-width="1.2"/>
+                  <circle cx="30" cy="30" r="18" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="0.9" stroke-dasharray="2 2"/>
+                  <circle cx="30" cy="30" r="9" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="0.9"/>
+                  <line x1="6" y1="30" x2="54" y2="30" stroke="rgba(148,163,184,0.20)" stroke-width="0.9"/>
+                  <line x1="30" y1="6" x2="30" y2="54" stroke="rgba(148,163,184,0.20)" stroke-width="0.9"/>
+                  <line id="${p}GTrail" x1="30" y1="30" x2="30" y2="30" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/>
+                  <circle id="${p}GBallGlow" cx="30" cy="30" r="7" fill="#38bdf8" opacity="0.24"/>
+                  <circle id="${p}GBallDot" cx="30" cy="30" r="3.8" fill="#38bdf8" stroke="#fff" stroke-width="1.1"/>
+                </svg>
+                <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                  <div class="ihu-val-lg tabular" id="${p}GTotalVal">0.00 G</div>
+                  <div class="ihu-sub tabular" id="${p}GPeakVal">Peak 0.00 G</div>
+                  <div class="ihu-sub tabular" id="${p}GAxesVal">L 0.0 · F 0.0</div>
+                </div>
+              </div>`;
+          } else if (sensorId === 'slope') {
+            wrap.innerHTML = `
+              <div class="ihu-head">
+                <span class="ihu-title">⛰ Pitch &amp; Roll</span>
+                <span class="ihu-sub tabular" id="${p}GradePct">0% Grade</span>
+              </div>
+              <div class="ihu-slope-row">
+                <div class="ihu-slope-cell">
+                  <svg class="ihu-slope-svg" viewBox="0 0 40 26">
+                    <line x1="2" y1="21" x2="38" y2="21" stroke="rgba(148,163,184,0.35)" stroke-width="1.2" stroke-dasharray="2 2"/>
+                    <g id="${p}PitchCarG" transform="rotate(0 20 15)">
+                      <path d="M7,17 L10,11 L26,11 L32,14 L34,17 Z" fill="#38bdf8" opacity="0.88"/>
+                      <circle cx="12" cy="18" r="2.6" fill="#0f172a" stroke="#e2e8f0" stroke-width="1.2"/>
+                      <circle cx="28" cy="18" r="2.6" fill="#0f172a" stroke="#e2e8f0" stroke-width="1.2"/>
+                    </g>
+                  </svg>
+                  <div style="min-width:0;">
+                    <div class="ihu-sub">PITCH</div>
+                    <div class="ihu-val-lg tabular" id="${p}PitchVal">0.0°</div>
+                  </div>
+                </div>
+                <div class="ihu-slope-cell">
+                  <svg class="ihu-slope-svg" viewBox="0 0 40 26">
+                    <line x1="2" y1="21" x2="38" y2="21" stroke="rgba(148,163,184,0.35)" stroke-width="1.2" stroke-dasharray="2 2"/>
+                    <g id="${p}RollCarG" transform="rotate(0 20 15)">
+                      <rect x="9" y="10" width="22" height="8" rx="3" fill="#34d399" opacity="0.88"/>
+                      <rect x="13" y="6.5" width="14" height="4.5" rx="2" fill="#a7f3d0" opacity="0.82"/>
+                      <rect x="10" y="17.5" width="4" height="2.8" rx="1" fill="#e2e8f0"/>
+                      <rect x="26" y="17.5" width="4" height="2.8" rx="1" fill="#e2e8f0"/>
+                    </g>
+                  </svg>
+                  <div style="min-width:0;">
+                    <div class="ihu-sub">ROLL</div>
+                    <div class="ihu-val-lg tabular" id="${p}RollVal">0.0°</div>
+                  </div>
+                </div>
+              </div>`;
+          } else if (sensorId === 'pedal') {
+            wrap.innerHTML = `
+              <div class="ihu-head">
+                <span class="ihu-title">🚦 Accel / Brake Load</span>
+                <span class="ihu-sub tabular" id="${p}PedalGVal">0.00 G</span>
+              </div>
+              <div class="ihu-pedal-track">
+                <div class="ihu-pedal-brake" id="${p}PedalBrakeBar"></div>
+                <div class="ihu-pedal-accel" id="${p}PedalAccelBar"></div>
+                <div class="ihu-pedal-mid"></div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                <span class="ihu-sub tabular" id="${p}HarshBrakeTxt" style="color:#fda4af;">Brk: 0</span>
+                <span class="ihu-sub tabular" id="${p}HardAccelTxt" style="color:#6ee7b7;">Acc: 0</span>
+              </div>`;
+          } else if (sensorId === 'rough') {
+            wrap.innerHTML = `
+              <div class="ihu-head">
+                <span class="ihu-title">〰 Suspension / Road</span>
+                <span class="ihu-sub tabular" id="${p}RoughLbl" style="color:#6ee7b7;">Smooth</span>
+              </div>
+              <div class="ihu-rough-track">
+                <div class="ihu-rough-fill" id="${p}RoughBar"></div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                <span class="ihu-val-lg tabular" id="${p}RoughVal">0%</span>
+                <span class="ihu-sub">Z-Axis RMS</span>
+              </div>`;
+          } else if (sensorId === 'perf') {
+            wrap.innerHTML = `
+              <div class="ihu-head">
+                <span class="ihu-title">⏱ 0–100 Sprint</span>
+                <span class="imu-src-badge src-gps" id="${p}PerfState">READY</span>
+              </div>
+              <div class="ihu-perf-grid tabular">
+                <div class="ihu-perf-box"><div class="ihu-sub">0–60</div><div class="ihu-val-lg" id="${p}Perf060" style="font-size:calc(11.5px * var(--ui-scale) * var(--fs-overall));">--</div></div>
+                <div class="ihu-perf-box"><div class="ihu-sub">0–100</div><div class="ihu-val-lg" id="${p}Perf0100" style="font-size:calc(11.5px * var(--ui-scale) * var(--fs-overall));">--</div></div>
+                <div class="ihu-perf-box"><div class="ihu-sub">BEST</div><div class="ihu-val-lg" id="${p}PerfBest" style="font-size:calc(11.5px * var(--ui-scale) * var(--fs-overall));color:#fde68a;">--</div></div>
+              </div>`;
+          } else if (sensorId === 'baro') {
+            wrap.innerHTML = `
+              <div class="ihu-head">
+                <span class="ihu-title">🧭 Baro &amp; Climb</span>
+                <span class="ihu-sub tabular" id="${p}BaroHpa">-- hPa</span>
+              </div>
+              <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;">
+                <span class="ihu-val-lg tabular" id="${p}BaroAlt">${fmtAlt(RT.altM)}</span>
+                <span class="ihu-sub tabular" id="${p}BaroClimb" style="color:#7dd3fc;">0 m/m</span>
+              </div>`;
+          }
+          return wrap;
+        }
+
+        function buildIhuSensorPanelHtml(targetMod) {
+          const s = RT.sensors || {};
+          const modeTxt = s.imuMode === 2 ? 'IMU LOCKED' : (s.imuMode === 1 ? 'AUTO-ALIGNING' : 'GPS FALLBACK');
+          const modeCls = s.imuMode === 2 ? 'src-imu' : (s.imuMode === 1 ? 'src-align' : 'src-gps');
+          const imuOn = S.imuEnabled !== false;
+          const chips = (IHU_SENSOR_META[targetMod] || []).map(item => {
+            const on = isMiniVisible(targetMod, item.id);
+            const isPrimary = (targetMod === 'drive' && item.id === 'speedo') || (targetMod === 'vehicle' && item.id === 'deck');
+            return `<button type="button" class="ihu-toggle-chip ${on ? 'on' : ''}" data-ihu-mini-toggle="${targetMod}:${item.id}" ${isPrimary ? 'title="Primary indicator (always visible)"' : 'title="Tap to show/hide this standalone mini-card"'}>${item.icon} ${item.label} ${on ? '✓' : '+'}</button>`;
+          }).join('');
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span style="font-size:calc(11.5px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">🎛 IHU Sensor Mini-Cards (${targetMod === 'drive' ? 'Drive' : 'Vehicle'})</span>
+                <span class="imu-src-badge ${modeCls}" id="modalImuSrc_${targetMod}">${modeTxt}</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn-ghost" data-ihu-act="toggleImu" style="height:30px;padding:0 10px;font-size:calc(11px * var(--page-fs));">📡 IMU: ${imuOn ? 'ON' : 'OFF'}</button>
+                <button type="button" class="btn-ghost" data-ihu-act="recal" style="height:30px;padding:0 10px;font-size:calc(11px * var(--page-fs));">🎯 Zero / Re-Align</button>
+                <button type="button" class="btn-ghost" data-ihu-act="resetPerf" style="height:30px;padding:0 10px;font-size:calc(11px * var(--page-fs));">↺ Reset 0–100</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">${chips}</div>`;
+        }
+        window.buildIhuSensorPanelHtml = buildIhuSensorPanelHtml;
 
         function convertElementCardToMiniCards(card, modId) {
           const inner = card.querySelector('.card-panzoom-inner');
@@ -16574,11 +17265,21 @@
             const stats = body.querySelector('.drive-mini-stats');
             const topSplit = body.querySelector('.drive-top-split');
             body.classList.add('mini-grid-host');
-            if (speedo) body.appendChild(createMiniCardEl('drive', 'speedo', lay.speedo, [speedo]));
-            if (globe) body.appendChild(createMiniCardEl('drive', 'globe', lay.globe, [globe]));
-            if (alt) body.appendChild(createMiniCardEl('drive', 'altitude', lay.altitude, [alt]));
-            if (comp) body.appendChild(createMiniCardEl('drive', 'compass', lay.compass, [comp]));
-            if (stats) body.appendChild(createMiniCardEl('drive', 'stats', lay.stats, [stats]));
+            if (speedo && isMiniVisible('drive', 'speedo')) body.appendChild(createMiniCardEl('drive', 'speedo', lay.speedo, [speedo]));
+            else if (speedo) speedo.remove();
+            if (globe && isMiniVisible('drive', 'globe')) body.appendChild(createMiniCardEl('drive', 'globe', lay.globe, [globe]));
+            else if (globe) globe.remove();
+            if (alt && isMiniVisible('drive', 'altitude')) body.appendChild(createMiniCardEl('drive', 'altitude', lay.altitude, [alt]));
+            else if (alt) alt.remove();
+            if (comp && isMiniVisible('drive', 'compass')) body.appendChild(createMiniCardEl('drive', 'compass', lay.compass, [comp]));
+            else if (comp) comp.remove();
+            if (stats && isMiniVisible('drive', 'stats')) body.appendChild(createMiniCardEl('drive', 'stats', lay.stats, [stats]));
+            else if (stats) stats.remove();
+            ['gforce', 'slope', 'perf', 'pedal', 'baro', 'rough'].forEach(sid => {
+              if (isMiniVisible('drive', sid) && lay[sid]) {
+                body.appendChild(createMiniCardEl('drive', sid, lay[sid], [buildIhuSensorMiniNode('drive', sid)]));
+              }
+            });
             if (topSplit) topSplit.remove();
           } else if (modId === 'shortcuts') {
             const body = inner.querySelector('.shortcuts-body');
@@ -16599,9 +17300,17 @@
             const care = body.querySelector('.veh-grid');
             const acts = body.querySelector('.veh-actions');
             body.classList.add('mini-grid-host');
-            if (deck) body.appendChild(createMiniCardEl('vehicle', 'deck', lay.deck, [deck]));
-            if (care) body.appendChild(createMiniCardEl('vehicle', 'care', lay.care, [care]));
-            if (acts) body.appendChild(createMiniCardEl('vehicle', 'actions', lay.actions, [acts]));
+            if (deck && isMiniVisible('vehicle', 'deck')) body.appendChild(createMiniCardEl('vehicle', 'deck', lay.deck, [deck]));
+            else if (deck) deck.remove();
+            if (care && isMiniVisible('vehicle', 'care')) body.appendChild(createMiniCardEl('vehicle', 'care', lay.care, [care]));
+            else if (care) care.remove();
+            if (acts && isMiniVisible('vehicle', 'actions')) body.appendChild(createMiniCardEl('vehicle', 'actions', lay.actions, [acts]));
+            else if (acts) acts.remove();
+            ['slope', 'pedal', 'rough', 'perf', 'baro'].forEach(sid => {
+              if (isMiniVisible('vehicle', sid) && lay[sid]) {
+                body.appendChild(createMiniCardEl('vehicle', sid, lay[sid], [buildIhuSensorMiniNode('vehicle', sid)]));
+              }
+            });
           } else if (modId === 'ethnic') {
             const body = inner.querySelector('.ethnic-body');
             if (!body) return;
@@ -16755,7 +17464,7 @@
             if (!ov) return;
 
             ov.onpointerdown = function (e) {
-              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle')) return;
+              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn')) return;
               e.preventDefault(); e.stopPropagation();
 
               const lay = getMiniLayoutForMod(modId);
@@ -17523,6 +18232,11 @@
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;">
               ${togglesHtml}
+            </div>
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;margin-top:4px;">
+              ${buildIhuSensorPanelHtml('drive')}
+              <div style="height:1px;background:rgba(255,255,255,0.08);"></div>
+              ${buildIhuSensorPanelHtml('vehicle')}
             </div>`;
         }
 
@@ -17549,6 +18263,10 @@
                 <button type="button" class="btn-ghost" data-veh-act="rr">🛣 Highway &amp; R&amp;R</button>
                 <button type="button" class="btn-ghost" data-veh-act="dimmer">🌙 Dim: ${vc.cabinDim ? 'ON' : 'OFF'}</button>
               </div>
+            </div>
+
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+              ${buildIhuSensorPanelHtml('vehicle')}
             </div>
 
             <div class="glass-panel" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;">
@@ -17694,12 +18412,91 @@
           if (e.target.closest('[data-v375-reset-all-mini]')) {
             e.preventDefault(); e.stopPropagation();
             S.miniLayouts = {};
+            S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
             MOD_ORDER.forEach(m => { S.cardViews[m] = { z: 1, x: 0, y: 0 }; });
             saveState();
             renderMatrix();
-            showToast('↺ All mini-card layouts & pan/zoom reset to default');
+            if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
+            if (document.getElementById('driveModal')?.classList.contains('open')) renderDriveModal();
+            if (document.getElementById('matrixModal')?.classList.contains('open')) renderV374MatrixStudio(document.getElementById('matrixModalBody'), false);
+            showToast('↺ All mini-card layouts, sensor cards & pan/zoom reset to default');
             return;
           }
+
+          const ihuToggle = e.target.closest('[data-ihu-mini-toggle]')?.getAttribute('data-ihu-mini-toggle');
+          if (ihuToggle) {
+            e.preventDefault(); e.stopPropagation();
+            const [mId, sId] = ihuToggle.split(':');
+            if ((mId === 'drive' && sId === 'speedo') || (mId === 'vehicle' && sId === 'deck')) {
+              showToast('★ Primary gauge stays visible');
+              return;
+            }
+            if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+            if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId]);
+            S.miniVis[mId][sId] = !isMiniVisible(mId, sId);
+            autoPackMiniLayoutForMod(mId);
+            renderMatrix();
+            if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+            if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
+            if (document.getElementById('driveModal')?.classList.contains('open')) renderDriveModal();
+            if (document.getElementById('matrixModal')?.classList.contains('open')) renderV374MatrixStudio(document.getElementById('matrixModalBody'), false);
+            if (document.getElementById('settingsModal')?.classList.contains('open') && RT.settingsTab === 'modules') renderV374MatrixStudio(document.getElementById('settingsModalBody'), true);
+            const meta = (IHU_SENSOR_META[mId] || []).find(x => x.id === sId);
+            showToast(`${S.miniVis[mId][sId] ? '✓ Added' : '✕ Hidden'} ${meta ? meta.label : sId} in ${mId === 'drive' ? 'Drive' : 'Vehicle'}`);
+            return;
+          }
+
+          const miniHide = e.target.closest('[data-mini-hide]')?.getAttribute('data-mini-hide');
+          if (miniHide) {
+            e.preventDefault(); e.stopPropagation();
+            const [mId, sId] = miniHide.split(':');
+            if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+            if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId]);
+            S.miniVis[mId][sId] = false;
+            autoPackMiniLayoutForMod(mId);
+            renderMatrix();
+            showToast('✕ Mini-card hidden (re-enable anytime in Vehicle/Drive modal)');
+            return;
+          }
+
+          const ihuAct = e.target.closest('[data-ihu-act]')?.getAttribute('data-ihu-act');
+          if (ihuAct) {
+            e.preventDefault(); e.stopPropagation();
+            if (ihuAct === 'toggleImu') {
+              S.imuEnabled = !(S.imuEnabled !== false);
+              saveState();
+              if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.setImuEnabled === 'function') {
+                try { window.PermataStandbyBridge.setImuEnabled(!!S.imuEnabled); } catch (ex) {}
+              }
+              if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
+              if (document.getElementById('driveModal')?.classList.contains('open')) renderDriveModal();
+              if (document.getElementById('matrixModal')?.classList.contains('open')) renderV374MatrixStudio(document.getElementById('matrixModalBody'), false);
+              showToast(S.imuEnabled ? '📡 Phone IMU Sensor Fusion ON' : '🛰 Switched to GPS-Only Mode');
+              return;
+            }
+            if (ihuAct === 'recal') {
+              if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.recalibrateImu === 'function') {
+                try { window.PermataStandbyBridge.recalibrateImu(); } catch (ex) {}
+              }
+              RT.sensors.pitchDeg = 0; RT.sensors.rollDeg = 0;
+              if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+              showToast('🎯 Zero-leveled Pitch/Roll & Re-Aligning mount on next straight drive');
+              return;
+            }
+            if (ihuAct === 'resetPerf') {
+              if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.resetPerfTimer === 'function') {
+                try { window.PermataStandbyBridge.resetPerfTimer(); } catch (ex) {}
+              }
+              Object.assign(RT.sensors, { peakG: 0, ecoScore: 94, harshBrakes: 0, hardAccels: 0, perfState: 1, perf060: 0, perf0100: 0, perfBest: 0, perfElapsed: 0 });
+              if (S.vehicleCare) { S.vehicleCare.peakG = 0; S.vehicleCare.ecoScore = 94; saveState(); }
+              if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+              if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
+              if (document.getElementById('driveModal')?.classList.contains('open')) renderDriveModal();
+              showToast('↺ Reset 0–100 Sprint, Peak G, Eco & Harsh Counters');
+              return;
+            }
+          }
+
           if (e.target.closest('[data-v374-toggle-panzoom]')) {
             e.preventDefault(); e.stopPropagation();
             RT.miniEditMode = false;
@@ -17962,28 +18759,193 @@
           }
         }, true);
 
+        function updateFastCockpitIndicators() {
+          const s = RT.sensors;
+          const sp = fmtSpeed(RT.speedKmh || 0);
+          const hDeg = Math.round(((RT.heading % 360) + 360) % 360);
+          const hTag = (s.headingSrc === 1 && !RT.demoDrive) ? ' · MAG' : '';
+
+          // 1) Zero-Lag Speedometer & 3D Half-Cut Compass (Card + Modal)
+          const elSpd = document.getElementById('dCardSpeed');
+          if (elSpd) elSpd.textContent = sp.val;
+          const elHdg = document.getElementById('dCardHeading');
+          if (elHdg) elHdg.textContent = `${hDeg}° ${degToCardinal(hDeg)}${hTag}`;
+          const ring = document.getElementById('dCardCompassRing');
+          if (ring) ring.style.transform = `rotate(${-RT.heading}deg)`;
+
+          const pct = Math.max(0, Math.min(1, (RT.speedKmh || 0) / SPEEDO_MAX_KMH));
+          const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
+          const needleRot = `rotate(${(-120 + pct * 240).toFixed(1)} 110 110)`;
+          const arc = document.getElementById('speedArcPath');
+          if (arc) arc.setAttribute('stroke-dashoffset', offsetStr);
+          const ndl = document.getElementById('speedNeedleG');
+          if (ndl) ndl.setAttribute('transform', needleRot);
+
+          const mSp = document.getElementById('dmSpeedVal');
+          if (mSp) {
+            mSp.textContent = sp.val;
+            const mHdg = document.getElementById('dmHeading');
+            if (mHdg) mHdg.textContent = `${hDeg}° ${degToCardinal(hDeg)}${hTag}`;
+            const mRing = document.getElementById('dmCompassRing');
+            if (mRing) mRing.style.transform = `rotate(${-RT.heading}deg)`;
+            const mArc = document.getElementById('dmSpeedArcPath');
+            if (mArc) mArc.setAttribute('stroke-dashoffset', offsetStr);
+            const mNdl = document.getElementById('dmSpeedNeedleG');
+            if (mNdl) mNdl.setAttribute('transform', needleRot);
+          }
+
+          if (s.hasBaro && s.baroHpa > 300) {
+            const altStr = fmtAlt(RT.altM);
+            const aEl = document.getElementById('dCardAlt');
+            if (aEl) aEl.textContent = altStr;
+            updateAltitudeSvg('card', RT.altM);
+            const mAlt = document.getElementById('dmAlt');
+            if (mAlt) { mAlt.textContent = altStr; updateAltitudeSvg('modal', RT.altM); }
+          }
+
+          // 2) 2D G-Force Radar (Vehicle Deck + Standalone Drive Radar)
+          const latG = Number(s.latG || 0);
+          const lonG = Number(s.lonG || 0);
+          const totalG = Number(s.totalG || 0);
+          const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : '#38bdf8');
+          const gx = (30 + Math.max(-0.95, Math.min(0.95, latG)) * 22).toFixed(1);
+          const gy = (30 - Math.max(-0.95, Math.min(0.95, lonG)) * 22).toFixed(1);
+          const modeLabel = RT.demoDrive ? 'DEMO' : (s.imuMode === 2 ? 'IMU' : (s.imuMode === 1 ? 'ALIGN' : 'GPS'));
+          const modeCls = 'imu-src-badge ' + (RT.demoDrive ? 'src-imu' : (s.imuMode === 2 ? 'src-imu' : (s.imuMode === 1 ? 'src-align' : 'src-gps')));
+          const peakGVal = Math.max(Number(S.vehicleCare.peakG || 0), Number(s.peakG || 0));
+
+          ['veh', 'drv'].forEach(p => {
+            const dot = document.getElementById(p + 'GBallDot');
+            const glow = document.getElementById(p + 'GBallGlow');
+            const trail = document.getElementById(p + 'GTrail');
+            if (dot) { dot.setAttribute('cx', gx); dot.setAttribute('cy', gy); dot.setAttribute('fill', gCol); }
+            if (glow) { glow.setAttribute('cx', gx); glow.setAttribute('cy', gy); glow.setAttribute('fill', gCol); }
+            if (trail) { trail.setAttribute('x2', gx); trail.setAttribute('y2', gy); trail.setAttribute('stroke', gCol); }
+            const sb = document.getElementById(p + 'ImuSrcBadge');
+            if (sb) { sb.textContent = modeLabel; sb.className = modeCls; }
+            const gt = document.getElementById(p + 'GTotalVal');
+            if (gt) gt.textContent = totalG.toFixed(2) + ' G';
+            const gp = document.getElementById(p + 'GPeakVal');
+            if (gp) gp.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
+            const ga = document.getElementById(p + 'GAxesVal');
+            if (ga) ga.textContent = `L ${latG >= 0 ? '+' : ''}${latG.toFixed(2)} · F ${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
+          });
+
+          const sub = document.getElementById('vehHeroSub');
+          if (sub) sub.textContent = totalG.toFixed(2) + ' G • Trip ' + fmtDist(Number(RT.tripKm || 0));
+          const pk = document.getElementById('vehPeakPill');
+          if (pk) pk.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
+
+          // 3) All Standalone IHU Sensor Mini-Cards (synced for both Vehicle & Drive cards)
+          const pitch = Math.max(-35, Math.min(35, Number(s.pitchDeg || 0)));
+          const roll = Math.max(-35, Math.min(35, Number(s.rollDeg || 0)));
+          const gradePct = Math.round(Math.tan(pitch * Math.PI / 180) * 100);
+          const brakePct = lonG < 0 ? Math.min(50, Math.abs(lonG) / 0.85 * 50) : 0;
+          const accelPct = lonG > 0 ? Math.min(50, lonG / 0.85 * 50) : 0;
+          const rough = Math.max(0, Math.min(100, Math.round(Number(s.roughness || 0))));
+          const roughTxt = rough >= 55 ? 'Bumpy' : (rough >= 25 ? 'Moderate' : 'Smooth');
+          const roughCol = rough >= 55 ? '#fda4af' : (rough >= 25 ? '#fde68a' : '#6ee7b7');
+          const pSt = Number(s.perfState || 0);
+          const pLbl = pSt === 2 ? (Number(s.perfElapsed || 0).toFixed(1) + 's') : (pSt === 1 ? 'ARMED' : (pSt === 3 ? 'DONE' : 'READY'));
+          const pCls = 'imu-src-badge ' + (pSt === 2 ? 'src-align' : (pSt === 1 || pSt === 3 ? 'src-imu' : 'src-gps'));
+          const climb = Math.round(Number(s.climbMpm || 0));
+
+          ['veh', 'drv'].forEach(p => {
+            const pc = document.getElementById(p + 'PitchCarG');
+            if (pc) pc.setAttribute('transform', `rotate(${(-pitch).toFixed(1)} 20 15)`);
+            const rc = document.getElementById(p + 'RollCarG');
+            if (rc) rc.setAttribute('transform', `rotate(${roll.toFixed(1)} 20 15)`);
+            const pv = document.getElementById(p + 'PitchVal');
+            if (pv) pv.textContent = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}°`;
+            const rv = document.getElementById(p + 'RollVal');
+            if (rv) rv.textContent = `${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
+            const gp = document.getElementById(p + 'GradePct');
+            if (gp) gp.textContent = `${gradePct >= 0 ? '+' : ''}${gradePct}% Grade`;
+
+            const bb = document.getElementById(p + 'PedalBrakeBar');
+            if (bb) bb.style.width = brakePct.toFixed(1) + '%';
+            const ab = document.getElementById(p + 'PedalAccelBar');
+            if (ab) ab.style.width = accelPct.toFixed(1) + '%';
+            const pg = document.getElementById(p + 'PedalGVal');
+            if (pg) pg.textContent = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G`;
+            const hb = document.getElementById(p + 'HarshBrakeTxt');
+            if (hb) hb.textContent = 'Brk: ' + (s.harshBrakes || 0);
+            const ha = document.getElementById(p + 'HardAccelTxt');
+            if (ha) ha.textContent = 'Acc: ' + (s.hardAccels || 0);
+
+            const rb = document.getElementById(p + 'RoughBar');
+            if (rb) rb.style.width = Math.max(4, rough) + '%';
+            const rval = document.getElementById(p + 'RoughVal');
+            if (rval) rval.textContent = rough + '%';
+            const rl = document.getElementById(p + 'RoughLbl');
+            if (rl) { rl.textContent = roughTxt; rl.style.color = roughCol; }
+
+            const ps = document.getElementById(p + 'PerfState');
+            if (ps) { ps.textContent = pLbl; ps.className = pCls; }
+            const p6 = document.getElementById(p + 'Perf060');
+            if (p6) p6.textContent = s.perf060 > 0 ? s.perf060.toFixed(1) + 's' : '--';
+            const p1 = document.getElementById(p + 'Perf0100');
+            if (p1) p1.textContent = s.perf0100 > 0 ? s.perf0100.toFixed(1) + 's' : '--';
+            const pB = document.getElementById(p + 'PerfBest');
+            if (pB) pB.textContent = s.perfBest > 0 ? s.perfBest.toFixed(1) + 's' : '--';
+
+            const bh = document.getElementById(p + 'BaroHpa');
+            if (bh) bh.textContent = (s.hasBaro && s.baroHpa > 300) ? s.baroHpa.toFixed(1) + ' hPa' : 'GPS Alt';
+            const ba = document.getElementById(p + 'BaroAlt');
+            if (ba) ba.textContent = fmtAlt(RT.altM);
+            const bc = document.getElementById(p + 'BaroClimb');
+            if (bc) {
+              bc.textContent = `${climb >= 0 ? '+' : ''}${climb} m/m`;
+              bc.style.color = climb > 3 ? '#6ee7b7' : (climb < -3 ? '#fda4af' : '#7dd3fc');
+            }
+          });
+        }
+        window.updateFastCockpitIndicators = updateFastCockpitIndicators;
+
         let prevSpd = RT.speedKmh || 0;
         let prevHdg = RT.heading || 0;
         setInterval(function () {
+          if (RT.cockpitHiddenNative) return;
+          const nativeFastFresh = RT.nativeEngineActive && !RT.demoDrive && (Date.now() - Number(RT.sensors.lastFastMs || 0)) < 2500;
           const curSpd = Number(RT.speedKmh || 0);
           const curHdg = Number(RT.heading || 0);
-          const dSpdMs = (curSpd - prevSpd) / 3.6;
-          let dHdg = curHdg - prevHdg;
-          if (dHdg > 180) dHdg -= 360;
-          if (dHdg < -180) dHdg += 360;
-          const latG = Math.max(-0.95, Math.min(0.95, (curSpd / 3.6) * (dHdg * Math.PI / 180) / 9.81));
-          const lonG = Math.max(-0.95, Math.min(0.95, dSpdMs / 9.81));
-          const totalG = Math.sqrt(latG * latG + lonG * lonG);
+
+          if (!nativeFastFresh) {
+            const dSpdMs = (curSpd - prevSpd) / 3.6;
+            let dHdg = curHdg - prevHdg;
+            if (dHdg > 180) dHdg -= 360;
+            if (dHdg < -180) dHdg += 360;
+            const latG = Math.max(-0.95, Math.min(0.95, (curSpd / 3.6) * (dHdg * Math.PI / 180) / 9.81));
+            const lonG = Math.max(-0.95, Math.min(0.95, dSpdMs / 9.81));
+            const totalG = Math.sqrt(latG * latG + lonG * lonG);
+            RT.sensors.latG = latG;
+            RT.sensors.lonG = lonG;
+            RT.sensors.totalG = totalG;
+            if (RT.demoDrive) {
+              const t = Date.now() / 1000;
+              RT.sensors.pitchDeg = Math.sin(t * 0.35) * 6.5;
+              RT.sensors.rollDeg = latG * 9.5;
+              RT.sensors.roughness = Math.round(14 + Math.abs(Math.sin(t * 1.7)) * 28);
+              RT.sensors.hasBaro = true;
+              RT.sensors.baroHpa = 1011.2 - (RT.altM * 0.115);
+              RT.sensors.climbMpm = Math.round(Math.cos(t * 0.18) * 38);
+              RT.sensors.perfState = curSpd >= 100 ? 3 : 2;
+              if (curSpd >= 60 && !RT.sensors.perf060) RT.sensors.perf060 = 4.2;
+              if (curSpd >= 100) { RT.sensors.perf0100 = 8.6; RT.sensors.perfBest = 8.6; }
+            }
+            if (totalG > Number(S.vehicleCare.peakG || 0)) {
+              S.vehicleCare.peakG = Number(totalG.toFixed(2));
+              RT.sensors.peakG = S.vehicleCare.peakG;
+            }
+            if (curSpd >= 10) {
+              const deltaEco = totalG > 0.35 ? -0.6 : 0.14;
+              S.vehicleCare.ecoScore = Math.max(40, Math.min(100, Number(S.vehicleCare.ecoScore || 94) + deltaEco));
+            }
+            updateFastCockpitIndicators();
+          }
           prevSpd = curSpd;
           prevHdg = curHdg;
 
-          if (totalG > Number(S.vehicleCare.peakG || 0)) {
-            S.vehicleCare.peakG = Number(totalG.toFixed(2));
-          }
-          if (curSpd >= 10) {
-            const deltaEco = totalG > 0.35 ? -0.6 : 0.14;
-            S.vehicleCare.ecoScore = Math.max(40, Math.min(100, Number(S.vehicleCare.ecoScore || 94) + deltaEco));
-          }
           const curTrip = Number(RT.tripKm || 0);
           const lastSync = Number(S.vehicleCare.lastSyncedTripKm || 0);
           if (curTrip > lastSync && (curTrip - lastSync) < 5) {
@@ -17993,16 +18955,6 @@
             S.vehicleCare.lastSyncedTripKm = curTrip;
           }
 
-          const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : '#38bdf8');
-          const gx = (30 + latG * 22).toFixed(1);
-          const gy = (30 - lonG * 22).toFixed(1);
-          const dot = document.getElementById('vehGBallDot');
-          const glow = document.getElementById('vehGBallGlow');
-          const trail = document.getElementById('vehGTrail');
-          if (dot) { dot.setAttribute('cx', gx); dot.setAttribute('cy', gy); dot.setAttribute('fill', gCol); }
-          if (glow) { glow.setAttribute('cx', gx); glow.setAttribute('cy', gy); glow.setAttribute('fill', gCol); }
-          if (trail) { trail.setAttribute('x2', gx); trail.setAttribute('y2', gy); trail.setAttribute('stroke', gCol); }
-
           const eco = Math.max(0, Math.min(100, Math.round(S.vehicleCare.ecoScore || 94)));
           const ecoArc = document.getElementById('vehEcoArc');
           if (ecoArc) ecoArc.setAttribute('stroke-dashoffset', (138.2 * (1 - eco / 100)).toFixed(1));
@@ -18010,10 +18962,6 @@
           if (ecoNum) ecoNum.textContent = String(eco);
           const titleEl = document.getElementById('vehHeroTitle');
           if (titleEl) titleEl.textContent = getEcoGradeLabel(eco);
-          const sub = document.getElementById('vehHeroSub');
-          if (sub) sub.textContent = totalG.toFixed(2) + ' G • Trip ' + fmtDist(curTrip);
-          const pk = document.getElementById('vehPeakPill');
-          if (pk) pk.textContent = 'Peak ' + Number(S.vehicleCare.peakG || 0).toFixed(2) + ' G';
 
           const oilInt = Math.max(1000, Number(S.vehicleCare.oilIntervalKm || 10000));
           const oilKm = Math.max(0, Math.round(S.vehicleCare.oilLeftKm || 0));
@@ -18035,10 +18983,18 @@
           }
         }, 1000);
 
+        if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isImuEnabled === 'function') {
+          try { S.imuEnabled = !!window.PermataStandbyBridge.isImuEnabled(); } catch (e) {}
+        }
         applyFontScales();
         applySpacingVars();
         renderMatrix();
+        updateFastCockpitIndicators();
         resetCardHeadAutoHideTimer();
+        // Cold-boot handshake: notify native StandbyBridge immediately so frame-1 GPS & 15 Hz sensors stream right away
+        if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.onCockpitReady === 'function') {
+          try { window.PermataStandbyBridge.onCockpitReady(); } catch (e) {}
+        }
       })();
 
     })();
