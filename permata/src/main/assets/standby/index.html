@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.0","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.0 (Bridge API v4): Hardware Sensor Fusion (Accelerometer + Gyroscope + Barometer) with GPS-assisted mount auto-alignment, pickup detector & GPS fallback; 15 Hz zero-lag live Speedometer, instant 0 km/h MAG/GPS 3D Compass, and cold-boot onCockpitReady() handshake; 6 standalone Show/Hide Modern Car IHU Sensor Mini-Cards (2D G-Force Radar, Pitch & Roll Inclinometer, Accel/Brake Load Bar + Harsh Counters, 0-60/0-100 Auto Launch Timer, Road Roughness Meter, Barometer & Climb Rate) available in both Vehicle & Care and Drive & Telemetry cards."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.1","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.1 (Pure HTML Hot-Update for Bridge API v4): 60 fps liquid-damped mechanical compass physics (spring-damper inertia, momentum & seamless 359°-0° wraparound) across Drive 3D Compass & Vehicle Dial; redesigned BIG All-in-One Integrated Cockpit Telemetry Dial in Vehicle & Care unifying G-Force, X/Y/Z axes, Pitch, Roll, Compass, Accel/Brake, Barometer & Climb/Descent into one clear, easy-to-read glass-cockpit instrument."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -1649,7 +1649,7 @@
       position: absolute;
       inset: 3%;
       border-radius: 50%;
-      transition: transform 0.09s linear;
+      will-change: transform;
     }
     .half-compass-ring svg { width: 100%; height: 100%; display: block; }
     .compass-heading-pill {
@@ -3397,35 +3397,144 @@
     }
     .veh-deck {
       position: relative;
+      container-type: size;
       display: grid;
-      grid-template-columns: auto 1fr auto;
+      grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.92fr);
       align-items: center;
-      gap: calc(10px * var(--ui-scale));
-      padding: calc(8px * var(--ui-scale)) calc(10px * var(--ui-scale));
+      gap: calc(8px * var(--ui-scale));
+      padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
       border-radius: calc(15px * var(--ui-scale));
       background:
-        radial-gradient(circle at 18% 50%, rgba(56, 189, 248, 0.16), transparent 55%),
-        radial-gradient(circle at 86% 50%, rgba(16, 185, 129, 0.16), transparent 55%),
-        linear-gradient(155deg, rgba(16, 26, 46, 0.88), rgba(7, 12, 24, 0.94));
+        radial-gradient(circle at 26% 50%, rgba(56, 189, 248, 0.18), transparent 56%),
+        radial-gradient(circle at 85% 50%, rgba(16, 185, 129, 0.14), transparent 55%),
+        linear-gradient(155deg, rgba(14, 24, 44, 0.90), rgba(5, 10, 20, 0.96));
       border: 1px solid rgba(226, 232, 240, 0.22);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.34);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.36);
       overflow: hidden;
-      flex-shrink: 0;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
     }
     .veh-radar-box {
-      width: calc(56px * var(--ui-scale));
-      height: calc(56px * var(--ui-scale));
+      width: 100%;
+      height: 100%;
+      max-width: 100%;
+      max-height: 100%;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .veh-radar-box svg {
+      width: min(100%, 100cqh);
+      height: min(100%, 100cqh);
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 1 / 1;
+      display: block;
+      filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.58));
+    }
+    .veh-hud-side {
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: calc(4px * var(--ui-scale));
+      overflow: hidden;
+    }
+    .veh-hud-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+    .veh-hud-metrics {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: calc(4px * var(--ui-scale));
+      align-content: center;
+    }
+    .veh-hud-cell {
+      background: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: calc(8px * var(--ui-scale));
+      padding: calc(3px * var(--ui-scale)) calc(5px * var(--ui-scale));
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .veh-hud-k {
+      font-size: calc(8px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .veh-hud-v {
+      font-size: calc(10.5px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 900;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.15;
+    }
+    .veh-hud-xyz-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 3px;
+      background: rgba(4, 8, 18, 0.52);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-radius: calc(8px * var(--ui-scale));
+      padding: calc(2.5px * var(--ui-scale)) calc(4px * var(--ui-scale));
+      text-align: center;
+    }
+    .veh-hud-xyz-item {
+      font-size: calc(8.8px * var(--ui-scale) * var(--fs-overall) * var(--fs-vehicle));
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    @container (max-width: 245px) {
+      .veh-deck { grid-template-columns: 1fr; padding: 4px; }
+      .veh-hud-side { display: none; }
+    }
+    @container (max-height: 122px) {
+      .veh-hud-xyz-strip { display: none; }
+      .veh-eco-ring-box { width: calc(36px * var(--ui-scale)); height: calc(36px * var(--ui-scale)); }
+    }
+    .veh-modal-dial-wrap {
+      width: min(270px, 78vw);
+      height: min(270px, 78vw);
       aspect-ratio: 1 / 1;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: center;
     }
-    .veh-radar-box svg { width: 100%; height: 100%; display: block; }
+    .veh-modal-dial-wrap svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.65));
+    }
     .veh-eco-ring-box {
       position: relative;
-      width: calc(54px * var(--ui-scale));
-      height: calc(54px * var(--ui-scale));
+      width: calc(44px * var(--ui-scale));
+      height: calc(44px * var(--ui-scale));
       aspect-ratio: 1 / 1;
       flex-shrink: 0;
       display: flex;
@@ -5654,6 +5763,7 @@
         tripHistoryMigratedV366: true,
         tripHistoryMigratedV375: true,
         miniLayouts: {},
+        vehDialMigratedV391: true,
         miniVis: {
           vehicle: { deck: true, care: true, actions: true, slope: false, pedal: false, rough: false, perf: false, baro: false },
           drive:   { speedo: true, globe: true, altitude: true, compass: true, stats: true, gforce: false, slope: false, perf: false, pedal: false, baro: false, rough: false }
@@ -5761,6 +5871,12 @@
               merged.gridMigrated12x8 = true;
             }
             merged.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(Number(merged.cardTitleHideSec ?? 10))));
+            if (!parsed.vehDialMigratedV391) {
+              if (merged.miniLayouts && merged.miniLayouts.vehicle && merged.miniLayouts.vehicle.deck && merged.miniLayouts.vehicle.deck.h <= 5) {
+                delete merged.miniLayouts.vehicle;
+              }
+              merged.vehDialMigratedV391 = true;
+            }
             merged.cardGapPx = Math.max(0, Math.min(24, Math.round(Number(merged.cardGapPx ?? 6))));
             merged.miniGapPx = Math.max(0, Math.min(16, Math.round(Number(merged.miniGapPx ?? 3))));
             if (typeof parsed.cardTitleAutoHide !== 'boolean') merged.cardTitleAutoHide = true;
@@ -9584,8 +9700,11 @@
         const hDeg = Math.round(((RT.heading % 360) + 360) % 360);
         const hTag = (RT.sensors && RT.sensors.headingSrc === 1 && !RT.demoDrive) ? ' · MAG' : '';
         set('dCardHeading', `${hDeg}° ${degToCardinal(hDeg)}${hTag}`);
-        const ring = document.getElementById('dCardCompassRing');
-        if (ring) ring.style.transform = `rotate(${-RT.heading}deg)`;
+        if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
+        else {
+          const ring = document.getElementById('dCardCompassRing');
+          if (ring) ring.style.transform = `rotate(${-RT.heading}deg)`;
+        }
 
         const pct = Math.max(0, Math.min(1, RT.speedKmh / SPEEDO_MAX_KMH));
         const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
@@ -9606,8 +9725,7 @@
           set('dmCoords', `${Math.abs(RT.lat).toFixed(4)}°${RT.lat >= 0 ? 'N' : 'S'}, ${Math.abs(RT.lon).toFixed(4)}°${RT.lon >= 0 ? 'E' : 'W'}`);
           set('dmAlt', fmtAlt(RT.altM));
           set('dmAltZone', altZone);
-          const mRing = document.getElementById('dmCompassRing');
-          if (mRing) mRing.style.transform = `rotate(${-RT.heading}deg)`;
+          if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
           const mArc = document.getElementById('dmSpeedArcPath');
           if (mArc) mArc.setAttribute('stroke-dashoffset', offsetStr);
           const mNdl = document.getElementById('dmSpeedNeedleG');
@@ -14056,7 +14174,8 @@
       function syncCanvasLoop() {
         const wOpen = document.getElementById('weatherModal')?.classList.contains('open');
         const eOpen = document.getElementById('ethnicModal')?.classList.contains('open');
-        const need = !document.hidden && !RT.cockpitHiddenNative && (wOpen || eOpen || needsBackdropAnim() || hasVisibleGlobe());
+        const physOn = (typeof isMotionPhysicsActive === 'function') && isMotionPhysicsActive();
+        const need = !document.hidden && !RT.cockpitHiddenNative && (wOpen || eOpen || needsBackdropAnim() || hasVisibleGlobe() || physOn);
         if (need && !RT.rafId) {
           RT.rafId = requestAnimationFrame(animLoop);
         } else if (!need && RT.rafId) {
@@ -14257,12 +14376,13 @@
 
       function animLoop(nowMs) {
         RT.rafId = null;
-        if (document.hidden) return;
+        if (document.hidden || RT.cockpitHiddenNative) return;
         const wOpen = document.getElementById('weatherModal').classList.contains('open');
         const eOpen = document.getElementById('ethnicModal').classList.contains('open');
         const bgOn = needsBackdropAnim();
         const globeOn = hasVisibleGlobe();
-        if (!wOpen && !eOpen && !bgOn && !globeOn) return;
+        const physOn = (typeof stepMotionPhysicsFrame === 'function') ? stepMotionPhysicsFrame(nowMs || performance.now()) : false;
+        if (!wOpen && !eOpen && !bgOn && !globeOn && !physOn) return;
 
         // Throttle ambient backdrop & 3D GPS globe canvas to ~24 fps for low thermal / GPU footprint in car
         if ((bgOn || globeOn) && (!nowMs || nowMs - lastBgDrawMs >= 42)) {
@@ -16422,6 +16542,178 @@
           if (toastText) showToast(toastText);
         }
 
+        const HUD_WING_LEN = 88.03;
+        const HUD_Z_LEN = 44.02;
+
+        function buildIntegratedVehicleDialSvg(p) {
+          const cTicks = [];
+          const cLabels = [
+            [0, 'N', '#f43f5e', 11.5], [45, 'NE', '#94a3b8', 7.2],
+            [90, 'E', '#f8fafc', 10.5], [135, 'SE', '#94a3b8', 7.2],
+            [180, 'S', '#f8fafc', 10.5], [225, 'SW', '#94a3b8', 7.2],
+            [270, 'W', '#f8fafc', 10.5], [315, 'NW', '#94a3b8', 7.2]
+          ];
+          for (let i = 0; i < 36; i++) {
+            const deg = i * 10;
+            const rad = (deg - 90) * Math.PI / 180;
+            const isCard = (deg % 90 === 0);
+            const isMaj = (deg % 30 === 0);
+            const r1 = isCard ? 109 : (isMaj ? 111 : 114);
+            const r2 = 123;
+            const x1 = (130 + r1 * Math.cos(rad)).toFixed(1);
+            const y1 = (130 + r1 * Math.sin(rad)).toFixed(1);
+            const x2 = (130 + r2 * Math.cos(rad)).toFixed(1);
+            const y2 = (130 + r2 * Math.sin(rad)).toFixed(1);
+            const stroke = deg === 0 ? '#f43f5e' : (isCard ? '#e2e8f0' : (isMaj ? 'rgba(148,163,184,0.65)' : 'rgba(148,163,184,0.28)'));
+            cTicks.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${isCard ? 2 : (isMaj ? 1.3 : 0.9)}" stroke-linecap="round"/>`);
+          }
+          const cLblEls = cLabels.map(([deg, txt, col, sz]) => {
+            const rad = (deg - 90) * Math.PI / 180;
+            const x = (130 + 116 * Math.cos(rad)).toFixed(1);
+            const y = (130 + 116 * Math.sin(rad) + sz * 0.34).toFixed(1);
+            return `<text x="${x}" y="${y}" text-anchor="middle" fill="${col}" font-size="${sz}" font-weight="900" transform="rotate(${deg} ${x} ${y})">${txt}</text>`;
+          }).join('');
+
+          const rollTicks = [-30, -20, -10, 0, 10, 20, 30].map(a => {
+            const rad = (a - 90) * Math.PI / 180;
+            const r1 = a === 0 ? 73 : 75, r2 = 82;
+            return `<line x1="${(130 + r1 * Math.cos(rad)).toFixed(1)}" y1="${(130 + r1 * Math.sin(rad)).toFixed(1)}" x2="${(130 + r2 * Math.cos(rad)).toFixed(1)}" y2="${(130 + r2 * Math.sin(rad)).toFixed(1)}" stroke="${a === 0 ? '#fde047' : 'rgba(226,232,240,0.45)'}" stroke-width="${a === 0 ? 1.8 : 1.1}" stroke-linecap="round"/>`;
+          }).join('');
+
+          const pitchLines = [-20, -10, 10, 20].map(deg => {
+            const y = (-deg * 2.1).toFixed(1);
+            const w = Math.abs(deg) === 20 ? 22 : 16;
+            const col = deg > 0 ? 'rgba(125,211,252,0.58)' : 'rgba(110,231,183,0.55)';
+            return `<line x1="${-w}" y1="${y}" x2="${w}" y2="${y}" stroke="${col}" stroke-width="1.1" stroke-linecap="round"/><text x="${w + 4}" y="${(Number(y) + 2.8).toFixed(1)}" fill="${col}" font-size="6.8" font-weight="800">${deg > 0 ? '+' + deg : deg}°</text>`;
+          }).join('');
+
+          return `<svg viewBox="0 0 260 260" preserveAspectRatio="xMidYMid meet">
+            <defs>
+              <radialGradient id="${p}HudShell" cx="50%" cy="40%" r="58%">
+                <stop offset="0%" stop-color="#14233e"/>
+                <stop offset="72%" stop-color="#070e1d"/>
+                <stop offset="100%" stop-color="#03060e"/>
+              </radialGradient>
+              <linearGradient id="${p}HudSky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.34"/>
+                <stop offset="100%" stop-color="#1e3a8a" stop-opacity="0.22"/>
+              </linearGradient>
+              <linearGradient id="${p}HudGround" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#065f46" stop-opacity="0.36"/>
+                <stop offset="100%" stop-color="#020617" stop-opacity="0.72"/>
+              </linearGradient>
+              <linearGradient id="${p}AccGrad" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0%" stop-color="#10b981"/>
+                <stop offset="100%" stop-color="#38bdf8"/>
+              </linearGradient>
+              <linearGradient id="${p}BrkGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#f59e0b"/>
+                <stop offset="100%" stop-color="#f43f5e"/>
+              </linearGradient>
+              <linearGradient id="${p}ClbGrad" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0%" stop-color="#2dd4bf"/>
+                <stop offset="100%" stop-color="#4ade80"/>
+              </linearGradient>
+              <linearGradient id="${p}DscGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#fb923c"/>
+                <stop offset="100%" stop-color="#f43f5e"/>
+              </linearGradient>
+              <clipPath id="${p}HudInnerClip">
+                <circle cx="130" cy="130" r="83"/>
+              </clipPath>
+            </defs>
+
+            <!-- Outer Glass-Cockpit Bezel -->
+            <circle cx="130" cy="130" r="127" fill="url(#${p}HudShell)" stroke="rgba(56,189,248,0.44)" stroke-width="2"/>
+            <circle cx="130" cy="130" r="106.5" fill="rgba(4,8,18,0.84)" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+
+            <!-- 1) OUTER LIQUID-DAMPED MECHANICAL COMPASS RING -->
+            <g id="${p}HudCompassRing" transform="rotate(0 130 130)">
+              ${cTicks.join('')}
+              ${cLblEls}
+            </g>
+            <!-- Fixed 12 o'clock Compass Lubber Triangle -->
+            <polygon points="130,19 125.2,9.5 134.8,9.5" fill="#f43f5e" stroke="#fff" stroke-width="0.7"/>
+
+            <!-- 2) LEFT WING ARC: ACCEL (+Y Green/Cyan) & BRAKE (-Y Amber/Red) -->
+            <path d="M 33.00 130.00 A 97 97 0 0 1 70.28 53.56" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="7.5" stroke-linecap="round"/>
+            <path id="${p}HudAccelArc" d="M 33.00 130.00 A 97 97 0 0 1 70.28 53.56" fill="none" stroke="url(#${p}AccGrad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
+            <path d="M 33.00 130.00 A 97 97 0 0 0 70.28 206.44" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="7.5" stroke-linecap="round"/>
+            <path id="${p}HudBrakeArc" d="M 33.00 130.00 A 97 97 0 0 0 70.28 206.44" fill="none" stroke="url(#${p}BrkGrad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
+            <line x1="27" y1="130" x2="39" y2="130" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
+            <text x="58" y="64" text-anchor="middle" fill="#6ee7b7" font-size="7.4" font-weight="900">ACC</text>
+            <text x="58" y="201" text-anchor="middle" fill="#fda4af" font-size="7.4" font-weight="900">BRK</text>
+
+            <!-- 3) RIGHT WING ARC: CLIMB (▲ Green) & DESCENT (▼ Amber/Red) + BARO -->
+            <path d="M 227.00 130.00 A 97 97 0 0 0 189.72 53.56" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="7.5" stroke-linecap="round"/>
+            <path id="${p}HudClimbArc" d="M 227.00 130.00 A 97 97 0 0 0 189.72 53.56" fill="none" stroke="url(#${p}ClbGrad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
+            <path d="M 227.00 130.00 A 97 97 0 0 1 189.72 206.44" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="7.5" stroke-linecap="round"/>
+            <path id="${p}HudDescArc" d="M 227.00 130.00 A 97 97 0 0 1 189.72 206.44" fill="none" stroke="url(#${p}DscGrad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
+            <line x1="221" y1="130" x2="233" y2="130" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
+            <text x="202" y="64" text-anchor="middle" fill="#6ee7b7" font-size="7.2" font-weight="900">▲CLB</text>
+            <text x="202" y="201" text-anchor="middle" fill="#fdba74" font-size="7.2" font-weight="900">▼DSC</text>
+
+            <!-- 4) BOTTOM ARC: Z-AXIS VERTICAL SUSPENSION / BUMP METER -->
+            <path d="M 130.00 227.00 A 97 97 0 0 1 87.48 217.18" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="6.5" stroke-linecap="round"/>
+            <path d="M 130.00 227.00 A 97 97 0 0 0 172.52 217.18" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="6.5" stroke-linecap="round"/>
+            <path id="${p}HudZArcL" d="M 130.00 227.00 A 97 97 0 0 1 87.48 217.18" fill="none" stroke="#10b981" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="44.02" stroke-dashoffset="44.02"/>
+            <path id="${p}HudZArcR" d="M 130.00 227.00 A 97 97 0 0 0 172.52 217.18" fill="none" stroke="#10b981" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="44.02" stroke-dashoffset="44.02"/>
+            <rect x="115" y="220" width="30" height="13" rx="6.5" fill="rgba(4,8,18,0.92)" stroke="rgba(251,191,36,0.45)" stroke-width="0.9"/>
+            <text id="${p}HudZTag" x="130" y="229.2" text-anchor="middle" fill="#fde68a" font-size="7.8" font-weight="900">Z 0.00</text>
+
+            <!-- 5) INNER ARTIFICIAL HORIZON (PITCH + ROLL) & 2D G-FORCE RADAR (X + Y) -->
+            <g clip-path="url(#${p}HudInnerClip)">
+              <!-- Dynamic Tilting Sky/Ground Attitude Horizon -->
+              <g id="${p}HudHorizonG" transform="translate(130 130) rotate(0) translate(0 0)">
+                <rect x="-150" y="-150" width="300" height="150" fill="url(#${p}HudSky)"/>
+                <rect x="-150" y="0" width="300" height="150" fill="url(#${p}HudGround)"/>
+                <line x1="-140" y1="0" x2="140" y2="0" stroke="rgba(56,189,248,0.75)" stroke-width="1.6"/>
+                ${pitchLines}
+              </g>
+
+              <!-- 2D G-Force Concentric Target Rings (0.25G / 0.50G / 0.75G) & X/Y Axes -->
+              <circle cx="130" cy="130" r="64" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="0.9" stroke-dasharray="3 3"/>
+              <circle cx="130" cy="130" r="42" fill="none" stroke="rgba(56,189,248,0.24)" stroke-width="0.95" stroke-dasharray="2 3"/>
+              <circle cx="130" cy="130" r="20" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="0.9"/>
+              <line x1="56" y1="130" x2="204" y2="130" stroke="rgba(148,163,184,0.18)" stroke-width="0.9"/>
+              <line x1="130" y1="56" x2="130" y2="204" stroke="rgba(148,163,184,0.18)" stroke-width="0.9"/>
+
+              <!-- Peak G Ghost Ring -->
+              <circle id="${p}HudPeakRing" cx="130" cy="130" r="0" fill="none" stroke="rgba(251,191,36,0.45)" stroke-width="1.2" stroke-dasharray="3 3"/>
+
+              <!-- Roll Bank Scale & Live Roll Pointer -->
+              ${rollTicks}
+              <g id="${p}HudRollPtr" transform="rotate(0 130 130)">
+                <polygon points="130,52 126.2,59 133.8,59" fill="#fde047"/>
+              </g>
+
+              <!-- Fixed Center Car Reference Wings -->
+              <path d="M 102 130 L 118 130 L 122 134 M 158 130 L 142 130 L 138 134" fill="none" stroke="rgba(248,250,252,0.80)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="130" cy="130" r="2.2" fill="#f8fafc" opacity="0.85"/>
+
+              <!-- Live 2D G-Force Vector Trail + Glowing Ball (X=Lateral, Y=Accel/Brake) -->
+              <line id="${p}GTrail" x1="130" y1="130" x2="130" y2="130" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round" opacity="0.78"/>
+              <circle id="${p}GBallGlow" cx="130" cy="130" r="14" fill="#38bdf8" opacity="0.26"/>
+              <circle id="${p}GBallDot" cx="130" cy="130" r="6.8" fill="#38bdf8" stroke="#ffffff" stroke-width="1.8"/>
+
+              <!-- Top-Inner Heading + Source Capsule -->
+              <rect x="94" y="61" width="72" height="16" rx="8" fill="rgba(4,8,18,0.78)" stroke="rgba(56,189,248,0.38)" stroke-width="0.9"/>
+              <text id="${p}HudHdgTxt" x="130" y="72.2" text-anchor="middle" fill="#e0f2fe" font-size="8.8" font-weight="900">292° WNW</text>
+
+              <!-- Center-Lower Bold Total G Readout + Pitch/Roll & Baro Chips -->
+              <rect x="95" y="150" width="70" height="22" rx="11" fill="rgba(4,8,18,0.82)" stroke="rgba(56,189,248,0.45)" stroke-width="1"/>
+              <text id="${p}HudTotalG" x="130" y="165" text-anchor="middle" fill="#f8fafc" font-size="13.5" font-weight="900">0.00 G</text>
+
+              <text id="${p}HudAttPill" x="130" y="185" text-anchor="middle" fill="#bae6fd" font-size="8.0" font-weight="800">P 0.0° · R 0.0°</text>
+              <text id="${p}HudBaroPill" x="130" y="197" text-anchor="middle" fill="#6ee7b7" font-size="7.6" font-weight="800">-- hPa · 0m/m</text>
+            </g>
+
+            <!-- Inner Glass Sphere Rim -->
+            <circle cx="130" cy="130" r="83.5" fill="none" stroke="rgba(186,230,253,0.42)" stroke-width="1.5"/>
+          </svg>`;
+        }
+        window.buildIntegratedVehicleDialSvg = buildIntegratedVehicleDialSvg;
+
         function buildVehicleCardHtml() {
           const vc = S.vehicleCare;
           const th = getCardTheme('vehicle');
@@ -16454,46 +16746,57 @@
             </div>
             <div class="veh-body" id="vehCardBody">
               <div class="veh-deck">
-                <div class="veh-radar-box" title="Live 2D G-Force &amp; Cornering Radar">
-                  <svg viewBox="0 0 60 60" preserveAspectRatio="xMidYMid meet">
-                    <defs>
-                      <radialGradient id="vehRadBg" cx="50%" cy="50%" r="50%">
-                        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.18"/>
-                        <stop offset="100%" stop-color="#040812" stop-opacity="0.92"/>
-                      </radialGradient>
-                    </defs>
-                    <circle cx="30" cy="30" r="28" fill="url(#vehRadBg)" stroke="rgba(148,163,184,0.34)" stroke-width="1.2"/>
-                    <circle cx="30" cy="30" r="19" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="0.9" stroke-dasharray="2 2"/>
-                    <circle cx="30" cy="30" r="10" fill="none" stroke="rgba(56,189,248,0.24)" stroke-width="0.9"/>
-                    <line x1="6" y1="30" x2="54" y2="30" stroke="rgba(148,163,184,0.20)" stroke-width="0.9"/>
-                    <line x1="30" y1="6" x2="30" y2="54" stroke="rgba(148,163,184,0.20)" stroke-width="0.9"/>
-                    <line id="vehGTrail" x1="30" y1="30" x2="30" y2="30" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" opacity="0.72"/>
-                    <circle id="vehGBallGlow" cx="30" cy="30" r="7.5" fill="#38bdf8" opacity="0.24"/>
-                    <circle id="vehGBallDot" cx="30" cy="30" r="4" fill="#38bdf8" stroke="#ffffff" stroke-width="1.2"/>
-                  </svg>
+                <div class="veh-radar-box" title="All-in-One Motion Telemetry Dial: G-Force, Pitch, Roll, Compass, Accel/Brake, Barometer, Climb/Descent &amp; X/Y/Z">
+                  ${buildIntegratedVehicleDialSvg('veh')}
                 </div>
-                <div class="veh-deck-mid">
-                  <div class="veh-grade-line" id="vehHeroTitle">${getEcoGradeLabel(eco)}</div>
-                  <div class="veh-g-meta tabular" id="vehHeroSub">0.00 G • Trip ${fmtDist(RT.tripKm || 0)}</div>
-                  <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                    <span class="veh-peak-pill tabular" id="vehPeakPill">Peak ${Number(vc.peakG || 0).toFixed(2)} G</span>
-                    <span class="imu-src-badge src-gps" id="vehImuSrcBadge" title="Live G-force sensor source (IMU = Accel+Gyro, ALIGN = Learning mount angle, GPS = GPS fallback)">GPS</span>
+                <div class="veh-hud-side">
+                  <div class="veh-hud-top-row">
+                    <div class="veh-deck-mid">
+                      <div class="veh-grade-line" id="vehHeroTitle">${getEcoGradeLabel(eco)}</div>
+                      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                        <span class="veh-peak-pill tabular" id="vehPeakPill">Peak ${Number(vc.peakG || 0).toFixed(2)} G</span>
+                        <span class="imu-src-badge src-gps" id="vehImuSrcBadge" title="Live sensor source (IMU = Accel+Gyro, ALIGN = Learning mount angle, GPS = GPS fallback)">GPS</span>
+                      </div>
+                    </div>
+                    <div class="veh-eco-ring-box" title="Eco Driving Smoothness Score">
+                      <svg viewBox="0 0 54 54">
+                        <defs>
+                          <linearGradient id="vehEcoGrad" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#34d399"/>
+                            <stop offset="100%" stop-color="#38bdf8"/>
+                          </linearGradient>
+                        </defs>
+                        <circle cx="27" cy="27" r="22" fill="rgba(4,8,16,0.55)" stroke="rgba(255,255,255,0.10)" stroke-width="4.5"/>
+                        <circle id="vehEcoArc" cx="27" cy="27" r="22" fill="none" stroke="url(#vehEcoGrad)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${ecoCirc}" stroke-dashoffset="${ecoOff}"/>
+                      </svg>
+                      <div class="veh-eco-ring-text">
+                        <span class="veh-eco-num tabular" id="vehEcoNum">${eco}</span>
+                        <span class="veh-eco-tag">ECO</span>
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <div class="veh-eco-ring-box" title="Eco Driving Smoothness Score">
-                  <svg viewBox="0 0 54 54">
-                    <defs>
-                      <linearGradient id="vehEcoGrad" x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stop-color="#34d399"/>
-                        <stop offset="100%" stop-color="#38bdf8"/>
-                      </linearGradient>
-                    </defs>
-                    <circle cx="27" cy="27" r="22" fill="rgba(4,8,16,0.55)" stroke="rgba(255,255,255,0.10)" stroke-width="4.5"/>
-                    <circle id="vehEcoArc" cx="27" cy="27" r="22" fill="none" stroke="url(#vehEcoGrad)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${ecoCirc}" stroke-dashoffset="${ecoOff}"/>
-                  </svg>
-                  <div class="veh-eco-ring-text">
-                    <span class="veh-eco-num tabular" id="vehEcoNum">${eco}</span>
-                    <span class="veh-eco-tag">ECO</span>
+                  <div class="veh-hud-metrics tabular">
+                    <div class="veh-hud-cell">
+                      <span class="veh-hud-k">⛰ Pitch / Roll</span>
+                      <span class="veh-hud-v" id="vehSideAtt">0.0° · 0.0°</span>
+                    </div>
+                    <div class="veh-hud-cell">
+                      <span class="veh-hud-k">🚦 Accel / Brk</span>
+                      <span class="veh-hud-v" id="vehSidePedal" style="color:#7dd3fc;">Coast 0.00G</span>
+                    </div>
+                    <div class="veh-hud-cell">
+                      <span class="veh-hud-k">🌡 Baro / Alt</span>
+                      <span class="veh-hud-v" id="vehSideBaro">-- hPa</span>
+                    </div>
+                    <div class="veh-hud-cell">
+                      <span class="veh-hud-k">▲ Climb / ▼ Desc</span>
+                      <span class="veh-hud-v" id="vehSideClimb" style="color:#7dd3fc;">Level 0 m/m</span>
+                    </div>
+                  </div>
+                  <div class="veh-hud-xyz-strip tabular">
+                    <span class="veh-hud-xyz-item" id="vehSideX" style="color:#38bdf8;">X 0.00</span>
+                    <span class="veh-hud-xyz-item" id="vehSideY" style="color:#34d399;">Y 0.00</span>
+                    <span class="veh-hud-xyz-item" id="vehSideZ" style="color:#fbbf24;">Z 0.00</span>
                   </div>
                 </div>
               </div>
@@ -16802,20 +17105,20 @@
                               "c": 1,
                               "r": 1,
                               "w": 12,
-                              "h": 5,
+                              "h": 7,
                               "prio": 1,
-                              "minW": 145,
-                              "minH": 56,
-                              "label": "G-Force & Eco"
+                              "minW": 130,
+                              "minH": 70,
+                              "label": "All-in-One G-Dial"
                     },
                     "care": {
                               "c": 1,
-                              "r": 6,
+                              "r": 8,
                               "w": 12,
-                              "h": 5,
+                              "h": 3,
                               "prio": 2,
                               "minW": 150,
-                              "minH": 58,
+                              "minH": 46,
                               "label": "Service & Care"
                     },
                     "actions": {
@@ -16825,7 +17128,7 @@
                               "h": 2,
                               "prio": 3,
                               "minW": 135,
-                              "minH": 28,
+                              "minH": 26,
                               "label": "Quick Actions"
                     },
                     "slope": {
@@ -18252,16 +18555,29 @@
           const oilPct = Math.max(0, Math.min(100, Math.round((oilKm / oilInt) * 100)));
 
           body.innerHTML = `
-            <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:linear-gradient(145deg, rgba(16,28,52,0.86), rgba(8,14,28,0.92));border-color:rgba(56,189,248,0.34);">
-              <div>
-                <div style="font-size:11px;font-weight:800;color:var(--text-secondary);letter-spacing:0.08em;">AUTO-DRIVE &amp; ECO TELEMETRY</div>
-                <div style="font-size:19px;font-weight:900;margin-top:2px;color:${st.col};">${st.txt} • ${getEcoGradeLabel(eco)}</div>
-                <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">Live Trip: <strong>${fmtDist(RT.tripKm || 0)}</strong> • Eco Score: <strong style="color:#6ee7b7;">${eco}/100</strong> • Peak G: <strong style="color:#7dd3fc;">${Number(vc.peakG || 0).toFixed(2)} G</strong></div>
+            <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:linear-gradient(145deg, rgba(14,26,50,0.90), rgba(6,11,24,0.95));border-color:rgba(56,189,248,0.38);">
+              <div class="veh-modal-dial-wrap">
+                ${buildIntegratedVehicleDialSvg('vm')}
               </div>
-              <div style="display:flex;gap:7px;flex-wrap:wrap;">
-                <button type="button" class="btn-primary" data-veh-act="petrol">⛽ Nearest Petrol</button>
-                <button type="button" class="btn-ghost" data-veh-act="rr">🛣 Highway &amp; R&amp;R</button>
-                <button type="button" class="btn-ghost" data-veh-act="dimmer">🌙 Dim: ${vc.cabinDim ? 'ON' : 'OFF'}</button>
+              <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px;">
+                <div>
+                  <div style="font-size:11px;font-weight:800;color:var(--text-secondary);letter-spacing:0.08em;">ALL-IN-ONE MOTION &amp; ECO TELEMETRY</div>
+                  <div style="font-size:19px;font-weight:900;margin-top:2px;color:${st.col};">${st.txt} • ${getEcoGradeLabel(eco)}</div>
+                  <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">Live Trip: <strong>${fmtDist(RT.tripKm || 0)}</strong> • Eco Score: <strong style="color:#6ee7b7;">${eco}/100</strong> • Peak G: <strong style="color:#7dd3fc;">${Number(vc.peakG || 0).toFixed(2)} G</strong></div>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;font-size:11.5px;" class="tabular">
+                  <div class="d-stat"><div class="d-stat-k">X (Corner)</div><div class="d-stat-v" id="vmSideX" style="color:#38bdf8;">0.00 G</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Y (Acc/Brk)</div><div class="d-stat-v" id="vmSideY" style="color:#34d399;">0.00 G</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Z (Bump)</div><div class="d-stat-v" id="vmSideZ" style="color:#fbbf24;">0.00 G</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Pitch / Roll</div><div class="d-stat-v" id="vmSideAtt">0.0° · 0.0°</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Barometer</div><div class="d-stat-v" id="vmSideBaro">-- hPa</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Climb / Desc</div><div class="d-stat-v" id="vmSideClimb">0 m/m</div></div>
+                </div>
+                <div style="display:flex;gap:7px;flex-wrap:wrap;">
+                  <button type="button" class="btn-primary" data-veh-act="petrol">⛽ Nearest Petrol</button>
+                  <button type="button" class="btn-ghost" data-veh-act="rr">🛣 Highway &amp; R&amp;R</button>
+                  <button type="button" class="btn-ghost" data-veh-act="dimmer">🌙 Dim: ${vc.cabinDim ? 'ON' : 'OFF'}</button>
+                </div>
               </div>
             </div>
 
@@ -18317,6 +18633,8 @@
           renderVehicleModal();
           m.classList.add('open');
           syncAllModalFontVars();
+          if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
+          if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
         }
 
         const matrixModalEl = document.getElementById('matrixModal');
@@ -18759,19 +19077,239 @@
           }
         }, true);
 
+        // =====================================================================
+        // v3.9.1 LIQUID-DAMPED MECHANICAL COMPASS & 60 FPS MOTION PHYSICS ENGINE
+        // Spring-damper inertia + momentum + seamless 359° <-> 0° unwrapping
+        // =====================================================================
+        const PHYS = {
+          ready: false,
+          lastTs: 0,
+          hdg: Number(RT.heading || 292),
+          hdgVel: 0,
+          latG: 0, latVel: 0,
+          lonG: 0, lonVel: 0,
+          zG: 0,   zVel: 0,
+          pitch: 0, pitchVel: 0,
+          roll: 0,  rollVel: 0,
+          climb: 0, climbVel: 0
+        };
+
+        function stepSpring(val, vel, target, k, c, dt) {
+          const acc = k * (target - val) - c * vel;
+          const nv = vel + acc * dt;
+          const nx = val + nv * dt;
+          return [nx, nv];
+        }
+
+        function computeTargetZ() {
+          const rough = Math.max(0, Math.min(100, Number((RT.sensors && RT.sensors.roughness) || 0)));
+          return (rough / 100) * 3.2 / 9.81; // Vertical Z-axis RMS acceleration in G
+        }
+
+        function isMotionPhysicsActive() {
+          if (RT.demoDrive) return true;
+          const s = RT.sensors || {};
+          const hErr = (((Number(RT.heading || 0) - PHYS.hdg) % 360) + 540) % 360 - 180;
+          if (Math.abs(hErr) > 0.08 || Math.abs(PHYS.hdgVel) > 0.12) return true;
+          if (Math.abs((Number(s.latG || 0)) - PHYS.latG) > 0.004 || Math.abs(PHYS.latVel) > 0.008) return true;
+          if (Math.abs((Number(s.lonG || 0)) - PHYS.lonG) > 0.004 || Math.abs(PHYS.lonVel) > 0.008) return true;
+          if (Math.abs((Number(s.pitchDeg || 0)) - PHYS.pitch) > 0.08 || Math.abs(PHYS.pitchVel) > 0.12) return true;
+          if (Math.abs((Number(s.rollDeg || 0)) - PHYS.roll) > 0.08 || Math.abs(PHYS.rollVel) > 0.12) return true;
+          if (Math.abs(computeTargetZ() - PHYS.zG) > 0.004 || Math.abs(PHYS.zVel) > 0.008) return true;
+          if (Math.abs((Number(s.climbMpm || 0)) - PHYS.climb) > 0.4 || Math.abs(PHYS.climbVel) > 0.5) return true;
+          return false;
+        }
+        window.isMotionPhysicsActive = isMotionPhysicsActive;
+
+        function wakeMotionPhysics() {
+          PHYS.lastTs = performance.now();
+          if (typeof syncCanvasLoop === 'function') syncCanvasLoop();
+        }
+        window.wakeMotionPhysics = wakeMotionPhysics;
+
+        function applyPhysicsToCockpitDials() {
+          const s = RT.sensors || {};
+          const dispHdg = ((PHYS.hdg % 360) + 360) % 360;
+          const hDeg = Math.round(dispHdg) % 360;
+          const card = degToCardinal(hDeg);
+          const hTag = (s.headingSrc === 1 && !RT.demoDrive) ? ' · MAG' : '';
+
+          // 1) Mechanical Liquid-Damped 3D Half-Cut Compass (Drive Card + Drive Modal)
+          // Use unwrapped -PHYS.hdg so crossing 359° <-> 0° NEVER flips backward!
+          const rotCss = `rotate(${(-PHYS.hdg).toFixed(2)}deg)`;
+          const dRing = document.getElementById('dCardCompassRing');
+          if (dRing) dRing.style.transform = rotCss;
+          const mRing = document.getElementById('dmCompassRing');
+          if (mRing) mRing.style.transform = rotCss;
+          const elHdg = document.getElementById('dCardHeading');
+          if (elHdg) elHdg.textContent = `${hDeg}° ${card}${hTag}`;
+          const mHdg = document.getElementById('dmHeading');
+          if (mHdg) mHdg.textContent = `${hDeg}° ${card}${hTag}`;
+
+          // 2) BIG All-in-One Integrated Cockpit Dial (Vehicle Card 'veh' + Vehicle Modal 'vm')
+          const latG = Math.max(-0.95, Math.min(0.95, PHYS.latG));
+          const lonG = Math.max(-0.95, Math.min(0.95, PHYS.lonG));
+          const zG = Math.max(0, Math.min(0.50, PHYS.zG));
+          const totalG = Math.sqrt(latG * latG + lonG * lonG);
+          const peakGVal = Math.max(Number((S.vehicleCare && S.vehicleCare.peakG) || 0), Number(s.peakG || 0), totalG);
+          const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : '#38bdf8');
+          const pitch = Math.max(-30, Math.min(30, PHYS.pitch));
+          const roll = Math.max(-30, Math.min(30, PHYS.roll));
+          const climb = PHYS.climb;
+
+          // Inner dial coords (center 130,130, max ball excursion 64px)
+          const hudGx = (130 + latG * 64).toFixed(1);
+          const hudGy = (130 - lonG * 64).toFixed(1);
+          const peakR = Math.min(72, Math.max(0, peakGVal * 64)).toFixed(1);
+
+          // Peripheral arc dashoffsets
+          const accFrac = lonG > 0.01 ? Math.min(1, lonG / 0.75) : 0;
+          const brkFrac = lonG < -0.01 ? Math.min(1, Math.abs(lonG) / 0.75) : 0;
+          const clbFrac = climb > 1.5 ? Math.min(1, climb / 120) : 0;
+          const dscFrac = climb < -1.5 ? Math.min(1, Math.abs(climb) / 120) : 0;
+          const zFrac = Math.min(1, zG / 0.30);
+          const zCol = zG >= 0.18 ? '#f43f5e' : (zG >= 0.08 ? '#f59e0b' : '#10b981');
+
+          const accOff = (HUD_WING_LEN * (1 - accFrac)).toFixed(1);
+          const brkOff = (HUD_WING_LEN * (1 - brkFrac)).toFixed(1);
+          const clbOff = (HUD_WING_LEN * (1 - clbFrac)).toFixed(1);
+          const dscOff = (HUD_WING_LEN * (1 - dscFrac)).toFixed(1);
+          const zOff   = (HUD_Z_LEN * (1 - zFrac)).toFixed(1);
+
+          const hdgShort = `${hDeg}° ${card}`;
+          const attTxt = `P ${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° · R ${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
+          const baroTxt = (s.hasBaro && s.baroHpa > 300)
+            ? `${s.baroHpa.toFixed(0)} hPa · ${climb >= 0 ? '+' : ''}${Math.round(climb)}m/m`
+            : `${fmtAlt(RT.altM)} · ${climb >= 0 ? '+' : ''}${Math.round(climb)}m/m`;
+          const horTf = `translate(130 130) rotate(${(-roll).toFixed(2)}) translate(0 ${(pitch * 2.1).toFixed(2)})`;
+          const rollPtrTf = `rotate(${roll.toFixed(2)} 130 130)`;
+          const hudCompTf = `rotate(${(-PHYS.hdg).toFixed(2)} 130 130)`;
+
+          ['veh', 'vm'].forEach(p => {
+            const cRing = document.getElementById(p + 'HudCompassRing');
+            if (!cRing) return;
+            cRing.setAttribute('transform', hudCompTf);
+            const horG = document.getElementById(p + 'HudHorizonG');
+            if (horG) horG.setAttribute('transform', horTf);
+            const rPtr = document.getElementById(p + 'HudRollPtr');
+            if (rPtr) rPtr.setAttribute('transform', rollPtrTf);
+            const dot = document.getElementById(p + 'GBallDot');
+            const glow = document.getElementById(p + 'GBallGlow');
+            const trail = document.getElementById(p + 'GTrail');
+            if (dot) { dot.setAttribute('cx', hudGx); dot.setAttribute('cy', hudGy); dot.setAttribute('fill', gCol); }
+            if (glow) { glow.setAttribute('cx', hudGx); glow.setAttribute('cy', hudGy); glow.setAttribute('fill', gCol); }
+            if (trail) { trail.setAttribute('x2', hudGx); trail.setAttribute('y2', hudGy); trail.setAttribute('stroke', gCol); }
+            const pkR = document.getElementById(p + 'HudPeakRing');
+            if (pkR) pkR.setAttribute('r', peakR);
+
+            const aa = document.getElementById(p + 'HudAccelArc');
+            if (aa) aa.setAttribute('stroke-dashoffset', accOff);
+            const ba = document.getElementById(p + 'HudBrakeArc');
+            if (ba) ba.setAttribute('stroke-dashoffset', brkOff);
+            const ca = document.getElementById(p + 'HudClimbArc');
+            if (ca) ca.setAttribute('stroke-dashoffset', clbOff);
+            const da = document.getElementById(p + 'HudDescArc');
+            if (da) da.setAttribute('stroke-dashoffset', dscOff);
+            const zl = document.getElementById(p + 'HudZArcL');
+            const zr = document.getElementById(p + 'HudZArcR');
+            if (zl) { zl.setAttribute('stroke-dashoffset', zOff); zl.setAttribute('stroke', zCol); }
+            if (zr) { zr.setAttribute('stroke-dashoffset', zOff); zr.setAttribute('stroke', zCol); }
+            const zt = document.getElementById(p + 'HudZTag');
+            if (zt) { zt.textContent = 'Z ' + zG.toFixed(2); zt.setAttribute('fill', zCol); }
+
+            const ht = document.getElementById(p + 'HudHdgTxt');
+            if (ht) ht.textContent = hdgShort;
+            const tg = document.getElementById(p + 'HudTotalG');
+            if (tg) { tg.textContent = totalG.toFixed(2) + ' G'; tg.setAttribute('fill', gCol); }
+            const ap = document.getElementById(p + 'HudAttPill');
+            if (ap) ap.textContent = attTxt;
+            const bp = document.getElementById(p + 'HudBaroPill');
+            if (bp) bp.textContent = baroTxt;
+          });
+
+          // 3) Side Telemetry Stack (Vehicle Card + Vehicle Modal)
+          const pedalTxt = lonG > 0.04 ? `Accel +${lonG.toFixed(2)}G` : (lonG < -0.04 ? `Brake ${lonG.toFixed(2)}G` : 'Coast 0.00G');
+          const pedalCol = lonG > 0.04 ? '#6ee7b7' : (lonG < -0.04 ? '#fda4af' : '#7dd3fc');
+          const climbRound = Math.round(climb);
+          const climbTxt = climbRound > 3 ? `▲ +${climbRound} m/m` : (climbRound < -3 ? `▼ ${climbRound} m/m` : 'Level 0 m/m');
+          const climbCol = climbRound > 3 ? '#6ee7b7' : (climbRound < -3 ? '#fdba74' : '#7dd3fc');
+          const baroSideTxt = (s.hasBaro && s.baroHpa > 300) ? `${s.baroHpa.toFixed(0)} hPa · ${fmtAlt(RT.altM)}` : fmtAlt(RT.altM);
+
+          ['veh', 'vm'].forEach(p => {
+            const sa = document.getElementById(p + 'SideAtt');
+            if (sa) sa.textContent = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° · ${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
+            const spEl = document.getElementById(p + 'SidePedal');
+            if (spEl) { spEl.textContent = pedalTxt; spEl.style.color = pedalCol; }
+            const sb = document.getElementById(p + 'SideBaro');
+            if (sb) sb.textContent = baroSideTxt;
+            const sc = document.getElementById(p + 'SideClimb');
+            if (sc) { sc.textContent = climbTxt; sc.style.color = climbCol; }
+            const sx = document.getElementById(p + 'SideX');
+            if (sx) sx.textContent = (p === 'vm') ? `${latG >= 0 ? '+' : ''}${latG.toFixed(2)} G` : `X ${latG >= 0 ? '+' : ''}${latG.toFixed(2)}`;
+            const sy = document.getElementById(p + 'SideY');
+            if (sy) sy.textContent = (p === 'vm') ? `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G` : `Y ${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
+            const sz = document.getElementById(p + 'SideZ');
+            if (sz) sz.textContent = (p === 'vm') ? `${zG.toFixed(2)} G` : `Z ${zG.toFixed(2)}`;
+          });
+
+          // 4) Standalone Drive 2D G-Force mini-card (60x60 box) smoothly synced to physics
+          const dDot = document.getElementById('drvGBallDot');
+          if (dDot) {
+            const dgx = (30 + latG * 22).toFixed(1);
+            const dgy = (30 - lonG * 22).toFixed(1);
+            dDot.setAttribute('cx', dgx); dDot.setAttribute('cy', dgy); dDot.setAttribute('fill', gCol);
+            const dGlow = document.getElementById('drvGBallGlow');
+            if (dGlow) { dGlow.setAttribute('cx', dgx); dGlow.setAttribute('cy', dgy); dGlow.setAttribute('fill', gCol); }
+            const dTrail = document.getElementById('drvGTrail');
+            if (dTrail) { dTrail.setAttribute('x2', dgx); dTrail.setAttribute('y2', dgy); dTrail.setAttribute('stroke', gCol); }
+          }
+        }
+
+        function stepMotionPhysicsFrame(nowMs) {
+          const s = RT.sensors || {};
+          if (!PHYS.ready) {
+            PHYS.ready = true;
+            PHYS.lastTs = nowMs;
+            PHYS.hdg = Number(RT.heading || 292);
+            PHYS.latG = Number(s.latG || 0);
+            PHYS.lonG = Number(s.lonG || 0);
+            PHYS.zG = computeTargetZ();
+            PHYS.pitch = Number(s.pitchDeg || 0);
+            PHYS.roll = Number(s.rollDeg || 0);
+            PHYS.climb = Number(s.climbMpm || 0);
+            applyPhysicsToCockpitDials();
+            return isMotionPhysicsActive();
+          }
+          const dt = Math.min(0.05, Math.max(0.004, (nowMs - PHYS.lastTs) / 1000));
+          PHYS.lastTs = nowMs;
+
+          // Liquid-damped mechanical compass: shortest angular path + spring-damper inertia & momentum
+          const targetHdg = Number(RT.heading || 0);
+          const hErr = (((targetHdg - PHYS.hdg) % 360) + 540) % 360 - 180;
+          const hAcc = 22.0 * hErr - 6.8 * PHYS.hdgVel; // damping ratio ~0.725 (silky liquid marine compass!)
+          PHYS.hdgVel += hAcc * dt;
+          PHYS.hdg += PHYS.hdgVel * dt;
+
+          // Smooth weighted-pendulum physics for G-ball, Horizon Pitch/Roll, Z-axis & Climb VSI
+          [PHYS.latG, PHYS.latVel]     = stepSpring(PHYS.latG,  PHYS.latVel,  Number(s.latG || 0),     48.0, 10.5, dt);
+          [PHYS.lonG, PHYS.lonVel]     = stepSpring(PHYS.lonG,  PHYS.lonVel,  Number(s.lonG || 0),     48.0, 10.5, dt);
+          [PHYS.zG,   PHYS.zVel]       = stepSpring(PHYS.zG,    PHYS.zVel,    computeTargetZ(),        24.0,  8.0, dt);
+          [PHYS.pitch, PHYS.pitchVel]  = stepSpring(PHYS.pitch, PHYS.pitchVel, Number(s.pitchDeg || 0), 28.0, 8.2, dt);
+          [PHYS.roll,  PHYS.rollVel]   = stepSpring(PHYS.roll,  PHYS.rollVel,  Number(s.rollDeg || 0),  28.0, 8.2, dt);
+          [PHYS.climb, PHYS.climbVel]  = stepSpring(PHYS.climb, PHYS.climbVel, Number(s.climbMpm || 0), 18.0, 7.2, dt);
+
+          applyPhysicsToCockpitDials();
+          return isMotionPhysicsActive();
+        }
+        window.stepMotionPhysicsFrame = stepMotionPhysicsFrame;
+
         function updateFastCockpitIndicators() {
           const s = RT.sensors;
           const sp = fmtSpeed(RT.speedKmh || 0);
-          const hDeg = Math.round(((RT.heading % 360) + 360) % 360);
-          const hTag = (s.headingSrc === 1 && !RT.demoDrive) ? ' · MAG' : '';
 
-          // 1) Zero-Lag Speedometer & 3D Half-Cut Compass (Card + Modal)
+          // 1) Zero-Lag Speedometer (Card + Modal) & Wake 60 fps Mechanical Compass/Dial Physics
           const elSpd = document.getElementById('dCardSpeed');
           if (elSpd) elSpd.textContent = sp.val;
-          const elHdg = document.getElementById('dCardHeading');
-          if (elHdg) elHdg.textContent = `${hDeg}° ${degToCardinal(hDeg)}${hTag}`;
-          const ring = document.getElementById('dCardCompassRing');
-          if (ring) ring.style.transform = `rotate(${-RT.heading}deg)`;
 
           const pct = Math.max(0, Math.min(1, (RT.speedKmh || 0) / SPEEDO_MAX_KMH));
           const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
@@ -18784,10 +19322,6 @@
           const mSp = document.getElementById('dmSpeedVal');
           if (mSp) {
             mSp.textContent = sp.val;
-            const mHdg = document.getElementById('dmHeading');
-            if (mHdg) mHdg.textContent = `${hDeg}° ${degToCardinal(hDeg)}${hTag}`;
-            const mRing = document.getElementById('dmCompassRing');
-            if (mRing) mRing.style.transform = `rotate(${-RT.heading}deg)`;
             const mArc = document.getElementById('dmSpeedArcPath');
             if (mArc) mArc.setAttribute('stroke-dashoffset', offsetStr);
             const mNdl = document.getElementById('dmSpeedNeedleG');
@@ -18803,24 +19337,17 @@
             if (mAlt) { mAlt.textContent = altStr; updateAltitudeSvg('modal', RT.altM); }
           }
 
-          // 2) 2D G-Force Radar (Vehicle Deck + Standalone Drive Radar)
+          wakeMotionPhysics();
+
+          // 2) Badges & Readouts for Vehicle + Standalone Drive G-Force Card
           const latG = Number(s.latG || 0);
           const lonG = Number(s.lonG || 0);
           const totalG = Number(s.totalG || 0);
-          const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : '#38bdf8');
-          const gx = (30 + Math.max(-0.95, Math.min(0.95, latG)) * 22).toFixed(1);
-          const gy = (30 - Math.max(-0.95, Math.min(0.95, lonG)) * 22).toFixed(1);
           const modeLabel = RT.demoDrive ? 'DEMO' : (s.imuMode === 2 ? 'IMU' : (s.imuMode === 1 ? 'ALIGN' : 'GPS'));
           const modeCls = 'imu-src-badge ' + (RT.demoDrive ? 'src-imu' : (s.imuMode === 2 ? 'src-imu' : (s.imuMode === 1 ? 'src-align' : 'src-gps')));
           const peakGVal = Math.max(Number(S.vehicleCare.peakG || 0), Number(s.peakG || 0));
 
           ['veh', 'drv'].forEach(p => {
-            const dot = document.getElementById(p + 'GBallDot');
-            const glow = document.getElementById(p + 'GBallGlow');
-            const trail = document.getElementById(p + 'GTrail');
-            if (dot) { dot.setAttribute('cx', gx); dot.setAttribute('cy', gy); dot.setAttribute('fill', gCol); }
-            if (glow) { glow.setAttribute('cx', gx); glow.setAttribute('cy', gy); glow.setAttribute('fill', gCol); }
-            if (trail) { trail.setAttribute('x2', gx); trail.setAttribute('y2', gy); trail.setAttribute('stroke', gCol); }
             const sb = document.getElementById(p + 'ImuSrcBadge');
             if (sb) { sb.textContent = modeLabel; sb.className = modeCls; }
             const gt = document.getElementById(p + 'GTotalVal');
@@ -18828,11 +19355,9 @@
             const gp = document.getElementById(p + 'GPeakVal');
             if (gp) gp.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
             const ga = document.getElementById(p + 'GAxesVal');
-            if (ga) ga.textContent = `L ${latG >= 0 ? '+' : ''}${latG.toFixed(2)} · F ${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
+            if (ga) ga.textContent = `X ${latG >= 0 ? '+' : ''}${latG.toFixed(2)} · Y ${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
           });
 
-          const sub = document.getElementById('vehHeroSub');
-          if (sub) sub.textContent = totalG.toFixed(2) + ' G • Trip ' + fmtDist(Number(RT.tripKm || 0));
           const pk = document.getElementById('vehPeakPill');
           if (pk) pk.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
 
@@ -18990,6 +19515,8 @@
         applySpacingVars();
         renderMatrix();
         updateFastCockpitIndicators();
+        applyPhysicsToCockpitDials();
+        wakeMotionPhysics();
         resetCardHeadAutoHideTimer();
         // Cold-boot handshake: notify native StandbyBridge immediately so frame-1 GPS & 15 Hz sensors stream right away
         if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.onCockpitReady === 'function') {
