@@ -9,6 +9,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -63,7 +64,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	 * index.html files depend on. Hot-updates declaring bridgeApi > BRIDGE_API_VERSION
 	 * are automatically blocked with an APK-upgrade notice.
 	 */
-	public static final int BRIDGE_API_VERSION = 3;
+	public static final int BRIDGE_API_VERSION = 4;
 
 	private static final String ASSET_PREFIX = "standby/";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
@@ -191,6 +192,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 					null);
 			if (isVis) {
 				pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
+				pushFastSensorsToWebView(telemetryEngine.buildFastSensorArgs());
 			}
 		});
 	}
@@ -217,6 +219,25 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	public void onTelemetryUpdated(@NonNull String telemetryJson, boolean hasCompletedQueue) {
 		if (!standbyOriginActive || !cockpitVisible) return;
 		pushTelemetrySnapshotToWebView(telemetryJson);
+	}
+
+	@Override
+	public void onFastSensorFrame(@NonNull String fastSensorArgs) {
+		if (!standbyOriginActive || !cockpitVisible) return;
+		pushFastSensorsToWebView(fastSensorArgs);
+	}
+
+	private void pushFastSensorsToWebView(@NonNull String fastSensorArgs) {
+		PermataWebView wv = webViewRef.get();
+		if (wv == null || !standbyOriginActive || !cockpitVisible) return;
+		wv.post(() -> {
+			PermataWebView view = webViewRef.get();
+			if (view == null || !standbyOriginActive || !cockpitVisible || !isStandbyUrl(view.getUrl())) return;
+			view.evaluateJavascript(
+					"if(window.PermataCockpit&&window.PermataCockpit.onFastSensors){window.PermataCockpit.onFastSensors("
+							+ fastSensorArgs + ");}",
+					null);
+		});
 	}
 
 	private void pushTelemetrySnapshotToWebView(@NonNull String telemetryJson) {
@@ -917,6 +938,49 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			WebBrowserFragment frag = fragmentRef.get();
 			if (frag != null) frag.resumeBackgroundWebPage();
 		});
+	}
+
+	/**
+	 * Cold-boot handshake called by index.html as soon as window.PermataCockpit is ready.
+	 * Eliminates missed initial GPS/IMU packets during Android Auto cold startup.
+	 */
+	@JavascriptInterface
+	public void onCockpitReady() {
+		if (!isTrustedOrigin()) return;
+		PermataWebView wv = webViewRef.get();
+		if (wv == null) return;
+		wv.post(() -> {
+			WebBrowserFragment frag = fragmentRef.get();
+			PermataWebView view = webViewRef.get();
+			boolean vis = (view != null && view.getVisibility() == View.VISIBLE) && (frag == null || (!frag.isHidden() && frag.isResumed()));
+			if (vis) {
+				onCockpitVisibilityChanged(true);
+			}
+		});
+	}
+
+	@JavascriptInterface
+	public void recalibrateImu() {
+		if (!isTrustedOrigin()) return;
+		telemetryEngine.recalibrateImu();
+	}
+
+	@JavascriptInterface
+	public void setImuEnabled(boolean enabled) {
+		if (!isTrustedOrigin()) return;
+		telemetryEngine.setImuEnabled(enabled);
+	}
+
+	@JavascriptInterface
+	public boolean isImuEnabled() {
+		if (!isTrustedOrigin()) return false;
+		return telemetryEngine.isImuEnabled();
+	}
+
+	@JavascriptInterface
+	public void resetPerfTimer() {
+		if (!isTrustedOrigin()) return;
+		telemetryEngine.resetPerfTimer();
 	}
 
 	// =========================================================================
