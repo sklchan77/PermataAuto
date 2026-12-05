@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.1","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.1 (Pure HTML Hot-Update for Bridge API v4): 60 fps liquid-damped mechanical compass physics (spring-damper inertia, momentum & seamless 359°-0° wraparound) across Drive 3D Compass & Vehicle Dial; redesigned BIG All-in-One Integrated Cockpit Telemetry Dial in Vehicle & Care unifying G-Force, X/Y/Z axes, Pitch, Roll, Compass, Accel/Brake, Barometer & Climb/Descent into one clear, easy-to-read glass-cockpit instrument."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.2","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.2 (Pure HTML Hot-Update for Bridge API v4): 10 elegant double-click color schemes & scenes for Vehicle G-Force Dial; 1x1 to 12x12 full-card mini-card resizing & 1-tap solo fill across all 6 Element Cards; automatic proportional content auto-scaling inside every mini-card; standalone reset buttons for every Element Card & Mini-Card plus Master Element & Master Mini-Card resets; fully consolidated, standardized 6-tab Cockpit Settings suite."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -4317,6 +4317,446 @@
       background: #f43f5e;
       color: #ffffff;
     }
+    /* =========================================================================
+       18. v3.9.2: MINI-CARD PROPORTIONAL AUTO-SCALING (1x1 -> 12x12),
+           10 G-FORCE SCENES, SOLO-FILL CONTROLS & STANDARDIZED SETTINGS UI
+       ========================================================================= */
+    .mini-card {
+      container-type: size;
+      --mc-scale: 1;
+    }
+    .veh-deck[data-gforce-interactive] {
+      cursor: pointer;
+      transition: border-color 0.2s ease, background 0.25s ease, box-shadow 0.2s ease;
+    }
+    .veh-deck[data-gforce-interactive]:hover {
+      border-color: var(--accent-border);
+      box-shadow: 0 0 18px var(--accent-glow);
+    }
+    .gforce-scene-pill {
+      position: absolute;
+      top: calc(4px * var(--mc-scale));
+      left: calc(5px * var(--mc-scale));
+      z-index: 4;
+      font-size: calc(8px * var(--mc-scale));
+      font-weight: 800;
+      padding: 1.5px 6px;
+      border-radius: 999px;
+      background: rgba(6, 10, 18, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: var(--text-secondary);
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .mini-solo-btn {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: rgba(56, 189, 248, 0.26);
+      border: 1px solid rgba(56, 189, 248, 0.65);
+      color: #e0f2fe;
+      font-size: 10.5px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 30;
+    }
+    .mini-solo-btn:hover {
+      background: #38bdf8;
+      color: #060911;
+    }
+
+    /* Proportional Content Auto-Sizing inside ALL Mini-Cards (1x1 to 12x12) */
+    /* Clock Mini-Cards */
+    .mini-card[data-mini-mod="clock"][data-mini-id="hero"] .digital-time {
+      font-size: calc(clamp(13px, min(25cqw, 64cqh), 138px) * var(--fs-overall) * var(--fs-clock)) !important;
+    }
+    .mini-card[data-mini-mod="clock"][data-mini-id="hero"] .digital-ampm {
+      font-size: calc(clamp(8px, min(6cqw, 18cqh), 24px) * var(--fs-overall) * var(--fs-clock)) !important;
+      padding: calc(2px * var(--mc-scale)) calc(6px * var(--mc-scale));
+    }
+    .mini-card[data-mini-mod="clock"][data-mini-id="hero"] .analog-svg-box {
+      height: min(94cqh, 94cqw) !important;
+      width: min(94cqh, 94cqw) !important;
+      max-width: 96cqw !important;
+      max-height: 96cqh !important;
+      min-width: 22px !important;
+    }
+    .mini-card[data-mini-mod="clock"][data-mini-id="pills"] .clock-meta-pill {
+      font-size: calc(10.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-clock)) !important;
+      padding: calc(2.5px * var(--mc-scale)) calc(7px * var(--mc-scale));
+    }
+    .mini-card[data-mini-mod="clock"][data-mini-id="pills"] .analog-date-big {
+      font-size: calc(14px * var(--mc-scale) * var(--fs-overall) * var(--fs-clock)) !important;
+    }
+    .mini-card[data-mini-mod="clock"][data-mini-id="pills"] .analog-sub-line {
+      font-size: calc(11.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-clock)) !important;
+    }
+    .mini-card[data-mini-mod="clock"][data-mini-id="footer"] .clock-date-line {
+      font-size: calc(12.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-clock)) !important;
+    }
+    .mini-card[data-mini-mod="clock"][data-mini-id="footer"] .clock-ethnic-subtle,
+    .mini-card[data-mini-mod="clock"][data-mini-id="footer"] .daylight-wrap,
+    .mini-card[data-mini-mod="clock"][data-mini-id="footer"] .dual-tz-pill {
+      font-size: calc(10.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-clock)) !important;
+    }
+
+    /* Weather Mini-Cards */
+    .mini-card[data-mini-mod="weather"][data-mini-id="hero"] .weather-anim-box {
+      width: clamp(22px, min(28cqw, 78cqh), 150px) !important;
+      height: clamp(22px, min(28cqw, 78cqh), 150px) !important;
+      border-radius: calc(14px * var(--mc-scale));
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="hero"] .weather-temp-big {
+      font-size: calc(clamp(16px, min(20cqw, 56cqh), 96px) * var(--fs-overall) * var(--fs-weather)) !important;
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="hero"] .weather-cond-label {
+      font-size: calc(13.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-weather)) !important;
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="hero"] .weather-feels-label,
+    .mini-card[data-mini-mod="weather"][data-mini-id="hero"] .w-hilo-pill,
+    .mini-card[data-mini-mod="weather"][data-mini-id="hero"] .w-sun-line {
+      font-size: calc(10.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-weather)) !important;
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="hourly"] .w-hr-icon {
+      width: calc(26px * var(--mc-scale)) !important;
+      height: calc(26px * var(--mc-scale)) !important;
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="hourly"] .w-hr-temp {
+      font-size: calc(13px * var(--mc-scale) * var(--fs-overall) * var(--fs-weather)) !important;
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="hourly"] .w-hr-time,
+    .mini-card[data-mini-mod="weather"][data-mini-id="hourly"] .w-hr-rainlbl {
+      font-size: calc(9.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-weather)) !important;
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="metrics"] .w-m-lbl {
+      font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-weather)) !important;
+    }
+    .mini-card[data-mini-mod="weather"][data-mini-id="metrics"] .w-m-val {
+      font-size: calc(12.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-weather)) !important;
+    }
+    .mini-card[data-mini-mod="weather"].mc-tall .weather-metrics-grid,
+    .mini-card[data-mini-mod="weather"].mc-compact .weather-metrics-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .mini-card[data-mini-mod="weather"].mc-tall .weather-hourly-mini,
+    .mini-card[data-mini-mod="weather"].mc-compact .weather-hourly-mini {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* Ethnic / Heritage Mini-Cards */
+    .mini-card[data-mini-mod="ethnic"] .ethnic-banner-kicker {
+      font-size: calc(10px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
+    }
+    .mini-card[data-mini-mod="ethnic"] .ethnic-banner-main {
+      font-size: calc(16px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
+    }
+    .mini-card[data-mini-mod="ethnic"] .ethnic-banner-badge {
+      font-size: calc(13px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
+      padding: calc(4px * var(--mc-scale)) calc(8px * var(--mc-scale));
+    }
+    .mini-card[data-mini-mod="ethnic"] .e-fact-k {
+      font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
+    }
+    .mini-card[data-mini-mod="ethnic"] .e-fact-v {
+      font-size: calc(11.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
+    }
+    .mini-card[data-mini-mod="ethnic"] .e-cell-k {
+      font-size: calc(9.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
+    }
+    .mini-card[data-mini-mod="ethnic"] .e-cell-v {
+      font-size: calc(11.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
+    }
+    .mini-card[data-mini-mod="ethnic"] .ethnic-chip {
+      font-size: calc(10.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-ethnic)) !important;
+    }
+    .mini-card[data-mini-mod="ethnic"].mc-tall .ethnic-grid-mini,
+    .mini-card[data-mini-mod="ethnic"].mc-compact .ethnic-grid-mini {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    /* Drive & Telemetry Mini-Cards */
+    .mini-card[data-mini-mod="drive"][data-mini-id="speedo"] .speed-dial-wrap {
+      width: min(94cqw, calc(84cqh * 1.1)) !important;
+      height: min(84cqh, calc(94cqw / 1.1)) !important;
+      max-width: 96cqw !important;
+      max-height: 86cqh !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="speedo"] .speed-val {
+      font-size: calc(clamp(14px, min(22cqw, 28cqh), 82px) * var(--fs-overall) * var(--fs-drive)) !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="speedo"] .speed-unit {
+      font-size: calc(clamp(7px, min(6cqw, 8cqh), 18px) * var(--fs-overall) * var(--fs-drive)) !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="speedo"] .drive-road-pill {
+      font-size: calc(10px * var(--mc-scale) * var(--fs-overall) * var(--fs-drive)) !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="globe"] .globe-canvas-wrap {
+      height: min(76cqh, 88cqw) !important;
+      width: min(76cqh, 88cqw) !important;
+      max-width: 94cqw !important;
+      max-height: 82cqh !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="globe"] .globe-canvas-wrap.map-rect {
+      width: 96% !important;
+      height: min(78cqh, 100%) !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="globe"] .globe-micro-lbl {
+      font-size: calc(9.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-drive)) !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="altitude"] .alt-svg-holder {
+      min-height: 18px;
+      height: 58cqh;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="altitude"] .alt-vis-val {
+      font-size: calc(12px * var(--mc-scale) * var(--fs-overall) * var(--fs-drive)) !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="altitude"] .alt-vis-head,
+    .mini-card[data-mini-mod="drive"][data-mini-id="altitude"] .alt-vis-zone {
+      font-size: calc(8.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-drive)) !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="compass"] .half-compass-viewport {
+      width: min(94cqw, calc(68cqh * 2.25)) !important;
+      max-height: 70cqh;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="compass"] .compass-heading-pill {
+      font-size: calc(11.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-drive)) !important;
+      padding: calc(2px * var(--mc-scale)) calc(8px * var(--mc-scale));
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="stats"] .d-stat-k {
+      font-size: calc(8.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-drive)) !important;
+    }
+    .mini-card[data-mini-mod="drive"][data-mini-id="stats"] .d-stat-v {
+      font-size: calc(12px * var(--mc-scale) * var(--fs-overall) * var(--fs-drive)) !important;
+    }
+    .mini-card[data-mini-mod="drive"].mc-tall .drive-mini-stats {
+      grid-template-columns: 1fr;
+    }
+
+    /* Shortcuts / Quick Launch Mini-Cards */
+    .mini-card[data-mini-mod="shortcuts"][data-mini-id="cats"] .sc-cat-btn {
+      font-size: calc(11px * var(--mc-scale) * var(--fs-overall) * var(--fs-shortcuts)) !important;
+      padding: calc(3.5px * var(--mc-scale)) calc(9px * var(--mc-scale));
+    }
+    .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-grid {
+      grid-template-columns: repeat(auto-fill, minmax(calc(clamp(54px, 92px * var(--mc-scale), 165px)), 1fr)) !important;
+    }
+    .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-tile {
+      min-height: calc(clamp(46px, 76px * var(--mc-scale), 135px)) !important;
+      padding: calc(7px * var(--mc-scale)) calc(5px * var(--mc-scale)) !important;
+      gap: calc(4px * var(--mc-scale)) !important;
+    }
+    .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-icon-box {
+      width: calc(clamp(22px, 38px * var(--mc-scale), 64px)) !important;
+      height: calc(clamp(22px, 38px * var(--mc-scale), 64px)) !important;
+    }
+    .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-name {
+      font-size: calc(11.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-shortcuts)) !important;
+    }
+    .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-sub {
+      font-size: calc(8.8px * var(--mc-scale) * var(--fs-overall) * var(--fs-shortcuts)) !important;
+    }
+
+    /* Vehicle & Care Mini-Cards (including BIG All-in-One G-Dial!) */
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-grade-line {
+      font-size: calc(12.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-peak-pill {
+      font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-k {
+      font-size: calc(7.8px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-v {
+      font-size: calc(10.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-xyz-item {
+      font-size: calc(8.6px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-ring-box {
+      width: calc(clamp(28px, 44px * var(--mc-scale), 76px)) !important;
+      height: calc(clamp(28px, 44px * var(--mc-scale), 76px)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-num {
+      font-size: calc(13px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-tag {
+      font-size: calc(7px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-k,
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-pct {
+      font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-v {
+      font-size: calc(12px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="actions"] .veh-act-btn {
+      font-size: calc(10px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
+    }
+    .mini-card[data-mini-mod="vehicle"].mc-tall .veh-actions,
+    .mini-card[data-mini-mod="vehicle"].mc-compact .veh-actions {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* IHU Sensor Mini-Cards (Both Drive & Vehicle) */
+    .mini-card .ihu-sensor-card {
+      padding: calc(5px * var(--mc-scale)) calc(7px * var(--mc-scale)) !important;
+      gap: calc(3px * var(--mc-scale)) !important;
+    }
+    .mini-card .ihu-title {
+      font-size: calc(9px * var(--mc-scale) * var(--fs-overall)) !important;
+    }
+    .mini-card .ihu-val-lg {
+      font-size: calc(14px * var(--mc-scale) * var(--fs-overall)) !important;
+    }
+    .mini-card .ihu-sub {
+      font-size: calc(9px * var(--mc-scale) * var(--fs-overall)) !important;
+    }
+    .mini-card .ihu-drv-g-svg {
+      height: min(74cqh, 52cqw) !important;
+      width: min(74cqh, 52cqw) !important;
+      max-width: 56cqw !important;
+    }
+    .mini-card .ihu-slope-svg {
+      width: calc(clamp(22px, 34px * var(--mc-scale), 76px)) !important;
+      height: calc(clamp(15px, 24px * var(--mc-scale), 54px)) !important;
+    }
+    .mini-card .ihu-pedal-track {
+      height: calc(clamp(6px, 11px * var(--mc-scale), 24px)) !important;
+    }
+    .mini-card .ihu-rough-track {
+      height: calc(clamp(5px, 9px * var(--mc-scale), 20px)) !important;
+    }
+
+    /* Micro Mode (1x1 or ultra-small slots): graceful declutter so primary figure stays crisp */
+    .mini-card.mc-micro .gforce-scene-pill,
+    .mini-card.mc-micro .inst-scene-badge,
+    .mini-card.mc-micro .alt-scene-pill,
+    .mini-card.mc-micro .drive-road-pill,
+    .mini-card.mc-micro .weather-right,
+    .mini-card.mc-micro .w-hr-rainbar,
+    .mini-card.mc-micro .w-hr-rainlbl,
+    .mini-card.mc-micro .sc-sub,
+    .mini-card.mc-micro .veh-bar-track,
+    .mini-card.mc-micro .daylight-track {
+      display: none !important;
+    }
+
+    /* Standardized Professional Settings UI Components */
+    .set-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 2px;
+    }
+    .set-sec-title {
+      font-size: calc(12px * var(--page-fs));
+      font-weight: 800;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .set-sec-sub {
+      font-size: calc(11px * var(--page-fs));
+      color: var(--text-secondary);
+    }
+    .set-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .set-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .set-row-lbl {
+      font-size: calc(13px * var(--page-fs));
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .set-row-desc {
+      font-size: calc(10.8px * var(--page-fs));
+      color: var(--text-secondary);
+      margin-top: 1px;
+    }
+    .set-elem-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-left-width: 4px;
+    }
+    .set-mini-group {
+      border-radius: 13px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .set-mini-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+      gap: 6px;
+    }
+    .set-mini-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      background: rgba(6, 10, 18, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .set-mini-item.is-on {
+      border-color: var(--accent-border);
+      background: rgba(56, 189, 248, 0.07);
+    }
+    .set-mini-btn {
+      height: 25px;
+      padding: 0 7px;
+      border-radius: 7px;
+      font-size: calc(10px * var(--page-fs));
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+    .set-mini-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .set-mini-btn.on { background: var(--accent); border-color: var(--accent); color: #060911; }
+    .set-mini-btn.rst:hover { background: rgba(245, 158, 11, 0.25); border-color: rgba(251, 191, 36, 0.65); color: #fde68a; }
+    .set-master-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 8px;
+    }
+    body.theme-light .set-mini-item,
+    body.theme-light .set-elem-row,
+    body.theme-light .set-mini-group {
+      background: rgba(15, 23, 42, 0.05);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
+
   </style>
 </head>
 <body>
@@ -4526,12 +4966,12 @@
                   </div>
                 </div>
                 <div class="modal-tabs" id="settingsTabs">
-                  <button type="button" class="m-tab active" data-stab="general">General &amp; Theme</button>
-                  <button type="button" class="m-tab" data-stab="backdrop">🎨 Backdrop</button>
-                  <button type="button" class="m-tab" data-stab="fonts">🔤 Fonts</button>
-                  <button type="button" class="m-tab" data-stab="units">Units &amp; Regions</button>
-                  <button type="button" class="m-tab" data-stab="modules">Modules &amp; Matrix</button>
-                  <button type="button" class="m-tab" data-stab="update">🔄 Update</button>
+                  <button type="button" class="m-tab active" data-stab="appearance">🎨 Appearance</button>
+                  <button type="button" class="m-tab" data-stab="layout">⊞ Layout &amp; Cards</button>
+                  <button type="button" class="m-tab" data-stab="fonts">🔤 Typography</button>
+                  <button type="button" class="m-tab" data-stab="regional">🌍 Regional &amp; Units</button>
+                  <button type="button" class="m-tab" data-stab="sensors">📡 Sensors &amp; Drive</button>
+                  <button type="button" class="m-tab" data-stab="system">🔄 System &amp; Update</button>
                 </div>
                 <div class="modal-body" id="settingsModalBody"></div>
               </div>
@@ -5757,6 +6197,7 @@
         speedoScene: 0,   // 0..9 (10 individual Speedometer scenes)
         compassScene: 0,  // 0..9 (10 individual 3D Half-Cut Compass scenes)
         globeScene: 0,    // 0..9 (10 individual Globe scenes)
+        gforceScene: 0,   // 0..9 (10 individual Vehicle G-Force Dial scenes)
         cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 }, // 0..23 standalone per card
         customPresets: [],
         poiCatOrder: [],  // Persisted user drag-and-drop sequence of the 25 POI categories
@@ -5765,8 +6206,12 @@
         miniLayouts: {},
         vehDialMigratedV391: true,
         miniVis: {
-          vehicle: { deck: true, care: true, actions: true, slope: false, pedal: false, rough: false, perf: false, baro: false },
-          drive:   { speedo: true, globe: true, altitude: true, compass: true, stats: true, gforce: false, slope: false, perf: false, pedal: false, baro: false, rough: false }
+          clock:     { hero: true, pills: true, footer: true },
+          weather:   { hero: true, hourly: true, metrics: true },
+          ethnic:    { banner: true, facts: true, schedule: true },
+          shortcuts: { cats: true, grid: true },
+          vehicle:   { deck: true, care: true, actions: true, slope: false, pedal: false, rough: false, perf: false, baro: false },
+          drive:     { speedo: true, globe: true, altitude: true, compass: true, stats: true, gforce: false, slope: false, perf: false, pedal: false, baro: false, rough: false }
         },
         imuEnabled: true,
         tripHistoryCleared: false,
@@ -5844,8 +6289,12 @@
               cardViews: Object.assign({}, JSON.parse(JSON.stringify(defaultState.cardViews)), parsed.cardViews || {}),
               miniLayouts: Object.assign({}, parsed.miniLayouts || {}),
               miniVis: {
-                vehicle: Object.assign({}, defaultState.miniVis.vehicle, (parsed.miniVis && parsed.miniVis.vehicle) || {}),
-                drive:   Object.assign({}, defaultState.miniVis.drive,   (parsed.miniVis && parsed.miniVis.drive)   || {})
+                clock:     Object.assign({}, defaultState.miniVis.clock,     (parsed.miniVis && parsed.miniVis.clock)     || {}),
+                weather:   Object.assign({}, defaultState.miniVis.weather,   (parsed.miniVis && parsed.miniVis.weather)   || {}),
+                ethnic:    Object.assign({}, defaultState.miniVis.ethnic,    (parsed.miniVis && parsed.miniVis.ethnic)    || {}),
+                shortcuts: Object.assign({}, defaultState.miniVis.shortcuts, (parsed.miniVis && parsed.miniVis.shortcuts) || {}),
+                vehicle:   Object.assign({}, defaultState.miniVis.vehicle,   (parsed.miniVis && parsed.miniVis.vehicle)   || {}),
+                drive:     Object.assign({}, defaultState.miniVis.drive,     (parsed.miniVis && parsed.miniVis.drive)     || {})
               }
             });
             // One-time seamless migration of legacy 12x4 layouts & customPresets to 12x8 grid
@@ -6037,7 +6486,7 @@
         calView: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
         calSel: { y: new Date().getFullYear(), m: new Date().getMonth(), d: new Date().getDate() },
         driveTab: 'cockpit',
-        settingsTab: 'general',
+        settingsTab: 'appearance',
         timerSec: 300,
         timerTotal: 300,
         timerRunning: false,
@@ -15196,7 +15645,7 @@
 
         // Settings modal
         const sTab = t.closest('#settingsTabs [data-stab]')?.dataset.stab;
-        if (sTab) { RT.settingsTab = sTab; if (sTab === 'update') refreshUpdaterBridgeState(RT.fbPath); renderSettingsModal(); return; }
+        if (sTab) { RT.settingsTab = sTab; if (sTab === 'system' || sTab === 'update') refreshUpdaterBridgeState(RT.fbPath); renderSettingsModal(); return; }
         if (t.id === 'setAutoTzToggle') { S.autoTzOn = !S.autoTzOn; saveState(); updateLiveClock(); renderSettingsModal(); return; }
         if (t.id === 'setCardHeadHideToggle') {
           S.cardTitleAutoHide = !S.cardTitleAutoHide;
@@ -15482,6 +15931,7 @@
         if (el.closest('[data-alt-interactive]')) return 'inst:alt';
         if (el.closest('[data-speedo-interactive]')) return 'inst:speedo';
         if (el.closest('[data-compass-interactive]')) return 'inst:compass';
+        if (el.closest('[data-gforce-interactive]')) return 'inst:gforce';
         const card = el.closest('.widget-card[data-mod]');
         if (card) return 'card:' + card.dataset.mod;
         return null;
@@ -15498,6 +15948,7 @@
         else if (targetKey === 'inst:speedo') cycleSpeedoScene();
         else if (targetKey === 'inst:compass') cycleCompassScene();
         else if (targetKey === 'inst:globe') cycleGlobeScene();
+        else if (targetKey === 'inst:gforce' && typeof cycleGForceScene === 'function') cycleGForceScene();
         else if (targetKey.startsWith('card:')) cycleCardTheme(targetKey.slice(5));
       }
 
@@ -16542,16 +16993,212 @@
           if (toastText) showToast(toastText);
         }
 
+        // =====================================================================
+        // v3.9.2: 10 ELEGANT COLOR SCHEMES & SCENES FOR VEHICLE G-FORCE DIAL
+        // Double-click the G-Force Dial (Card or Modal) to cycle all 10 scenes
+        // =====================================================================
+        const GFORCE_SCENES = [
+          {
+            id: 0, name: 'Sapphire Glass Cockpit', short: 'Sapphire', icon: '💎',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(56,189,248,0.20), transparent 56%), radial-gradient(circle at 85% 50%, rgba(16,185,129,0.14), transparent 55%), linear-gradient(155deg, rgba(14,24,44,0.92), rgba(5,10,20,0.97))',
+            cardBorder: 'rgba(56,189,248,0.42)',
+            shell0: '#162848', shell1: '#070f20', shell2: '#03060e',
+            bezel: 'rgba(56,189,248,0.52)', innerRim: 'rgba(186,230,253,0.46)',
+            sky0: '#0ea5e9', sky1: '#1e3a8a', grd0: '#065f46', grd1: '#020617',
+            horLine: 'rgba(56,189,248,0.82)', ringCol: 'rgba(56,189,248,0.30)',
+            northCol: '#f43f5e', cardCol: '#f8fafc', subCol: '#94a3b8', lubber: '#f43f5e',
+            acc0: '#10b981', acc1: '#38bdf8', brk0: '#f59e0b', brk1: '#f43f5e',
+            clb0: '#2dd4bf', clb1: '#4ade80', dsc0: '#fb923c', dsc1: '#f43f5e',
+            rollPtr: '#fde047', hdgCol: '#e0f2fe', attCol: '#bae6fd', baroCol: '#6ee7b7',
+            wingCol: 'rgba(248,250,252,0.82)', ballBase: '#38bdf8',
+            decor: '<circle cx="130" cy="130" r="74" fill="none" stroke="rgba(56,189,248,0.16)" stroke-width="1" stroke-dasharray="2 5"/>'
+          },
+          {
+            id: 1, name: 'Crimson Corsa Telemetry', short: 'Corsa', icon: '🏎',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(244,63,94,0.22), transparent 56%), radial-gradient(circle at 85% 50%, rgba(245,158,11,0.14), transparent 55%), linear-gradient(155deg, rgba(48,10,20,0.92), rgba(14,4,8,0.98))',
+            cardBorder: 'rgba(244,63,94,0.52)',
+            shell0: '#42101d', shell1: '#1c060c', shell2: '#090204',
+            bezel: 'rgba(251,113,133,0.58)', innerRim: 'rgba(254,205,211,0.48)',
+            sky0: '#e11d48', sky1: '#7f1d1d', grd0: '#451a03', grd1: '#090204',
+            horLine: 'rgba(253,224,71,0.82)', ringCol: 'rgba(251,113,133,0.32)',
+            northCol: '#fde047', cardCol: '#fff1f2', subCol: '#fda4af', lubber: '#fde047',
+            acc0: '#fbbf24', acc1: '#fde047', brk0: '#fb7185', brk1: '#e11d48',
+            clb0: '#fde047', clb1: '#fb923c', dsc0: '#f43f5e', dsc1: '#9f1239',
+            rollPtr: '#fde047', hdgCol: '#ffe4e6', attCol: '#fecdd3', baroCol: '#fde68a',
+            wingCol: 'rgba(254,240,138,0.88)', ballBase: '#fb7185',
+            decor: '<circle cx="130" cy="130" r="76" fill="none" stroke="rgba(244,63,94,0.32)" stroke-width="2" stroke-dasharray="10 5"/>'
+          },
+          {
+            id: 2, name: 'Emerald Touring GT', short: 'Emerald', icon: '💚',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(16,185,129,0.22), transparent 56%), radial-gradient(circle at 85% 50%, rgba(20,184,166,0.14), transparent 55%), linear-gradient(155deg, rgba(6,44,36,0.92), rgba(3,16,15,0.97))',
+            cardBorder: 'rgba(52,211,153,0.50)',
+            shell0: '#0f3d33', shell1: '#061f1a', shell2: '#020c0a',
+            bezel: 'rgba(52,211,153,0.56)', innerRim: 'rgba(167,243,208,0.48)',
+            sky0: '#14b8a6', sky1: '#0f766e', grd0: '#14532d', grd1: '#020c0a',
+            horLine: 'rgba(110,231,183,0.84)', ringCol: 'rgba(52,211,153,0.30)',
+            northCol: '#bef264', cardCol: '#ecfdf5', subCol: '#6ee7b7', lubber: '#bef264',
+            acc0: '#34d399', acc1: '#bef264', brk0: '#fbbf24', brk1: '#f97316',
+            clb0: '#2dd4bf', clb1: '#a3e635', dsc0: '#f59e0b', dsc1: '#ef4444',
+            rollPtr: '#bef264', hdgCol: '#d1fae5', attCol: '#a7f3d0', baroCol: '#bef264',
+            wingCol: 'rgba(209,250,229,0.88)', ballBase: '#34d399',
+            decor: '<polygon points="130,54 196,92 196,168 130,206 64,168 64,92" fill="none" stroke="rgba(52,211,153,0.24)" stroke-width="1.2"/>'
+          },
+          {
+            id: 3, name: 'Champagne Gold Chronometer', short: 'Gold', icon: '👑',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(251,191,36,0.20), transparent 56%), radial-gradient(circle at 85% 50%, rgba(217,119,6,0.14), transparent 55%), linear-gradient(155deg, rgba(46,31,10,0.92), rgba(14,10,4,0.98))',
+            cardBorder: 'rgba(251,191,36,0.54)',
+            shell0: '#3c290c', shell1: '#1b1206', shell2: '#090602',
+            bezel: 'rgba(251,191,36,0.60)', innerRim: 'rgba(254,243,199,0.50)',
+            sky0: '#d97706', sky1: '#78350f', grd0: '#422006', grd1: '#090602',
+            horLine: 'rgba(253,230,138,0.84)', ringCol: 'rgba(251,191,36,0.32)',
+            northCol: '#fb7185', cardCol: '#fef9c3', subCol: '#e5c07b', lubber: '#fbbf24',
+            acc0: '#fde68a', acc1: '#fbbf24', brk0: '#fb923c', brk1: '#e11d48',
+            clb0: '#fef08a', clb1: '#34d399', dsc0: '#f59e0b', dsc1: '#dc2626',
+            rollPtr: '#fef08a', hdgCol: '#fef3c7', attCol: '#fde68a', baroCol: '#fcd34d',
+            wingCol: 'rgba(254,249,195,0.88)', ballBase: '#fbbf24',
+            decor: '<circle cx="130" cy="130" r="76" fill="none" stroke="rgba(251,191,36,0.28)" stroke-width="1.2" stroke-dasharray="2 3"/>'
+          },
+          {
+            id: 4, name: 'Cyber Synthwave HUD', short: 'Cyber', icon: '⚡',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(232,121,249,0.22), transparent 56%), radial-gradient(circle at 85% 50%, rgba(34,211,238,0.16), transparent 55%), linear-gradient(155deg, rgba(38,12,68,0.92), rgba(11,5,26,0.98))',
+            cardBorder: 'rgba(232,121,249,0.56)',
+            shell0: '#2d115e', shell1: '#14072c', shell2: '#070212',
+            bezel: 'rgba(232,121,249,0.62)', innerRim: 'rgba(103,232,249,0.56)',
+            sky0: '#a855f7', sky1: '#4c1d95', grd0: '#164e63', grd1: '#070212',
+            horLine: 'rgba(34,211,238,0.88)', ringCol: 'rgba(232,121,249,0.34)',
+            northCol: '#22d3ee', cardCol: '#fdf4ff', subCol: '#e879f9', lubber: '#22d3ee',
+            acc0: '#22d3ee', acc1: '#a855f7', brk0: '#ec4899', brk1: '#f43f5e',
+            clb0: '#22d3ee', clb1: '#34d399', dsc0: '#e879f9', dsc1: '#f43f5e',
+            rollPtr: '#22d3ee', hdgCol: '#cffafe', attCol: '#f5d0fe', baroCol: '#67e8f9',
+            wingCol: 'rgba(103,232,249,0.90)', ballBase: '#22d3ee',
+            decor: '<polygon points="130,52 208,130 130,208 52,130" fill="none" stroke="rgba(232,121,249,0.26)" stroke-width="1.2"/>'
+          },
+          {
+            id: 5, name: 'Arctic Frost Titanium', short: 'Frost', icon: '❄',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(186,230,253,0.22), transparent 56%), radial-gradient(circle at 85% 50%, rgba(125,211,252,0.14), transparent 55%), linear-gradient(155deg, rgba(16,42,68,0.92), rgba(7,16,30,0.97))',
+            cardBorder: 'rgba(186,230,253,0.52)',
+            shell0: '#1c3c60', shell1: '#0c1f36', shell2: '#050e1c',
+            bezel: 'rgba(186,230,253,0.58)', innerRim: 'rgba(240,249,255,0.54)',
+            sky0: '#7dd3fc', sky1: '#1d4ed8', grd0: '#1e3a5f', grd1: '#050e1c',
+            horLine: 'rgba(224,242,254,0.88)', ringCol: 'rgba(186,230,253,0.34)',
+            northCol: '#38bdf8', cardCol: '#f0f9ff', subCol: '#bae6fd', lubber: '#7dd3fc',
+            acc0: '#e0f2fe', acc1: '#38bdf8', brk0: '#818cf8', brk1: '#f43f5e',
+            clb0: '#a5f3fc', clb1: '#7dd3fc', dsc0: '#a78bfa', dsc1: '#f472b6',
+            rollPtr: '#f0f9ff', hdgCol: '#f0f9ff', attCol: '#bae6fd', baroCol: '#a5f3fc',
+            wingCol: 'rgba(240,249,255,0.90)', ballBase: '#7dd3fc',
+            decor: '<polygon points="130,56 144,116 204,130 144,144 130,204 116,144 56,130 116,116" fill="none" stroke="rgba(186,230,253,0.22)" stroke-width="1"/>'
+          },
+          {
+            id: 6, name: 'Obsidian Stealth Carbon', short: 'Stealth', icon: '🖤',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(251,146,60,0.16), transparent 56%), linear-gradient(155deg, rgba(22,26,34,0.95), rgba(4,6,10,0.99))',
+            cardBorder: 'rgba(148,163,184,0.44)',
+            shell0: '#1f2530', shell1: '#0f1218', shell2: '#040507',
+            bezel: 'rgba(148,163,184,0.52)', innerRim: 'rgba(203,213,225,0.40)',
+            sky0: '#475569', sky1: '#1e293b', grd0: '#1c1917', grd1: '#040507',
+            horLine: 'rgba(251,146,60,0.85)', ringCol: 'rgba(148,163,184,0.28)',
+            northCol: '#fb923c', cardCol: '#f8fafc', subCol: '#94a3b8', lubber: '#fb923c',
+            acc0: '#94a3b8', acc1: '#e2e8f0', brk0: '#fb923c', brk1: '#ef4444',
+            clb0: '#cbd5e1', clb1: '#4ade80', dsc0: '#fb923c', dsc1: '#dc2626',
+            rollPtr: '#fb923c', hdgCol: '#f8fafc', attCol: '#cbd5e1', baroCol: '#fdba74',
+            wingCol: 'rgba(251,146,60,0.90)', ballBase: '#fb923c',
+            decor: '<circle cx="130" cy="130" r="75" fill="none" stroke="rgba(251,146,60,0.24)" stroke-width="1.2" stroke-dasharray="14 6"/>'
+          },
+          {
+            id: 7, name: 'Amalfi Sunset Copper', short: 'Amalfi', icon: '🌅',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(251,146,60,0.22), transparent 56%), radial-gradient(circle at 85% 50%, rgba(244,63,94,0.14), transparent 55%), linear-gradient(155deg, rgba(66,22,22,0.92), rgba(20,8,14,0.97))',
+            cardBorder: 'rgba(251,146,60,0.52)',
+            shell0: '#4b1f22', shell1: '#230d14', shell2: '#0c0408',
+            bezel: 'rgba(251,146,60,0.58)', innerRim: 'rgba(254,215,170,0.48)',
+            sky0: '#fb923c', sky1: '#be123c', grd0: '#4c1d95', grd1: '#0c0408',
+            horLine: 'rgba(253,224,71,0.85)', ringCol: 'rgba(251,146,60,0.32)',
+            northCol: '#fde047', cardCol: '#fff7ed', subCol: '#fdba74', lubber: '#fde047',
+            acc0: '#fde047', acc1: '#fb923c', brk0: '#f43f5e', brk1: '#a855f7',
+            clb0: '#fde68a', clb1: '#fb923c', dsc0: '#f472b6', dsc1: '#e11d48',
+            rollPtr: '#fde047', hdgCol: '#ffedd5', attCol: '#fed7aa', baroCol: '#fde68a',
+            wingCol: 'rgba(254,240,138,0.88)', ballBase: '#fb923c',
+            decor: '<circle cx="130" cy="130" r="54" fill="rgba(251,146,60,0.08)" stroke="rgba(253,224,71,0.26)" stroke-width="1.2"/>'
+          },
+          {
+            id: 8, name: 'Kyoto Sakura Twilight', short: 'Sakura', icon: '🌸',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(244,114,182,0.22), transparent 56%), radial-gradient(circle at 85% 50%, rgba(192,132,252,0.16), transparent 55%), linear-gradient(155deg, rgba(52,16,44,0.92), rgba(16,6,22,0.97))',
+            cardBorder: 'rgba(244,114,182,0.52)',
+            shell0: '#411535', shell1: '#1d091c', shell2: '#09030b',
+            bezel: 'rgba(244,114,182,0.58)', innerRim: 'rgba(252,231,243,0.48)',
+            sky0: '#f472b6', sky1: '#7e22ce', grd0: '#4a044e', grd1: '#09030b',
+            horLine: 'rgba(251,207,232,0.86)', ringCol: 'rgba(244,114,182,0.32)',
+            northCol: '#fbcfe8', cardCol: '#fdf2f8', subCol: '#f9a8d4', lubber: '#f472b6',
+            acc0: '#fbcfe8', acc1: '#c084fc', brk0: '#fb7185', brk1: '#e11d48',
+            clb0: '#f9a8d4', clb1: '#a855f7', dsc0: '#fda4af', dsc1: '#be123c',
+            rollPtr: '#fde68a', hdgCol: '#fdf2f8', attCol: '#fbcfe8', baroCol: '#f9a8d4',
+            wingCol: 'rgba(253,242,248,0.88)', ballBase: '#f472b6',
+            decor: '<circle cx="130" cy="130" r="72" fill="none" stroke="rgba(244,114,182,0.28)" stroke-width="1.3" stroke-dasharray="4 4"/>'
+          },
+          {
+            id: 9, name: 'Abyssal Biolume Sonar', short: 'Sonar', icon: '🌊',
+            cardBg: 'radial-gradient(circle at 26% 50%, rgba(34,211,238,0.22), transparent 56%), radial-gradient(circle at 85% 50%, rgba(45,212,191,0.16), transparent 55%), linear-gradient(155deg, rgba(5,40,56,0.92), rgba(2,14,26,0.98))',
+            cardBorder: 'rgba(34,211,238,0.52)',
+            shell0: '#0a3a4e', shell1: '#041c29', shell2: '#010910',
+            bezel: 'rgba(34,211,238,0.58)', innerRim: 'rgba(165,243,252,0.50)',
+            sky0: '#06b6d4', sky1: '#0c4a6e', grd0: '#115e59', grd1: '#010910',
+            horLine: 'rgba(103,232,249,0.88)', ringCol: 'rgba(34,211,238,0.34)',
+            northCol: '#4ade80', cardCol: '#ecfeff', subCol: '#67e8f9', lubber: '#4ade80',
+            acc0: '#67e8f9', acc1: '#4ade80', brk0: '#fbbf24', brk1: '#f43f5e',
+            clb0: '#22d3ee', clb1: '#34d399', dsc0: '#fb923c', dsc1: '#f43f5e',
+            rollPtr: '#4ade80', hdgCol: '#cffafe', attCol: '#a5f3fc', baroCol: '#6ee7b7',
+            wingCol: 'rgba(165,243,252,0.90)', ballBase: '#22d3ee',
+            decor: '<circle cx="130" cy="130" r="52" fill="none" stroke="rgba(34,211,238,0.24)" stroke-width="1"/><circle cx="130" cy="130" r="76" fill="none" stroke="rgba(45,212,191,0.20)" stroke-width="1"/>'
+          }
+        ];
+        window.GFORCE_SCENES = GFORCE_SCENES;
+
+        function getGForceScene() {
+          const idx = ((Number(S.gforceScene) || 0) % GFORCE_SCENES.length + GFORCE_SCENES.length) % GFORCE_SCENES.length;
+          return GFORCE_SCENES[idx];
+        }
+        window.getGForceScene = getGForceScene;
+
+        function applyGForceSceneToDom() {
+          const sc = getGForceScene();
+          const deck = document.getElementById('vehCardDeck');
+          if (deck) {
+            deck.style.background = sc.cardBg;
+            deck.style.borderColor = sc.cardBorder;
+          }
+          const cardSvgBox = document.getElementById('vehDialSvgBox');
+          if (cardSvgBox) cardSvgBox.innerHTML = buildIntegratedVehicleDialSvg('veh');
+          const cPill = document.getElementById('vehGForceScenePill');
+          if (cPill) cPill.textContent = sc.icon + ' ' + sc.short;
+
+          const vmWrap = document.getElementById('vmDialWrap');
+          if (vmWrap) vmWrap.innerHTML = buildIntegratedVehicleDialSvg('vm');
+          const vmPill = document.getElementById('vmGForceScenePill');
+          if (vmPill) vmPill.textContent = `${sc.icon} ${sc.name} (2× click)`;
+
+          if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
+        }
+        window.applyGForceSceneToDom = applyGForceSceneToDom;
+
+        function cycleGForceScene() {
+          S.gforceScene = ((Number(S.gforceScene) || 0) + 1) % GFORCE_SCENES.length;
+          saveState();
+          applyGForceSceneToDom();
+          const sc = getGForceScene();
+          showToast(`${sc.icon} G-Force Dial (${sc.id + 1}/10): ${sc.name}`);
+        }
+        window.cycleGForceScene = cycleGForceScene;
+
         const HUD_WING_LEN = 88.03;
         const HUD_Z_LEN = 44.02;
 
         function buildIntegratedVehicleDialSvg(p) {
+          const sc = getGForceScene();
+          const uid = p + '_' + sc.id;
           const cTicks = [];
           const cLabels = [
-            [0, 'N', '#f43f5e', 11.5], [45, 'NE', '#94a3b8', 7.2],
-            [90, 'E', '#f8fafc', 10.5], [135, 'SE', '#94a3b8', 7.2],
-            [180, 'S', '#f8fafc', 10.5], [225, 'SW', '#94a3b8', 7.2],
-            [270, 'W', '#f8fafc', 10.5], [315, 'NW', '#94a3b8', 7.2]
+            [0, 'N', sc.northCol, 11.5], [45, 'NE', sc.subCol, 7.2],
+            [90, 'E', sc.cardCol, 10.5], [135, 'SE', sc.subCol, 7.2],
+            [180, 'S', sc.cardCol, 10.5], [225, 'SW', sc.subCol, 7.2],
+            [270, 'W', sc.cardCol, 10.5], [315, 'NW', sc.subCol, 7.2]
           ];
           for (let i = 0; i < 36; i++) {
             const deg = i * 10;
@@ -16564,8 +17211,9 @@
             const y1 = (130 + r1 * Math.sin(rad)).toFixed(1);
             const x2 = (130 + r2 * Math.cos(rad)).toFixed(1);
             const y2 = (130 + r2 * Math.sin(rad)).toFixed(1);
-            const stroke = deg === 0 ? '#f43f5e' : (isCard ? '#e2e8f0' : (isMaj ? 'rgba(148,163,184,0.65)' : 'rgba(148,163,184,0.28)'));
-            cTicks.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${isCard ? 2 : (isMaj ? 1.3 : 0.9)}" stroke-linecap="round"/>`);
+            const stroke = deg === 0 ? sc.northCol : (isCard ? sc.cardCol : sc.subCol);
+            const op = deg === 0 ? 1 : (isCard ? 0.92 : (isMaj ? 0.62 : 0.28));
+            cTicks.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-opacity="${op}" stroke-width="${isCard ? 2 : (isMaj ? 1.3 : 0.9)}" stroke-linecap="round"/>`);
           }
           const cLblEls = cLabels.map(([deg, txt, col, sz]) => {
             const rad = (deg - 90) * Math.PI / 180;
@@ -16577,139 +17225,122 @@
           const rollTicks = [-30, -20, -10, 0, 10, 20, 30].map(a => {
             const rad = (a - 90) * Math.PI / 180;
             const r1 = a === 0 ? 73 : 75, r2 = 82;
-            return `<line x1="${(130 + r1 * Math.cos(rad)).toFixed(1)}" y1="${(130 + r1 * Math.sin(rad)).toFixed(1)}" x2="${(130 + r2 * Math.cos(rad)).toFixed(1)}" y2="${(130 + r2 * Math.sin(rad)).toFixed(1)}" stroke="${a === 0 ? '#fde047' : 'rgba(226,232,240,0.45)'}" stroke-width="${a === 0 ? 1.8 : 1.1}" stroke-linecap="round"/>`;
+            return `<line x1="${(130 + r1 * Math.cos(rad)).toFixed(1)}" y1="${(130 + r1 * Math.sin(rad)).toFixed(1)}" x2="${(130 + r2 * Math.cos(rad)).toFixed(1)}" y2="${(130 + r2 * Math.sin(rad)).toFixed(1)}" stroke="${a === 0 ? sc.rollPtr : 'rgba(226,232,240,0.45)'}" stroke-width="${a === 0 ? 1.8 : 1.1}" stroke-linecap="round"/>`;
           }).join('');
 
           const pitchLines = [-20, -10, 10, 20].map(deg => {
             const y = (-deg * 2.1).toFixed(1);
             const w = Math.abs(deg) === 20 ? 22 : 16;
-            const col = deg > 0 ? 'rgba(125,211,252,0.58)' : 'rgba(110,231,183,0.55)';
-            return `<line x1="${-w}" y1="${y}" x2="${w}" y2="${y}" stroke="${col}" stroke-width="1.1" stroke-linecap="round"/><text x="${w + 4}" y="${(Number(y) + 2.8).toFixed(1)}" fill="${col}" font-size="6.8" font-weight="800">${deg > 0 ? '+' + deg : deg}°</text>`;
+            const col = deg > 0 ? sc.attCol : sc.baroCol;
+            return `<line x1="${-w}" y1="${y}" x2="${w}" y2="${y}" stroke="${col}" stroke-opacity="0.62" stroke-width="1.1" stroke-linecap="round"/><text x="${w + 4}" y="${(Number(y) + 2.8).toFixed(1)}" fill="${col}" fill-opacity="0.72" font-size="6.8" font-weight="800">${deg > 0 ? '+' + deg : deg}°</text>`;
           }).join('');
 
           return `<svg viewBox="0 0 260 260" preserveAspectRatio="xMidYMid meet">
             <defs>
-              <radialGradient id="${p}HudShell" cx="50%" cy="40%" r="58%">
-                <stop offset="0%" stop-color="#14233e"/>
-                <stop offset="72%" stop-color="#070e1d"/>
-                <stop offset="100%" stop-color="#03060e"/>
+              <radialGradient id="${uid}Shell" cx="50%" cy="40%" r="58%">
+                <stop offset="0%" stop-color="${sc.shell0}"/>
+                <stop offset="72%" stop-color="${sc.shell1}"/>
+                <stop offset="100%" stop-color="${sc.shell2}"/>
               </radialGradient>
-              <linearGradient id="${p}HudSky" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.34"/>
-                <stop offset="100%" stop-color="#1e3a8a" stop-opacity="0.22"/>
+              <linearGradient id="${uid}Sky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="${sc.sky0}" stop-opacity="0.38"/>
+                <stop offset="100%" stop-color="${sc.sky1}" stop-opacity="0.24"/>
               </linearGradient>
-              <linearGradient id="${p}HudGround" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#065f46" stop-opacity="0.36"/>
-                <stop offset="100%" stop-color="#020617" stop-opacity="0.72"/>
+              <linearGradient id="${uid}Grd" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="${sc.grd0}" stop-opacity="0.40"/>
+                <stop offset="100%" stop-color="${sc.grd1}" stop-opacity="0.76"/>
               </linearGradient>
-              <linearGradient id="${p}AccGrad" x1="0" y1="1" x2="0" y2="0">
-                <stop offset="0%" stop-color="#10b981"/>
-                <stop offset="100%" stop-color="#38bdf8"/>
+              <linearGradient id="${uid}Acc" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0%" stop-color="${sc.acc0}"/>
+                <stop offset="100%" stop-color="${sc.acc1}"/>
               </linearGradient>
-              <linearGradient id="${p}BrkGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#f59e0b"/>
-                <stop offset="100%" stop-color="#f43f5e"/>
+              <linearGradient id="${uid}Brk" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="${sc.brk0}"/>
+                <stop offset="100%" stop-color="${sc.brk1}"/>
               </linearGradient>
-              <linearGradient id="${p}ClbGrad" x1="0" y1="1" x2="0" y2="0">
-                <stop offset="0%" stop-color="#2dd4bf"/>
-                <stop offset="100%" stop-color="#4ade80"/>
+              <linearGradient id="${uid}Clb" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0%" stop-color="${sc.clb0}"/>
+                <stop offset="100%" stop-color="${sc.clb1}"/>
               </linearGradient>
-              <linearGradient id="${p}DscGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#fb923c"/>
-                <stop offset="100%" stop-color="#f43f5e"/>
+              <linearGradient id="${uid}Dsc" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="${sc.dsc0}"/>
+                <stop offset="100%" stop-color="${sc.dsc1}"/>
               </linearGradient>
-              <clipPath id="${p}HudInnerClip">
+              <clipPath id="${uid}Clip">
                 <circle cx="130" cy="130" r="83"/>
               </clipPath>
             </defs>
 
-            <!-- Outer Glass-Cockpit Bezel -->
-            <circle cx="130" cy="130" r="127" fill="url(#${p}HudShell)" stroke="rgba(56,189,248,0.44)" stroke-width="2"/>
-            <circle cx="130" cy="130" r="106.5" fill="rgba(4,8,18,0.84)" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+            <circle cx="130" cy="130" r="127" fill="url(#${uid}Shell)" stroke="${sc.bezel}" stroke-width="2.2"/>
+            <circle cx="130" cy="130" r="106.5" fill="rgba(4,8,18,0.84)" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
 
-            <!-- 1) OUTER LIQUID-DAMPED MECHANICAL COMPASS RING -->
             <g id="${p}HudCompassRing" transform="rotate(0 130 130)">
               ${cTicks.join('')}
               ${cLblEls}
             </g>
-            <!-- Fixed 12 o'clock Compass Lubber Triangle -->
-            <polygon points="130,19 125.2,9.5 134.8,9.5" fill="#f43f5e" stroke="#fff" stroke-width="0.7"/>
+            <polygon points="130,19 125.2,9.5 134.8,9.5" fill="${sc.lubber}" stroke="#fff" stroke-width="0.7"/>
 
-            <!-- 2) LEFT WING ARC: ACCEL (+Y Green/Cyan) & BRAKE (-Y Amber/Red) -->
             <path d="M 33.00 130.00 A 97 97 0 0 1 70.28 53.56" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="7.5" stroke-linecap="round"/>
-            <path id="${p}HudAccelArc" d="M 33.00 130.00 A 97 97 0 0 1 70.28 53.56" fill="none" stroke="url(#${p}AccGrad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
+            <path id="${p}HudAccelArc" d="M 33.00 130.00 A 97 97 0 0 1 70.28 53.56" fill="none" stroke="url(#${uid}Acc)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
             <path d="M 33.00 130.00 A 97 97 0 0 0 70.28 206.44" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="7.5" stroke-linecap="round"/>
-            <path id="${p}HudBrakeArc" d="M 33.00 130.00 A 97 97 0 0 0 70.28 206.44" fill="none" stroke="url(#${p}BrkGrad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
+            <path id="${p}HudBrakeArc" d="M 33.00 130.00 A 97 97 0 0 0 70.28 206.44" fill="none" stroke="url(#${uid}Brk)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
             <line x1="27" y1="130" x2="39" y2="130" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
-            <text x="58" y="64" text-anchor="middle" fill="#6ee7b7" font-size="7.4" font-weight="900">ACC</text>
-            <text x="58" y="201" text-anchor="middle" fill="#fda4af" font-size="7.4" font-weight="900">BRK</text>
+            <text x="58" y="64" text-anchor="middle" fill="${sc.acc1}" font-size="7.4" font-weight="900">ACC</text>
+            <text x="58" y="201" text-anchor="middle" fill="${sc.brk1}" font-size="7.4" font-weight="900">BRK</text>
 
-            <!-- 3) RIGHT WING ARC: CLIMB (▲ Green) & DESCENT (▼ Amber/Red) + BARO -->
             <path d="M 227.00 130.00 A 97 97 0 0 0 189.72 53.56" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="7.5" stroke-linecap="round"/>
-            <path id="${p}HudClimbArc" d="M 227.00 130.00 A 97 97 0 0 0 189.72 53.56" fill="none" stroke="url(#${p}ClbGrad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
+            <path id="${p}HudClimbArc" d="M 227.00 130.00 A 97 97 0 0 0 189.72 53.56" fill="none" stroke="url(#${uid}Clb)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
             <path d="M 227.00 130.00 A 97 97 0 0 1 189.72 206.44" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="7.5" stroke-linecap="round"/>
-            <path id="${p}HudDescArc" d="M 227.00 130.00 A 97 97 0 0 1 189.72 206.44" fill="none" stroke="url(#${p}DscGrad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
+            <path id="${p}HudDescArc" d="M 227.00 130.00 A 97 97 0 0 1 189.72 206.44" fill="none" stroke="url(#${uid}Dsc)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="88.03" stroke-dashoffset="88.03"/>
             <line x1="221" y1="130" x2="233" y2="130" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
-            <text x="202" y="64" text-anchor="middle" fill="#6ee7b7" font-size="7.2" font-weight="900">▲CLB</text>
-            <text x="202" y="201" text-anchor="middle" fill="#fdba74" font-size="7.2" font-weight="900">▼DSC</text>
+            <text x="202" y="64" text-anchor="middle" fill="${sc.clb1}" font-size="7.2" font-weight="900">▲CLB</text>
+            <text x="202" y="201" text-anchor="middle" fill="${sc.dsc0}" font-size="7.2" font-weight="900">▼DSC</text>
 
-            <!-- 4) BOTTOM ARC: Z-AXIS VERTICAL SUSPENSION / BUMP METER -->
             <path d="M 130.00 227.00 A 97 97 0 0 1 87.48 217.18" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="6.5" stroke-linecap="round"/>
             <path d="M 130.00 227.00 A 97 97 0 0 0 172.52 217.18" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="6.5" stroke-linecap="round"/>
             <path id="${p}HudZArcL" d="M 130.00 227.00 A 97 97 0 0 1 87.48 217.18" fill="none" stroke="#10b981" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="44.02" stroke-dashoffset="44.02"/>
             <path id="${p}HudZArcR" d="M 130.00 227.00 A 97 97 0 0 0 172.52 217.18" fill="none" stroke="#10b981" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="44.02" stroke-dashoffset="44.02"/>
-            <rect x="115" y="220" width="30" height="13" rx="6.5" fill="rgba(4,8,18,0.92)" stroke="rgba(251,191,36,0.45)" stroke-width="0.9"/>
-            <text id="${p}HudZTag" x="130" y="229.2" text-anchor="middle" fill="#fde68a" font-size="7.8" font-weight="900">Z 0.00</text>
+            <rect x="115" y="220" width="30" height="13" rx="6.5" fill="rgba(4,8,18,0.92)" stroke="${sc.bezel}" stroke-width="0.9"/>
+            <text id="${p}HudZTag" x="130" y="229.2" text-anchor="middle" fill="${sc.rollPtr}" font-size="7.8" font-weight="900">Z 0.00</text>
 
-            <!-- 5) INNER ARTIFICIAL HORIZON (PITCH + ROLL) & 2D G-FORCE RADAR (X + Y) -->
-            <g clip-path="url(#${p}HudInnerClip)">
-              <!-- Dynamic Tilting Sky/Ground Attitude Horizon -->
+            <g clip-path="url(#${uid}Clip)">
               <g id="${p}HudHorizonG" transform="translate(130 130) rotate(0) translate(0 0)">
-                <rect x="-150" y="-150" width="300" height="150" fill="url(#${p}HudSky)"/>
-                <rect x="-150" y="0" width="300" height="150" fill="url(#${p}HudGround)"/>
-                <line x1="-140" y1="0" x2="140" y2="0" stroke="rgba(56,189,248,0.75)" stroke-width="1.6"/>
+                <rect x="-150" y="-150" width="300" height="150" fill="url(#${uid}Sky)"/>
+                <rect x="-150" y="0" width="300" height="150" fill="url(#${uid}Grd)"/>
+                <line x1="-140" y1="0" x2="140" y2="0" stroke="${sc.horLine}" stroke-width="1.6"/>
                 ${pitchLines}
               </g>
-
-              <!-- 2D G-Force Concentric Target Rings (0.25G / 0.50G / 0.75G) & X/Y Axes -->
-              <circle cx="130" cy="130" r="64" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="0.9" stroke-dasharray="3 3"/>
-              <circle cx="130" cy="130" r="42" fill="none" stroke="rgba(56,189,248,0.24)" stroke-width="0.95" stroke-dasharray="2 3"/>
-              <circle cx="130" cy="130" r="20" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="0.9"/>
+              ${sc.decor}
+              <circle cx="130" cy="130" r="64" fill="none" stroke="${sc.ringCol}" stroke-width="0.9" stroke-dasharray="3 3"/>
+              <circle cx="130" cy="130" r="42" fill="none" stroke="${sc.ringCol}" stroke-width="0.95" stroke-dasharray="2 3"/>
+              <circle cx="130" cy="130" r="20" fill="none" stroke="${sc.ringCol}" stroke-width="0.9"/>
               <line x1="56" y1="130" x2="204" y2="130" stroke="rgba(148,163,184,0.18)" stroke-width="0.9"/>
               <line x1="130" y1="56" x2="130" y2="204" stroke="rgba(148,163,184,0.18)" stroke-width="0.9"/>
 
-              <!-- Peak G Ghost Ring -->
-              <circle id="${p}HudPeakRing" cx="130" cy="130" r="0" fill="none" stroke="rgba(251,191,36,0.45)" stroke-width="1.2" stroke-dasharray="3 3"/>
-
-              <!-- Roll Bank Scale & Live Roll Pointer -->
+              <circle id="${p}HudPeakRing" cx="130" cy="130" r="0" fill="none" stroke="${sc.rollPtr}" stroke-opacity="0.50" stroke-width="1.2" stroke-dasharray="3 3"/>
               ${rollTicks}
               <g id="${p}HudRollPtr" transform="rotate(0 130 130)">
-                <polygon points="130,52 126.2,59 133.8,59" fill="#fde047"/>
+                <polygon points="130,52 126.2,59 133.8,59" fill="${sc.rollPtr}"/>
               </g>
 
-              <!-- Fixed Center Car Reference Wings -->
-              <path d="M 102 130 L 118 130 L 122 134 M 158 130 L 142 130 L 138 134" fill="none" stroke="rgba(248,250,252,0.80)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <circle cx="130" cy="130" r="2.2" fill="#f8fafc" opacity="0.85"/>
+              <path d="M 102 130 L 118 130 L 122 134 M 158 130 L 142 130 L 138 134" fill="none" stroke="${sc.wingCol}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="130" cy="130" r="2.2" fill="${sc.wingCol}"/>
 
-              <!-- Live 2D G-Force Vector Trail + Glowing Ball (X=Lateral, Y=Accel/Brake) -->
-              <line id="${p}GTrail" x1="130" y1="130" x2="130" y2="130" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round" opacity="0.78"/>
-              <circle id="${p}GBallGlow" cx="130" cy="130" r="14" fill="#38bdf8" opacity="0.26"/>
-              <circle id="${p}GBallDot" cx="130" cy="130" r="6.8" fill="#38bdf8" stroke="#ffffff" stroke-width="1.8"/>
+              <line id="${p}GTrail" x1="130" y1="130" x2="130" y2="130" stroke="${sc.ballBase}" stroke-width="3.2" stroke-linecap="round" opacity="0.78"/>
+              <circle id="${p}GBallGlow" cx="130" cy="130" r="14" fill="${sc.ballBase}" opacity="0.26"/>
+              <circle id="${p}GBallDot" cx="130" cy="130" r="6.8" fill="${sc.ballBase}" stroke="#ffffff" stroke-width="1.8"/>
 
-              <!-- Top-Inner Heading + Source Capsule -->
-              <rect x="94" y="61" width="72" height="16" rx="8" fill="rgba(4,8,18,0.78)" stroke="rgba(56,189,248,0.38)" stroke-width="0.9"/>
-              <text id="${p}HudHdgTxt" x="130" y="72.2" text-anchor="middle" fill="#e0f2fe" font-size="8.8" font-weight="900">292° WNW</text>
+              <rect x="94" y="61" width="72" height="16" rx="8" fill="rgba(4,8,18,0.80)" stroke="${sc.bezel}" stroke-width="0.9"/>
+              <text id="${p}HudHdgTxt" x="130" y="72.2" text-anchor="middle" fill="${sc.hdgCol}" font-size="8.8" font-weight="900">292° WNW</text>
 
-              <!-- Center-Lower Bold Total G Readout + Pitch/Roll & Baro Chips -->
-              <rect x="95" y="150" width="70" height="22" rx="11" fill="rgba(4,8,18,0.82)" stroke="rgba(56,189,248,0.45)" stroke-width="1"/>
-              <text id="${p}HudTotalG" x="130" y="165" text-anchor="middle" fill="#f8fafc" font-size="13.5" font-weight="900">0.00 G</text>
+              <rect x="95" y="150" width="70" height="22" rx="11" fill="rgba(4,8,18,0.84)" stroke="${sc.bezel}" stroke-width="1"/>
+              <text id="${p}HudTotalG" x="130" y="165" text-anchor="middle" fill="${sc.cardCol}" font-size="13.5" font-weight="900">0.00 G</text>
 
-              <text id="${p}HudAttPill" x="130" y="185" text-anchor="middle" fill="#bae6fd" font-size="8.0" font-weight="800">P 0.0° · R 0.0°</text>
-              <text id="${p}HudBaroPill" x="130" y="197" text-anchor="middle" fill="#6ee7b7" font-size="7.6" font-weight="800">-- hPa · 0m/m</text>
+              <text id="${p}HudAttPill" x="130" y="185" text-anchor="middle" fill="${sc.attCol}" font-size="8.0" font-weight="800">P 0.0° · R 0.0°</text>
+              <text id="${p}HudBaroPill" x="130" y="197" text-anchor="middle" fill="${sc.baroCol}" font-size="7.6" font-weight="800">-- hPa · 0m/m</text>
             </g>
 
-            <!-- Inner Glass Sphere Rim -->
-            <circle cx="130" cy="130" r="83.5" fill="none" stroke="rgba(186,230,253,0.42)" stroke-width="1.5"/>
+            <circle cx="130" cy="130" r="83.5" fill="none" stroke="${sc.innerRim}" stroke-width="1.5"/>
           </svg>`;
         }
         window.buildIntegratedVehicleDialSvg = buildIntegratedVehicleDialSvg;
@@ -16745,8 +17376,9 @@
               </div>
             </div>
             <div class="veh-body" id="vehCardBody">
-              <div class="veh-deck">
-                <div class="veh-radar-box" title="All-in-One Motion Telemetry Dial: G-Force, Pitch, Roll, Compass, Accel/Brake, Barometer, Climb/Descent &amp; X/Y/Z">
+              <div class="veh-deck" id="vehCardDeck" data-gforce-interactive="1" style="background:${getGForceScene().cardBg};border-color:${getGForceScene().cardBorder};" title="Double-click to cycle 10 G-Force Dial Color Schemes &amp; Scenes">
+                <span class="gforce-scene-pill" id="vehGForceScenePill">${getGForceScene().icon} ${getGForceScene().short}</span>
+                <div class="veh-radar-box" id="vehDialSvgBox">
                   ${buildIntegratedVehicleDialSvg('veh')}
                 </div>
                 <div class="veh-hud-side">
@@ -17196,7 +17828,7 @@
             out[mid] = {
               c: (sv && typeof sv.c === 'number') ? Math.max(1, Math.min(12, sv.c)) : d.c,
               r: (sv && typeof sv.r === 'number') ? Math.max(1, Math.min(12, sv.r)) : d.r,
-              w: (sv && typeof sv.w === 'number') ? Math.max(2, Math.min(12, sv.w)) : d.w,
+              w: (sv && typeof sv.w === 'number') ? Math.max(1, Math.min(12, sv.w)) : d.w,
               h: (sv && typeof sv.h === 'number') ? Math.max(1, Math.min(12, sv.h)) : d.h,
               prio: d.prio, minW: d.minW, minH: d.minH, label: d.label
             };
@@ -17216,6 +17848,66 @@
           saveState();
         }
 
+        const ALL_MINI_META = {
+          clock: [
+            { id: 'hero',   icon: '🕒', label: 'Time Display',   refW: 250, refH: 120 },
+            { id: 'pills',  icon: '✨', label: 'Sweep & Alerts', refW: 250, refH: 42 },
+            { id: 'footer', icon: '📅', label: 'Date & Dual TZ', refW: 250, refH: 52 }
+          ],
+          weather: [
+            { id: 'hero',    icon: '🌤', label: 'Current Weather', refW: 250, refH: 94 },
+            { id: 'hourly',  icon: '⏱', label: 'Hourly Strip',    refW: 250, refH: 74 },
+            { id: 'metrics', icon: '💧', label: 'Climate Metrics', refW: 250, refH: 54 }
+          ],
+          ethnic: [
+            { id: 'banner',   icon: '🕌', label: 'Heritage Banner',  refW: 250, refH: 66 },
+            { id: 'facts',    icon: '📜', label: 'Daily Almanac',    refW: 250, refH: 70 },
+            { id: 'schedule', icon: '🗓', label: 'Schedule / Chips', refW: 250, refH: 62 }
+          ],
+          shortcuts: [
+            { id: 'cats', icon: '🏷', label: 'Categories', refW: 260, refH: 38 },
+            { id: 'grid', icon: '🚀', label: 'App Tiles',  refW: 260, refH: 185 }
+          ],
+          drive: [
+            { id: 'speedo',   icon: '🏎', label: 'Speedometer',       refW: 175, refH: 165, sceneKey: 'speedoScene' },
+            { id: 'globe',    icon: '🌍', label: '3D GPS Globe',      refW: 125, refH: 112, sceneKey: 'globeScene' },
+            { id: 'altitude', icon: '🏔', label: 'Altitude',          refW: 72,  refH: 112, sceneKey: 'altitudeScene' },
+            { id: 'compass',  icon: '🧭', label: '3D Compass',        refW: 165, refH: 82,  sceneKey: 'compassScene' },
+            { id: 'stats',    icon: '🛣', label: 'Trip Stats',        refW: 260, refH: 42 },
+            { id: 'gforce',   icon: '🎯', label: '2D G-Force',        refW: 155, refH: 78 },
+            { id: 'slope',    icon: '⛰', label: 'Pitch & Roll',      refW: 155, refH: 74 },
+            { id: 'perf',     icon: '⏱', label: '0–100 Launch',      refW: 155, refH: 74 },
+            { id: 'pedal',    icon: '🚦', label: 'Accel / Brake Bar', refW: 155, refH: 68 },
+            { id: 'baro',     icon: '🌡', label: 'Baro & Climb',      refW: 155, refH: 68 },
+            { id: 'rough',    icon: '〰', label: 'Road Roughness',    refW: 155, refH: 68 }
+          ],
+          vehicle: [
+            { id: 'deck',    icon: '🎯', label: 'All-in-One G-Dial', refW: 265, refH: 145, sceneKey: 'gforceScene' },
+            { id: 'care',    icon: '🔧', label: 'Service & Care',    refW: 255, refH: 72 },
+            { id: 'actions', icon: '⚡', label: 'Quick Actions',     refW: 255, refH: 40 },
+            { id: 'slope',   icon: '⛰', label: 'Pitch & Roll',      refW: 155, refH: 74 },
+            { id: 'pedal',   icon: '🚦', label: 'Accel / Brake Bar', refW: 155, refH: 68 },
+            { id: 'rough',   icon: '〰', label: 'Road Roughness',    refW: 155, refH: 68 },
+            { id: 'perf',    icon: '⏱', label: '0–100 Launch',      refW: 155, refH: 74 },
+            { id: 'baro',    icon: '🌡', label: 'Baro & Climb',      refW: 155, refH: 68 }
+          ]
+        };
+        const IHU_SENSOR_META = { vehicle: ALL_MINI_META.vehicle, drive: ALL_MINI_META.drive };
+
+        function isMiniVisible(modId, miniId) {
+          if (!DEFAULT_MINI_LAYOUTS[modId] || !DEFAULT_MINI_LAYOUTS[modId][miniId]) return false;
+          if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+          if (!S.miniVis[modId]) S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId] || {});
+          const v = S.miniVis[modId][miniId];
+          if (typeof v === 'boolean') return v;
+          const dv = defaultState.miniVis[modId] ? defaultState.miniVis[modId][miniId] : true;
+          return dv !== false;
+        }
+
+        function getVisibleMiniIds(modId) {
+          return (ALL_MINI_META[modId] || []).map(x => x.id).filter(id => isMiniVisible(modId, id));
+        }
+
         function createMiniCardEl(modId, miniId, cfg, childNodes) {
           const el = document.createElement('div');
           el.className = 'mini-card';
@@ -17227,50 +17919,67 @@
 
           const ov = document.createElement('div');
           ov.className = 'mini-edit-overlay';
-          const canHide = (modId === 'vehicle' || modId === 'drive') && cfg.prio > 1;
-          ov.innerHTML = `<span class="mini-edit-pill">✥ ${esc(cfg.label)} (${cfg.w}×${cfg.h})</span>${canHide ? `<button type="button" class="mini-hide-btn" data-mini-hide="${modId}:${miniId}" title="Hide this mini-card">✕</button>` : ''}<div class="mini-resize-handle" data-mini-resize="${modId}:${miniId}" title="Drag to resize mini-card">⤡</div>`;
+          const visCount = getVisibleMiniIds(modId).length;
+          const canHide = visCount > 1;
+          ov.innerHTML = `<button type="button" class="mini-solo-btn" data-mini-solo="${modId}:${miniId}" title="Expand to fill 100% of Element Card (12×12)">⤢</button><span class="mini-edit-pill">✥ ${esc(cfg.label)} (${cfg.w}×${cfg.h})</span>${canHide ? `<button type="button" class="mini-hide-btn" data-mini-hide="${modId}:${miniId}" title="Hide this mini-card">✕</button>` : ''}<div class="mini-resize-handle" data-mini-resize="${modId}:${miniId}" title="Drag to resize mini-card (1×1 to 12×12)">⤡</div>`;
           el.appendChild(ov);
           return el;
         }
 
-        const IHU_SENSOR_META = {
-          vehicle: [
-            { id: 'deck',    icon: '🎯', label: 'G-Force & Eco' },
-            { id: 'care',    icon: '🔧', label: 'Service & Care' },
-            { id: 'actions', icon: '⚡', label: 'Quick Actions' },
-            { id: 'slope',   icon: '⛰', label: 'Pitch & Roll' },
-            { id: 'pedal',   icon: '🚦', label: 'Accel / Brake Bar' },
-            { id: 'rough',   icon: '〰', label: 'Road Roughness' },
-            { id: 'perf',    icon: '⏱', label: '0–100 Launch' },
-            { id: 'baro',    icon: '🧭', label: 'Baro & Climb' }
-          ],
-          drive: [
-            { id: 'speedo',   icon: '🏎', label: 'Speedometer' },
-            { id: 'globe',    icon: '🌍', label: '3D GPS Globe' },
-            { id: 'altitude', icon: '🏔', label: 'Altitude' },
-            { id: 'compass',  icon: '🧭', label: '3D Compass' },
-            { id: 'stats',    icon: '🛣', label: 'Trip Stats' },
-            { id: 'gforce',   icon: '🎯', label: '2D G-Force' },
-            { id: 'slope',    icon: '⛰', label: 'Pitch & Roll' },
-            { id: 'perf',     icon: '⏱', label: '0–100 Launch' },
-            { id: 'pedal',    icon: '🚦', label: 'Accel / Brake Bar' },
-            { id: 'baro',     icon: '🧭', label: 'Baro & Climb' },
-            { id: 'rough',    icon: '〰', label: 'Road Roughness' }
-          ]
-        };
-
-        function isMiniVisible(modId, miniId) {
-          if (modId !== 'vehicle' && modId !== 'drive') return true;
+        function soloFillMiniCard(modId, miniId) {
+          if (!DEFAULT_MINI_LAYOUTS[modId] || !DEFAULT_MINI_LAYOUTS[modId][miniId]) return;
           if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
-          if (!S.miniVis[modId]) S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId]);
-          return S.miniVis[modId][miniId] !== false;
+          if (!S.miniVis[modId]) S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId] || {});
+          Object.keys(DEFAULT_MINI_LAYOUTS[modId]).forEach(k => {
+            S.miniVis[modId][k] = (k === miniId);
+          });
+          const lay = getMiniLayoutForMod(modId);
+          lay[miniId].c = 1; lay[miniId].r = 1; lay[miniId].w = 12; lay[miniId].h = 12;
+          saveMiniLayoutForMod(modId, lay);
+          renderMatrix();
+          if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+          refreshAllSettingsAndModals();
+          const meta = (ALL_MINI_META[modId] || []).find(x => x.id === miniId);
+          showToast(`⤢ ${meta ? meta.label : miniId} expanded to 100% (12×12)`);
         }
 
         function autoPackMiniLayoutForMod(modId) {
-          if (modId !== 'vehicle' && modId !== 'drive') return;
           const def = DEFAULT_MINI_LAYOUTS[modId];
-          const visIds = IHU_SENSOR_META[modId].map(x => x.id).filter(id => isMiniVisible(modId, id));
+          if (!def) return;
+          const visIds = getVisibleMiniIds(modId);
           if (!visIds.length) return;
+
+          // If only 1 mini-card is visible, expand it to fill the full 12x12 Element Card!
+          if (visIds.length === 1) {
+            if (!S.miniLayouts) S.miniLayouts = {};
+            const lay = getMiniLayoutForMod(modId);
+            lay[visIds[0]] = Object.assign({}, lay[visIds[0]], { c: 1, r: 1, w: 12, h: 12 });
+            saveMiniLayoutForMod(modId, lay);
+            return;
+          }
+
+          if (modId !== 'vehicle' && modId !== 'drive') {
+            const defSet = Object.keys(defaultState.miniVis[modId] || {}).filter(k => defaultState.miniVis[modId][k]);
+            if (visIds.length === defSet.length && visIds.every(k => defSet.includes(k))) {
+              if (S.miniLayouts && S.miniLayouts[modId]) delete S.miniLayouts[modId];
+              saveState();
+              return;
+            }
+            const packed = {};
+            let rCur = 1;
+            const totalDefH = visIds.reduce((acc, id) => acc + (def[id] ? def[id].h : 4), 0);
+            visIds.forEach((id, idx) => {
+              const h = (idx === visIds.length - 1)
+                ? Math.max(1, 13 - rCur)
+                : Math.max(1, Math.min(12 - rCur, Math.round(((def[id] ? def[id].h : 4) / Math.max(1, totalDefH)) * 12)));
+              packed[id] = { c: 1, r: rCur, w: 12, h };
+              rCur += h;
+            });
+            if (!S.miniLayouts) S.miniLayouts = {};
+            S.miniLayouts[modId] = Object.assign({}, S.miniLayouts[modId] || {}, packed);
+            saveState();
+            return;
+          }
 
           // If exact default set is active, restore clean hand-crafted defaults
           const defSet = Object.keys(defaultState.miniVis[modId]).filter(k => defaultState.miniVis[modId][k]);
@@ -17545,9 +18254,12 @@
             const pillWrap = document.createElement('div');
             pillWrap.style.cssText = 'width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;';
             pillNodes.forEach(n => pillWrap.appendChild(n));
-            body.appendChild(createMiniCardEl('clock', 'hero', lay.hero, [heroWrap]));
-            body.appendChild(createMiniCardEl('clock', 'pills', lay.pills, [pillWrap]));
-            if (footer) body.appendChild(createMiniCardEl('clock', 'footer', lay.footer, [footer]));
+            if (isMiniVisible('clock', 'hero')) body.appendChild(createMiniCardEl('clock', 'hero', lay.hero, [heroWrap]));
+            if (isMiniVisible('clock', 'pills')) body.appendChild(createMiniCardEl('clock', 'pills', lay.pills, [pillWrap]));
+            if (footer) {
+              if (isMiniVisible('clock', 'footer')) body.appendChild(createMiniCardEl('clock', 'footer', lay.footer, [footer]));
+              else footer.remove();
+            }
           } else if (modId === 'weather') {
             const body = inner.querySelector('.weather-body');
             if (!body || body.classList.contains('mini-grid-host')) return;
@@ -17555,9 +18267,18 @@
             const hourly = body.querySelector('.weather-hourly-mini');
             const metrics = body.querySelector('.weather-metrics-grid');
             body.classList.add('mini-grid-host');
-            if (hero) body.appendChild(createMiniCardEl('weather', 'hero', lay.hero, [hero]));
-            if (hourly) body.appendChild(createMiniCardEl('weather', 'hourly', lay.hourly, [hourly]));
-            if (metrics) body.appendChild(createMiniCardEl('weather', 'metrics', lay.metrics, [metrics]));
+            if (hero) {
+              if (isMiniVisible('weather', 'hero')) body.appendChild(createMiniCardEl('weather', 'hero', lay.hero, [hero]));
+              else hero.remove();
+            }
+            if (hourly) {
+              if (isMiniVisible('weather', 'hourly')) body.appendChild(createMiniCardEl('weather', 'hourly', lay.hourly, [hourly]));
+              else hourly.remove();
+            }
+            if (metrics) {
+              if (isMiniVisible('weather', 'metrics')) body.appendChild(createMiniCardEl('weather', 'metrics', lay.metrics, [metrics]));
+              else metrics.remove();
+            }
           } else if (modId === 'drive') {
             const body = inner.querySelector('.drive-body');
             if (!body || body.classList.contains('mini-grid-host')) return;
@@ -17591,11 +18312,17 @@
             const mgr = body.querySelector('.sc-manage-bar');
             const grid = body.querySelector('.sc-grid');
             body.classList.add('mini-grid-host');
-            if (cats) body.appendChild(createMiniCardEl('shortcuts', 'cats', lay.cats, [cats]));
+            if (cats) {
+              if (isMiniVisible('shortcuts', 'cats')) body.appendChild(createMiniCardEl('shortcuts', 'cats', lay.cats, [cats]));
+              else cats.remove();
+            }
             const gNodes = [];
             if (mgr) gNodes.push(mgr);
             if (grid) gNodes.push(grid);
-            if (gNodes.length) body.appendChild(createMiniCardEl('shortcuts', 'grid', lay.grid, gNodes));
+            if (gNodes.length) {
+              if (isMiniVisible('shortcuts', 'grid')) body.appendChild(createMiniCardEl('shortcuts', 'grid', lay.grid, gNodes));
+              else gNodes.forEach(n => n.remove());
+            }
           } else if (modId === 'vehicle') {
             const body = inner.querySelector('.veh-body');
             if (!body || body.classList.contains('mini-grid-host')) return;
@@ -17625,13 +18352,52 @@
             body.classList.add('mini-grid-host');
             const bNodes = [banner];
             if (prog) bNodes.push(prog);
-            body.appendChild(createMiniCardEl('ethnic', 'banner', lay.banner, bNodes));
-            if (facts) body.appendChild(createMiniCardEl('ethnic', 'facts', lay.facts, [facts]));
-            if (sched) body.appendChild(createMiniCardEl('ethnic', 'schedule', lay.schedule, [sched]));
+            if (isMiniVisible('ethnic', 'banner')) body.appendChild(createMiniCardEl('ethnic', 'banner', lay.banner, bNodes));
+            else bNodes.forEach(n => n.remove());
+            if (facts) {
+              if (isMiniVisible('ethnic', 'facts')) body.appendChild(createMiniCardEl('ethnic', 'facts', lay.facts, [facts]));
+              else facts.remove();
+            }
+            if (sched) {
+              if (isMiniVisible('ethnic', 'schedule')) body.appendChild(createMiniCardEl('ethnic', 'schedule', lay.schedule, [sched]));
+              else sched.remove();
+            }
           }
         }
 
-        // Strict Zero-Overlap Auto-Fit Engine: Shows every mini-card that fits cleanly, hides any that cannot fit!
+        // =====================================================================
+        // v3.9.2: PROPORTIONAL MINI-CARD CONTENT AUTO-SCALING (1x1 -> 12x12)
+        // Computes --mc-scale & density classes per mini-card on every resize
+        // =====================================================================
+        function updateMiniCardContentFit(card) {
+          if (!card) return;
+          const modId = card.getAttribute('data-mod');
+          const host = card.querySelector('.mini-grid-host');
+          if (!host) return;
+          const metaList = ALL_MINI_META[modId] || [];
+          host.querySelectorAll(':scope > .mini-card').forEach(mc => {
+            if (mc.classList.contains('mini-auto-hidden')) return;
+            const mid = mc.getAttribute('data-mini-id');
+            const rect = mc.getBoundingClientRect();
+            const w = rect.width || 0;
+            const h = rect.height || 0;
+            if (w < 8 || h < 8) return;
+            const meta = metaList.find(x => x.id === mid) || { refW: 180, refH: 90 };
+            const sx = w / (meta.refW || 180);
+            const sy = h / (meta.refH || 90);
+            const sc = Math.max(0.38, Math.min(2.25, Math.min(sx, sy)));
+            mc.style.setProperty('--mc-scale', sc.toFixed(3));
+            const minDim = Math.min(w, h);
+            const ratio = w / Math.max(1, h);
+            mc.classList.toggle('mc-micro', minDim < 58);
+            mc.classList.toggle('mc-compact', minDim >= 58 && minDim < 102);
+            mc.classList.toggle('mc-wide', ratio > 1.80);
+            mc.classList.toggle('mc-tall', ratio < 0.72);
+            mc.classList.toggle('mc-hero', w >= 255 && h >= 195);
+          });
+        }
+
+        // Non-overlapping Mini-Card Layout + Proportional Content Auto-Fit (Honors 1x1 to 12x12!)
         function enforceCardAutoFitNoOverlap(card) {
           if (!card) return;
           const modId = card.getAttribute('data-mod');
@@ -17641,98 +18407,46 @@
           const cards = Array.from(host.querySelectorAll(':scope > .mini-card'));
           if (!cards.length) return;
 
-          // In Mini-Card Edit Mode, always show all mini-cards at their configured grid slots
-          if (RT.miniEditMode && (RT.miniEditTarget === 'ALL' || RT.miniEditTarget === modId)) {
+          const hasCustomMiniLayout = !!(S.miniLayouts && S.miniLayouts[modId] && Object.keys(S.miniLayouts[modId]).length > 0);
+
+          // Always honor exact user slots (1x1..12x12) in Mini-Card Edit Mode OR when user customized mini-layout
+          if ((RT.miniEditMode && (RT.miniEditTarget === 'ALL' || RT.miniEditTarget === modId)) || hasCustomMiniLayout || cards.length === 1) {
             cards.forEach(mc => {
               const mid = mc.getAttribute('data-mini-id');
               const cfg = lay[mid];
               mc.classList.remove('mini-auto-hidden');
               if (cfg) {
-                mc.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
-                mc.style.gridRow = `${cfg.r} / span ${cfg.h}`;
+                if (cards.length === 1 && !hasCustomMiniLayout) {
+                  mc.style.gridColumn = '1 / span 12';
+                  mc.style.gridRow = '1 / span 12';
+                } else {
+                  mc.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
+                  mc.style.gridRow = `${cfg.r} / span ${cfg.h}`;
+                }
               }
             });
+            updateMiniCardContentFit(card);
+            if (modId === 'shortcuts') {
+              const scGrid = host.querySelector('#scGridList');
+              if (scGrid) { scGrid.querySelectorAll('.sc-tile.sc-auto-hidden').forEach(t => t.classList.remove('sc-auto-hidden')); bindScrollbarFreePanScroll(scGrid, 'y'); }
+              const scCats = host.querySelector('.sc-cats');
+              if (scCats) bindScrollbarFreePanScroll(scCats, 'x');
+            }
             return;
           }
 
-          const rect = host.getBoundingClientRect();
-          const availW = Math.max(0, rect.width - 18);
-          const availH = Math.max(0, rect.height - 10);
-          if (availW < 20 || availH < 20) return;
-
-          const cellW = availW / 12;
-          const cellH = availH / 12;
-
-          // Step 1: Determine which mini-cards fit cleanly at their assigned grid slot (by priority)
-          const sorted = cards.map(el => {
-            const mid = el.getAttribute('data-mini-id');
-            return { el, mid, cfg: lay[mid] };
-          }).filter(x => x.cfg).sort((a, b) => a.cfg.prio - b.cfg.prio);
-
-          const visible = [];
-          const hidden = [];
-          sorted.forEach(item => {
-            const slotW = item.cfg.w * cellW;
-            const slotH = item.cfg.h * cellH;
-            // Always keep priority-1 primary mini-card visible; hide lower-priority mini-cards if slot is too tight
-            if (item.cfg.prio === 1 || (slotW >= item.cfg.minW && slotH >= item.cfg.minH)) {
-              visible.push(item);
-            } else {
-              hidden.push(item);
+          // For untouched default layouts, keep every visible mini-card at its slot & auto-scale all contents smoothly
+          cards.forEach(mc => {
+            const mid = mc.getAttribute('data-mini-id');
+            const cfg = lay[mid];
+            mc.classList.remove('mini-auto-hidden');
+            if (cfg) {
+              mc.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
+              mc.style.gridRow = `${cfg.r} / span ${cfg.h}`;
             }
           });
+          updateMiniCardContentFit(card);
 
-          // Step 2: Apply strict non-overlapping grid placement; if any mini-cards were hidden, expand visible cards cleanly
-          hidden.forEach(item => item.el.classList.add('mini-auto-hidden'));
-          if (hidden.length === 0) {
-            visible.forEach(item => {
-              item.el.classList.remove('mini-auto-hidden');
-              item.el.style.gridColumn = `${item.cfg.c} / span ${item.cfg.w}`;
-              item.el.style.gridRow = `${item.cfg.r} / span ${item.cfg.h}`;
-            });
-          } else if (visible.length === 1) {
-            const only = visible[0];
-            only.el.classList.remove('mini-auto-hidden');
-            only.el.style.gridColumn = '1 / span 12';
-            only.el.style.gridRow = '1 / span 12';
-          } else {
-            // Reclaim hidden vertical or horizontal space without creating any overlaps
-            const occ = Array.from({ length: 12 }, () => Array(12).fill(false));
-            const rects = visible.map(it => ({
-              it, c: it.cfg.c, r: it.cfg.r, w: it.cfg.w, h: it.cfg.h
-            }));
-            rects.forEach(b => {
-              for (let rr = b.r - 1; rr < b.r - 1 + b.h; rr++)
-                for (let cc = b.c - 1; cc < b.c - 1 + b.w; cc++)
-                  if (rr >= 0 && rr < 12 && cc >= 0 && cc < 12) occ[rr][cc] = true;
-            });
-            // Try expanding each visible card downward / rightward into newly freed cells
-            rects.forEach(b => {
-              while (b.r + b.h <= 12) {
-                let free = true;
-                for (let cc = b.c - 1; cc < b.c - 1 + b.w; cc++) {
-                  if (occ[b.r - 1 + b.h][cc]) { free = false; break; }
-                }
-                if (!free) break;
-                for (let cc = b.c - 1; cc < b.c - 1 + b.w; cc++) occ[b.r - 1 + b.h][cc] = true;
-                b.h++;
-              }
-              while (b.c + b.w <= 12) {
-                let free = true;
-                for (let rr = b.r - 1; rr < b.r - 1 + b.h; rr++) {
-                  if (occ[rr][b.c - 1 + b.w]) { free = false; break; }
-                }
-                if (!free) break;
-                for (let rr = b.r - 1; rr < b.r - 1 + b.h; rr++) occ[rr][b.c - 1 + b.w] = true;
-                b.w++;
-              }
-              b.it.el.classList.remove('mini-auto-hidden');
-              b.it.el.style.gridColumn = `${b.c} / span ${b.w}`;
-              b.it.el.style.gridRow = `${b.r} / span ${b.h}`;
-            });
-          }
-
-          // Step 3: Quick Launch Hub keeps ALL shortcut tiles mounted & touch/pan scrollable with zero visible scrollbars
           if (modId === 'shortcuts') {
             const scGrid = host.querySelector('#scGridList');
             if (scGrid) {
@@ -17740,9 +18454,7 @@
               bindScrollbarFreePanScroll(scGrid, 'y');
             }
             const scCats = host.querySelector('.sc-cats');
-            if (scCats) {
-              bindScrollbarFreePanScroll(scCats, 'x');
-            }
+            if (scCats) bindScrollbarFreePanScroll(scCats, 'x');
           }
         }
 
@@ -17767,7 +18479,7 @@
             if (!ov) return;
 
             ov.onpointerdown = function (e) {
-              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn')) return;
+              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn')) return;
               e.preventDefault(); e.stopPropagation();
 
               const lay = getMiniLayoutForMod(modId);
@@ -17793,7 +18505,7 @@
                 nc = Math.max(1, Math.min(13 - w, Math.round(sc + dx / cw)));
                 nr = Math.max(1, Math.min(13 - h, Math.round(sr + dy / ch)));
                 const cand = { c: nc, r: nr, w, h };
-                const others = Object.keys(lay).filter(k => k !== mid);
+                const others = Object.keys(lay).filter(k => k !== mid && isMiniVisible(modId, k));
                 const hits = others.filter(k => boxesOverlap(cand, lay[k]));
                 swapId = null;
                 if (hits.length === 1) {
@@ -17823,7 +18535,7 @@
                 ghost.style.display = 'none';
 
                 const cand = { c: nc, r: nr, w, h };
-                const hits = Object.keys(lay).filter(k => k !== mid && boxesOverlap(cand, lay[k]));
+                const hits = Object.keys(lay).filter(k => k !== mid && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
                 if (swapId && lay[swapId]) {
                   const o = lay[swapId];
                   const tmp = { c: cfg.c, r: cfg.r, w: cfg.w, h: cfg.h };
@@ -17866,10 +18578,10 @@
 
                 const onMove = ev => {
                   const dx = ev.clientX - sx, dy = ev.clientY - sy;
-                  const tryW = Math.max(2, Math.min(13 - cfg.c, Math.round(sw + dx / cw)));
+                  const tryW = Math.max(1, Math.min(13 - cfg.c, Math.round(sw + dx / cw)));
                   const tryH = Math.max(1, Math.min(13 - cfg.r, Math.round(sh + dy / ch)));
                   const cand = { c: cfg.c, r: cfg.r, w: tryW, h: tryH };
-                  const blocked = Object.keys(lay).some(k => k !== mid && boxesOverlap(cand, lay[k]));
+                  const blocked = Object.keys(lay).some(k => k !== mid && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
                   if (!blocked) {
                     nw = tryW; nh = tryH;
                     ghost.style.gridColumn = `${cfg.c} / span ${nw}`;
@@ -18556,8 +19268,11 @@
 
           body.innerHTML = `
             <div class="glass-panel" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:linear-gradient(145deg, rgba(14,26,50,0.90), rgba(6,11,24,0.95));border-color:rgba(56,189,248,0.38);">
-              <div class="veh-modal-dial-wrap">
-                ${buildIntegratedVehicleDialSvg('vm')}
+              <div style="display:flex;flex-direction:column;align-items:center;gap:6px;flex-shrink:0;">
+                <div class="veh-modal-dial-wrap" id="vmDialWrap" data-gforce-interactive="1" style="cursor:pointer;" title="Double-click to cycle 10 G-Force Dial Color Schemes &amp; Scenes">
+                  ${buildIntegratedVehicleDialSvg('vm')}
+                </div>
+                <span class="inst-scene-badge" id="vmGForceScenePill" style="font-size:10px;padding:2px 8px;">${getGForceScene().icon} ${getGForceScene().name} (2× click)</span>
               </div>
               <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px;">
                 <div>
@@ -18637,6 +19352,667 @@
           if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
         }
 
+        // =====================================================================
+        // v3.9.2: STANDALONE & MASTER RESET ENGINE (ELEMENT CARDS & MINI-CARDS)
+        // =====================================================================
+        function refreshAllSettingsAndModals() {
+          if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+          if (document.getElementById('matrixModal')?.classList.contains('open')) renderV374MatrixStudio(document.getElementById('matrixModalBody'), false);
+          if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
+          if (document.getElementById('driveModal')?.classList.contains('open')) renderDriveModal();
+        }
+        window.refreshAllSettingsAndModals = refreshAllSettingsAndModals;
+
+        function resetSingleElementCard(modId) {
+          if (!MOD_ORDER.includes(modId)) return;
+          const defBox = MATRIX_PRESETS[0].layout[modId];
+          if (defBox) S.layout[modId] = JSON.parse(JSON.stringify(defBox));
+          if (modId === 'ethnic' && S.ethnic === 'none') S.ethnic = 'malay';
+          if (!S.cardThemes) S.cardThemes = {};
+          S.cardThemes[modId] = 0;
+          if (!S.cardViews) S.cardViews = {};
+          S.cardViews[modId] = { z: 1, x: 0, y: 0 };
+          if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
+          S.fonts[modId] = 100;
+          saveState();
+          applyFontScales();
+          renderMatrix();
+          refreshAllSettingsAndModals();
+          showToast(`↺ Reset Element Card: ${MODULE_META[modId]?.title || modId}`);
+        }
+        window.resetSingleElementCard = resetSingleElementCard;
+
+        function resetAllElementCards() {
+          S.layout = JSON.parse(JSON.stringify(MATRIX_PRESETS[0].layout));
+          if (S.ethnic === 'none') S.ethnic = 'malay';
+          S.cardThemes = { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 };
+          MOD_ORDER.forEach(m => { S.cardViews[m] = { z: 1, x: 0, y: 0 }; });
+          if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
+          ['overall', 'titles', 'clock', 'weather', 'ethnic', 'drive', 'shortcuts', 'vehicle'].forEach(k => { S.fonts[k] = 100; });
+          S.cardGapPx = 6;
+          S.cardTitleAutoHide = true;
+          S.cardTitleHideSec = 10;
+          S.topbarHidden = false;
+          saveState();
+          applyFontScales();
+          applySpacingVars();
+          applyTopbarVisibility(false);
+          resetCardHeadAutoHideTimer();
+          renderMatrix();
+          refreshAllSettingsAndModals();
+          showToast('↺ Master Reset: All Element Cards restored to default');
+        }
+        window.resetAllElementCards = resetAllElementCards;
+
+        function resetSingleMiniCard(modId, miniId) {
+          const defMod = DEFAULT_MINI_LAYOUTS[modId];
+          if (!defMod || !defMod[miniId]) return;
+          if (!S.miniLayouts) S.miniLayouts = {};
+          if (S.miniLayouts[modId]) {
+            const d = defMod[miniId];
+            S.miniLayouts[modId][miniId] = { c: d.c, r: d.r, w: d.w, h: d.h };
+          }
+          if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+          if (!S.miniVis[modId]) S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId] || {});
+          const defOn = (defaultState.miniVis[modId] && typeof defaultState.miniVis[modId][miniId] === 'boolean')
+            ? defaultState.miniVis[modId][miniId] : true;
+          S.miniVis[modId][miniId] = defOn;
+          const meta = (ALL_MINI_META[modId] || []).find(x => x.id === miniId);
+          if (meta && meta.sceneKey) S[meta.sceneKey] = 0;
+          saveState();
+          renderMatrix();
+          if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+          refreshAllSettingsAndModals();
+          showToast(`↺ Reset Mini-Card: ${meta ? meta.label : miniId}`);
+        }
+        window.resetSingleMiniCard = resetSingleMiniCard;
+
+        function resetAllMiniCardsForMod(modId) {
+          if (!DEFAULT_MINI_LAYOUTS[modId]) return;
+          if (S.miniLayouts && S.miniLayouts[modId]) delete S.miniLayouts[modId];
+          if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+          S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId] || {});
+          (ALL_MINI_META[modId] || []).forEach(m => {
+            if (m.sceneKey) S[m.sceneKey] = 0;
+          });
+          saveState();
+          renderMatrix();
+          if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+          refreshAllSettingsAndModals();
+          showToast(`↺ Reset all Mini-Cards in ${MODULE_META[modId]?.title || modId}`);
+        }
+        window.resetAllMiniCardsForMod = resetAllMiniCardsForMod;
+
+        function resetAllMiniCards() {
+          S.miniLayouts = {};
+          S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+          S.miniGapPx = 3;
+          S.speedoScene = 0;
+          S.compassScene = 0;
+          S.altitudeScene = 0;
+          S.globeScene = 0;
+          S.gforceScene = 0;
+          saveState();
+          applySpacingVars();
+          renderMatrix();
+          if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+          refreshAllSettingsAndModals();
+          showToast('↺ Master Reset: All Mini-Cards & Instrument Scenes restored');
+        }
+        window.resetAllMiniCards = resetAllMiniCards;
+
+        function normalizeSettingsTabKey(k) {
+          const map = { general: 'appearance', backdrop: 'appearance', units: 'regional', modules: 'layout', update: 'system' };
+          return map[k] || (['appearance','layout','fonts','regional','sensors','system'].includes(k) ? k : 'appearance');
+        }
+
+        function buildStandardizedLayoutAndMiniHtml() {
+          const activePre = getMatchedPresetObj();
+          const activeId = activePre ? activePre.id : null;
+          const legendHtml = MOD_ORDER.map(id => {
+            const m = MOD_COLORS[id];
+            return `<span class="preset-legend-chip" style="border-color:${m.hex}66;"><span class="mod-id-dot" style="background:${m.hex};box-shadow:0 0 7px ${m.hex};"></span>${esc(m.label)}</span>`;
+          }).join('');
+
+          // 1) Element Cards Manager (Standalone ON/OFF, Size, Mini Edit & Standalone Reset)
+          const elemRowsHtml = MOD_ORDER.map(id => {
+            const m = MOD_COLORS[id];
+            const cfg = S.layout[id] || { on: false, c: 1, r: 1, w: 4, h: 4 };
+            const isOn = (id === 'ethnic' && S.ethnic === 'none') ? false : !!cfg.on;
+            const th = getCardTheme(id);
+            return `
+              <div class="set-elem-row" style="border-left-color:${m.hex};">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                  <span class="mod-id-dot" style="background:${m.hex};box-shadow:0 0 8px ${m.hex};"></span>
+                  <div style="min-width:0;">
+                    <div style="font-size:calc(12.5px * var(--page-fs));font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(m.label)}</div>
+                    <div style="font-size:calc(10px * var(--page-fs));color:var(--text-secondary);" class="tabular">Grid ${cfg.w}×${cfg.h} · Theme: ${esc(th.icon + ' ' + th.short)}</div>
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                  <button type="button" class="set-mini-btn ${isOn ? 'on' : ''}" data-v373-toggle="${id}" style="${isOn ? 'background:' + m.hex + ';border-color:transparent;' : ''}">${isOn ? 'ON' : 'OFF'}</button>
+                  <button type="button" class="set-mini-btn" data-v375-mini-card="${id}" title="Arrange & resize mini-cards inside this card">🧩 Mini</button>
+                  <button type="button" class="set-mini-btn rst" data-reset-elem-card="${id}" title="Reset this Element Card layout, theme, pan/zoom &amp; font">↺ Reset</button>
+                </div>
+              </div>`;
+          }).join('');
+
+          // 2) All Mini-Cards Manager across ALL 6 Element Cards (ON/OFF, Size, 12x12 Solo Fill & Standalone Reset)
+          const miniGroupsHtml = MOD_ORDER.map(modId => {
+            const m = MOD_COLORS[modId];
+            const lay = getMiniLayoutForMod(modId);
+            const list = ALL_MINI_META[modId] || [];
+            const rows = list.map(item => {
+              const on = isMiniVisible(modId, item.id);
+              const cfg = lay[item.id] || { w: 4, h: 4 };
+              return `
+                <div class="set-mini-item ${on ? 'is-on' : ''}">
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:calc(11.5px * var(--page-fs));font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item.icon} ${esc(item.label)}</div>
+                    <div style="font-size:calc(9.5px * var(--page-fs));color:var(--text-secondary);" class="tabular">${on ? `Size ${cfg.w}×${cfg.h} (1×1–12×12)` : 'Hidden'}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                    <button type="button" class="set-mini-btn ${on ? 'on' : ''}" data-all-mini-toggle="${modId}:${item.id}" title="Show or hide this mini-card">${on ? 'ON' : 'OFF'}</button>
+                    <button type="button" class="set-mini-btn" data-mini-solo="${modId}:${item.id}" title="Fill 100% of Element Card (12×12)">⤢ Full</button>
+                    <button type="button" class="set-mini-btn rst" data-reset-mini-card="${modId}:${item.id}" title="Reset this mini-card to default">↺</button>
+                  </div>
+                </div>`;
+            }).join('');
+            return `
+              <div class="set-mini-group">
+                <div class="set-sec-head">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="mod-id-dot" style="background:${m.hex};box-shadow:0 0 7px ${m.hex};"></span>
+                    <span style="font-size:calc(12px * var(--page-fs));font-weight:800;">${esc(m.label)} Mini-Cards (${list.length})</span>
+                  </div>
+                  <button type="button" class="set-mini-btn rst" data-reset-mod-minis="${modId}" title="Reset all mini-cards inside ${esc(m.label)}">↺ Reset ${esc(m.short)} Minis</button>
+                </div>
+                <div class="set-mini-list">${rows}</div>
+              </div>`;
+          }).join('');
+
+          const customCardsHtml = S.customPresets.length
+            ? S.customPresets.map(cp => {
+                const isAct = cp.id === activeId;
+                return `
+                  <button type="button" class="preset-card-btn ${isAct ? 'active' : ''}" data-v373-preset="${esc(cp.id)}" title="${esc(cp.name)}">
+                    <span class="preset-del-btn" role="button" tabindex="0" data-v373-del-custom="${esc(cp.id)}" title="Delete saved preset">✕</span>
+                    ${isAct ? '<span class="preset-active-badge">ACTIVE</span>' : ''}
+                    ${buildPresetMiniSvg(cp.layout)}
+                    <span class="preset-card-lbl">★ ${esc(cp.name)}</span>
+                  </button>`;
+              }).join('')
+            : '<div style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);padding:4px 2px;">No custom presets saved yet. Arrange cards in Live Edit Mode, then save your preset above.</div>';
+
+          const presetsHtml = MATRIX_PRESETS.map((p, idx) => {
+            const isAct = p.id === activeId;
+            return `
+              <button type="button" class="preset-card-btn ${isAct ? 'active' : ''}" data-v373-preset="${esc(p.id)}" title="${esc(p.name)}">
+                ${isAct ? '<span class="preset-active-badge">ACTIVE</span>' : ''}
+                ${buildPresetMiniSvg(p.layout)}
+                <span class="preset-card-lbl">${idx + 1}. ${esc(p.name)}</span>
+              </button>`;
+          }).join('');
+
+          return `
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="set-sec-head">
+                <div>
+                  <div class="set-sec-title">Live Interactive Edit Modes &amp; Master Resets</div>
+                  <div class="set-sec-sub">Resize any mini-card from 1×1 up to 12×12 (full Element Card) with automatic content scaling</div>
+                </div>
+                <span class="preset-status-pill ${activePre ? 'matched' : ''}">${activePre ? '✓ ' + esc(activePre.name) : '✦ Custom Layout'}</span>
+              </div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap;">
+                <button type="button" class="btn-primary" data-v373-edit="1" style="height:35px;">⊞ ${RT.editMode ? 'Exit Card Drag' : 'Drag &amp; Resize Cards'}</button>
+                <button type="button" class="btn-primary" data-v375-toggle-miniedit="1" style="height:35px;">🧩 Edit Mini-Cards (1×1–12×12)</button>
+                <button type="button" class="btn-ghost" data-v374-toggle-panzoom="1" style="height:35px;">🔍 Pan &amp; Zoom</button>
+              </div>
+              <div class="set-master-bar">
+                <button type="button" class="btn-danger" data-master-reset-elems="1" style="height:36px;">↺ Master Reset: All Element Cards</button>
+                <button type="button" class="btn-danger" data-master-reset-minis="1" style="height:36px;">↺ Master Reset: All Mini-Cards</button>
+              </div>
+            </div>
+
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+              <div class="set-sec-head">
+                <div class="set-sec-title">Element Cards (${MOD_ORDER.length}) — Standalone Controls &amp; Resets</div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:7px;">
+                ${elemRowsHtml}
+              </div>
+            </div>
+
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="set-sec-head">
+                <div>
+                  <div class="set-sec-title">Mini-Cards Across All Element Cards — Standalone Resets &amp; 12×12 Fill</div>
+                  <div class="set-sec-sub">Toggle any mini-card ON/OFF, tap ⤢ Full to fill 100% of its card, or tap ↺ to reset individually</div>
+                </div>
+              </div>
+              ${miniGroupsHtml}
+            </div>
+
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="set-sec-head">
+                <div class="set-sec-title">Matrix Presets (12×8 Grid) &amp; Custom Saves</div>
+              </div>
+              <div class="preset-legend-bar">${legendHtml}</div>
+              <div class="custom-save-bar">
+                <input type="text" class="inp" id="v373CustomPresetInp" placeholder="Name your current layout (e.g. Penang Highway)..." style="flex:1;min-width:170px;height:36px;">
+                <button type="button" class="btn-primary" data-v373-save-custom="1" style="height:36px;">💾 Save Preset</button>
+              </div>
+              <div class="set-sec-title" style="margin-top:2px;">★ My Saved Presets (${S.customPresets.length})</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px;">${customCardsHtml}</div>
+              <div class="set-sec-title" style="margin-top:4px;">36 Built-In Matrix Presets</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px;">${presetsHtml}</div>
+            </div>`;
+        }
+
+        // Override renderV374MatrixStudio so both ⊞ Layout modal and Settings -> Layout tab stay 100% unified!
+        renderV374MatrixStudio = function (targetBodyEl) {
+          if (!targetBodyEl) return;
+          targetBodyEl.innerHTML = buildStandardizedLayoutAndMiniHtml();
+        };
+
+        // Override renderSettingsModal with the Consolidated, Standardized 6-Tab Professional Settings Suite
+        renderSettingsModal = function () {
+          RT.settingsTab = normalizeSettingsTabKey(RT.settingsTab);
+          document.querySelectorAll('#settingsTabs .m-tab').forEach(b => b.classList.toggle('active', b.dataset.stab === RT.settingsTab));
+          const body = document.getElementById('settingsModalBody');
+          if (!body) return;
+
+          if (RT.settingsTab === 'appearance') {
+            const eff = resolveEffectiveBackdropId();
+            const effMeta = BACKDROP_STYLES.find(b => b.id === eff);
+            const cardThemeSelects = MOD_ORDER.map(id => {
+              const m = MOD_COLORS[id];
+              const cur = getCardTheme(id).id;
+              return `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:10px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.08);">
+                  <span style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--page-fs));font-weight:700;"><span class="mod-id-dot" style="background:${m.hex};"></span>${esc(m.short)}</span>
+                  <select class="inp" data-set-card-theme="${id}" style="height:32px;max-width:190px;font-size:calc(11.5px * var(--page-fs));">
+                    ${CARD_DESIGN_THEMES.map(th => `<option value="${th.id}" ${th.id===cur?'selected':''}>${th.icon} ${esc(th.name)}</option>`).join('')}
+                  </select>
+                </div>`;
+            }).join('');
+
+            const instDefs = [
+              { key: 'gforceScene',   label: '🎯 Vehicle G-Force Dial', list: GFORCE_SCENES },
+              { key: 'speedoScene',   label: '🏎 Speedometer',          list: SPEEDO_SCENES },
+              { key: 'compassScene',  label: '🧭 3D Half-Cut Compass',  list: COMPASS_SCENES },
+              { key: 'altitudeScene', label: '🏔 Altitude Gauge',       list: ALTITUDE_SCENES },
+              { key: 'globeScene',    label: '🌍 3D GPS Globe',         list: GLOBE_SCENES }
+            ];
+            const instSelects = instDefs.map(ins => {
+              const cur = ((Number(S[ins.key]) || 0) % ins.list.length + ins.list.length) % ins.list.length;
+              return `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:10px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.08);">
+                  <span style="font-size:calc(12px * var(--page-fs));font-weight:700;">${ins.label}</span>
+                  <select class="inp" data-set-inst-scene="${ins.key}" style="height:32px;max-width:205px;font-size:calc(11.5px * var(--page-fs));">
+                    ${ins.list.map(sc => `<option value="${sc.id}" ${sc.id===cur?'selected':''}>${sc.icon} ${sc.id+1}. ${esc(sc.name)}</option>`).join('')}
+                  </select>
+                </div>`;
+            }).join('');
+
+            body.innerHTML = `
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="set-sec-title">Global Theme &amp; Display Chrome</div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Permata Color Scheme</div>
+                    <div class="set-row-desc">Global cockpit palette synced with Permata Auto</div>
+                  </div>
+                  <select class="inp" id="setThemeSel" style="height:35px;">
+                    ${window.PermataStandbyBridge ? `<option value="permata_app" ${S.themeId==='permata_app'?'selected':''}>★ Follow Permata App Theme</option>` : ''}
+                    ${Object.values(PERMATA_THEMES).map(t => `<option value="${t.id}" ${t.id===S.themeId?'selected':''}>${t.name}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Top Status Bar</div>
+                    <div class="set-row-desc">Hide for edge-to-edge full-screen cockpit view</div>
+                  </div>
+                  <button type="button" class="${!S.topbarHidden?'btn-primary':'btn-ghost'}" id="setTopbarToggle" style="height:34px;">${!S.topbarHidden?'SHOWN':'HIDDEN'}</button>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Night Cabin Dimmer</div>
+                    <div class="set-row-desc">Reduces cockpit screen glare for night highway driving</div>
+                  </div>
+                  <button type="button" class="${S.vehicleCare && S.vehicleCare.cabinDim?'btn-primary':'btn-ghost'}" data-veh-act="dimmer" style="height:34px;">${S.vehicleCare && S.vehicleCare.cabinDim?'ON':'OFF'}</button>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Auto-Hide Element Card Title Bars</div>
+                    <div class="set-row-desc">Fades card headers after inactivity &amp; wakes on any click/touch</div>
+                  </div>
+                  <button type="button" class="${S.cardTitleAutoHide?'btn-primary':'btn-ghost'}" id="setCardHeadHideToggle" style="height:34px;">${S.cardTitleAutoHide?'ON':'OFF'}</button>
+                </div>
+                <div class="font-row" style="opacity:${S.cardTitleAutoHide?1:0.55};">
+                  <div><div class="font-row-title">Title Auto-Hide Delay (1 – 60s)</div><div class="font-row-sub">Default: 10 seconds</div></div>
+                  <button type="button" class="font-step-btn" data-cardhead-step="-1">−</button>
+                  <input type="range" class="cockpit-range" id="setCardHeadHideSec" min="1" max="60" step="1" value="${Math.max(1, Math.min(60, Number(S.cardTitleHideSec || 10)))}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-cardhead-step="1">+</button><span class="font-pct-badge tabular" id="lblCardHeadHideSec">${Math.max(1, Math.min(60, Number(S.cardTitleHideSec || 10)))}s</span></div>
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Element Card Gap (0 – 24 px)</div><div class="font-row-sub">Spacing between homepage cards</div></div>
+                  <button type="button" class="font-step-btn" data-gap-step="card:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setCardGapPx" data-gap-range="card" min="0" max="24" step="1" value="${Math.max(0, Math.min(24, Number(S.cardGapPx ?? 6)))}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="card:1">+</button><span class="font-pct-badge tabular" id="lblCardGapPx">${Math.max(0, Math.min(24, Number(S.cardGapPx ?? 6)))}px</span></div>
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Mini-Card Gap (0 – 16 px)</div><div class="font-row-sub">Spacing between inner mini-cards</div></div>
+                  <button type="button" class="font-step-btn" data-gap-step="mini:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setMiniGapPx" data-gap-range="mini" min="0" max="16" step="1" value="${Math.max(0, Math.min(16, Number(S.miniGapPx ?? 3)))}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="mini:1">+</button><span class="font-pct-badge tabular" id="lblMiniGapPx">${Math.max(0, Math.min(16, Number(S.miniGapPx ?? 3)))}px</span></div>
+                </div>
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="set-sec-head">
+                  <div>
+                    <div class="set-sec-title">5×10 Instrument Color Schemes &amp; Scenes</div>
+                    <div class="set-sec-sub">Select below or double-click any gauge directly on the Cockpit Homepage</div>
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:6px;">${instSelects}</div>
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="set-sec-head">
+                  <div>
+                    <div class="set-sec-title">Element Card Themes (24 Standalone Designs per Card)</div>
+                    <div class="set-sec-sub">Select below or double-click any Element Card background</div>
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:6px;">${cardThemeSelects}</div>
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="set-sec-head">
+                  <div>
+                    <div class="set-sec-title">Scenic Backdrop &amp; Frosted Glass (${BACKDROP_STYLES.length} Styles)</div>
+                    <div class="set-sec-sub">Active artwork: ${esc(effMeta ? effMeta.name : eff)}</div>
+                  </div>
+                  <button type="button" class="${S.backdropMotion?'btn-primary':'btn-ghost'}" id="setBdMotionToggle" style="height:32px;">Motion: ${S.backdropMotion?'ON':'OFF'}</button>
+                </div>
+                <div class="bd-select-row">
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    <label style="font-size:calc(10.5px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">Motion Style (${BACKDROP_MOTIONS.length})</label>
+                    <select class="inp" id="setBdMotionStyleSel" style="height:34px;">${BACKDROP_MOTIONS.map(m => `<option value="${m.id}" ${(S.backdropMotionStyle||'auto')===m.id?'selected':''}>${m.name}</option>`).join('')}</select>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    <label style="font-size:calc(10.5px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;">Particle Shape (${BACKDROP_SHAPES.length})</label>
+                    <select class="inp" id="setBdShapeSel" style="height:34px;">${BACKDROP_SHAPES.map(sh => `<option value="${sh.id}" ${(S.backdropParticleShape||'auto')===sh.id?'selected':''}>${sh.name}</option>`).join('')}</select>
+                  </div>
+                </div>
+                <div class="backdrop-picker-grid">
+                  ${BACKDROP_STYLES.map(b => `
+                    <button type="button" class="bd-card ${S.backdropId===b.id?'active':''}" data-bd-id="${b.id}">
+                      <span class="bd-card-title">${b.name}</span>
+                      <span class="bd-card-desc">${b.desc}</span>
+                    </button>`).join('')}
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Backdrop Opacity</div><div class="font-row-sub">Visibility of scenic background artwork</div></div>
+                  <button type="button" class="font-step-btn" data-bd-step="backdropOpacity:-5">−</button>
+                  <input type="range" class="cockpit-range" id="setBdOpacity" min="0" max="100" step="5" value="${S.backdropOpacity}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-bd-step="backdropOpacity:5">+</button><span class="font-pct-badge tabular" id="lblBdOpacity">${S.backdropOpacity}%</span></div>
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Card Glass Opacity</div><div class="font-row-sub">Lower = clearer cards over scenic backdrop</div></div>
+                  <button type="button" class="font-step-btn" data-bd-step="cardGlassAlpha:-5">−</button>
+                  <input type="range" class="cockpit-range" id="setCardGlass" min="0" max="100" step="5" value="${S.cardGlassAlpha}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-bd-step="cardGlassAlpha:5">+</button><span class="font-pct-badge tabular" id="lblCardGlass">${S.cardGlassAlpha}%</span></div>
+                </div>
+              </div>`;
+          } else if (RT.settingsTab === 'layout') {
+            body.innerHTML = buildStandardizedLayoutAndMiniHtml();
+          } else if (RT.settingsTab === 'fonts') {
+            const f = S.fonts || defaultState.fonts;
+            const renderFontRow = sc => {
+              const val = Math.max(75, Math.min(160, Number(f[sc.key] || 100)));
+              return `
+                <div class="font-row">
+                  <div>
+                    <div class="font-row-title">${sc.label}</div>
+                    <div class="font-row-sub">${sc.sub}</div>
+                  </div>
+                  <button type="button" class="font-step-btn" data-font-step="${sc.key}:-5">−</button>
+                  <input type="range" class="cockpit-range" data-font-range="${sc.key}" min="75" max="160" step="5" value="${val}">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <button type="button" class="font-step-btn" data-font-step="${sc.key}:5">+</button>
+                    <span class="font-pct-badge tabular" id="fontPct_${sc.key}">${val}%</span>
+                  </div>
+                </div>`;
+            };
+            const cockpitScopes = FONT_SCOPES.filter(x => x.group === 'cockpit');
+            const modalScopes = FONT_SCOPES.filter(x => x.group === 'modal');
+            body.innerHTML = `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">Auto IHU Scale: <strong style="color:var(--accent);" class="tabular">${Math.round((RT.uiScale || 1) * 100)}%</strong> • Mini-cards also auto-scale proportionally to their box size</div>
+                <button type="button" class="btn-ghost" id="resetFontsBtn" style="height:34px;">↺ Reset All Typography (100%)</button>
+              </div>
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="font-section-hdr">
+                  <span>🖥 Cockpit Dashboard Elements (${cockpitScopes.length})</span>
+                  <button type="button" class="mini-chip" data-reset-font-group="cockpit" style="padding:2px 8px;font-size:calc(10px * var(--page-fs));">↺ Reset Cockpit</button>
+                </div>
+                ${cockpitScopes.map(renderFontRow).join('')}
+              </div>
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="font-section-hdr">
+                  <span>🪟 Standalone Modal Pages (${modalScopes.length})</span>
+                  <button type="button" class="mini-chip" data-reset-font-group="modal" style="padding:2px 8px;font-size:calc(10px * var(--page-fs));">↺ Reset Modals</button>
+                </div>
+                ${modalScopes.map(renderFontRow).join('')}
+              </div>`;
+          } else if (RT.settingsTab === 'regional') {
+            body.innerHTML = `
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="set-sec-title">Time, Clock &amp; World Time Zones</div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">Clock Face Style</div><div class="set-row-desc">Switch between bold Digital and 1:1 Swiss Analog dial</div></div>
+                  <div class="seg-toggle">
+                    <button type="button" class="seg-opt ${S.clockMode==='digital'?'active':''}" data-set-clockmode="digital">Digital</button>
+                    <button type="button" class="seg-opt ${S.clockMode==='analog'?'active':''}" data-set-clockmode="analog">Analog</button>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">24-Hour Format</div><div class="set-row-desc">Toggle between 24h (14:30) and 12h (2:30 PM)</div></div>
+                  <button type="button" class="${S.use24h?'btn-primary':'btn-ghost'}" id="setUse24hToggle" style="height:34px;">${S.use24h?'24H':'12H'}</button>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Auto GPS Time Zone (Cross-Border)</div>
+                    <div class="set-row-desc">Active: ${esc(RT.gpsTz || DEVICE_LOCAL_TZ || 'System Default')} (${formatUtcOffset(getTimeZoneOffsetMinutes(RT.gpsTz || DEVICE_LOCAL_TZ || 'UTC', new Date()))})</div>
+                  </div>
+                  <button type="button" class="${S.autoTzOn?'btn-primary':'btn-ghost'}" id="setAutoTzToggle" style="height:34px;">${S.autoTzOn?'ON':'OFF'}</button>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:7px;padding-top:4px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <div>
+                      <div class="set-row-lbl">Dual Time Zone Pill</div>
+                      <div class="set-row-desc" id="setDualTzCount">${DUAL_TIMEZONES.length} World Time Zones (All IANA + UTC)</div>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                      <button type="button" class="${S.dualTzOn?'btn-primary':'btn-ghost'}" id="setDualTzToggle" style="height:34px;">${S.dualTzOn?'ON':'OFF'}</button>
+                      <input type="search" class="inp" id="setDualTzSearch" placeholder="Filter city / UTC..." style="height:34px;width:160px;" autocomplete="off">
+                    </div>
+                  </div>
+                  <select class="inp" id="setDualTzSel" style="height:36px;width:100%;">${buildDualTzOptionsHtml(S.dualTz, '')}</select>
+                </div>
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="set-sec-title">Malaysian Heritage &amp; Public Holidays</div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">Exclusive Ethnic Preference</div><div class="set-row-desc">Selects your dedicated Heritage card &amp; calendar overlays</div></div>
+                  <select class="inp" id="setEthnicSel" style="height:35px;">
+                    <option value="malay" ${S.ethnic==='malay'?'selected':''}>Malay / Islamic (Waktu Solat)</option>
+                    <option value="chinese" ${S.ethnic==='chinese'?'selected':''}>Chinese (中文 黄历)</option>
+                    <option value="tamil" ${S.ethnic==='tamil'?'selected':''}>Tamil / Indian (தமிழ் பஞ்சாங்கம்)</option>
+                    <option value="none" ${S.ethnic==='none'?'selected':''}>None (Hidden)</option>
+                  </select>
+                </div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">JAKIM Solat Zone (Malaysia)</div><div class="set-row-desc">Used for Malay / Islamic prayer schedule</div></div>
+                  <select class="inp" id="setJakimSel" style="height:35px;">
+                    ${JAKIM_ZONES.map(z => `<option value="${z.code}" ${z.code===S.jakimZone?'selected':''}>${z.code} — ${z.name}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">Public Holidays Country</div><div class="set-row-desc">Displayed in Calendar &amp; Clock alerts</div></div>
+                  <select class="inp" id="setHolSel" style="height:35px;">
+                    ${HOLIDAY_COUNTRIES.map(c => `<option value="${c.code}" ${c.code===S.holidayCountry?'selected':''}>${c.name}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="set-sec-title">Measurement Units &amp; 5-Zone Weather</div>
+                <div class="set-row">
+                  <span class="set-row-lbl">Drive &amp; Telemetry Units</span>
+                  <select class="inp" id="setDriveUnitSel" style="height:35px;">
+                    <option value="metric" ${S.driveUnit==='metric'?'selected':''}>Metric (km/h, km, m)</option>
+                    <option value="imperial" ${S.driveUnit==='imperial'?'selected':''}>Imperial (mph, mi, ft)</option>
+                    <option value="nautical" ${S.driveUnit==='nautical'?'selected':''}>Nautical (kn, nm, ft)</option>
+                  </select>
+                </div>
+                <div class="set-row">
+                  <span class="set-row-lbl">Weather Units</span>
+                  <select class="inp" id="setWeatherUnitSel" style="height:35px;">
+                    <option value="metric" ${S.weatherUnit==='metric'?'selected':''}>Metric (°C, km/h, hPa)</option>
+                    <option value="imperial" ${S.weatherUnit==='imperial'?'selected':''}>Imperial (°F, mph, inHg)</option>
+                    <option value="si" ${S.weatherUnit==='si'?'selected':''}>SI (°C, m/s, hPa)</option>
+                  </select>
+                </div>
+                <div class="set-sec-title" style="margin-top:4px;">5 Atmospheric Forecast Zones</div>
+                ${[0,1,2,3,4].map(zi => {
+                  const curId = (S.weatherZones && S.weatherZones[zi]) || (zi === 0 ? 'auto' : 'kl');
+                  return `
+                    <div class="set-row">
+                      <span class="set-row-lbl">Weather Zone ${zi + 1}${zi===0?' (Primary)':''}</span>
+                      <select class="inp" data-set-wzone="${zi}" style="height:34px;max-width:290px;">${buildRegionOptionsHtml(curId, true, '')}</select>
+                    </div>`;
+                }).join('')}
+              </div>`;
+          } else if (RT.settingsTab === 'sensors') {
+            const s = RT.sensors || {};
+            const modeTxt = s.imuMode === 2 ? 'IMU LOCKED' : (s.imuMode === 1 ? 'AUTO-ALIGNING' : 'GPS FALLBACK');
+            const modeCls = s.imuMode === 2 ? 'src-imu' : (s.imuMode === 1 ? 'src-align' : 'src-gps');
+            const imuOn = S.imuEnabled !== false;
+            body.innerHTML = `
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="set-sec-head">
+                  <div>
+                    <div class="set-sec-title">Hardware Sensor Fusion &amp; Telemetry Engine</div>
+                    <div class="set-sec-sub">15 Hz phone Accel + Gyro + Rotation Vector + Barometer + Magnetometer</div>
+                  </div>
+                  <span class="imu-src-badge ${modeCls}">${modeTxt}</span>
+                </div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">Phone IMU Sensor Fusion</div><div class="set-row-desc">Disable to fall back to GPS-only speed, heading &amp; G-force</div></div>
+                  <button type="button" class="${imuOn?'btn-primary':'btn-ghost'}" data-ihu-act="toggleImu" style="height:34px;">📡 IMU: ${imuOn?'ON':'OFF'}</button>
+                </div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">Mount Calibration &amp; Leveling</div><div class="set-row-desc">Zero Pitch/Roll at current resting angle &amp; re-learn forward axis on next straight drive</div></div>
+                  <button type="button" class="btn-ghost" data-ihu-act="recal" style="height:34px;">🎯 Zero / Re-Align</button>
+                </div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">Performance Counters</div><div class="set-row-desc">Reset 0–60 / 0–100 Sprint Timer, Peak G, Eco Score &amp; Harsh Brake/Accel counters</div></div>
+                  <button type="button" class="btn-ghost" data-ihu-act="resetPerf" style="height:34px;">↺ Reset Counters</button>
+                </div>
+                <div class="set-row">
+                  <div><div class="set-row-lbl">Demo Drive Simulation</div><div class="set-row-desc">Preview live mechanical compass inertia, horizon pitch/roll, G-force &amp; speed</div></div>
+                  <button type="button" class="${RT.demoDrive?'btn-primary':'btn-ghost'}" id="setDemoDriveToggle" style="height:34px;">🚗 Demo Drive: ${RT.demoDrive?'ON':'OFF'}</button>
+                </div>
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="set-sec-title">Quick Access — Vehicle Care &amp; Drive Suites</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-primary" data-set-open-modal="vehicleModal" style="height:36px;">🚘 Vehicle &amp; Service Care</button>
+                  <button type="button" class="btn-ghost" data-set-open-modal="driveModal:trip" style="height:36px;">🛣 Trip Log &amp; Odometer</button>
+                  <button type="button" class="btn-ghost" data-set-open-modal="driveModal:map" style="height:36px;">📍 Surrounding &amp; POIs</button>
+                </div>
+              </div>`;
+          } else {
+            // system & update tab
+            if (!RT.updaterInfo || (window.PermataStandbyBridge && !RT.fbListing)) {
+              refreshUpdaterBridgeState(RT.fbPath);
+            }
+            const info = RT.updaterInfo || {};
+            const list = RT.fbListing;
+            const inBridge = !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.listLocalDirectory === 'function');
+            const updatedStr = info.overrideUpdatedMs ? new Date(info.overrideUpdatedMs).toLocaleString() : '—';
+            const items = (list && Array.isArray(list.items)) ? list.items : [];
+
+            body.innerHTML = `
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <div>
+                    <div class="set-sec-title">Cockpit HTML Hot-Updater</div>
+                    <div class="set-sec-sub">Install pure <code>index.html</code> updates without recompiling Permata Auto APK</div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    ${info.hasOverride ? `<button type="button" class="btn-danger" id="updRestoreBtn" style="height:34px;">↺ Restore Built-in</button>` : ''}
+                    <button type="button" class="btn-primary" id="updPickerBtn" style="height:34px;">📁 Pick File</button>
+                  </div>
+                </div>
+                <div class="updater-status-grid tabular">
+                  <div class="upd-stat-box"><span class="upd-stat-k">Active HTML</span><span class="upd-stat-v" style="color:var(--accent);">v${esc(CURRENT_MANIFEST.htmlVersion)}</span></div>
+                  <div class="upd-stat-box"><span class="upd-stat-k">Source</span><span class="upd-stat-v">${info.hasOverride ? '⚡ Local Hot-Update' : '📦 Bundled APK'}</span></div>
+                  <div class="upd-stat-box"><span class="upd-stat-k">APK Bridge API</span><span class="upd-stat-v">v${info.bridgeApi || CURRENT_MANIFEST.bridgeApi}${info.pendingReload ? ' · ↻ Pending' : ''}</span></div>
+                </div>
+                ${info.hasOverride ? `<div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>Override: <strong>v${esc(info.overrideVersion || CURRENT_MANIFEST.htmlVersion)}</strong> (${esc(info.overrideSourceName || 'index.html')}, ${fmtBytes(info.overrideSizeBytes)})</span><span>Updated: ${esc(updatedStr)}</span></div>` : ''}
+                ${info.pendingReload ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(16,185,129,0.14);border:1px solid rgba(52,211,153,0.4);"><span style="font-size:calc(11.5px * var(--page-fs));font-weight:700;color:#6ee7b7;">✓ New index.html staged — tap Reload Now to activate.</span><button type="button" class="btn-primary" id="updReloadStagedBtn" style="height:30px;padding:0 10px;">Reload Now</button></div>` : ''}
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div class="set-sec-title">Internal Local File Browser (.html)</div>
+                  ${inBridge ? `<button type="button" class="btn-ghost" id="fbRefreshBtn" style="height:30px;padding:0 10px;">↻ Refresh</button>` : ''}
+                </div>
+                ${inBridge ? `
+                  <div class="fb-quick-bar">
+                    ${(info.quickPaths || []).map(qp => `<button type="button" class="sc-cat-btn ${RT.fbPath===qp.path?'active':''}" data-fb-dir="${esc(qp.path)}">${esc(qp.label)}</button>`).join('')}
+                  </div>
+                  <div class="fb-path-bar">
+                    <button type="button" class="btn-ghost" id="fbUpBtn" style="height:30px;padding:0 10px;" ${list && list.parentPath ? '' : 'disabled'}>⬆ Up</button>
+                    <div class="fb-path-text" title="${esc(RT.fbPath)}">${esc(RT.fbPath || '/')}</div>
+                  </div>
+                  ${list && !list.ok ? `
+                    <div class="upd-alert-box err" style="padding:10px 12px;">
+                      <div style="font-size:calc(12px * var(--page-fs));font-weight:700;color:#fda4af;">${esc(list.error || 'Cannot read directory')}</div>
+                      ${info.appUpdatesPath ? `<div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Tip: Place <code>index.html</code> inside <strong>App Updates</strong> (<code>${esc(info.appUpdatesPath)}</code>).</div>` : ''}
+                    </div>
+                  ` : `
+                    <div class="fb-list">
+                      ${items.length ? items.map(it => `
+                        <button type="button" class="fb-row ${it.isDir ? '' : 'is-html'}" ${it.isDir ? `data-fb-dir="${esc(it.path)}"` : `data-fb-file="${esc(it.path)}"`}>
+                          <div class="fb-row-left"><span style="font-size:calc(16px * var(--page-fs));">${it.isDir ? '📁' : '📄'}</span><span class="fb-row-name">${esc(it.name)}</span></div>
+                          <span class="fb-row-meta tabular">${it.isDir ? 'Folder ›' : `${fmtBytes(it.size)} · ${esc(it.modified)}`}</span>
+                        </button>`).join('') : `<div style="padding:16px;text-align:center;font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">No subfolders or <code>.html</code> files found here.</div>`}
+                    </div>
+                  `}
+                ` : `<div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);line-height:1.5;">Running in standalone browser preview. Tap <strong>📁 Pick File</strong> above to test manifest validation on any local <code>index.html</code>.</div>`}
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="set-sec-title">Master Reset Center</div>
+                <div class="set-master-bar">
+                  <button type="button" class="btn-ghost" data-master-reset-elems="1" style="height:38px;">↺ Master Reset: All Element Cards</button>
+                  <button type="button" class="btn-ghost" data-master-reset-minis="1" style="height:38px;">↺ Master Reset: All Mini-Cards</button>
+                  <button type="button" class="btn-ghost" id="resetFontsBtn" style="height:38px;">↺ Reset All Typography</button>
+                  <button type="button" class="btn-danger" id="resetAllSettingsBtn" style="height:38px;">⚠ Factory Reset Entire Cockpit</button>
+                </div>
+              </div>`;
+          }
+        };
+        window.renderSettingsModal = renderSettingsModal;
+
         const matrixModalEl = document.getElementById('matrixModal');
         const matrixModalBody = document.getElementById('matrixModalBody');
         if (matrixModalEl && matrixModalBody) {
@@ -18657,7 +20033,7 @@
         if (settingsModalBody) {
           let syncingS = false;
           new MutationObserver(() => {
-            if (syncingS || RT.settingsTab !== 'modules') return;
+            if (syncingS || RT.settingsTab !== 'layout') return;
             if (!settingsModalBody.querySelector('[data-v373-preset]')) {
               syncingS = true;
               renderV374MatrixStudio(settingsModalBody, true);
@@ -18667,6 +20043,91 @@
         }
 
         document.addEventListener('click', function (e) {
+          // v3.9.2: Solo Fill Mini-Card (12x12), All-6-Cards Mini Toggle, Standalone & Master Resets
+          const miniSolo = e.target.closest('[data-mini-solo]')?.getAttribute('data-mini-solo');
+          if (miniSolo) {
+            e.preventDefault(); e.stopPropagation();
+            const [mId, sId] = miniSolo.split(':');
+            soloFillMiniCard(mId, sId);
+            return;
+          }
+          const allMiniTog = e.target.closest('[data-all-mini-toggle]')?.getAttribute('data-all-mini-toggle');
+          if (allMiniTog) {
+            e.preventDefault(); e.stopPropagation();
+            const [mId, sId] = allMiniTog.split(':');
+            const curOn = isMiniVisible(mId, sId);
+            if (curOn && getVisibleMiniIds(mId).length <= 1) {
+              showToast('★ Keep at least 1 mini-card visible in ' + (MOD_COLORS[mId]?.short || mId));
+              return;
+            }
+            if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+            if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId] || {});
+            S.miniVis[mId][sId] = !curOn;
+            autoPackMiniLayoutForMod(mId);
+            renderMatrix();
+            if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+            refreshAllSettingsAndModals();
+            const meta = (ALL_MINI_META[mId] || []).find(x => x.id === sId);
+            showToast(`${S.miniVis[mId][sId] ? '✓ Shown' : '✕ Hidden'}: ${meta ? meta.label : sId}`);
+            return;
+          }
+          const rstElem = e.target.closest('[data-reset-elem-card]')?.getAttribute('data-reset-elem-card');
+          if (rstElem) { e.preventDefault(); e.stopPropagation(); resetSingleElementCard(rstElem); return; }
+          const rstMini = e.target.closest('[data-reset-mini-card]')?.getAttribute('data-reset-mini-card');
+          if (rstMini) {
+            e.preventDefault(); e.stopPropagation();
+            const [mId, sId] = rstMini.split(':');
+            resetSingleMiniCard(mId, sId);
+            return;
+          }
+          const rstModMinis = e.target.closest('[data-reset-mod-minis]')?.getAttribute('data-reset-mod-minis');
+          if (rstModMinis) { e.preventDefault(); e.stopPropagation(); resetAllMiniCardsForMod(rstModMinis); return; }
+          if (e.target.closest('[data-master-reset-elems]')) { e.preventDefault(); e.stopPropagation(); resetAllElementCards(); return; }
+          if (e.target.closest('[data-master-reset-minis]')) { e.preventDefault(); e.stopPropagation(); resetAllMiniCards(); return; }
+
+          const setClockM = e.target.closest('[data-set-clockmode]')?.getAttribute('data-set-clockmode');
+          if (setClockM) {
+            e.preventDefault(); e.stopPropagation();
+            S.clockMode = setClockM; saveState(); renderMatrix(); renderSettingsModal(); return;
+          }
+          if (e.target.closest('#setUse24hToggle')) {
+            e.preventDefault(); e.stopPropagation();
+            S.use24h = !S.use24h; saveState(); updateLiveClock(); renderSettingsModal(); return;
+          }
+          if (e.target.closest('#setTopbarToggle')) {
+            e.preventDefault(); e.stopPropagation();
+            applyTopbarVisibility(!S.topbarHidden);
+            renderSettingsModal();
+            return;
+          }
+          if (e.target.closest('#setDemoDriveToggle')) {
+            e.preventDefault(); e.stopPropagation();
+            RT.demoDrive = !RT.demoDrive;
+            const pvBtn = document.getElementById('pvDemoDriveBtn');
+            if (pvBtn) {
+              pvBtn.classList.toggle('active-drive', RT.demoDrive);
+              pvBtn.textContent = RT.demoDrive ? '🚗 Demo Drive: ON' : '🚗 Demo Drive: OFF';
+            }
+            if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
+            renderSettingsModal();
+            showToast(RT.demoDrive ? '🚗 Demo Drive Simulation ON' : '🚗 Demo Drive Simulation OFF');
+            return;
+          }
+          const openM = e.target.closest('[data-set-open-modal]')?.getAttribute('data-set-open-modal');
+          if (openM) {
+            e.preventDefault(); e.stopPropagation();
+            closeModal('settingsModal');
+            if (openM === 'vehicleModal') { openVehicleModal(); return; }
+            const [mId, subTab] = openM.split(':');
+            if (mId === 'driveModal') {
+              if (subTab) RT.driveTab = subTab;
+              openModal('driveModal');
+              return;
+            }
+            openModal(mId);
+            return;
+          }
+
           // Per-card Pan & Zoom controls
           const pzZoom = e.target.closest('[data-pz-zoom]')?.getAttribute('data-pz-zoom');
           if (pzZoom) {
@@ -18713,7 +20174,7 @@
             const sm = document.getElementById('settingsModal');
             if (sm) sm.classList.remove('open');
             renderMatrix();
-            showToast(RT.miniEditMode ? '🧩 Mini-Card Mode ON — drag mini-cards to move/swap, drag ⤡ to resize' : '⊞ Returned to 12×8 Grid Drag & Resize');
+            showToast(RT.miniEditMode ? '🧩 Mini-Card Mode ON — drag to move/swap, ⤡ resize (1×1–12×12), or tap ⤢ to Fill 100%' : '⊞ Returned to 12×8 Grid Drag & Resize');
             return;
           }
           const miniOne = e.target.closest('[data-v375-mini-card]')?.getAttribute('data-v375-mini-card');
@@ -18745,13 +20206,14 @@
           if (ihuToggle) {
             e.preventDefault(); e.stopPropagation();
             const [mId, sId] = ihuToggle.split(':');
-            if ((mId === 'drive' && sId === 'speedo') || (mId === 'vehicle' && sId === 'deck')) {
-              showToast('★ Primary gauge stays visible');
+            const curOn = isMiniVisible(mId, sId);
+            if (curOn && getVisibleMiniIds(mId).length <= 1) {
+              showToast('★ Keep at least 1 mini-card visible');
               return;
             }
             if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
             if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId]);
-            S.miniVis[mId][sId] = !isMiniVisible(mId, sId);
+            S.miniVis[mId][sId] = !curOn;
             autoPackMiniLayoutForMod(mId);
             renderMatrix();
             if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
@@ -18768,12 +20230,17 @@
           if (miniHide) {
             e.preventDefault(); e.stopPropagation();
             const [mId, sId] = miniHide.split(':');
+            if (getVisibleMiniIds(mId).length <= 1) {
+              showToast('★ Keep at least 1 mini-card visible');
+              return;
+            }
             if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
-            if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId]);
+            if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId] || {});
             S.miniVis[mId][sId] = false;
             autoPackMiniLayoutForMod(mId);
             renderMatrix();
-            showToast('✕ Mini-card hidden (re-enable anytime in Vehicle/Drive modal)');
+            refreshAllSettingsAndModals();
+            showToast('✕ Mini-card hidden (re-enable anytime in ⚙ Settings → Layout & Cards)');
             return;
           }
 
@@ -18788,7 +20255,7 @@
               }
               if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
               if (document.getElementById('driveModal')?.classList.contains('open')) renderDriveModal();
-              if (document.getElementById('matrixModal')?.classList.contains('open')) renderV374MatrixStudio(document.getElementById('matrixModalBody'), false);
+              refreshAllSettingsAndModals();
               showToast(S.imuEnabled ? '📡 Phone IMU Sensor Fusion ON' : '🛰 Switched to GPS-Only Mode');
               return;
             }
@@ -18992,7 +20459,7 @@
               document.body.classList.toggle('cabin-dimmer', !!S.vehicleCare.cabinDim);
               saveState();
               renderMatrix();
-              if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
+              refreshAllSettingsAndModals();
               showToast(S.vehicleCare.cabinDim ? '🌙 Night Cabin Dimmer ON' : '☀ Cabin Brightness Normal');
               return;
             }
@@ -19069,6 +20536,14 @@
         }, true);
 
         document.addEventListener('dblclick', function (e) {
+          const gf = e.target.closest('[data-gforce-interactive]');
+          if (gf && !RT.editMode && !RT.cardAdjustMode && !RT.miniEditMode && !e.target.closest('button')) {
+            if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
+            e.preventDefault();
+            e.stopPropagation();
+            cycleGForceScene();
+            return;
+          }
           const vCard = e.target.closest('.widget-card[data-mod="vehicle"]');
           if (vCard && !RT.editMode && !RT.cardAdjustMode && !RT.miniEditMode && !e.target.closest('button')) {
             if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
@@ -19076,6 +20551,24 @@
             cycleCardTheme('vehicle');
           }
         }, true);
+
+        let _lastGfTapMs = 0;
+        document.addEventListener('touchend', function (e) {
+          if (e.touches && e.touches.length > 0) return;
+          const gf = e.target.closest('[data-gforce-interactive]');
+          if (gf && !RT.editMode && !RT.cardAdjustMode && !RT.miniEditMode && !e.target.closest('button')) {
+            const now = Date.now();
+            if (now - _lastGfTapMs < 360) {
+              _lastGfTapMs = 0;
+              if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
+              e.preventDefault();
+              e.stopPropagation();
+              cycleGForceScene();
+            } else {
+              _lastGfTapMs = now;
+            }
+          }
+        }, { passive: false, capture: true });
 
         // =====================================================================
         // v3.9.1 LIQUID-DAMPED MECHANICAL COMPASS & 60 FPS MOTION PHYSICS ENGINE
@@ -19152,7 +20645,8 @@
           const zG = Math.max(0, Math.min(0.50, PHYS.zG));
           const totalG = Math.sqrt(latG * latG + lonG * lonG);
           const peakGVal = Math.max(Number((S.vehicleCare && S.vehicleCare.peakG) || 0), Number(s.peakG || 0), totalG);
-          const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : '#38bdf8');
+          const gSc = (typeof getGForceScene === 'function') ? getGForceScene() : null;
+          const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : (gSc ? gSc.ballBase : '#38bdf8'));
           const pitch = Math.max(-30, Math.min(30, PHYS.pitch));
           const roll = Math.max(-30, Math.min(30, PHYS.roll));
           const climb = PHYS.climb;
@@ -19507,6 +21001,40 @@
             pill.style.color = st.col;
           }
         }, 1000);
+
+        document.addEventListener('change', function (e) {
+          const t = e.target;
+          if (!t) return;
+          const ctMod = t.getAttribute && t.getAttribute('data-set-card-theme');
+          if (ctMod) {
+            if (!S.cardThemes) S.cardThemes = {};
+            S.cardThemes[ctMod] = Number(t.value) || 0;
+            saveState();
+            applyCardThemeToDom(ctMod);
+            const th = getCardTheme(ctMod);
+            showToast(`${th.icon} ${MOD_COLORS[ctMod]?.short || ctMod}: ${th.name}`);
+            return;
+          }
+          const instKey = t.getAttribute && t.getAttribute('data-set-inst-scene');
+          if (instKey) {
+            S[instKey] = Number(t.value) || 0;
+            saveState();
+            if (instKey === 'gforceScene') applyGForceSceneToDom();
+            else if (instKey === 'speedoScene') applySpeedoSceneToDom();
+            else if (instKey === 'compassScene') applyCompassSceneToDom();
+            else if (instKey === 'altitudeScene') applyAltitudeSceneToDom();
+            else if (instKey === 'globeScene') applyGlobeSceneToDom();
+            return;
+          }
+          if (t.id === 'setJakimSel') {
+            S.jakimZone = t.value;
+            saveState();
+            updateLiveEthnicCard();
+            if (document.getElementById('ethnicModal')?.classList.contains('open')) renderEthnicModal();
+            showToast('🕌 JAKIM Zone set to ' + S.jakimZone);
+            return;
+          }
+        });
 
         if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isImuEnabled === 'function') {
           try { S.imuEnabled = !!window.PermataStandbyBridge.isImuEnabled(); } catch (e) {}
