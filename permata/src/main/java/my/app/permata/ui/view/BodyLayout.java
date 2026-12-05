@@ -7,6 +7,7 @@ import static my.app.utils.async.Completed.completedVoid;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.AttributeSet;
 import android.view.View;
 import android.widget.Toast;
@@ -77,6 +78,17 @@ public class BodyLayout extends SplitLayout
 		pendingAudioEffectsRestoreMode = null;
 		pendingAudioEffectsRestoreItem = null;
 		audioEffectsReturnArmed = false;
+	}
+
+	private static boolean isPlaybackActive(@Nullable MediaSessionCallback cb) {
+		if (cb == null) return false;
+		if (cb.isPlaying()) return true;
+		PlaybackStateCompat state = cb.getPlaybackState();
+		if (state == null) return false;
+		int s = state.getState();
+		return s == PlaybackStateCompat.STATE_PLAYING
+				|| s == PlaybackStateCompat.STATE_BUFFERING
+				|| s == PlaybackStateCompat.STATE_CONNECTING;
 	}
 
 	@Override
@@ -234,11 +246,14 @@ public class BodyLayout extends SplitLayout
 				clearAudioEffectsRestoreState();
 
 				boolean ownsSurface = (cb.getVideoView() == getVideoView());
-				Mode target = (isVideo && splitSupported && ownsSurface) ? Mode.BOTH : Mode.FRAME;
+				boolean surfaceFreeAndPlaying = (cb.getVideoView() == null) && isPlaybackActive(cb);
+				boolean canShowVideo = isVideo && splitSupported && (ownsSurface || surfaceFreeAndPlaying);
+				Mode target = canShowVideo ? Mode.BOTH : Mode.FRAME;
 
 				Log.i(sessionTag(a) + "[DECISION] BodyLayout.onFragmentChanged | isVideo=" + isVideo
 						+ ", splitSupported=" + splitSupported
 						+ ", ownsSurface=" + ownsSurface
+						+ ", surfaceFreeAndPlaying=" + surfaceFreeAndPlaying
 						+ " -> mode=" + target);
 				setMode(target);
 			}
@@ -292,13 +307,15 @@ public class BodyLayout extends SplitLayout
 		else if (!f.isVideoModeSupported()) return;
 		MediaEngine eng = a.getMediaServiceBinder().getCurrentEngine();
 
+		MediaSessionCallback cb = a.getMediaSessionCallback();
 		boolean isVideo = (newItem != null) && newItem.isVideo();
 		boolean splitSupported = (eng != null) && eng.isSplitModeSupported();
-		boolean ownsSurface = (a.getMediaSessionCallback().getVideoView() == getVideoView());
+		boolean ownsSurface = (cb.getVideoView() == getVideoView());
+		boolean canClaimFreeSurface = (cb.getVideoView() == null) && isPlaybackActive(cb);
 		boolean videoModeRequired = (eng != null) && eng.isVideoModeRequired();
 
 		Mode target;
-		if (!isVideo || !splitSupported || !ownsSurface) {
+		if (!isVideo || !splitSupported || (!ownsSurface && !canClaimFreeSurface)) {
 			target = Mode.FRAME;
 		} else {
 			target = videoModeRequired ? Mode.VIDEO : Mode.FRAME;
