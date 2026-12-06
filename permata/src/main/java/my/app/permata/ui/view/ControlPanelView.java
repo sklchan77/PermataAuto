@@ -75,6 +75,7 @@ public class ControlPanelView extends ConstraintLayout implements
 
     private static final byte MASK_VISIBLE = 1;
     private static final byte MASK_VIDEO_MODE = 2;
+    private static final byte MASK_COCKPIT_FS = 4;
 
     private final GestureDetectorCompat gestureDetector;
     private final ImageView showHideBars;
@@ -186,7 +187,7 @@ public class ControlPanelView extends ConstraintLayout implements
     protected void onRestoreInstanceState(Parcelable state) {
         if (state instanceof Bundle b) {
             super.onRestoreInstanceState(b.getParcelable("PARENT"));
-            this.mask = b.getByte("MASK");
+            this.mask = (byte) (b.getByte("MASK") & ~MASK_COCKPIT_FS);
             if (this.mask != MASK_VISIBLE) {
                 super.setVisibility(GONE);
             }
@@ -270,7 +271,28 @@ public class ControlPanelView extends ConstraintLayout implements
         v.setLayoutParams(lp);
     }
     public boolean isActive() {
-        return this.mask != 0;
+        return (this.mask & (MASK_VISIBLE | MASK_VIDEO_MODE)) != 0;
+    }
+
+    public void setCockpitFullScreenHidden(boolean hidden) {
+        MainActivityDelegate a = getActivity();
+        if (hidden) {
+            this.mask |= MASK_COCKPIT_FS;
+            super.setVisibility(GONE);
+            if (this.playbackTimer != null) {
+                this.playbackTimer.setVisibility(GONE);
+            }
+        } else {
+            this.mask &= ~MASK_COCKPIT_FS;
+            if ((this.mask & MASK_VIDEO_MODE) == 0) {
+                if ((this.mask & MASK_VISIBLE) != 0) {
+                    super.setVisibility(VISIBLE);
+                    checkPlaybackTimer(a);
+                } else {
+                    super.setVisibility(GONE);
+                }
+            }
+        }
     }
 
     @Override
@@ -278,7 +300,7 @@ public class ControlPanelView extends ConstraintLayout implements
         MainActivityDelegate a = getActivity();
         if (visibility == VISIBLE) {
             this.mask |= MASK_VISIBLE;
-            if ((this.mask & MASK_VIDEO_MODE) != 0) {
+            if ((this.mask & (MASK_VIDEO_MODE | MASK_COCKPIT_FS)) != 0) {
                 return;
             }
             super.setVisibility(VISIBLE);
@@ -289,10 +311,12 @@ public class ControlPanelView extends ConstraintLayout implements
         } else {
             this.mask &= ~MASK_VISIBLE;
             super.setVisibility(GONE);
-            a.getFloatingButton().setVisibility(VISIBLE);
-            if (a.isBarsHidden()) {
-                a.setBarsHidden(false);
-                setShowHideBarsIcon(a);
+            if ((this.mask & MASK_COCKPIT_FS) == 0) {
+                a.getFloatingButton().setVisibility(VISIBLE);
+                if (a.isBarsHidden()) {
+                    a.setBarsHidden(false);
+                    setShowHideBarsIcon(a);
+                }
             }
         }
         checkPlaybackTimer(a);
@@ -332,6 +356,10 @@ public class ControlPanelView extends ConstraintLayout implements
         this.mask &= ~MASK_VIDEO_MODE;
         a.getFloatingButton().setVisibility(VISIBLE);
 
+        if ((this.mask & MASK_COCKPIT_FS) != 0) {
+            super.setVisibility(GONE);
+            return;
+        }
         if ((this.mask & MASK_VISIBLE) == 0) {
             super.setVisibility(GONE);
             a.setBarsHidden(false);
