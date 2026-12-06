@@ -15,10 +15,15 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.widget.AppCompatImageView;
+import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.core.content.res.ResourcesCompat;
 
 import java.io.UnsupportedEncodingException;
@@ -64,6 +69,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
+	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
 	private boolean fullScreenOnResume;
 	@Nullable
 	private String pendingUrl;
@@ -74,6 +80,13 @@ public class WebBrowserFragment extends MainActivityFragment
 	private StandbyBridge cockpitBridge;
 	private boolean showingCockpit;
 	private boolean browserHasLoadedUrl;
+
+	// State for restoring URL EditText constraints when removing injected Home button
+	private boolean urlBarHomeSavedConstraints;
+	private int savedUrlStartToStart = ConstraintLayout.LayoutParams.UNSET;
+	private int savedUrlStartToEnd = ConstraintLayout.LayoutParams.UNSET;
+	private int savedUrlLeftToLeft = ConstraintLayout.LayoutParams.UNSET;
+	private int savedUrlLeftToRight = ConstraintLayout.LayoutParams.UNSET;
 
 	@Override
 	public int getFragmentId() {
@@ -215,8 +228,10 @@ public class WebBrowserFragment extends MainActivityFragment
 						.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(cWv, a));
 			}
 			sb.onCockpitVisibilityChanged(!isHidden() && isResumed());
+			sb.syncCockpitFullScreenToActivity(!isHidden() && isResumed());
 		}
 
+		updateUrlBarHomeButton(false);
 		notifyContentChanged();
 	}
 
@@ -231,6 +246,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (cockpitBridge != null) {
 			// Pause heavy Cockpit canvas rAF loops while external page is front, keeping DOM/RAM alive
 			cockpitBridge.onCockpitVisibilityChanged(false);
+			cockpitBridge.syncCockpitFullScreenToActivity(false);
 		}
 		if (cWv != null && cWv.getVisibility() != View.GONE) {
 			cWv.setVisibility(View.GONE);
@@ -247,6 +263,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		notifyContentChanged();
+		updateUrlBarHomeButton(true);
+	}
+
+	public boolean isShowingCockpit() {
+		return showingCockpit;
 	}
 
 	public boolean hasBackgroundWebPage() {
@@ -307,7 +328,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
 
 		if (!(this instanceof YoutubeFragment)) {
+			updateUrlBarHomeButton(false);
 			if (cockpitBridge != null) {
+				cockpitBridge.syncCockpitFullScreenToActivity(false);
 				cockpitBridge.detachFromEngine();
 				cockpitBridge = null;
 			}
@@ -347,6 +370,11 @@ public class WebBrowserFragment extends MainActivityFragment
 	public void switchingTo(ActivityFragment to) {
 		super.switchingTo(to);
 		if (this instanceof YoutubeFragment) return;
+
+		updateUrlBarHomeButton(false);
+		if (cockpitBridge != null) {
+			cockpitBridge.syncCockpitFullScreenToActivity(false);
+		}
 
 		PermataWebView bWv = getBrowserWebView();
 		if (bWv != null) {
@@ -399,9 +427,16 @@ public class WebBrowserFragment extends MainActivityFragment
 							.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(cockpitWebView, a));
 				}
 				cockpitBridge.onCockpitVisibilityChanged(true);
+				cockpitBridge.syncCockpitFullScreenToActivity(true);
 			}
+			updateUrlBarHomeButton(false);
 			return;
 		}
+
+		if (cockpitBridge != null) {
+			cockpitBridge.syncCockpitFullScreenToActivity(false);
+		}
+		updateUrlBarHomeButton(true);
 
 		PermataWebView bWv = getBrowserWebView();
 		if (bWv == null) return;
@@ -428,7 +463,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (hidden) {
 			// Option #3: Keep CockpitTelemetryEngine running in background & cockpitWebView alive in RAM;
 			// flush active trip checkpoint and pause GPU animations / external media overlays cleanly.
+			updateUrlBarHomeButton(false);
 			if (cockpitBridge != null) {
+				cockpitBridge.syncCockpitFullScreenToActivity(false);
 				cockpitBridge.stopLocationUpdates();
 			}
 			if (cWv != null && cWv.getVisibility() != View.GONE) {
@@ -456,6 +493,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			bWv.onResume();
 			bWv.invalidate();
 			bWv.requestLayout();
+			updateUrlBarHomeButton(true);
 			if (BuildConfig.AUTO && fullScreenOnResume) {
 				fullScreenOnResume = false;
 				MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
@@ -553,7 +591,25 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public boolean onBackPressed() {
 		if (!(this instanceof YoutubeFragment)) {
-			if (showingCockpit) return false;
+			if (showingCockpit) {
+				if (cockpitBridge != null && cockpitBridge.isCockpitFullScreenPref()) {
+					Context ctx = getContext();
+					if (ctx != null) {
+						MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> {
+							if (a.isCockpitFullScreen()) {
+								cockpitBridge.setCockpitFullScreen(false);
+								if (cockpitWebView != null) {
+									cockpitWebView.evaluateJavascript(
+											"if(window.PermataCockpit&&window.PermataCockpit.onFullScreenChanged){window.PermataCockpit.onFullScreenChanged(false);}",
+											null);
+								}
+							}
+						});
+						return true;
+					}
+				}
+				return false;
+			}
 			PermataWebView bWv = getBrowserWebView();
 			if (bWv != null) {
 				PermataChromeClient chrome = bWv.getWebChromeClient();
@@ -790,6 +846,187 @@ public class WebBrowserFragment extends MainActivityFragment
 		} catch (UnsupportedEncodingException ex) {
 			Log.e(ex, "Failed to encode query ", q);
 		}
+	}
+
+
+	/**
+	 * Injects or removes a 1-tap Cockpit Home button (R.drawable.standby_home) directly
+	 * inside the Web Browser URL bar (ToolBarView) next to the URL EditText whenever
+	 * browsing an external webpage, giving drivers instant 1-tap return to Cockpit Homepage.
+	 */
+	private void updateUrlBarHomeButton(boolean show) {
+		if (this instanceof YoutubeFragment) return;
+		Context ctx = getContext();
+		if (ctx == null) return;
+		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
+			ToolBarView tb = a.getToolBar();
+			if (tb == null) return;
+			if (!show || showingCockpit || isHidden() || !isAdded()) {
+				removeUrlBarHomeButton(tb);
+				return;
+			}
+			attachUrlBarHomeButton(tb);
+		}));
+	}
+
+	private void attachUrlBarHomeButton(@NonNull ToolBarView tb) {
+		View existing = tb.findViewById(URL_BAR_HOME_BTN_ID);
+		if (existing != null) {
+			if (existing.getVisibility() != View.VISIBLE) existing.setVisibility(View.VISIBLE);
+			syncHomeButtonTintAndStyle(tb, existing);
+			return;
+		}
+		EditText urlBox = findFirstEditText(tb);
+		if (urlBox == null || !(urlBox.getParent() instanceof ViewGroup parent)) {
+			// ToolBar mediator may populate its views on the next frame; retry once shortly
+			tb.postDelayed(() -> {
+				if (!showingCockpit && !isHidden() && isAdded() && tb.findViewById(URL_BAR_HOME_BTN_ID) == null) {
+					EditText retryUrl = findFirstEditText(tb);
+					if (retryUrl != null && retryUrl.getParent() instanceof ViewGroup) {
+						insertHomeButtonBesideUrl(tb, retryUrl);
+					}
+				}
+			}, 120L);
+			return;
+		}
+		insertHomeButtonBesideUrl(tb, urlBox);
+	}
+
+	private void insertHomeButtonBesideUrl(@NonNull ToolBarView tb, @NonNull EditText urlBox) {
+		if (!(urlBox.getParent() instanceof ViewGroup parent)) return;
+		if (tb.findViewById(URL_BAR_HOME_BTN_ID) != null) return;
+
+		Context ctx = dynCtx(tb.getContext());
+		AppCompatImageView btn = new AppCompatImageView(ctx);
+		btn.setId(URL_BAR_HOME_BTN_ID);
+		btn.setContentDescription("Cockpit Home");
+		btn.setClickable(true);
+		btn.setFocusable(true);
+		btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+		btn.setImageDrawable(ResourcesCompat.getDrawable(ctx.getResources(), R.drawable.standby_home, ctx.getTheme()));
+		btn.setOnClickListener(v -> showCockpitLayer());
+
+		int btnSize = UiUtils.toIntPx(ctx, 36);
+		int pad = UiUtils.toIntPx(ctx, 6);
+		ImageView refIcon = findSiblingImageView(parent, tb);
+		if (refIcon != null) {
+			ViewGroup.LayoutParams rlp = refIcon.getLayoutParams();
+			if (rlp != null && rlp.width > 0 && rlp.height > 0) {
+				btnSize = Math.max(UiUtils.toIntPx(ctx, 28), Math.min(rlp.width, rlp.height));
+			} else if (refIcon.getHeight() > 0) {
+				btnSize = refIcon.getHeight();
+			}
+			btn.setPadding(refIcon.getPaddingLeft(), refIcon.getPaddingTop(),
+					refIcon.getPaddingRight(), refIcon.getPaddingBottom());
+			if (refIcon.getBackground() != null && refIcon.getBackground().getConstantState() != null) {
+				btn.setBackground(refIcon.getBackground().getConstantState().newDrawable(ctx.getResources(), ctx.getTheme()));
+			}
+			btn.setImageTintList(refIcon.getImageTintList());
+		} else {
+			btn.setPadding(pad, pad, pad, pad);
+		}
+
+		if (parent instanceof ConstraintLayout && urlBox.getLayoutParams() instanceof ConstraintLayout.LayoutParams ulp) {
+			if (urlBox.getId() == View.NO_ID) {
+				urlBox.setId(View.generateViewId());
+			}
+			savedUrlStartToStart = ulp.startToStart;
+			savedUrlStartToEnd = ulp.startToEnd;
+			savedUrlLeftToLeft = ulp.leftToLeft;
+			savedUrlLeftToRight = ulp.leftToRight;
+			urlBarHomeSavedConstraints = true;
+
+			ConstraintLayout.LayoutParams hlp = new ConstraintLayout.LayoutParams(btnSize, btnSize);
+			hlp.topToTop = ConstraintLayout.LayoutParams.PARENT_ID;
+			hlp.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID;
+			if (savedUrlStartToEnd != ConstraintLayout.LayoutParams.UNSET) {
+				hlp.startToEnd = savedUrlStartToEnd;
+			} else if (savedUrlStartToStart != ConstraintLayout.LayoutParams.UNSET) {
+				hlp.startToStart = savedUrlStartToStart;
+			} else if (savedUrlLeftToRight != ConstraintLayout.LayoutParams.UNSET) {
+				hlp.leftToRight = savedUrlLeftToRight;
+			} else {
+				hlp.startToStart = ConstraintLayout.LayoutParams.PARENT_ID;
+			}
+			hlp.setMarginStart(UiUtils.toIntPx(ctx, 4));
+			hlp.setMarginEnd(UiUtils.toIntPx(ctx, 2));
+
+			ulp.startToStart = ConstraintLayout.LayoutParams.UNSET;
+			ulp.startToEnd = URL_BAR_HOME_BTN_ID;
+			ulp.leftToLeft = ConstraintLayout.LayoutParams.UNSET;
+			ulp.leftToRight = ConstraintLayout.LayoutParams.UNSET;
+
+			parent.addView(btn, hlp);
+			urlBox.setLayoutParams(ulp);
+		} else if (parent instanceof LinearLayout) {
+			int idx = Math.max(0, parent.indexOfChild(urlBox));
+			LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(btnSize, btnSize);
+			hlp.gravity = android.view.Gravity.CENTER_VERTICAL;
+			hlp.setMarginStart(UiUtils.toIntPx(ctx, 4));
+			hlp.setMarginEnd(UiUtils.toIntPx(ctx, 2));
+			parent.addView(btn, idx, hlp);
+		} else {
+			ViewGroup.LayoutParams hlp = new ViewGroup.LayoutParams(btnSize, btnSize);
+			parent.addView(btn, 0, hlp);
+		}
+	}
+
+	private void removeUrlBarHomeButton(@NonNull ToolBarView tb) {
+		View btn = tb.findViewById(URL_BAR_HOME_BTN_ID);
+		if (btn == null) return;
+		if (btn.getParent() instanceof ViewGroup parent) {
+			if (urlBarHomeSavedConstraints) {
+				EditText urlBox = findFirstEditText(parent);
+				if (urlBox != null && urlBox.getLayoutParams() instanceof ConstraintLayout.LayoutParams ulp) {
+					ulp.startToStart = savedUrlStartToStart;
+					ulp.startToEnd = savedUrlStartToEnd;
+					ulp.leftToLeft = savedUrlLeftToLeft;
+					ulp.leftToRight = savedUrlLeftToRight;
+					urlBox.setLayoutParams(ulp);
+				}
+				urlBarHomeSavedConstraints = false;
+			}
+			parent.removeView(btn);
+		}
+	}
+
+	private void syncHomeButtonTintAndStyle(@NonNull ToolBarView tb, @NonNull View btn) {
+		if (!(btn instanceof ImageView iv)) return;
+		ImageView refIcon = findSiblingImageView(tb, tb);
+		if (refIcon != null && refIcon.getImageTintList() != null) {
+			iv.setImageTintList(refIcon.getImageTintList());
+		}
+	}
+
+	@Nullable
+	private static EditText findFirstEditText(@Nullable View root) {
+		if (root instanceof EditText et) return et;
+		if (root instanceof ViewGroup vg) {
+			for (int i = 0; i < vg.getChildCount(); i++) {
+				EditText found = findFirstEditText(vg.getChildAt(i));
+				if (found != null) return found;
+			}
+		}
+		return null;
+	}
+
+	@Nullable
+	private static ImageView findSiblingImageView(@NonNull ViewGroup primary, @NonNull ViewGroup fallback) {
+		ImageView found = findImageViewExcluding(primary, URL_BAR_HOME_BTN_ID);
+		if (found != null) return found;
+		return (primary == fallback) ? null : findImageViewExcluding(fallback, URL_BAR_HOME_BTN_ID);
+	}
+
+	@Nullable
+	private static ImageView findImageViewExcluding(@Nullable View root, int excludeId) {
+		if (root instanceof ImageView iv && iv.getId() != excludeId) return iv;
+		if (root instanceof ViewGroup vg) {
+			for (int i = 0; i < vg.getChildCount(); i++) {
+				ImageView found = findImageViewExcluding(vg.getChildAt(i), excludeId);
+				if (found != null) return found;
+			}
+		}
+		return null;
 	}
 
 	protected String getSearchUrl() {
