@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.8","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.8 (Pure HTML Hot-Update for Bridge API v4 + optional CockpitTelemetryEngine_v3.9.8.java): 1) Tightly-Coupled GPS + IMU + Barometer Sensor Fusion across Accel/Brake (GPS dv/dt anchor), Cornering/Roll (GPS centripetal v*yawRate + straight-cruise lock), Pitch/Grade (GPS+Baro road slope protects real hills from being zeroed), and Climb/Descent (dual Baro+GPS vertical speed); 2) Live Auto-Zero & Calibration Speed Settings (Fast / Balanced / Steady presets + 5 standalone sliders + GPS+IMU Fusion toggle) in Settings (Sensors & Drive) and G-Force Details Page, synced to Master Cockpit Presets and native engine."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.9","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.9: 1) Master True Full-Screen Cockpit Toggle (hides Web Browser URL bar, Status bar, Navigation bar & Media Playing bar edge-to-edge, auto-restores when leaving Cockpit) + 1-tap Cockpit Home button injected right on the Web Browser URL bar; 2) Hardened Shock-Immune IMU Motion Dynamics (eliminates false 12 deg bump re-mount lockouts & 6-minute flat Roll/Pitch stalls caught in Permata.log, adds driving rolling auto-recovery and pothole shock decoupling)."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -5324,6 +5324,7 @@
             <div class="topbar-actions">
               <button type="button" class="tb-btn" id="topResumeWebBtn" style="display:none;" title="Return to paused web page">↩ Web</button>
               <button type="button" class="tb-btn" id="topEditToggleBtn">⊞ Layout</button>
+              <button type="button" class="tb-btn" id="topFullScreenBtn" title="Toggle Master Full-Screen (hides URL, Status, Nav & Media bars)">⛶ Full Screen</button>
               <button type="button" class="tb-btn" id="topSettingsBtn">⚙ Settings</button>
               <button type="button" class="tb-btn tb-hide-btn" id="topHideBarBtn" title="Hide top bar" aria-label="Hide top bar">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"></polyline></svg>
@@ -6859,6 +6860,7 @@
         cardGlassAlpha: 72,
         backdropMotion: true,
         topbarHidden: false,
+        cockpitFullScreen: false,
         gridMigrated12x8: true,
         cardTitleAutoHide: true,
         cardTitleHideSec: 10,
@@ -17442,6 +17444,11 @@
             });
           }
         },
+        onFullScreenChanged(enabled) {
+          S.cockpitFullScreen = !!enabled;
+          saveState();
+          if (typeof updateCockpitFullScreenUi === 'function') updateCockpitFullScreenUi();
+        },
         onNativeSync(snap) {
           if (snap && typeof snap.imuEnabled === 'boolean') S.imuEnabled = snap.imuEnabled;
           if (snap && typeof snap.imuMode === 'number') RT.sensors.imuMode = snap.imuMode;
@@ -20239,6 +20246,7 @@
             cardGlassAlpha: Math.max(0, Math.min(100, Number(S.cardGlassAlpha ?? 72))),
             backdropMotion: S.backdropMotion !== false,
             topbarHidden: !!S.topbarHidden,
+            cockpitFullScreen: !!S.cockpitFullScreen,
             cabinDim: !!(S.vehicleCare && S.vehicleCare.cabinDim),
             cardTitleAutoHide: S.cardTitleAutoHide !== false,
             cardTitleHideSec: Math.max(1, Math.min(60, Math.round(Number(S.cardTitleHideSec ?? 10)))),
@@ -20276,7 +20284,7 @@
               'fonts', 'typo',
               'backdropId', 'backdropMotionStyle', 'backdropParticleShape',
               'backdropOpacity', 'cardGlassAlpha', 'backdropMotion',
-              'topbarHidden', 'cabinDim', 'cardTitleAutoHide', 'cardTitleHideSec',
+              'topbarHidden', 'cockpitFullScreen', 'cabinDim', 'cardTitleAutoHide', 'cardTitleHideSec',
               'cardGapPx', 'miniGapPx',
               'clockMode', 'use24h', 'autoTzOn', 'dualTzOn', 'dualTz',
               'ethnic', 'jakimZone', 'holidayCountry',
@@ -20328,6 +20336,7 @@
             `🔤 ${fsOverall}%`,
             `⊞ Gap ${sn.cardGapPx ?? 6}/${sn.miniGapPx ?? 3}px`,
             `⏱ ${sn.cardTitleAutoHide ? (sn.cardTitleHideSec ?? 10) + 's' : 'Titles On'}`,
+            sn.cockpitFullScreen ? '⛶ Full Screen' : '',
             sn.topbarHidden ? '⬆ Bar Hidden' : '',
             sn.cabinDim ? '🌙 Dim' : '',
             `🖼 ${bdTxt}`
@@ -20435,6 +20444,7 @@
           if (typeof sn.cardGlassAlpha === 'number') S.cardGlassAlpha = sn.cardGlassAlpha;
           if (typeof sn.backdropMotion === 'boolean') S.backdropMotion = sn.backdropMotion;
           if (typeof sn.topbarHidden === 'boolean') S.topbarHidden = sn.topbarHidden;
+          if (typeof sn.cockpitFullScreen === 'boolean') S.cockpitFullScreen = sn.cockpitFullScreen;
           if (typeof sn.cabinDim === 'boolean' && S.vehicleCare) S.vehicleCare.cabinDim = sn.cabinDim;
           if (typeof sn.cardTitleAutoHide === 'boolean') S.cardTitleAutoHide = sn.cardTitleAutoHide;
           if (typeof sn.cardTitleHideSec === 'number') S.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(sn.cardTitleHideSec)));
@@ -20476,6 +20486,7 @@
           applySpacingVars();
           if (S.vehicleCare) document.body.classList.toggle('cabin-dimmer', !!S.vehicleCare.cabinDim);
           applyTopbarVisibility(false);
+          if (typeof applyCockpitFullScreen === 'function') applyCockpitFullScreen(!!S.cockpitFullScreen, false);
           resetCardHeadAutoHideTimer();
           if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.setImuEnabled === 'function') {
             try { window.PermataStandbyBridge.setImuEnabled(!!S.imuEnabled); } catch (ex) {}
@@ -20861,10 +20872,12 @@
           S.cardTitleAutoHide = true;
           S.cardTitleHideSec = 10;
           S.topbarHidden = false;
+          S.cockpitFullScreen = false;
           saveState();
           applyFontScales();
           applySpacingVars();
           applyTopbarVisibility(false);
+          if (typeof applyCockpitFullScreen === 'function') applyCockpitFullScreen(false, false);
           resetCardHeadAutoHideTimer();
           renderMatrix();
           refreshAllSettingsAndModals();
@@ -21164,8 +21177,15 @@
                 </div>
                 <div class="set-row">
                   <div>
-                    <div class="set-row-lbl">Top Status Bar</div>
-                    <div class="set-row-desc">Hide for edge-to-edge full-screen cockpit view</div>
+                    <div class="set-row-lbl">🖥 Master Full-Screen Cockpit</div>
+                    <div class="set-row-desc">Hides Web Browser URL bar, Status bar, Navigation bar &amp; Media Playing bar (auto-restores when leaving Cockpit)</div>
+                  </div>
+                  <button type="button" class="${S.cockpitFullScreen?'btn-primary':'btn-ghost'}" id="setMasterFullScreenToggle" style="height:34px;">${S.cockpitFullScreen?'⛶ FULL SCREEN: ON':'⛶ FULL SCREEN: OFF'}</button>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Cockpit Inner Header Bar</div>
+                    <div class="set-row-desc">Hide the Cockpit top bar (tap top-center handle to restore anytime)</div>
                   </div>
                   <button type="button" class="${!S.topbarHidden?'btn-primary':'btn-ghost'}" id="setTopbarToggle" style="height:34px;">${!S.topbarHidden?'SHOWN':'HIDDEN'}</button>
                 </div>
@@ -22537,7 +22557,7 @@
               if (Math.abs(pErr) < 12.0) PHYS.jsZeroPitch += pErr * mAlpha;
               if (Math.abs(rErr) < 12.0) PHYS.jsZeroRoll  += rErr * mAlpha;
               PHYS.lastZeroReason = 'Parked ZUPT Auto-Zero';
-            } else if (spdNow >= 18 && Math.abs(PHYS.hdgVel) < 2.4 && gpsStraight && Math.abs(rawLonG - PHYS.jsBiasLon) < 0.065 && Math.abs(rawLatG - PHYS.jsBiasLat) < 0.065) {
+            } else if (spdNow >= 18 && Math.abs(PHYS.hdgVel) < 2.4 && gpsStraight && Number(s.roughness || 0) < 38 && Math.abs(rawLonG - PHYS.jsBiasLon) < 0.065 && Math.abs(rawLatG - PHYS.jsBiasLat) < 0.065) {
               const cRollA  = 1 - Math.exp(-dt / cfgRollTau);
               const cPitchA = (gpsFlatRoad && Math.abs(rawClimb) < 4.5) ? (1 - Math.exp(-dt / cfgPitchTau)) : 0;
               const cGA     = 1 - Math.exp(-dt / cfgGTau);
@@ -23753,6 +23773,69 @@
             }
           }
         });
+
+        
+        // =====================================================================
+        // v3.9.9: MASTER FULL-SCREEN COCKPIT CONTROLLER (URL + STATUS + NAV + MEDIA BARS)
+        // =====================================================================
+        function updateCockpitFullScreenUi() {
+          const on = !!S.cockpitFullScreen;
+          const tbBtn = document.getElementById('topFullScreenBtn');
+          if (tbBtn) {
+            tbBtn.classList.toggle('active', on);
+            tbBtn.textContent = on ? '🗗 Exit Full' : '⛶ Full Screen';
+          }
+          const setBtn = document.getElementById('setMasterFullScreenToggle');
+          if (setBtn) {
+            setBtn.className = on ? 'btn-primary' : 'btn-ghost';
+            setBtn.textContent = on ? '⛶ FULL SCREEN: ON' : '⛶ FULL SCREEN: OFF';
+          }
+          document.body.classList.toggle('cockpit-fullscreen-on', on);
+        }
+        window.updateCockpitFullScreenUi = updateCockpitFullScreenUi;
+
+        function applyCockpitFullScreen(enabled, announce) {
+          const on = !!enabled;
+          S.cockpitFullScreen = on;
+          saveState();
+          updateCockpitFullScreenUi();
+
+          const b = window.PermataStandbyBridge;
+          if (b && typeof b.setCockpitFullScreen === 'function') {
+            try { b.setCockpitFullScreen(on); } catch (e) {}
+            if (announce) {
+              showToast(on ? '⛶ Master Full-Screen ON — URL, Status, Nav & Media bars hidden' : '🗗 Master Full-Screen OFF — All Permata bars restored');
+            }
+          } else {
+            if (!window.PermataStandbyBridge) {
+              document.body.classList.toggle('preview-collapsed', on);
+            }
+            if (announce) {
+              showToast(window.PermataStandbyBridge
+                ? 'ℹ Full-Screen saved — install v3.9.9 APK to hide native Permata bars'
+                : (on ? '⛶ Preview Full-Screen ON' : '🗗 Preview Full-Screen OFF'));
+            }
+          }
+          if (typeof fitDeviceBezel === 'function') setTimeout(fitDeviceBezel, 60);
+        }
+        window.applyCockpitFullScreen = applyCockpitFullScreen;
+
+        document.addEventListener('click', function (e) {
+          if (e.target.closest('#topFullScreenBtn') || e.target.closest('#setMasterFullScreenToggle')) {
+            e.stopPropagation();
+            applyCockpitFullScreen(!S.cockpitFullScreen, true);
+            if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+          }
+        }, true);
+
+        // Cold-boot sync with native StandbyBridge
+        (function syncFullScreenOnBoot() {
+          updateCockpitFullScreenUi();
+          const b = window.PermataStandbyBridge;
+          if (b && typeof b.setCockpitFullScreen === 'function') {
+            try { b.setCockpitFullScreen(!!S.cockpitFullScreen); } catch (e) {}
+          }
+        })();
 
         applyGranularTypography();
 
