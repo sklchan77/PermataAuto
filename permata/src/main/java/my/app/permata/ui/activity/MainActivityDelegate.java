@@ -174,6 +174,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	private ContentLoadingProgressBar progressBar;
 	private FutureSupplier<?> contentLoading;
 	private boolean barsHidden;
+	private boolean cockpitFullScreen;
 	private boolean videoMode;
 	private int brightness = 255;
 	private SpeechListener speechListener;
@@ -582,6 +583,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	@Override
 	public boolean isFullScreen() {
+		if (cockpitFullScreen) return true;
 		if (videoMode || getPrefs().getFullscreenPref(this)) {
 			if (isCarActivityNotMirror()) {
 				PermataServiceUiBinder b = getMediaServiceBinder();
@@ -671,13 +673,77 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	public boolean isBarsHidden() {
-		return barsHidden;
+		return barsHidden || cockpitFullScreen;
+	}
+
+	public boolean isCockpitFullScreen() {
+		return cockpitFullScreen;
+	}
+
+	/**
+	 * Master True Full-Screen toggle for Cockpit Homepage:
+	 * Hides Web Browser URL bar (ToolBarView), Status Bar / System Insets,
+	 * Navigation Bar (bottom/left/right), and Media Playing Bar (ControlPanelView).
+	 * Automatically restores all bars to user's Permata Auto settings when disabled
+	 * or when navigating away from Cockpit Homepage.
+	 */
+	public void setCockpitFullScreen(boolean fullScreen) {
+		App.get().getHandler().post(() -> {
+			if (this.cockpitFullScreen == fullScreen) return;
+			this.cockpitFullScreen = fullScreen;
+			Log.i(sessionTag() + "[DECISION] CockpitFullScreen Changed | enabled=" + fullScreen);
+
+			ControlPanelView cp = getControlPanel();
+			if (cp != null) {
+				cp.setCockpitFullScreenHidden(fullScreen);
+			}
+
+			ToolBarView tb = getToolBar();
+			NavBarView nb = getNavBar();
+			if (tb != null) {
+				tb.animate().withEndAction(null).cancel();
+				tb.setAlpha(1f);
+				if (fullScreen) {
+					tb.setVisibility(GONE);
+				} else if (!barsHidden && tb.getMediator() != ToolBarView.Mediator.Invisible.instance) {
+					tb.setVisibility(VISIBLE);
+				}
+			}
+			if (nb != null) {
+				nb.animate().withEndAction(null).cancel();
+				nb.setAlpha(1f);
+				if (fullScreen) {
+					nb.setVisibility(GONE);
+				} else if (!barsHidden) {
+					nb.setVisibility(VISIBLE);
+				}
+			}
+
+			if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !getAppActivity().isCarActivity()) {
+				View root = findViewById(R.id.main_activity);
+				if (fullScreen) {
+					if (root != null) root.setPadding(0, 0, 0, 0);
+				} else if (tb != null) {
+					ViewCompat.requestApplyInsets(tb);
+				}
+			}
+
+			setSystemUiVisibility();
+			fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
+		});
 	}
 
 	public void setBarsHidden(boolean barsHidden) {
 		App.get().getHandler().post(() -> {
 			if (this.barsHidden == barsHidden) return;
 			this.barsHidden = barsHidden;
+			if (this.cockpitFullScreen) {
+				ToolBarView tbFs = getToolBar();
+				NavBarView nbFs = getNavBar();
+				if (tbFs != null) tbFs.setVisibility(GONE);
+				if (nbFs != null) nbFs.setVisibility(GONE);
+				return;
+			}
 			ToolBarView tb = getToolBar();
 			NavBarView nb = getNavBar();
 			boolean animateTb = (tb != null) && (tb.getMediator() != ToolBarView.Mediator.Invisible.instance);
@@ -858,6 +924,9 @@ public class MainActivityDelegate extends ActivityDelegate
 			Log.i(sessionTag() + "[DECISION] Page Switch from Fullscreen Video | action="
 					+ (canSplit ? "SWITCH_BODY_TO_BOTH" : "SWITCH_BODY_TO_FRAME"));
 			b.setMode(targetMode);
+		}
+		if (id != R.id.web_browser_fragment && cockpitFullScreen) {
+			setCockpitFullScreen(false);
 		}
 		if (b != null && !b.isVideoMode() && !b.isBothMode()) {
 			if (isVideoMode()) setVideoMode(false, null);
@@ -1270,8 +1339,14 @@ public class MainActivityDelegate extends ActivityDelegate
 				var bars = insets.getInsets(
 						WindowInsetsCompat.Type.systemBars()
 				);
-				a.findViewById(R.id.main_activity).setPadding(bars.left, bars.top, bars.right,
-						bars.bottom);
+				View root = a.findViewById(R.id.main_activity);
+				if (root != null) {
+					if (cockpitFullScreen) {
+						root.setPadding(0, 0, 0, 0);
+					} else {
+						root.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+					}
+				}
 				return WindowInsetsCompat.CONSUMED;
 			});
 		}
