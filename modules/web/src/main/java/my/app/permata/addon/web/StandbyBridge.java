@@ -64,11 +64,12 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	 * index.html files depend on. Hot-updates declaring bridgeApi > BRIDGE_API_VERSION
 	 * are automatically blocked with an APK-upgrade notice.
 	 */
-	public static final int BRIDGE_API_VERSION = 4;
+	public static final int BRIDGE_API_VERSION = 5;
 
 	private static final String ASSET_PREFIX = "standby/";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
 	private static final String KEY_STATE_JSON = "state_json";
+	private static final String KEY_COCKPIT_FULLSCREEN = "cockpit_fullscreen_enabled";
 	private static final String KEY_OVERRIDE_VERSION = "override_html_version";
 	private static final String KEY_OVERRIDE_BRIDGE_API = "override_bridge_api";
 	private static final String KEY_OVERRIDE_NOTES = "override_notes";
@@ -981,6 +982,44 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	public void resetPerfTimer() {
 		if (!isTrustedOrigin()) return;
 		telemetryEngine.resetPerfTimer();
+	}
+
+	public boolean isCockpitFullScreenPref() {
+		return prefs.getBoolean(KEY_COCKPIT_FULLSCREEN, false);
+	}
+
+	public void syncCockpitFullScreenToActivity(boolean cockpitInFront) {
+		PermataWebView wv = webViewRef.get();
+		if (wv == null) return;
+		final boolean target = cockpitInFront && isCockpitFullScreenPref();
+		wv.post(() -> {
+			PermataWebView view = webViewRef.get();
+			if (view == null) return;
+			MainActivityDelegate.getActivityDelegate(view.getContext())
+					.onSuccess(a -> a.setCockpitFullScreen(target));
+		});
+	}
+
+	@JavascriptInterface
+	public void setCockpitFullScreen(boolean enabled) {
+		if (!isTrustedOrigin()) return;
+		prefs.edit().putBoolean(KEY_COCKPIT_FULLSCREEN, enabled).apply();
+		PermataWebView wv = webViewRef.get();
+		if (wv == null) return;
+		wv.post(() -> {
+			PermataWebView view = webViewRef.get();
+			WebBrowserFragment frag = fragmentRef.get();
+			if (view == null) return;
+			boolean active = enabled && (frag == null || (frag.isShowingCockpit() && !frag.isHidden() && frag.isResumed()));
+			MainActivityDelegate.getActivityDelegate(view.getContext())
+					.onSuccess(a -> a.setCockpitFullScreen(active));
+		});
+	}
+
+	@JavascriptInterface
+	public boolean isCockpitFullScreen() {
+		if (!isTrustedOrigin()) return false;
+		return isCockpitFullScreenPref();
 	}
 
 	// =========================================================================
