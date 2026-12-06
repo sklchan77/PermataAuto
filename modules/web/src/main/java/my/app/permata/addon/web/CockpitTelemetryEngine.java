@@ -62,7 +62,7 @@ public final class CockpitTelemetryEngine {
 	private static final String KEY_IMU_YAW_LOCKED = "imu_mount_yaw_locked";
 
 	private static final long GPS_UPDATE_INTERVAL_MS = 500L;
-	private static final long FAST_PUSH_INTERVAL_MS = 75L;
+	private static final long FAST_PUSH_INTERVAL_MS = 50L; // 20 Hz silky-smooth linear push
 	private static final float GPS_MIN_DISTANCE_M = 0f;
 	private static final long GPS_STALE_MS = 5_000L;
 	private static final long GEOCODE_MIN_INTERVAL_MS = 60_000L;
@@ -144,9 +144,37 @@ public final class CockpitTelemetryEngine {
 	private int currentSensorDelay = -1;
 	private volatile boolean imuEnabled = true;
 	private boolean hasHwLinAcc;
+	private boolean hasHwGyro;
 	private boolean hasHwGameRot;
 	private boolean hasHwCompassRot;
 	private boolean hasBarometer;
+
+	// v3.9.6: Gyroscope + Wahba 2D Procrustes Auto-Alignment + ZUPT Auto-Zeroing + Fused EKF Compass
+	private final float[] gyroBias = new float[]{0f, 0f, 0f};
+	private long lastGyroNs = 0L;
+	private long lastLinAccNs = 0L;
+	private double yawRateRadSec = 0.0;
+	private double pitchRateDegSec = 0.0;
+	private double rollRateDegSec = 0.0;
+	private double biasLonG = 0.0;
+	private double biasLatG = 0.0;
+	private double fusedHeadingDeg = 292.0;
+	private boolean hasFusedHeading = false;
+	private double magCabinOffsetDeg = 0.0;
+	private boolean hasMagCabinOffset = false;
+
+	// v3.9.6: 2D Kinematic Kalman & Anti-Teleport Trip Filter
+	private boolean hasKalmanPos = false;
+	private double kfLat = 5.2949;
+	private double kfLon = 100.2593;
+	private double kfVelLat = 0.0;
+	private double kfVelLon = 0.0;
+	private double kfVarM2 = 400.0;
+	private boolean hasPendingJump = false;
+	private double pendingJumpLat = 0.0;
+	private double pendingJumpLon = 0.0;
+	private long pendingJumpMs = 0L;
+	private double lastAcceptedStepBearing = -1.0;
 
 	private final float[] rotMatGame = new float[9];
 	private final float[] rotMatWorld = new float[9];
@@ -443,6 +471,14 @@ public final class CockpitTelemetryEngine {
 			disturbedUntilMs = 0L;
 			curPitchDeg = 0.0;
 			curRollDeg = 0.0;
+			curLatG = 0.0;
+			curLonG = 0.0;
+			curTotalG = 0.0;
+			biasLonG = 0.0;
+			biasLatG = 0.0;
+			yawRateRadSec = 0.0;
+			pitchRateDegSec = 0.0;
+			rollRateDegSec = 0.0;
 			imuModeCode = (imuEnabled && hasHwGameRot) ? 1 : 0;
 			fastPushDirty = true;
 		}
@@ -572,6 +608,14 @@ public final class CockpitTelemetryEngine {
 			}
 		}
 
+		Sensor gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+		if (gyro != null && imuEnabled) {
+			hasHwGyro = true;
+			any |= sm.registerListener(sensorListener, gyro, targetDelay);
+		} else {
+			hasHwGyro = false;
+		}
+
 		Sensor gameRot = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
 		if (gameRot != null) {
 			hasHwGameRot = true;
@@ -619,6 +663,18 @@ public final class CockpitTelemetryEngine {
 		}
 	}
 
+	private static double wrap180(double deg) {
+		double d = deg % 360.0;
+		if (d > 180.0) d -= 360.0;
+		if (d < -180.0) d += 360.0;
+		return d;
+	}
+
+	private static double wrap360(double deg) {
+		double d = deg % 360.0;
+		return d < 0.0 ? d + 360.0 : d;
+	}
+
 	private void handleSensorEvent(@NonNull SensorEvent event) {
 		int type = event.sensor.getType();
 		long nowMs = System.currentTimeMillis();
@@ -628,7 +684,7 @@ public final class CockpitTelemetryEngine {
 			if (hpa > 300.0 && hpa < 1100.0) {
 				synchronized (lock) {
 					hasBarometer = true;
-					baroHpa = (baroHpa <= 0.0) ? hpa : (baroHpa * 0.85 + hpa * 0.15);
+					baroHpa = (baroHpa <= 0.0) ? hpa : (baroHpa * 0.86 + hpa * 0.14);
 					double rawBaroAlt = 44330.0 * (1.0 - Math.pow(baroHpa / 1013.25, 0.1903));
 					if (!hasBaroOffset) {
 						baroAltOffsetM = lastAltM - rawBaroAlt;
@@ -638,10 +694,10 @@ public final class CockpitTelemetryEngine {
 					if (lastClimbSampleMs == 0L) {
 						lastClimbSampleMs = nowMs;
 						lastClimbAltM = baroLiveAltM;
-					} else if ((nowMs - lastClimbSampleMs) >= 1500L) {
+					} else if ((nowMs - lastClimbSampleMs) >= 1200L) {
 						double dtMin = (nowMs - lastClimbSampleMs) / 60000.0;
 						double rate = (baroLiveAltM - lastClimbAltM) / Math.max(0.01, dtMin);
-						climbRateMpm = climbRateMpm * 0.55 + Math.max(-250.0, Math.min(250.0, rate)) * 0.45;
+						climbRateMpm = climbRateMpm * 0.62 + clamp(rate, -60.0, 60.0) * 0.38;
 						lastClimbAltM = baroLiveAltM;
 						lastClimbSampleMs = nowMs;
 					}
@@ -651,25 +707,97 @@ public final class CockpitTelemetryEngine {
 			return;
 		}
 
+		// v3.9.6: 50 Hz Gyroscope — Vehicle Yaw-Rate, Pitch/Roll Rate, ZUPT Bias Tracking & Continuous Heading Integration
+		if (type == Sensor.TYPE_GYROSCOPE && event.values.length >= 3) {
+			long tsNs = event.timestamp;
+			synchronized (lock) {
+				if (!imuEnabled) return;
+				double dt = (lastGyroNs > 0L) ? clamp((tsNs - lastGyroNs) * 1e-9, 0.002, 0.10) : 0.02;
+				lastGyroNs = tsNs;
+
+				float gx = event.values[0];
+				float gy = event.values[1];
+				float gz = event.values[2];
+				double gMag = Math.sqrt(gx * gx + gy * gy + gz * gz);
+
+				if (!phoneDisturbed && liveSpeedKmh < 1.2 && gMag < 0.06) {
+					gyroBias[0] = gyroBias[0] * 0.985f + gx * 0.015f;
+					gyroBias[1] = gyroBias[1] * 0.985f + gy * 0.015f;
+					gyroBias[2] = gyroBias[2] * 0.985f + gz * 0.015f;
+				}
+
+				double wx = gx - gyroBias[0];
+				double wy = gy - gyroBias[1];
+				double wz = gz - gyroBias[2];
+
+				if (hasUpPhone && !phoneDisturbed) {
+					double rawYawRate = -(wx * upPhone[0] + wy * upPhone[1] + wz * upPhone[2]);
+					yawRateRadSec = yawRateRadSec * 0.72 + rawYawRate * 0.28;
+
+					double[] basis = computeHorizontalBasis(zeroUpPhone);
+					double c = Math.cos(mountYawRad);
+					double s = Math.sin(mountYawRad);
+					double fx = basis[0] * c + basis[3] * s;
+					double fy = basis[1] * c + basis[4] * s;
+					double fz = basis[2] * c + basis[5] * s;
+					double rx = -basis[0] * s + basis[3] * c;
+					double ry = -basis[1] * s + basis[4] * c;
+					double rz = -basis[2] * s + basis[5] * c;
+
+					double pRate = Math.toDegrees(wx * rx + wy * ry + wz * rz);
+					double rRate = Math.toDegrees(wx * fx + wy * fy + wz * fz);
+					pitchRateDegSec = pitchRateDegSec * 0.70 + pRate * 0.30;
+					rollRateDegSec = rollRateDegSec * 0.70 + rRate * 0.30;
+
+					if (!hasFusedHeading) {
+						fusedHeadingDeg = liveHeading;
+						hasFusedHeading = true;
+					}
+					double dYawDeg = Math.toDegrees(yawRateRadSec * dt);
+					if (Math.abs(dYawDeg) < 25.0) {
+						fusedHeadingDeg = wrap360(fusedHeadingDeg + dYawDeg);
+						if (hasHwCompassVal && liveSpeedKmh < 10.0) {
+							double calMag = wrap360(hwCompassDeg + (hasMagCabinOffset ? magCabinOffsetDeg : 0.0));
+							double magErr = wrap180(calMag - fusedHeadingDeg);
+							fusedHeadingDeg = wrap360(fusedHeadingDeg + magErr * (0.035 * Math.min(1.0, dt * 50.0)));
+						}
+						liveHeading = fusedHeadingDeg;
+						fastPushDirty = true;
+					}
+
+					curPitchDeg = clamp(curPitchDeg + pitchRateDegSec * dt * 0.65, -30.0, 30.0);
+					curRollDeg = clamp(curRollDeg + rollRateDegSec * dt * 0.65, -30.0, 30.0);
+				}
+			}
+			return;
+		}
+
 		if (type == Sensor.TYPE_ROTATION_VECTOR) {
 			try {
 				SensorManager.getRotationMatrixFromVector(rotMatWorld, event.values);
 				SensorManager.getOrientation(rotMatWorld, orientAngles);
-				double azDeg = (Math.toDegrees(orientAngles[0]) + 360.0) % 360.0;
+				double azDeg = wrap360(Math.toDegrees(orientAngles[0]));
 				synchronized (lock) {
 					if (!hasHwCompassVal) {
 						hwCompassDeg = azDeg;
 						hasHwCompassVal = true;
 					} else {
-						double diff = azDeg - hwCompassDeg;
-						if (diff > 180.0) diff -= 360.0;
-						if (diff < -180.0) diff += 360.0;
-						hwCompassDeg = (hwCompassDeg + diff * 0.22 + 360.0) % 360.0;
+						double diff = wrap180(azDeg - hwCompassDeg);
+						hwCompassDeg = wrap360(hwCompassDeg + diff * 0.20);
 					}
-					if (liveSpeedKmh < 8.0) {
-						liveHeading = hwCompassDeg;
+					double calMag = wrap360(hwCompassDeg + (hasMagCabinOffset ? magCabinOffsetDeg : 0.0));
+					if (!hasFusedHeading) {
+						fusedHeadingDeg = calMag;
+						hasFusedHeading = true;
+					}
+					if (!hasHwGyro && liveSpeedKmh < 10.0) {
+						double err = wrap180(calMag - fusedHeadingDeg);
+						fusedHeadingDeg = wrap360(fusedHeadingDeg + err * 0.16);
+						liveHeading = fusedHeadingDeg;
 						headingSrcCode = 1;
 						fastPushDirty = true;
+					} else if (liveSpeedKmh < 10.0) {
+						headingSrcCode = 1;
 					}
 				}
 			} catch (Exception ignored) {
@@ -700,7 +828,7 @@ public final class CockpitTelemetryEngine {
 					double tiltDiffDeg = Math.toDegrees(Math.acos(dotMount));
 					if (tiltDiffDeg > 14.0) {
 						phoneDisturbed = true;
-						disturbedUntilMs = nowMs + 2500L;
+						disturbedUntilMs = nowMs + 2200L;
 						stableSinceMs = 0L;
 						imuModeCode = 0;
 					} else if (phoneDisturbed) {
@@ -708,13 +836,14 @@ public final class CockpitTelemetryEngine {
 							if (stableSinceMs == 0L) {
 								stableSinceMs = nowMs;
 								System.arraycopy(upPhone, 0, mountUpPhone, 0, 3);
-							} else if ((nowMs - stableSinceMs) >= 2500L) {
+							} else if ((nowMs - stableSinceMs) >= 2200L) {
 								phoneDisturbed = false;
 								System.arraycopy(upPhone, 0, mountUpPhone, 0, 3);
 								System.arraycopy(upPhone, 0, zeroUpPhone, 0, 3);
 								hasZeroUp = true;
 								mountYawLocked = false;
 								yawSinSum = 0.0; yawCosSum = 0.0; yawAlignSamples = 0;
+								biasLonG = 0.0; biasLatG = 0.0;
 								imuModeCode = imuEnabled ? 1 : 0;
 							}
 						}
@@ -724,6 +853,16 @@ public final class CockpitTelemetryEngine {
 						mountUpPhone[2] = mountUpPhone[2] * 0.996f + uz * 0.004f;
 						float mn = (float) Math.sqrt(mountUpPhone[0]*mountUpPhone[0] + mountUpPhone[1]*mountUpPhone[1] + mountUpPhone[2]*mountUpPhone[2]);
 						if (mn > 0.01f) { mountUpPhone[0] /= mn; mountUpPhone[1] /= mn; mountUpPhone[2] /= mn; }
+
+						double dotZero = clamp(ux * zeroUpPhone[0] + uy * zeroUpPhone[1] + uz * zeroUpPhone[2], -1.0, 1.0);
+						double zeroDiffDeg = Math.toDegrees(Math.acos(dotZero));
+						if (liveSpeedKmh < 1.2 && Math.abs(yawRateRadSec) < 0.03 && zeroDiffDeg < 3.5) {
+							zeroUpPhone[0] = zeroUpPhone[0] * 0.992f + ux * 0.008f;
+							zeroUpPhone[1] = zeroUpPhone[1] * 0.992f + uy * 0.008f;
+							zeroUpPhone[2] = zeroUpPhone[2] * 0.992f + uz * 0.008f;
+							float zn = (float) Math.sqrt(zeroUpPhone[0]*zeroUpPhone[0] + zeroUpPhone[1]*zeroUpPhone[1] + zeroUpPhone[2]*zeroUpPhone[2]);
+							if (zn > 0.01f) { zeroUpPhone[0] /= zn; zeroUpPhone[1] /= zn; zeroUpPhone[2] /= zn; }
+						}
 
 						updatePitchAndRollLocked(ux, uy, uz);
 						fastPushDirty = true;
@@ -749,20 +888,26 @@ public final class CockpitTelemetryEngine {
 				az = event.values[2] - gravEst[2];
 			}
 
+			long tsNs = event.timestamp;
 			synchronized (lock) {
 				if (!imuEnabled || !hasUpPhone) return;
+				double dt = (lastLinAccNs > 0L) ? clamp((tsNs - lastLinAccNs) * 1e-9, 0.004, 0.12) : 0.02;
+				lastLinAccNs = tsNs;
+
 				double[] basis = computeHorizontalBasis(upPhone);
 				double aFwd0 = ax * basis[0] + ay * basis[1] + az * basis[2];
 				double aRight0 = ax * basis[3] + ay * basis[4] + az * basis[5];
 				double aUp = ax * upPhone[0] + ay * upPhone[1] + az * upPhone[2];
 
-				rawHorizFwd0 = rawHorizFwd0 * 0.72 + aFwd0 * 0.28;
-				rawHorizRight0 = rawHorizRight0 * 0.72 + aRight0 * 0.28;
+				double alphaRaw = 1.0 - Math.exp(-dt / 0.075);
+				rawHorizFwd0 += (aFwd0 - rawHorizFwd0) * alphaRaw;
+				rawHorizRight0 += (aRight0 - rawHorizRight0) * alphaRaw;
 
 				if (!phoneDisturbed) {
-					double vSq = (liveSpeedKmh < 2.0) ? 0.0 : Math.min(25.0, aUp * aUp);
-					vertRmsSq = vertRmsSq * 0.90 + vSq * 0.10;
-					double rms = Math.sqrt(vertRmsSq);
+					double vSq = (liveSpeedKmh < 1.5) ? 0.0 : Math.min(25.0, aUp * aUp);
+					double alphaRms = 1.0 - Math.exp(-dt / 0.22);
+					vertRmsSq += (vSq - vertRmsSq) * alphaRms;
+					double rms = Math.sqrt(Math.max(0.0, vertRmsSq));
 					curRoughness = clamp((rms / 3.2) * 100.0, 0.0, 100.0);
 				}
 
@@ -775,18 +920,43 @@ public final class CockpitTelemetryEngine {
 					imuModeCode = 2;
 					double c = Math.cos(mountYawRad);
 					double s = Math.sin(mountYawRad);
-					double lonG = clamp((rawHorizFwd0 * c + rawHorizRight0 * s) / 9.81, -0.95, 0.95);
-					double latG = clamp((-rawHorizFwd0 * s + rawHorizRight0 * c) / 9.81, -0.95, 0.95);
-					if (liveSpeedKmh < 2.5 && Math.abs(lonG) < 0.04 && Math.abs(latG) < 0.04) {
-						lonG = 0.0; latG = 0.0;
+					double rawLonG = clamp((rawHorizFwd0 * c + rawHorizRight0 * s) / 9.81, -1.10, 1.10);
+					double rawLatG = clamp((-rawHorizFwd0 * s + rawHorizRight0 * c) / 9.81, -1.10, 1.10);
+
+					boolean isStationary = (liveSpeedKmh < 1.2 && Math.abs(yawRateRadSec) < 0.045);
+					if (isStationary && Math.abs(rawLonG) < 0.18 && Math.abs(rawLatG) < 0.18) {
+						double bAlpha = 1.0 - Math.exp(-dt / 1.4);
+						biasLonG += (rawLonG - biasLonG) * bAlpha;
+						biasLatG += (rawLatG - biasLatG) * bAlpha;
+					} else if (liveSpeedKmh >= 15.0 && Math.abs(yawRateRadSec) < 0.018 && Math.abs(rawLonG - biasLonG) < 0.05 && Math.abs(rawLatG - biasLatG) < 0.05) {
+						double cAlpha = 1.0 - Math.exp(-dt / 14.0);
+						biasLonG += (rawLonG - biasLonG) * cAlpha;
+						biasLatG += (rawLatG - biasLatG) * cAlpha;
 					}
-					curLonG = curLonG * 0.62 + lonG * 0.38;
-					curLatG = curLatG * 0.62 + latG * 0.38;
+					biasLonG = clamp(biasLonG, -0.22, 0.22);
+					biasLatG = clamp(biasLatG, -0.22, 0.22);
+
+					double lonG = clamp(rawLonG - biasLonG, -0.95, 0.95);
+					double latG = clamp(rawLatG - biasLatG, -0.95, 0.95);
+
+					if (hasHwGyro && liveSpeedKmh >= 8.0) {
+						double vMs = liveSpeedKmh / 3.6;
+						double kinLatG = clamp((vMs * yawRateRadSec) / 9.81, -0.95, 0.95);
+						double wKin = clamp((liveSpeedKmh - 8.0) / 32.0, 0.0, 0.38);
+						latG = latG * (1.0 - wKin) + kinLatG * wKin;
+					}
+
+					double gAlpha = 1.0 - Math.exp(-dt / 0.09);
+					curLonG += (lonG - curLonG) * gAlpha;
+					curLatG += (latG - curLatG) * gAlpha;
+					if (isStationary) {
+						double zDecay = Math.exp(-dt / 0.45);
+						curLonG *= zDecay;
+						curLatG *= zDecay;
+					}
 					curTotalG = Math.sqrt(curLatG * curLatG + curLonG * curLonG);
-					if (curTotalG < 0.025 && liveSpeedKmh < 2.5) {
-						curLonG = 0.0; curLatG = 0.0; curTotalG = 0.0;
-					}
-					if (liveSpeedKmh >= 5.0 && curTotalG > peakG && curTotalG <= 1.2) {
+
+					if (liveSpeedKmh >= 5.0 && curTotalG > peakG && curTotalG <= 1.25) {
 						peakG = Math.round(curTotalG * 100.0) / 100.0;
 					}
 					if (liveSpeedKmh >= 10.0) {
@@ -824,12 +994,13 @@ public final class CockpitTelemetryEngine {
 		double ry = -basis[1] * s + basis[4] * c;
 		double rz = -basis[2] * s + basis[5] * c;
 
-		double sinPitch = clamp(ux * fx + uy * fy + uz * fz, -0.7, 0.7);
-		double sinRoll = clamp(ux * rx + uy * ry + uz * rz, -0.7, 0.7);
-		double rawPitch = Math.toDegrees(Math.asin(sinPitch));
-		double rawRoll = Math.toDegrees(Math.asin(sinRoll));
-		curPitchDeg = curPitchDeg * 0.80 + rawPitch * 0.20;
-		curRollDeg = curRollDeg * 0.80 + rawRoll * 0.20;
+		double sinPitch = clamp(ux * fx + uy * fy + uz * fz, -0.5, 0.5);
+		double sinRoll = clamp(ux * rx + uy * ry + uz * rz, -0.5, 0.5);
+		double rawPitch = clamp(Math.toDegrees(Math.asin(sinPitch)), -30.0, 30.0);
+		double rawRoll = clamp(Math.toDegrees(Math.asin(sinRoll)), -30.0, 30.0);
+		double gBlend = hasHwGyro ? 0.12 : 0.20;
+		curPitchDeg = clamp(curPitchDeg * (1.0 - gBlend) + rawPitch * gBlend, -30.0, 30.0);
+		curRollDeg = clamp(curRollDeg * (1.0 - gBlend) + rawRoll * gBlend, -30.0, 30.0);
 	}
 
 	@NonNull
@@ -955,6 +1126,15 @@ public final class CockpitTelemetryEngine {
 		}
 	}
 
+	private static double bearingBetweenDeg(double lat1, double lon1, double lat2, double lon2) {
+		double p1 = Math.toRadians(lat1);
+		double p2 = Math.toRadians(lat2);
+		double dl = Math.toRadians(lon2 - lon1);
+		double y = Math.sin(dl) * Math.cos(p2);
+		double x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+		return wrap360(Math.toDegrees(Math.atan2(y, x)));
+	}
+
 	private void handleLocationFix(@NonNull Location loc, boolean isSeed) {
 		long nowMs = System.currentTimeMillis();
 		synchronized (lock) {
@@ -962,65 +1142,171 @@ public final class CockpitTelemetryEngine {
 			if (!isSeed && prev != null
 					&& LocationManager.GPS_PROVIDER.equals(prev.getProvider())
 					&& !LocationManager.GPS_PROVIDER.equals(loc.getProvider())
-					&& (loc.getTime() - prev.getTime()) < 4000L) {
+					&& (loc.getTime() - prev.getTime()) < 5000L) {
 				return;
 			}
 
 			double dtSec = (!isSeed && lastFixWallMs > 0L)
-					? Math.max(0.5, Math.min(30.0, (nowMs - lastFixWallMs) / 1000.0))
+					? Math.max(0.25, Math.min(3600.0, (nowMs - lastFixWallMs) / 1000.0))
 					: 1.0;
-			if (!isSeed) lastFixWallMs = nowMs;
 
-			double lat = loc.getLatitude();
-			double lon = loc.getLongitude();
+			double rawLat = loc.getLatitude();
+			double rawLon = loc.getLongitude();
 			float acc = loc.hasAccuracy() ? loc.getAccuracy() : 999f;
 			double rawSpeed = loc.hasSpeed() ? Math.max(0.0, loc.getSpeed() * 3.6) : 0.0;
-			double dKmRaw = hasLastTripCoord ? haversineKm(lastTripLat, lastTripLon, lat, lon) : 0.0;
-			double impliedKmh = dtSec > 0 ? (dKmRaw / (dtSec / 3600.0)) : 0.0;
-			boolean isSpike = !isSeed && dKmRaw > 0.08 && impliedKmh > 250.0;
 
-			// 1) ZERO-LAG LIVE SPEED for Cockpit Speedometer (responds immediately down to 0.5 km/h)
-			double rawLive = isSpike
+			// v3.9.6: Stale-Gap Trip Splitting — cleanly finalize previous A->B trip across long GPS gaps
+			if (!isSeed && "driving".equals(tripState) && hasLastTripCoord && dtSec > 240.0) {
+				double gapDistKm = haversineKm(lastTripLat, lastTripLon, rawLat, rawLon);
+				if (gapDistKm > 0.50) {
+					if (tripKm >= 0.15 && tripSec >= 15.0) {
+						finalizeActiveTripLocked(true);
+					} else {
+						resetTripLocked(rawLat, rawLon, cachedPlaceName);
+					}
+					hasKalmanPos = false;
+					hasPendingJump = false;
+				}
+			}
+
+			double dtClamped = Math.max(0.30, Math.min(30.0, dtSec));
+			double dKmRaw = hasLastTripCoord ? haversineKm(lastTripLat, lastTripLon, rawLat, rawLon) : 0.0;
+			double impliedKmh = dtClamped > 0.0 ? (dKmRaw / (dtClamped / 3600.0)) : 0.0;
+
+			// v3.9.6: Smart Kinematic Vehicle-Dynamics Plausibility Gate (Anti-Teleport)
+			boolean isTeleportSpike = false;
+			if (!isSeed && hasLastTripCoord) {
+				double maxExpectedSpeed = Math.min(220.0, Math.max(Math.max(liveSpeedKmh, rawSpeed) + 38.0 * Math.min(dtClamped, 4.0) + 18.0, 45.0));
+				double maxPhysDistKm = (maxExpectedSpeed / 3600.0) * dtClamped + Math.min(0.065, (acc * 1.35) / 1000.0);
+				boolean speedJumpImpossible = (dKmRaw > maxPhysDistKm && dKmRaw > 0.045) || (impliedKmh > 220.0 && dKmRaw > 0.05);
+				boolean stationaryTeleport = (rawSpeed < 3.5 && liveSpeedKmh < 5.0 && dKmRaw > 0.045 && dtClamped < 8.0);
+				boolean poorDrivingAcc = ("driving".equals(tripState) && acc > 42f && dKmRaw > 0.025);
+
+				boolean backwardBounce = false;
+				if (dKmRaw >= 0.012 && dKmRaw < 0.22 && liveSpeedKmh >= 14.0 && lastAcceptedStepBearing >= 0.0 && dtClamped < 6.0) {
+					double stepBrg = bearingBetweenDeg(lastTripLat, lastTripLon, rawLat, rawLon);
+					double brgDiff = Math.abs(wrap180(stepBrg - lastAcceptedStepBearing));
+					if (brgDiff > 115.0) {
+						backwardBounce = true;
+					}
+				}
+
+				if (speedJumpImpossible || stationaryTeleport || poorDrivingAcc || backwardBounce) {
+					if (hasPendingJump && (nowMs - pendingJumpMs) <= 8000L && acc <= 38f) {
+						double dFromPending = haversineKm(pendingJumpLat, pendingJumpLon, rawLat, rawLon);
+						double dtPend = Math.max(0.4, (nowMs - pendingJumpMs) / 1000.0);
+						double vPend = dFromPending / (dtPend / 3600.0);
+						if (dFromPending <= 0.40 && vPend <= 200.0) {
+							isTeleportSpike = false;
+							hasPendingJump = false;
+							hasKalmanPos = false;
+						} else {
+							isTeleportSpike = true;
+						}
+					} else {
+						isTeleportSpike = true;
+						if (acc <= 50f && dKmRaw < 5.0) {
+							hasPendingJump = true;
+							pendingJumpLat = rawLat;
+							pendingJumpLon = rawLon;
+							pendingJumpMs = nowMs;
+						}
+					}
+				} else {
+					hasPendingJump = false;
+				}
+			}
+
+			if (!isSeed) lastFixWallMs = nowMs;
+
+			// 2D Accuracy-Weighted Constant-Velocity Kalman Position Filter
+			double lat = rawLat;
+			double lon = rawLon;
+			if (!isTeleportSpike && acc <= 48f) {
+				if (!hasKalmanPos || isSeed || dtSec > 15.0) {
+					kfLat = rawLat;
+					kfLon = rawLon;
+					kfVelLat = 0.0;
+					kfVelLon = 0.0;
+					kfVarM2 = Math.max(25.0, acc * acc);
+					hasKalmanPos = true;
+				} else {
+					double predLat = kfLat + kfVelLat * dtClamped;
+					double predLon = kfLon + kfVelLon * dtClamped;
+					double qProc = Math.max(4.0, (liveSpeedKmh * 0.28) * dtClamped);
+					kfVarM2 += qProc * qProc;
+					double rMeas = Math.max(16.0, acc * acc);
+					double gain = clamp(kfVarM2 / (kfVarM2 + rMeas), 0.18, 0.92);
+					double newLat = predLat + gain * (rawLat - predLat);
+					double newLon = predLon + gain * (rawLon - predLon);
+					kfVelLat = kfVelLat * 0.55 + ((newLat - kfLat) / dtClamped) * 0.45;
+					kfVelLon = kfVelLon * 0.55 + ((newLon - kfLon) / dtClamped) * 0.45;
+					kfLat = newLat;
+					kfLon = newLon;
+					kfVarM2 = (1.0 - gain) * kfVarM2;
+					lat = kfLat;
+					lon = kfLon;
+				}
+			} else if (isTeleportSpike && hasLastTripCoord) {
+				lat = lastTripLat;
+				lon = lastTripLon;
+			}
+
+			double dKmClean = (!isSeed && !isTeleportSpike && hasLastTripCoord)
+					? haversineKm(lastTripLat, lastTripLon, lat, lon) : 0.0;
+			double impliedCleanKmh = dtClamped > 0.0 ? (dKmClean / (dtClamped / 3600.0)) : 0.0;
+
+			// 1) ZERO-LAG SMOOTH LIVE SPEED for Cockpit Speedometer
+			double rawLive = isTeleportSpike
 					? liveSpeedKmh
-					: (rawSpeed >= 0.5 ? rawSpeed : (acc <= 50f && dKmRaw >= 0.005 && impliedKmh <= 240.0 ? impliedKmh : 0.0));
+					: (rawSpeed >= 0.5 ? rawSpeed : (acc <= 38f && dKmClean >= 0.005 && impliedCleanKmh <= 220.0 ? impliedCleanKmh : 0.0));
 			if (rawLive < 0.5) rawLive = 0.0;
-			liveSpeedKmh = isSeed ? rawLive : (liveSpeedKmh * 0.20 + rawLive * 0.80);
+			liveSpeedKmh = isSeed ? rawLive : (liveSpeedKmh * 0.22 + rawLive * 0.78);
 			if (liveSpeedKmh < 0.5) liveSpeedKmh = 0.0;
 
-			// 2) DRIFT-PROOF SMOOTHED SPEED for 3-Stage Trip Logger (unchanged accuracy protection)
-			double effSpeed = isSpike
+			// 2) DRIFT-PROOF SMOOTHED SPEED for 3-Stage Trip Logger
+			double effSpeed = isTeleportSpike
 					? smoothSpeedKmh
-					: (rawSpeed >= 1.5 ? rawSpeed : (acc <= 45f && dKmRaw >= 0.010 && impliedKmh <= 240.0 ? impliedKmh : 0.0));
+					: (rawSpeed >= 1.5 ? rawSpeed : (acc <= 36f && dKmClean >= 0.010 && impliedCleanKmh <= 220.0 ? impliedCleanKmh : 0.0));
 			double cleanSpeed = effSpeed < 1.5 ? 0.0 : effSpeed;
-			smoothSpeedKmh = isSeed ? cleanSpeed : (smoothSpeedKmh * 0.45 + cleanSpeed * 0.55);
+			smoothSpeedKmh = isSeed ? cleanSpeed : (smoothSpeedKmh * 0.42 + cleanSpeed * 0.58);
 			double smSpeed = smoothSpeedKmh;
-			boolean validStep = !isSeed && !isSpike && hasLastTripCoord && acc <= 75f && dKmRaw >= 0.003 && dKmRaw <= 3.0 && impliedKmh <= 250.0;
+			boolean validStep = !isSeed && !isTeleportSpike && hasLastTripCoord
+					&& acc <= 42f && dKmClean >= 0.004 && dKmClean <= 2.0 && impliedCleanKmh <= 220.0;
 
-			// 3) G-Force, GPS-Assisted IMU Mount Auto-Alignment, Eco Score & 0-100 Timer
-			if (!isSeed && dtSec >= 0.35) {
-				double curHdg = (loc.hasBearing() && liveSpeedKmh >= 4.0) ? loc.getBearing() : lastHeading;
-				double dSpdMs = ((liveSpeedKmh - prevGSpeedKmh) / 3.6) / dtSec;
-				double dHdg = curHdg - prevGHeading;
-				if (dHdg > 180.0) dHdg -= 360.0;
-				if (dHdg < -180.0) dHdg += 360.0;
-				double gpsLatG = clamp((liveSpeedKmh / 3.6) * ((dHdg / dtSec) * Math.PI / 180.0) / 9.81, -0.95, 0.95);
-				double gpsLonG = clamp(dSpdMs / 9.81, -0.95, 0.95);
-				double gpsTotalG = Math.sqrt(gpsLatG * gpsLatG + gpsLonG * gpsLonG);
+			// 3) Smart Vehicle-Dynamics G-Force & Wahba 2D Procrustes Mount Auto-Alignment
+			if (!isSeed && dtClamped >= 0.25) {
+				double gpsCourse = (loc.hasBearing() && liveSpeedKmh >= 5.0 && acc <= 40f) ? loc.getBearing() : lastHeading;
+				double dSpdMs = ((liveSpeedKmh - prevGSpeedKmh) / 3.6) / dtClamped;
+				double dHdgDeg = wrap180(gpsCourse - prevGHeading);
+				double gpsYawRateRad = Math.toRadians(dHdgDeg / dtClamped);
+				double effYawRate = (hasHwGyro && !phoneDisturbed) ? yawRateRadSec : gpsYawRateRad;
 
-				if (imuEnabled && hasUpPhone && !phoneDisturbed
-						&& liveSpeedKmh >= 12.0 && Math.abs(dHdg / dtSec) < 4.5 && Math.abs(dSpdMs) >= 0.85) {
-					double hMag = Math.hypot(rawHorizFwd0, rawHorizRight0);
-					if (hMag >= 0.65) {
-						double sign = dSpdMs >= 0.0 ? 1.0 : -1.0;
-						double obsYaw = Math.atan2(sign * rawHorizRight0, sign * rawHorizFwd0);
-						yawSinSum = yawSinSum * 0.82 + Math.sin(obsYaw);
-						yawCosSum = yawCosSum * 0.82 + Math.cos(obsYaw);
+				double vMs = liveSpeedKmh / 3.6;
+				double refLonMs2 = clamp(dSpdMs, -10.5, 10.5);
+				double refLatMs2 = clamp(vMs * effYawRate, -10.5, 10.5);
+				double gpsLonG = clamp(refLonMs2 / 9.81, -0.95, 0.95);
+				double gpsLatG = clamp(refLatMs2 / 9.81, -0.95, 0.95);
+
+				double refMag = Math.hypot(refLonMs2, refLatMs2);
+				if (imuEnabled && hasUpPhone && !phoneDisturbed && !isTeleportSpike
+						&& liveSpeedKmh >= 10.0 && acc <= 35f && refMag >= 0.72) {
+					double measMag = Math.hypot(rawHorizFwd0, rawHorizRight0);
+					if (measMag >= 0.60 && measMag <= 14.0) {
+						double cross = refLonMs2 * rawHorizRight0 - refLatMs2 * rawHorizFwd0;
+						double dot = refLonMs2 * rawHorizFwd0 + refLatMs2 * rawHorizRight0;
+						double obsYaw = Math.atan2(cross, dot);
+						double wObs = clamp(refMag / 2.2, 0.4, 2.2);
+						yawSinSum = yawSinSum * 0.86 + Math.sin(obsYaw) * wObs;
+						yawCosSum = yawCosSum * 0.86 + Math.cos(obsYaw) * wObs;
 						yawAlignSamples++;
 						if (yawAlignSamples >= 3) {
 							mountYawRad = Math.atan2(yawSinSum, yawCosSum);
 							if (!mountYawLocked) {
 								mountYawLocked = true;
 								imuModeCode = 2;
+							}
+							if (yawAlignSamples <= 6 || (yawAlignSamples % 8 == 0)) {
 								prefs.edit()
 										.putLong(KEY_IMU_YAW_RAD, Double.doubleToRawLongBits(mountYawRad))
 										.putBoolean(KEY_IMU_YAW_LOCKED, true)
@@ -1031,26 +1317,26 @@ public final class CockpitTelemetryEngine {
 				}
 
 				if (imuModeCode != 2) {
-					curLatG = gpsLatG;
-					curLonG = gpsLonG;
-					curTotalG = gpsTotalG;
-					if (gpsTotalG > peakG) peakG = Math.round(gpsTotalG * 100.0) / 100.0;
+					curLatG = curLatG * 0.45 + gpsLatG * 0.55;
+					curLonG = curLonG * 0.45 + gpsLonG * 0.55;
+					curTotalG = Math.sqrt(curLatG * curLatG + curLonG * curLonG);
+					if (curTotalG > peakG && curTotalG <= 1.25) peakG = Math.round(curTotalG * 100.0) / 100.0;
 					if (liveSpeedKmh >= 10.0) {
-						if (gpsLonG <= -0.38 && (nowMs - lastHarshBrakeMs) > 3000L) {
+						if (curLonG <= -0.38 && (nowMs - lastHarshBrakeMs) > 3000L) {
 							harshBrakeCount++; lastHarshBrakeMs = nowMs;
-						} else if (gpsLonG >= 0.32 && (nowMs - lastHardAccelMs) > 3000L) {
+						} else if (curLonG >= 0.32 && (nowMs - lastHardAccelMs) > 3000L) {
 							hardAccelCount++; lastHardAccelMs = nowMs;
 						}
 					}
 				}
 
-				double activeG = (imuModeCode == 2) ? curTotalG : gpsTotalG;
+				double activeG = curTotalG;
 				if (liveSpeedKmh >= 10.0) {
 					double deltaEco = activeG > 0.35 ? -0.6 : 0.14;
 					ecoScore = clamp(ecoScore + deltaEco, 40.0, 100.0);
 				}
 				prevGSpeedKmh = liveSpeedKmh;
-				prevGHeading = curHdg;
+				prevGHeading = gpsCourse;
 
 				if (liveSpeedKmh < 1.5) {
 					if (perfStateCode != 1) {
@@ -1083,7 +1369,7 @@ public final class CockpitTelemetryEngine {
 			}
 
 			String placeNow = (cachedPlaceName != null) ? cachedPlaceName : "";
-			if (!isSeed && !isSpike && acc <= 60f && !"driving".equals(tripState)) {
+			if (!isSeed && !isTeleportSpike && acc <= 42f && !"driving".equals(tripState)) {
 				pushPreTripSampleLocked(lat, lon, cleanSpeed, placeNow, nowMs);
 			}
 
@@ -1101,7 +1387,7 @@ public final class CockpitTelemetryEngine {
 				}
 			} else if ("idle".equals(tripState)) {
 				double armThreshold = carMode ? 10.0 : 14.0;
-				if (smSpeed < 7.0 && acc <= 65f) {
+				if (smSpeed < 7.0 && acc <= 48f && !isTeleportSpike) {
 					lastStationaryLat = lat;
 					lastStationaryLon = lon;
 					lastStationaryPlace = placeNow;
@@ -1110,29 +1396,29 @@ public final class CockpitTelemetryEngine {
 					tripStartLon = lon;
 					tripStartPlace = placeNow;
 					hasTripStart = true;
-				} else if (smSpeed >= armThreshold && acc <= 75f) {
-					enterArmingFromRingLocked(lat, lon, dKmRaw, dtSec, validStep, placeNow);
+				} else if (smSpeed >= armThreshold && acc <= 45f && !isTeleportSpike) {
+					enterArmingFromRingLocked(lat, lon, dKmClean, dtClamped, validStep, placeNow);
 				}
 			} else if ("arming".equals(tripState)) {
 				if (validStep) {
-					armKm += dKmRaw;
-					if (armPoints.isEmpty() || haversineKm(armPoints.get(armPoints.size() - 1)[0], armPoints.get(armPoints.size() - 1)[1], lat, lon) >= 0.035) {
+					armKm += dKmClean;
+					if (armPoints.isEmpty() || haversineKm(armPoints.get(armPoints.size() - 1)[0], armPoints.get(armPoints.size() - 1)[1], lat, lon) >= 0.030) {
 						armPoints.add(new double[]{lat, lon});
 					}
 				}
 				if (smSpeed >= (carMode ? 11.0 : 15.0)) {
-					armSec += dtSec;
+					armSec += dtClamped;
 					armLowSpeedSec = 0.0;
 				} else if (smSpeed < 7.0) {
-					armLowSpeedSec += dtSec;
+					armLowSpeedSec += dtClamped;
 				}
 				double dispKm = hasArmStart ? haversineKm(armStartLat, armStartLon, lat, lon) : 0.0;
 				double effKm = Math.max(armKm, dispKm);
-				boolean notDrift = dispKm >= 0.060 && (effKm <= 0.01 || (dispKm / effKm) >= 0.35);
+				boolean notDrift = dispKm >= 0.065 && (effKm <= 0.01 || (dispKm / effKm) >= 0.42);
 				boolean confirmed = notDrift && (
-						(smSpeed >= 26.0 && armSec >= 2.5 && dispKm >= 0.060) ||
-						(smSpeed >= 18.0 && armSec >= 4.0 && dispKm >= 0.075) ||
-						(carMode && smSpeed >= 15.0 && armSec >= 3.5 && dispKm >= 0.070) ||
+						(smSpeed >= 26.0 && armSec >= 2.5 && dispKm >= 0.065) ||
+						(smSpeed >= 18.0 && armSec >= 4.0 && dispKm >= 0.080) ||
+						(carMode && smSpeed >= 15.0 && armSec >= 3.5 && dispKm >= 0.075) ||
 						(carMode && armSec >= 12.0 && dispKm >= 0.140 && smSpeed >= 8.0)
 				);
 
@@ -1165,12 +1451,15 @@ public final class CockpitTelemetryEngine {
 				}
 			} else if ("driving".equals(tripState)) {
 				if (validStep) {
-					tripKm += dKmRaw;
-					tripSec += dtSec;
-					if (tripPoints.isEmpty() || haversineKm(tripPoints.get(tripPoints.size() - 1)[0], tripPoints.get(tripPoints.size() - 1)[1], lat, lon) >= 0.09) {
+					tripKm += dKmClean;
+					tripSec += dtClamped;
+					double minPtKm = (Math.abs(yawRateRadSec) > 0.12) ? 0.028 : 0.065;
+					if (tripPoints.isEmpty() || haversineKm(tripPoints.get(tripPoints.size() - 1)[0], tripPoints.get(tripPoints.size() - 1)[1], lat, lon) >= minPtKm) {
 						tripPoints.add(new double[]{lat, lon});
-						if (tripPoints.size() > 90) {
-							decimateInPlace(tripPoints, 48);
+						if (tripPoints.size() > 140) {
+							List<double[]> cleaned = sanitizeAndSimplifyPolyline(tripPoints, 64);
+							tripPoints.clear();
+							tripPoints.addAll(cleaned);
 						}
 					}
 				}
@@ -1194,7 +1483,7 @@ public final class CockpitTelemetryEngine {
 						hasDwellAnchor = true;
 						dwellStartMs = nowMs;
 					}
-					tripIdleSec += dtSec;
+					tripIdleSec += dtClamped;
 					if (!tripParkedFlushed) {
 						tripParkedFlushed = true;
 						checkpointActiveTripLocked(true);
@@ -1202,7 +1491,10 @@ public final class CockpitTelemetryEngine {
 				}
 			}
 
-			if (acc <= 75f || !hasLastTripCoord) {
+			if (!isTeleportSpike && (acc <= 48f || !hasLastTripCoord)) {
+				if (hasLastTripCoord && dKmClean >= 0.008 && liveSpeedKmh >= 6.0) {
+					lastAcceptedStepBearing = bearingBetweenDeg(lastTripLat, lastTripLon, lat, lon);
+				}
 				lastTripLat = lat;
 				lastTripLon = lon;
 				hasLastTripCoord = true;
@@ -1213,7 +1505,7 @@ public final class CockpitTelemetryEngine {
 			this.lastLon = lon;
 			this.lastAccuracy = acc;
 			this.lastSpeedKmh = cleanSpeed;
-			if (loc.hasAltitude()) {
+			if (loc.hasAltitude() && !isTeleportSpike) {
 				this.lastAltM = loc.getAltitude();
 				if (hasBarometer && baroHpa > 300.0 && acc <= 35f) {
 					double rawBaroAlt = 44330.0 * (1.0 - Math.pow(baroHpa / 1013.25, 0.1903));
@@ -1223,14 +1515,36 @@ public final class CockpitTelemetryEngine {
 					baroLiveAltM = rawBaroAlt + baroAltOffsetM;
 				}
 			}
-			if (loc.hasBearing() && (liveSpeedKmh >= 4.0 || isSeed)) {
-				this.lastHeading = loc.getBearing();
-			}
-			if (loc.hasBearing() && liveSpeedKmh >= 8.0) {
-				this.liveHeading = loc.getBearing();
+
+			// v3.9.6: Seamless Speed-Blended Gyro + Cabin-Calibrated Magnetometer + GPS Course Compass EKF
+			if (loc.hasBearing() && !isTeleportSpike && acc <= 40f && (liveSpeedKmh >= 5.0 || isSeed)) {
+				double gpsBrg = wrap360(loc.getBearing());
+				this.lastHeading = gpsBrg;
+				if (hasHwCompassVal && liveSpeedKmh >= 12.0 && Math.abs(yawRateRadSec) < 0.18) {
+					double obsOff = wrap180(gpsBrg - hwCompassDeg);
+					if (!hasMagCabinOffset) {
+						magCabinOffsetDeg = obsOff;
+						hasMagCabinOffset = true;
+					} else {
+						double dOff = wrap180(obsOff - magCabinOffsetDeg);
+						magCabinOffsetDeg = wrap180(magCabinOffsetDeg + dOff * 0.08);
+					}
+				}
+				if (!hasFusedHeading || isSeed) {
+					fusedHeadingDeg = gpsBrg;
+					hasFusedHeading = true;
+				} else {
+					double kGps = clamp((liveSpeedKmh - 4.0) / 22.0, 0.05, 1.0) * (hasHwGyro ? 0.28 : 0.65);
+					double err = wrap180(gpsBrg - fusedHeadingDeg);
+					fusedHeadingDeg = wrap360(fusedHeadingDeg + err * kGps);
+				}
+				this.liveHeading = fusedHeadingDeg;
 				this.headingSrcCode = 0;
+			} else if (hasFusedHeading) {
+				this.liveHeading = fusedHeadingDeg;
+				this.headingSrcCode = hasHwCompassVal ? 1 : 0;
 			} else if (hasHwCompassVal) {
-				this.liveHeading = hwCompassDeg;
+				this.liveHeading = wrap360(hwCompassDeg + (hasMagCabinOffset ? magCabinOffsetDeg : 0.0));
 				this.headingSrcCode = 1;
 			} else {
 				this.liveHeading = this.lastHeading;
@@ -1529,16 +1843,26 @@ public final class CockpitTelemetryEngine {
 					? cachedPlaceName
 					: String.format(Locale.US, "End (%.4f, %.4f)", eLat, eLon);
 
-			List<double[]> pts = new ArrayList<>();
+			List<double[]> rawPts = new ArrayList<>();
 			if (tripPoints.size() >= 2) {
-				pts.addAll(tripPoints);
-				decimateInPlace(pts, MAX_STORED_POINTS);
+				rawPts.addAll(tripPoints);
 			} else {
-				pts.add(new double[]{sLat, sLon});
-				pts.add(new double[]{eLat, eLon});
+				rawPts.add(new double[]{sLat, sLon});
+				rawPts.add(new double[]{eLat, eLon});
 			}
-			pts.set(0, new double[]{sLat, sLon});
-			pts.set(pts.size() - 1, new double[]{eLat, eLon});
+			List<double[]> pts = sanitizeAndSimplifyPolyline(rawPts, MAX_STORED_POINTS);
+			if (pts.size() >= 2) {
+				sLat = round6(pts.get(0)[0]);
+				sLon = round6(pts.get(0)[1]);
+				eLat = round6(pts.get(pts.size() - 1)[0]);
+				eLon = round6(pts.get(pts.size() - 1)[1]);
+			}
+			double polyDistKm = computePolylineDistKm(pts);
+			if (polyDistKm > 0.05) {
+				dist = Math.max(0.1, Math.min(Math.max(dist, polyDistKm * 0.92), polyDistKm * 1.25));
+				avgKmh = Math.max(1, (int) Math.round(dist / Math.max(0.016, durSec / 3600.0)));
+				maxVal = Math.max(avgKmh, (int) Math.round(maxKmh));
+			}
 
 			JSONArray ptsArr = new JSONArray();
 			for (double[] p : pts) {
@@ -1823,6 +2147,110 @@ public final class CockpitTelemetryEngine {
 				+ Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
 				* Math.sin(dLon / 2.0) * Math.sin(dLon / 2.0);
 		return r * 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a));
+	}
+
+	private static double computePolylineDistKm(@NonNull List<double[]> pts) {
+		double sum = 0.0;
+		for (int i = 1; i < pts.size(); i++) {
+			sum += haversineKm(pts.get(i - 1)[0], pts.get(i - 1)[1], pts.get(i)[0], pts.get(i)[1]);
+		}
+		return sum;
+	}
+
+	private static double perpDistKm(double[] p, double[] a, double[] b) {
+		double latScale = 111.32;
+		double lonScale = 111.32 * Math.cos(Math.toRadians((a[0] + b[0]) * 0.5));
+		double ax = a[1] * lonScale, ay = a[0] * latScale;
+		double bx = b[1] * lonScale, by = b[0] * latScale;
+		double px = p[1] * lonScale, py = p[0] * latScale;
+		double dx = bx - ax, dy = by - ay;
+		double lenSq = dx * dx + dy * dy;
+		if (lenSq < 1e-10) return Math.hypot(px - ax, py - ay);
+		double t = clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0.0, 1.0);
+		return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+	}
+
+	private static void dpRecurse(@NonNull List<double[]> pts, int s, int e, double epsKm, @NonNull boolean[] keep) {
+		if (e <= s + 1) return;
+		double maxD = -1.0;
+		int idx = -1;
+		for (int i = s + 1; i < e; i++) {
+			double d = perpDistKm(pts.get(i), pts.get(s), pts.get(e));
+			if (d > maxD) {
+				maxD = d;
+				idx = i;
+			}
+		}
+		if (maxD > epsKm && idx > s && idx < e) {
+			keep[idx] = true;
+			dpRecurse(pts, s, idx, epsKm, keep);
+			dpRecurse(pts, idx, e, epsKm, keep);
+		}
+	}
+
+	@NonNull
+	private static List<double[]> sanitizeAndSimplifyPolyline(@NonNull List<double[]> input, int maxPts) {
+		List<double[]> pts = new ArrayList<>();
+		for (double[] p : input) {
+			if (p != null && p.length >= 2 && !Double.isNaN(p[0]) && !Double.isNaN(p[1])) {
+				pts.add(new double[]{round6(p[0]), round6(p[1])});
+			}
+		}
+		if (pts.size() <= 2) return pts;
+
+		for (int pass = 0; pass < 3 && pts.size() > 3; pass++) {
+			boolean removed = false;
+			List<double[]> next = new ArrayList<>(pts.size());
+			next.add(pts.get(0));
+			for (int i = 1; i < pts.size() - 1; i++) {
+				double[] a = next.get(next.size() - 1);
+				double[] b = pts.get(i);
+				double[] c = pts.get(i + 1);
+				double dAB = haversineKm(a[0], a[1], b[0], b[1]);
+				double dBC = haversineKm(b[0], b[1], c[0], c[1]);
+				double dAC = haversineKm(a[0], a[1], c[0], c[1]);
+				boolean isGlitch = (dAB + dBC > Math.max(0.04, dAC * 2.55) && dAC < 0.30)
+						|| (dAB > 0.80 && dBC > 0.80 && dAC < 0.45);
+				if (isGlitch) {
+					removed = true;
+				} else {
+					next.add(b);
+				}
+			}
+			next.add(pts.get(pts.size() - 1));
+			pts = next;
+			if (!removed) break;
+		}
+
+		while (pts.size() > 2 && haversineKm(pts.get(0)[0], pts.get(0)[1], pts.get(1)[0], pts.get(1)[1]) < 0.015) {
+			pts.remove(1);
+		}
+		while (pts.size() > 2 && haversineKm(pts.get(pts.size() - 2)[0], pts.get(pts.size() - 2)[1], pts.get(pts.size() - 1)[0], pts.get(pts.size() - 1)[1]) < 0.015) {
+			pts.remove(pts.size() - 2);
+		}
+
+		if (pts.size() <= maxPts) return pts;
+
+		double eps = 0.012;
+		List<double[]> out = pts;
+		for (int iter = 0; iter < 8 && out.size() > maxPts; iter++) {
+			boolean[] keep = new boolean[pts.size()];
+			keep[0] = true;
+			keep[pts.size() - 1] = true;
+			dpRecurse(pts, 0, pts.size() - 1, eps, keep);
+			List<double[]> cand = new ArrayList<>();
+			for (int i = 0; i < pts.size(); i++) {
+				if (keep[i]) cand.add(pts.get(i));
+			}
+			out = cand;
+			eps *= 1.65;
+		}
+		if (out.size() > maxPts) {
+			List<double[]> copy = new ArrayList<>(out);
+			decimateInPlace(copy, maxPts);
+			return copy;
+		}
+		return out;
 	}
 
 	private static void decimateInPlace(@NonNull List<double[]> pts, int maxPts) {
