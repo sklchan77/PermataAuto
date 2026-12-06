@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.5","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.5 (Pure HTML Hot-Update for Bridge API v4): Added Master Cockpit Homepage Presets — saves & restores 100% of your entire Cockpit Homepage (all 6 Element Cards, all Mini-Card sizes/positions/visibility, all 19 Typography scales, Global Theme, 24 Card Sub-Themes, 5x10 Instrument Scenes, Backdrop/Motion/Particles/Opacity/Glass/Dimmer, Top Bar, Auto-Hide Timeouts, Card & Mini Gaps, Pan & Zoom views, Clock/Heritage/Regional/Units/5 Weather Zones, IMU, and Quick Launch Shortcuts), with 1-tap Load, Update/Overwrite, In-App Rename, Delete, and JSON Export/Import."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.6","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.6 (Pure HTML Hot-Update for Bridge API v4, plus optional native CockpitTelemetryEngine.java): 1) Critically-damped linear 60 fps vehicle-dynamics physics & smart auto-zeroing for G-Force, Pitch/Roll (+/-30 deg), Desc/Clb (+/-60 m/m), and X/Y/Z with zero rigid pausing; 2) Angular-velocity-predictive linear compass algorithm + dynamic Turn-Rate bar on 3D Half-Cut Compass & G-Dial; 3) Visual-candy min/max edge-labeled reactive color bars across G-Dial, Compass, IHU sensor cards, Weather metrics & Drive stats; 4) Smart kinematic Point A to Point B Trip Log spike-removal sanitizer & smooth Catmull-Rom road curves."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -4786,6 +4786,133 @@
       background: rgba(255, 255, 255, 0.72);
       border-color: rgba(15, 23, 42, 0.12);
     }
+
+    /* v3.9.6: Visual-Candy Car Dashboard Min/Max Reactive Color Bars */
+    .vc-bar-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      width: 100%;
+      min-width: 0;
+    }
+    .vc-bar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 3px;
+      line-height: 1;
+    }
+    .vc-bar-lbl {
+      font-size: calc(7.8px * var(--mc-scale, 1) * var(--fs-overall));
+      font-weight: 800;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .vc-bar-edges {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: calc(7px * var(--mc-scale, 1) * var(--fs-overall));
+      font-weight: 800;
+      color: var(--text-muted);
+      line-height: 1;
+      opacity: 0.88;
+    }
+    .vc-bar-track {
+      position: relative;
+      width: 100%;
+      height: calc(clamp(5px, 7.5px * var(--mc-scale, 1), 14px));
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .vc-bar-track.thin {
+      height: calc(clamp(4px, 5.5px * var(--mc-scale, 1), 10px));
+    }
+    .vc-bar-zero {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: rgba(255, 255, 255, 0.48);
+      transform: translateX(-50%);
+      z-index: 3;
+    }
+    .vc-bar-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 0%;
+      border-radius: 999px;
+      will-change: width, left;
+    }
+    .vc-bar-fill.neg {
+      left: auto;
+      right: 50%;
+      border-radius: 999px 0 0 999px;
+    }
+    .vc-bar-fill.pos {
+      left: 50%;
+      right: auto;
+      border-radius: 0 999px 999px 0;
+    }
+    .vc-xyz-bars {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      background: rgba(4, 8, 18, 0.50);
+      border: 1px solid rgba(56, 189, 248, 0.20);
+      border-radius: calc(8px * var(--ui-scale));
+      padding: calc(3px * var(--ui-scale)) calc(5px * var(--ui-scale));
+    }
+    .vc-comp-turn {
+      width: min(94%, calc(176px * var(--ui-scale)));
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .vc-comp-turn .vc-bar-track {
+      flex: 1;
+      height: calc(clamp(4px, 5.5px * var(--mc-scale, 1), 9px));
+    }
+    .vc-comp-turn-lbl {
+      font-size: calc(7.5px * var(--mc-scale, 1) * var(--fs-overall));
+      font-weight: 900;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .w-m-bar-track, .d-stat-bar-track {
+      width: 100%;
+      height: calc(clamp(3.5px, 4.5px * var(--mc-scale, 1), 7px));
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+      margin-top: 2px;
+    }
+    .w-m-bar-fill, .d-stat-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+    body.theme-light .vc-bar-track,
+    body.theme-light .w-m-bar-track,
+    body.theme-light .d-stat-bar-track {
+      background: rgba(15, 23, 42, 0.12);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
+    body.theme-light .vc-xyz-bars {
+      background: rgba(15, 23, 42, 0.06);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
     .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-k,
     .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-pct {
       font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
@@ -6388,20 +6515,68 @@
         return `${lat.toFixed(d)}, ${lon.toFixed(d)}`;
       }
 
+      function haversineKmFast(lat1, lon1, lat2, lon2) {
+        const R = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+          Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+
+      // v3.9.6: Kinematic Point A to Point B Polyline Sanitizer (removes GPS triangle spikes & stationary jitter)
+      function sanitizeTripPolylineJS(rawPts) {
+        let pts = [];
+        if (Array.isArray(rawPts)) {
+          for (let i = 0; i < rawPts.length; i++) {
+            const p = rawPts[i];
+            if (Array.isArray(p) && typeof p[0] === 'number' && typeof p[1] === 'number' && !isNaN(p[0]) && !isNaN(p[1])) {
+              pts.push([Number(p[0].toFixed(6)), Number(p[1].toFixed(6))]);
+            }
+          }
+        }
+        if (pts.length <= 2) return pts;
+
+        for (let pass = 0; pass < 3 && pts.length > 3; pass++) {
+          let removed = false;
+          const next = [pts[0]];
+          for (let i = 1; i < pts.length - 1; i++) {
+            const a = next[next.length - 1], b = pts[i], c = pts[i + 1];
+            const dAB = haversineKmFast(a[0], a[1], b[0], b[1]);
+            const dBC = haversineKmFast(b[0], b[1], c[0], c[1]);
+            const dAC = haversineKmFast(a[0], a[1], c[0], c[1]);
+            const isGlitch = (dAB + dBC > Math.max(0.04, dAC * 2.55) && dAC < 0.30)
+              || (dAB > 0.80 && dBC > 0.80 && dAC < 0.45);
+            if (isGlitch) removed = true;
+            else next.push(b);
+          }
+          next.push(pts[pts.length - 1]);
+          pts = next;
+          if (!removed) break;
+        }
+
+        while (pts.length > 2 && haversineKmFast(pts[0][0], pts[0][1], pts[1][0], pts[1][1]) < 0.015) {
+          pts.splice(1, 1);
+        }
+        while (pts.length > 2 && haversineKmFast(pts[pts.length - 2][0], pts[pts.length - 2][1], pts[pts.length - 1][0], pts[pts.length - 1][1]) < 0.015) {
+          pts.splice(pts.length - 2, 1);
+        }
+        return pts;
+      }
+
       function normalizeTripRecord(tr) {
         if (!tr || typeof tr !== 'object') return tr;
-        const pts = Array.isArray(tr.points) && tr.points.length
-          ? tr.points.filter(p => Array.isArray(p) && typeof p[0] === 'number' && typeof p[1] === 'number')
-          : [];
+        const cleanPts = sanitizeTripPolylineJS(tr.points);
         const sLat = (typeof tr.startLat === 'number' && !isNaN(tr.startLat))
-          ? tr.startLat : (pts.length ? pts[0][0] : 5.2949);
+          ? tr.startLat : (cleanPts.length ? cleanPts[0][0] : 5.2949);
         const sLon = (typeof tr.startLon === 'number' && !isNaN(tr.startLon))
-          ? tr.startLon : (pts.length ? pts[0][1] : 100.2593);
+          ? tr.startLon : (cleanPts.length ? cleanPts[0][1] : 100.2593);
         const eLat = (typeof tr.endLat === 'number' && !isNaN(tr.endLat))
-          ? tr.endLat : (pts.length ? pts[pts.length - 1][0] : sLat);
+          ? tr.endLat : (cleanPts.length ? cleanPts[cleanPts.length - 1][0] : sLat);
         const eLon = (typeof tr.endLon === 'number' && !isNaN(tr.endLon))
-          ? tr.endLon : (pts.length ? pts[pts.length - 1][1] : sLon);
-        const fixedPts = pts.length >= 2 ? pts.slice() : [[sLat, sLon], [eLat, eLon]];
+          ? tr.endLon : (cleanPts.length ? cleanPts[cleanPts.length - 1][1] : sLon);
+        const fixedPts = cleanPts.length >= 2 ? cleanPts.slice() : [[sLat, sLon], [eLat, eLon]];
         fixedPts[0] = [Number(sLat.toFixed(6)), Number(sLon.toFixed(6))];
         fixedPts[fixedPts.length - 1] = [Number(eLat.toFixed(6)), Number(eLon.toFixed(6))];
         return Object.assign({}, tr, {
@@ -10090,10 +10265,22 @@
               </div>
               <div class="weather-hourly-mini tabular" id="wCardHourlyStrip"></div>
               <div class="weather-metrics-grid tabular">
-                <div class="w-metric"><span class="w-m-lbl">Rain</span><span class="w-m-val" id="wCardRain">--%</span></div>
-                <div class="w-metric"><span class="w-m-lbl">Humid</span><span class="w-m-val" id="wCardHum">--%</span></div>
-                <div class="w-metric"><span class="w-m-lbl">Wind</span><span class="w-m-val" id="wCardWind">--</span></div>
-                <div class="w-metric"><span class="w-m-lbl">Press</span><span class="w-m-val" id="wCardPress">--</span></div>
+                <div class="w-metric">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:3px;"><span class="w-m-lbl">💧 Rain</span><span class="w-m-val" id="wCardRain">--%</span></div>
+                  <div class="w-m-bar-track"><div class="w-m-bar-fill" id="wCardRainBar" style="background:linear-gradient(90deg,#38bdf8,#818cf8);"></div></div>
+                </div>
+                <div class="w-metric">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:3px;"><span class="w-m-lbl">💦 Hum</span><span class="w-m-val" id="wCardHum">--%</span></div>
+                  <div class="w-m-bar-track"><div class="w-m-bar-fill" id="wCardHumBar" style="background:linear-gradient(90deg,#2dd4bf,#38bdf8);"></div></div>
+                </div>
+                <div class="w-metric">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:3px;"><span class="w-m-lbl">💨 Wind</span><span class="w-m-val" id="wCardWind">--</span></div>
+                  <div class="w-m-bar-track"><div class="w-m-bar-fill" id="wCardWindBar" style="background:linear-gradient(90deg,#34d399,#fbbf24,#f43f5e);"></div></div>
+                </div>
+                <div class="w-metric">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:3px;"><span class="w-m-lbl">🌡 hPa</span><span class="w-m-val" id="wCardPress">--</span></div>
+                  <div class="w-m-bar-track"><div class="w-m-bar-fill" id="wCardPressBar" style="background:linear-gradient(90deg,#818cf8,#38bdf8,#34d399);"></div></div>
+                </div>
               </div>
             </div>
           `;
@@ -10197,14 +10384,35 @@
                   <div class="half-compass-wrap" id="dCardCompassBox" data-compass-interactive="1" title="Double-click to switch 3D Compass color scheme & scene (10 themes)" style="position:relative;background:${getCompassScene().cardBg};border-color:${getCompassScene().cardBorder};">
                     <span class="inst-scene-badge" id="dCardCompassScenePill" style="position:absolute;top:4px;right:6px;">${getCompassScene().short}</span>
                     <div id="dCardCompassHolder" style="width:100%;display:flex;justify-content:center;">${buildHalfCutCompassHtml('dCardCompassRing')}</div>
+                    <div class="vc-comp-turn" title="Live Yaw / Turn Rate">
+                      <span class="vc-comp-turn-lbl">◀L</span>
+                      <div class="vc-bar-track thin">
+                        <div class="vc-bar-fill neg" id="dCardTurnNeg" style="background:linear-gradient(270deg,#38bdf8,#818cf8);"></div>
+                        <div class="vc-bar-fill pos" id="dCardTurnPos" style="background:linear-gradient(90deg,#34d399,#fbbf24);"></div>
+                        <div class="vc-bar-zero"></div>
+                      </div>
+                      <span class="vc-comp-turn-lbl">R▶</span>
+                    </div>
                     <div class="compass-heading-pill tabular" id="dCardHeading" style="background:${getCompassScene().pillBg};border-color:${getCompassScene().pillBorder};color:${getCompassScene().pillText};">292° WNW</div>
                   </div>
                 </div>
               </div>
               <div class="drive-mini-stats tabular">
-                <div class="d-stat"><div class="d-stat-k">Trip</div><div class="d-stat-v" id="dCardTrip">12.4 km</div></div>
-                <div class="d-stat"><div class="d-stat-k">Max</div><div class="d-stat-v" id="dCardMax">84</div></div>
-                <div class="d-stat"><div class="d-stat-k">Time</div><div class="d-stat-v" id="dCardTime">18m</div></div>
+                <div class="d-stat">
+                  <div class="d-stat-k">Trip</div>
+                  <div class="d-stat-v" id="dCardTrip">0.0 km</div>
+                  <div class="d-stat-bar-track"><div class="d-stat-bar-fill" id="dCardTripBar" style="background:linear-gradient(90deg,#38bdf8,#34d399);"></div></div>
+                </div>
+                <div class="d-stat">
+                  <div class="d-stat-k">Max</div>
+                  <div class="d-stat-v" id="dCardMax">0</div>
+                  <div class="d-stat-bar-track"><div class="d-stat-bar-fill" id="dCardMaxBar" style="background:linear-gradient(90deg,#34d399,#fbbf24,#f43f5e);"></div></div>
+                </div>
+                <div class="d-stat">
+                  <div class="d-stat-k">Time</div>
+                  <div class="d-stat-v" id="dCardTime">0m</div>
+                  <div class="d-stat-bar-track"><div class="d-stat-bar-fill" id="dCardTimeBar" style="background:linear-gradient(90deg,#818cf8,#38bdf8);"></div></div>
+                </div>
               </div>
             </div>
           `;
@@ -10359,6 +10567,11 @@
         set('wCardHum', `${d1.hum}%`);
         set('wCardWind', fmtWind(d1.windKmh));
         set('wCardPress', fmtPress(d1.pressHpa));
+        const setWBar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = Math.max(4, Math.min(100, pct)).toFixed(1) + '%'; };
+        setWBar('wCardRainBar', Number(d1.rain || 0));
+        setWBar('wCardHumBar', Number(d1.hum || 0));
+        setWBar('wCardWindBar', (Number(d1.windKmh || 0) / 60) * 100);
+        setWBar('wCardPressBar', ((Number(d1.pressHpa || 1011) - 980) / 60) * 100);
         set('wCardDualMini', `${r2.name.split(',')[0]} ${fmtTempNum(d2.tempC)}`);
 
         // Hi / Lo & UV Comfort
@@ -10411,6 +10624,10 @@
         set('dCardTrip', fmtDist(RT.tripKm));
         set('dCardMax', `${fmtSpeed(RT.maxKmh).val} ${sp.unit}`);
         set('dCardTime', `${Math.max(0, Math.floor(RT.tripSec / 60))}m`);
+        const setDBar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = Math.max(4, Math.min(100, pct)).toFixed(1) + '%'; };
+        setDBar('dCardTripBar', (Number(RT.tripKm || 0) / 50) * 100);
+        setDBar('dCardMaxBar', (Number(RT.maxKmh || 0) / SPEEDO_MAX_KMH) * 100);
+        setDBar('dCardTimeBar', (Number(RT.tripSec || 0) / 3600) * 100);
         set('dCardAlt', fmtAlt(RT.altM));
         set('dCardAltZone', altZone);
         set('dCardGlobeCoords', `${latStr} ${lonStr}`);
@@ -13360,8 +13577,9 @@
         if (!ctx) return;
         ctx.save(); ctx.scale(dpr, dpr);
 
-        const pts = (Array.isArray(trip.points) && trip.points.length >= 2)
-          ? trip.points : [[RT.lat, RT.lon], [RT.lat + 0.04, RT.lon + 0.04]];
+        const rawPts = (Array.isArray(trip.points) && trip.points.length >= 2)
+          ? sanitizeTripPolylineJS(trip.points) : [[RT.lat, RT.lon], [RT.lat + 0.04, RT.lon + 0.04]];
+        const pts = rawPts.length >= 2 ? rawPts : [[RT.lat, RT.lon], [RT.lat + 0.04, RT.lon + 0.04]];
 
         if (!RT.tripMapCam || RT.tripMapCam.tripId !== trip.id || !RT.tripMapCam.userMoved) {
           const cam = computeBoundsCamera(pts, w, h, 0.02, 1.55);
@@ -13373,23 +13591,42 @@
 
         const screenPts = pts.map(p => proj(p[1], p[0]));
 
+        // Smooth Catmull-Rom road curve from Point A to Point B
+        const traceSmoothRoadPath = () => {
+          ctx.beginPath();
+          ctx.moveTo(screenPts[0].x, screenPts[0].y);
+          if (screenPts.length === 2) {
+            ctx.lineTo(screenPts[1].x, screenPts[1].y);
+            return;
+          }
+          for (let i = 0; i < screenPts.length - 1; i++) {
+            const p0 = screenPts[Math.max(0, i - 1)];
+            const p1 = screenPts[i];
+            const p2 = screenPts[i + 1];
+            const p3 = screenPts[Math.min(screenPts.length - 1, i + 2)];
+            const cp1x = p1.x + (p2.x - p0.x) / 6;
+            const cp1y = p1.y + (p2.y - p0.y) / 6;
+            const cp2x = p2.x - (p3.x - p1.x) / 6;
+            const cp2y = p2.y - (p3.y - p1.y) / 6;
+            ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
+          }
+        };
+
         // Outer route glow
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.30)';
         ctx.lineWidth = 10;
         ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-        ctx.beginPath();
-        screenPts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+        traceSmoothRoadPath();
         ctx.stroke();
 
-        // Main gradient route polyline
+        // Main gradient route curve
         const rGrad = ctx.createLinearGradient(screenPts[0].x, screenPts[0].y, screenPts[screenPts.length - 1].x, screenPts[screenPts.length - 1].y);
         rGrad.addColorStop(0, '#10b981');
         rGrad.addColorStop(0.5, '#38bdf8');
         rGrad.addColorStop(1, '#f43f5e');
         ctx.strokeStyle = rGrad;
         ctx.lineWidth = 3.8;
-        ctx.beginPath();
-        screenPts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+        traceSmoothRoadPath();
         ctx.stroke();
 
         // Intermediate waypoint dots & directional chevron at midpoint
@@ -17509,11 +17746,11 @@
             return `<line x1="${(130 + r1 * Math.cos(rad)).toFixed(1)}" y1="${(130 + r1 * Math.sin(rad)).toFixed(1)}" x2="${(130 + r2 * Math.cos(rad)).toFixed(1)}" y2="${(130 + r2 * Math.sin(rad)).toFixed(1)}" stroke="${a === 0 ? sc.rollPtr : 'rgba(226,232,240,0.45)'}" stroke-width="${a === 0 ? 1.8 : 1.1}" stroke-linecap="round"/>`;
           }).join('');
 
-          const pitchLines = [-20, -10, 10, 20].map(deg => {
-            const y = (-deg * 2.1).toFixed(1);
-            const w = Math.abs(deg) === 20 ? 22 : 16;
+          const pitchLines = [-30, -15, 15, 30].map(deg => {
+            const y = (-deg * 1.55).toFixed(1);
+            const w = Math.abs(deg) === 30 ? 22 : 15;
             const col = deg > 0 ? sc.attCol : sc.baroCol;
-            return `<line x1="${-w}" y1="${y}" x2="${w}" y2="${y}" stroke="${col}" stroke-opacity="0.62" stroke-width="1.1" stroke-linecap="round"/><text x="${w + 4}" y="${(Number(y) + 2.8).toFixed(1)}" fill="${col}" fill-opacity="0.72" font-size="6.8" font-weight="800">${deg > 0 ? '+' + deg : deg}°</text>`;
+            return `<line x1="${-w}" y1="${y}" x2="${w}" y2="${y}" stroke="${col}" stroke-opacity="0.62" stroke-width="1.15" stroke-linecap="round"/><text x="${w + 4}" y="${(Number(y) + 2.6).toFixed(1)}" fill="${col}" fill-opacity="0.72" font-size="6.6" font-weight="800">${deg > 0 ? '+' + deg : deg}°</text>`;
           }).join('');
 
           return `<svg viewBox="0 0 260 260" preserveAspectRatio="xMidYMid meet">
@@ -17614,11 +17851,8 @@
               <rect x="94" y="61" width="72" height="16" rx="8" fill="rgba(4,8,18,0.80)" stroke="${sc.bezel}" stroke-width="0.9"/>
               <text id="${p}HudHdgTxt" x="130" y="72.2" text-anchor="middle" fill="${sc.hdgCol}" font-size="8.8" font-weight="900">292° WNW</text>
 
-              <rect x="95" y="150" width="70" height="22" rx="11" fill="rgba(4,8,18,0.84)" stroke="${sc.bezel}" stroke-width="1"/>
-              <text id="${p}HudTotalG" x="130" y="165" text-anchor="middle" fill="${sc.cardCol}" font-size="13.5" font-weight="900">0.00 G</text>
-
-              <text id="${p}HudAttPill" x="130" y="185" text-anchor="middle" fill="${sc.attCol}" font-size="8.0" font-weight="800">P 0.0° · R 0.0°</text>
-              <text id="${p}HudBaroPill" x="130" y="197" text-anchor="middle" fill="${sc.baroCol}" font-size="7.6" font-weight="800">-- hPa · 0m/m</text>
+              <rect x="94" y="156" width="72" height="23" rx="11.5" fill="rgba(4,8,18,0.86)" stroke="${sc.bezel}" stroke-width="1.1"/>
+              <text id="${p}HudTotalG" x="130" y="171.8" text-anchor="middle" fill="${sc.cardCol}" font-size="14" font-weight="900">0.00 G</text>
             </g>
 
             <circle cx="130" cy="130" r="83.5" fill="none" stroke="${sc.innerRim}" stroke-width="1.5"/>
@@ -17666,26 +17900,73 @@
                   </div>
                   <div class="veh-hud-metrics tabular">
                     <div class="veh-hud-cell">
-                      <span class="veh-hud-k">⛰ Pitch / Roll</span>
-                      <span class="veh-hud-v" id="${p}SideAtt">0.0° · 0.0°</span>
+                      <div class="vc-bar-wrap">
+                        <div class="vc-bar-head"><span class="vc-bar-lbl">⛰ PITCH</span></div>
+                        <div class="vc-bar-track">
+                          <div class="vc-bar-fill neg" id="${p}BarPitchNeg" style="background:linear-gradient(270deg,#38bdf8,#818cf8);"></div>
+                          <div class="vc-bar-fill pos" id="${p}BarPitchPos" style="background:linear-gradient(90deg,#34d399,#fbbf24);"></div>
+                          <div class="vc-bar-zero"></div>
+                        </div>
+                        <div class="vc-bar-edges"><span>-30°</span><span>+30°</span></div>
+                      </div>
                     </div>
                     <div class="veh-hud-cell">
-                      <span class="veh-hud-k">🚦 Accel / Brk</span>
-                      <span class="veh-hud-v" id="${p}SidePedal" style="color:#7dd3fc;">Coast 0.00G</span>
+                      <div class="vc-bar-wrap">
+                        <div class="vc-bar-head"><span class="vc-bar-lbl">⚖ ROLL</span></div>
+                        <div class="vc-bar-track">
+                          <div class="vc-bar-fill neg" id="${p}BarRollNeg" style="background:linear-gradient(270deg,#38bdf8,#c084fc);"></div>
+                          <div class="vc-bar-fill pos" id="${p}BarRollPos" style="background:linear-gradient(90deg,#34d399,#f472b6);"></div>
+                          <div class="vc-bar-zero"></div>
+                        </div>
+                        <div class="vc-bar-edges"><span>-30°</span><span>+30°</span></div>
+                      </div>
                     </div>
                     <div class="veh-hud-cell">
-                      <span class="veh-hud-k">🌡 Baro / Alt</span>
-                      <span class="veh-hud-v" id="${p}SideBaro">-- hPa</span>
+                      <div class="vc-bar-wrap">
+                        <div class="vc-bar-head"><span class="vc-bar-lbl">🚦 BRK / ACC</span></div>
+                        <div class="vc-bar-track">
+                          <div class="vc-bar-fill neg" id="${p}BarPedalNeg" style="background:linear-gradient(270deg,#f59e0b,#f43f5e);"></div>
+                          <div class="vc-bar-fill pos" id="${p}BarPedalPos" style="background:linear-gradient(90deg,#10b981,#38bdf8);"></div>
+                          <div class="vc-bar-zero"></div>
+                        </div>
+                        <div class="vc-bar-edges"><span>-1G</span><span>+1G</span></div>
+                      </div>
                     </div>
                     <div class="veh-hud-cell">
-                      <span class="veh-hud-k">▲ Climb / ▼ Desc</span>
-                      <span class="veh-hud-v" id="${p}SideClimb" style="color:#7dd3fc;">Level 0 m/m</span>
+                      <div class="vc-bar-wrap">
+                        <div class="vc-bar-head"><span class="vc-bar-lbl">▲ DSC / CLB</span></div>
+                        <div class="vc-bar-track">
+                          <div class="vc-bar-fill neg" id="${p}BarClimbNeg" style="background:linear-gradient(270deg,#fb923c,#f43f5e);"></div>
+                          <div class="vc-bar-fill pos" id="${p}BarClimbPos" style="background:linear-gradient(90deg,#22d3ee,#10b981);"></div>
+                          <div class="vc-bar-zero"></div>
+                        </div>
+                        <div class="vc-bar-edges"><span>-60</span><span>+60</span></div>
+                      </div>
                     </div>
                   </div>
-                  <div class="veh-hud-xyz-strip tabular">
-                    <span class="veh-hud-xyz-item" id="${p}SideX" style="color:#38bdf8;">X 0.00</span>
-                    <span class="veh-hud-xyz-item" id="${p}SideY" style="color:#34d399;">Y 0.00</span>
-                    <span class="veh-hud-xyz-item" id="${p}SideZ" style="color:#fbbf24;">Z 0.00</span>
+                  <div class="vc-xyz-bars tabular">
+                    <div class="vc-bar-wrap">
+                      <div class="vc-bar-edges"><span style="color:#38bdf8;">X</span><span>±1G</span></div>
+                      <div class="vc-bar-track thin">
+                        <div class="vc-bar-fill neg" id="${p}BarXNeg" style="background:#38bdf8;"></div>
+                        <div class="vc-bar-fill pos" id="${p}BarXPos" style="background:#38bdf8;"></div>
+                        <div class="vc-bar-zero"></div>
+                      </div>
+                    </div>
+                    <div class="vc-bar-wrap">
+                      <div class="vc-bar-edges"><span style="color:#34d399;">Y</span><span>±1G</span></div>
+                      <div class="vc-bar-track thin">
+                        <div class="vc-bar-fill neg" id="${p}BarYNeg" style="background:#f43f5e;"></div>
+                        <div class="vc-bar-fill pos" id="${p}BarYPos" style="background:#34d399;"></div>
+                        <div class="vc-bar-zero"></div>
+                      </div>
+                    </div>
+                    <div class="vc-bar-wrap">
+                      <div class="vc-bar-edges"><span style="color:#fbbf24;">Z</span><span>0.5G</span></div>
+                      <div class="vc-bar-track thin">
+                        <div class="vc-bar-fill" id="${p}BarZFill" style="background:linear-gradient(90deg,#10b981,#fbbf24,#f43f5e);"></div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>`;
@@ -18432,66 +18713,76 @@
             wrap.innerHTML = `
               <div class="ihu-head">
                 <span class="ihu-title">⛰ Pitch &amp; Roll</span>
-                <span class="ihu-sub tabular" id="${p}GradePct">0% Grade</span>
+                <span class="ihu-sub tabular" id="${p}GradePct">0%</span>
               </div>
               <div class="ihu-slope-row">
-                <div class="ihu-slope-cell">
-                  <svg class="ihu-slope-svg" viewBox="0 0 40 26">
-                    <line x1="2" y1="21" x2="38" y2="21" stroke="rgba(148,163,184,0.35)" stroke-width="1.2" stroke-dasharray="2 2"/>
-                    <g id="${p}PitchCarG" transform="rotate(0 20 15)">
-                      <path d="M7,17 L10,11 L26,11 L32,14 L34,17 Z" fill="#38bdf8" opacity="0.88"/>
-                      <circle cx="12" cy="18" r="2.6" fill="#0f172a" stroke="#e2e8f0" stroke-width="1.2"/>
-                      <circle cx="28" cy="18" r="2.6" fill="#0f172a" stroke="#e2e8f0" stroke-width="1.2"/>
-                    </g>
-                  </svg>
-                  <div style="min-width:0;">
-                    <div class="ihu-sub">PITCH</div>
-                    <div class="ihu-val-lg tabular" id="${p}PitchVal">0.0°</div>
+                <div class="ihu-slope-cell" style="flex-direction:column;align-items:stretch;gap:3px;">
+                  <div style="display:flex;align-items:center;justify-content:center;">
+                    <svg class="ihu-slope-svg" viewBox="0 0 40 26">
+                      <line x1="2" y1="21" x2="38" y2="21" stroke="rgba(148,163,184,0.35)" stroke-width="1.2" stroke-dasharray="2 2"/>
+                      <g id="${p}PitchCarG" transform="rotate(0 20 15)">
+                        <path d="M7,17 L10,11 L26,11 L32,14 L34,17 Z" fill="#38bdf8" opacity="0.92"/>
+                        <circle cx="12" cy="18" r="2.6" fill="#0f172a" stroke="#e2e8f0" stroke-width="1.2"/>
+                        <circle cx="28" cy="18" r="2.6" fill="#0f172a" stroke="#e2e8f0" stroke-width="1.2"/>
+                      </g>
+                    </svg>
                   </div>
+                  <div class="vc-bar-track thin">
+                    <div class="vc-bar-fill neg" id="${p}SlopePitchNeg" style="background:linear-gradient(270deg,#38bdf8,#818cf8);"></div>
+                    <div class="vc-bar-fill pos" id="${p}SlopePitchPos" style="background:linear-gradient(90deg,#34d399,#fbbf24);"></div>
+                    <div class="vc-bar-zero"></div>
+                  </div>
+                  <div class="vc-bar-edges"><span>-30°</span><span>PITCH</span><span>+30°</span></div>
                 </div>
-                <div class="ihu-slope-cell">
-                  <svg class="ihu-slope-svg" viewBox="0 0 40 26">
-                    <line x1="2" y1="21" x2="38" y2="21" stroke="rgba(148,163,184,0.35)" stroke-width="1.2" stroke-dasharray="2 2"/>
-                    <g id="${p}RollCarG" transform="rotate(0 20 15)">
-                      <rect x="9" y="10" width="22" height="8" rx="3" fill="#34d399" opacity="0.88"/>
-                      <rect x="13" y="6.5" width="14" height="4.5" rx="2" fill="#a7f3d0" opacity="0.82"/>
-                      <rect x="10" y="17.5" width="4" height="2.8" rx="1" fill="#e2e8f0"/>
-                      <rect x="26" y="17.5" width="4" height="2.8" rx="1" fill="#e2e8f0"/>
-                    </g>
-                  </svg>
-                  <div style="min-width:0;">
-                    <div class="ihu-sub">ROLL</div>
-                    <div class="ihu-val-lg tabular" id="${p}RollVal">0.0°</div>
+                <div class="ihu-slope-cell" style="flex-direction:column;align-items:stretch;gap:3px;">
+                  <div style="display:flex;align-items:center;justify-content:center;">
+                    <svg class="ihu-slope-svg" viewBox="0 0 40 26">
+                      <line x1="2" y1="21" x2="38" y2="21" stroke="rgba(148,163,184,0.35)" stroke-width="1.2" stroke-dasharray="2 2"/>
+                      <g id="${p}RollCarG" transform="rotate(0 20 15)">
+                        <rect x="9" y="10" width="22" height="8" rx="3" fill="#34d399" opacity="0.92"/>
+                        <rect x="13" y="6.5" width="14" height="4.5" rx="2" fill="#a7f3d0" opacity="0.86"/>
+                        <rect x="10" y="17.5" width="4" height="2.8" rx="1" fill="#e2e8f0"/>
+                        <rect x="26" y="17.5" width="4" height="2.8" rx="1" fill="#e2e8f0"/>
+                      </g>
+                    </svg>
                   </div>
+                  <div class="vc-bar-track thin">
+                    <div class="vc-bar-fill neg" id="${p}SlopeRollNeg" style="background:linear-gradient(270deg,#38bdf8,#c084fc);"></div>
+                    <div class="vc-bar-fill pos" id="${p}SlopeRollPos" style="background:linear-gradient(90deg,#34d399,#f472b6);"></div>
+                    <div class="vc-bar-zero"></div>
+                  </div>
+                  <div class="vc-bar-edges"><span>-30°</span><span>ROLL</span><span>+30°</span></div>
                 </div>
               </div>`;
           } else if (sensorId === 'pedal') {
             wrap.innerHTML = `
               <div class="ihu-head">
-                <span class="ihu-title">🚦 Accel / Brake Load</span>
-                <span class="ihu-sub tabular" id="${p}PedalGVal">0.00 G</span>
+                <span class="ihu-title">🚦 Brake / Accel</span>
+                <span class="ihu-sub tabular" id="${p}PedalGVal">0.0G</span>
               </div>
               <div class="ihu-pedal-track">
                 <div class="ihu-pedal-brake" id="${p}PedalBrakeBar"></div>
                 <div class="ihu-pedal-accel" id="${p}PedalAccelBar"></div>
                 <div class="ihu-pedal-mid"></div>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
-                <span class="ihu-sub tabular" id="${p}HarshBrakeTxt" style="color:#fda4af;">Brk: 0</span>
-                <span class="ihu-sub tabular" id="${p}HardAccelTxt" style="color:#6ee7b7;">Acc: 0</span>
+              <div class="vc-bar-edges">
+                <span style="color:#fda4af;">-1G BRK</span>
+                <span>0</span>
+                <span style="color:#6ee7b7;">ACC +1G</span>
               </div>`;
           } else if (sensorId === 'rough') {
             wrap.innerHTML = `
               <div class="ihu-head">
-                <span class="ihu-title">〰 Suspension / Road</span>
+                <span class="ihu-title">〰 Road Surface</span>
                 <span class="ihu-sub tabular" id="${p}RoughLbl" style="color:#6ee7b7;">Smooth</span>
               </div>
               <div class="ihu-rough-track">
                 <div class="ihu-rough-fill" id="${p}RoughBar"></div>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
-                <span class="ihu-val-lg tabular" id="${p}RoughVal">0%</span>
-                <span class="ihu-sub">Z-Axis RMS</span>
+              <div class="vc-bar-edges">
+                <span style="color:#6ee7b7;">SMOOTH</span>
+                <span style="color:#fde68a;">MOD</span>
+                <span style="color:#fda4af;">ROUGH</span>
               </div>`;
           } else if (sensorId === 'perf') {
             wrap.innerHTML = `
@@ -18499,21 +18790,22 @@
                 <span class="ihu-title">⏱ 0–100 Sprint</span>
                 <span class="imu-src-badge src-gps" id="${p}PerfState">READY</span>
               </div>
-              <div class="ihu-perf-grid tabular">
-                <div class="ihu-perf-box"><div class="ihu-sub">0–60</div><div class="ihu-val-lg" id="${p}Perf060" style="font-size:calc(11.5px * var(--ui-scale) * var(--fs-overall));">--</div></div>
-                <div class="ihu-perf-box"><div class="ihu-sub">0–100</div><div class="ihu-val-lg" id="${p}Perf0100" style="font-size:calc(11.5px * var(--ui-scale) * var(--fs-overall));">--</div></div>
-                <div class="ihu-perf-box"><div class="ihu-sub">BEST</div><div class="ihu-val-lg" id="${p}PerfBest" style="font-size:calc(11.5px * var(--ui-scale) * var(--fs-overall));color:#fde68a;">--</div></div>
-              </div>`;
+              <div class="vc-bar-track thin">
+                <div class="vc-bar-fill" id="${p}PerfProgBar" style="background:linear-gradient(90deg,#38bdf8,#34d399,#fbbf24);"></div>
+              </div>
+              <div class="vc-bar-edges"><span>0</span><span id="${p}Perf060">60:--</span><span id="${p}Perf0100">100:--</span></div>`;
           } else if (sensorId === 'baro') {
             wrap.innerHTML = `
               <div class="ihu-head">
-                <span class="ihu-title">🧭 Baro &amp; Climb</span>
-                <span class="ihu-sub tabular" id="${p}BaroHpa">-- hPa</span>
+                <span class="ihu-title">▲ Desc / Climb</span>
+                <span class="ihu-sub tabular" id="${p}BaroAlt">${fmtAlt(RT.altM)}</span>
               </div>
-              <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;">
-                <span class="ihu-val-lg tabular" id="${p}BaroAlt">${fmtAlt(RT.altM)}</span>
-                <span class="ihu-sub tabular" id="${p}BaroClimb" style="color:#7dd3fc;">0 m/m</span>
-              </div>`;
+              <div class="vc-bar-track">
+                <div class="vc-bar-fill neg" id="${p}BaroClimbNeg" style="background:linear-gradient(270deg,#fb923c,#f43f5e);"></div>
+                <div class="vc-bar-fill pos" id="${p}BaroClimbPos" style="background:linear-gradient(90deg,#22d3ee,#10b981);"></div>
+                <div class="vc-bar-zero"></div>
+              </div>
+              <div class="vc-bar-edges"><span>-60</span><span id="${p}BaroHpa">m/m</span><span>+60</span></div>`;
           }
           return wrap;
         }
@@ -21227,6 +21519,7 @@
                 try { window.PermataStandbyBridge.recalibrateImu(); } catch (ex) {}
               }
               RT.sensors.pitchDeg = 0; RT.sensors.rollDeg = 0;
+              PHYS.jsBiasLat = 0; PHYS.jsBiasLon = 0; PHYS.jsZeroPitch = 0; PHYS.jsZeroRoll = 0;
               if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
               showToast('🎯 Zero-leveled Pitch/Roll & Re-Aligning mount on next straight drive');
               return;
@@ -21629,48 +21922,88 @@
         // v3.9.1 LIQUID-DAMPED MECHANICAL COMPASS & 60 FPS MOTION PHYSICS ENGINE
         // Spring-damper inertia + momentum + seamless 359° <-> 0° unwrapping
         // =====================================================================
+        // =====================================================================
+        // v3.9.6 ANALYTICAL CRITICALLY-DAMPED LINEAR VEHICLE-DYNAMICS ENGINE
+        // (60 fps zero-pause linear motion + angular-velocity-predictive compass
+        //  + smart ZUPT auto-zeroing + visual-candy min/max bar updates)
+        // =====================================================================
         const PHYS = {
           ready: false,
           lastTs: 0,
           hdg: Number(RT.heading || 292),
           hdgVel: 0,
+          targetHdgPrev: Number(RT.heading || 292),
+          targetHdgRate: 0,
+          lastHdgObsMs: 0,
           latG: 0, latVel: 0,
           lonG: 0, lonVel: 0,
           zG: 0,   zVel: 0,
           pitch: 0, pitchVel: 0,
           roll: 0,  rollVel: 0,
-          climb: 0, climbVel: 0
+          climb: 0, climbVel: 0,
+          jsBiasLat: 0,
+          jsBiasLon: 0,
+          jsZeroPitch: 0,
+          jsZeroRoll: 0
         };
 
-        function stepSpring(val, vel, target, k, c, dt) {
-          const acc = k * (target - val) - c * vel;
-          const nv = vel + acc * dt;
-          const nx = val + nv * dt;
-          return [nx, nv];
+        function stepCriticallyDamped(val, vel, target, omega, dt) {
+          const err = val - target;
+          const e = Math.exp(-omega * dt);
+          const nextVal = target + (err + (vel + omega * err) * dt) * e;
+          const nextVel = (vel - (vel + omega * err) * omega * dt) * e;
+          return [nextVal, nextVel];
+        }
+
+        function setBiBar(negId, posId, val, maxAbs) {
+          const frac = Math.max(-1, Math.min(1, Number(val || 0) / Math.max(0.001, maxAbs)));
+          const neg = document.getElementById(negId);
+          const pos = document.getElementById(posId);
+          if (neg) neg.style.width = (frac < 0 ? Math.abs(frac) * 50 : 0).toFixed(1) + '%';
+          if (pos) pos.style.width = (frac > 0 ? frac * 50 : 0).toFixed(1) + '%';
         }
 
         function computeTargetZ() {
           const rough = Math.max(0, Math.min(100, Number((RT.sensors && RT.sensors.roughness) || 0)));
-          return (rough / 100) * 3.2 / 9.81; // Vertical Z-axis RMS acceleration in G
+          return (rough / 100) * 3.2 / 9.81;
         }
 
         function isMotionPhysicsActive() {
           if (RT.demoDrive) return true;
           const s = RT.sensors || {};
           const hErr = (((Number(RT.heading || 0) - PHYS.hdg) % 360) + 540) % 360 - 180;
-          if (Math.abs(hErr) > 0.08 || Math.abs(PHYS.hdgVel) > 0.12) return true;
-          if (Math.abs((Number(s.latG || 0)) - PHYS.latG) > 0.004 || Math.abs(PHYS.latVel) > 0.008) return true;
-          if (Math.abs((Number(s.lonG || 0)) - PHYS.lonG) > 0.004 || Math.abs(PHYS.lonVel) > 0.008) return true;
-          if (Math.abs((Number(s.pitchDeg || 0)) - PHYS.pitch) > 0.08 || Math.abs(PHYS.pitchVel) > 0.12) return true;
-          if (Math.abs((Number(s.rollDeg || 0)) - PHYS.roll) > 0.08 || Math.abs(PHYS.rollVel) > 0.12) return true;
-          if (Math.abs(computeTargetZ() - PHYS.zG) > 0.004 || Math.abs(PHYS.zVel) > 0.008) return true;
-          if (Math.abs((Number(s.climbMpm || 0)) - PHYS.climb) > 0.4 || Math.abs(PHYS.climbVel) > 0.5) return true;
+          if (Math.abs(hErr) > 0.05 || Math.abs(PHYS.hdgVel) > 0.08 || Math.abs(PHYS.targetHdgRate) > 0.15) return true;
+          if (Math.abs((Number(s.latG || 0)) - PHYS.latG) > 0.002 || Math.abs(PHYS.latVel) > 0.004) return true;
+          if (Math.abs((Number(s.lonG || 0)) - PHYS.lonG) > 0.002 || Math.abs(PHYS.lonVel) > 0.004) return true;
+          if (Math.abs((Number(s.pitchDeg || 0)) - PHYS.pitch) > 0.05 || Math.abs(PHYS.pitchVel) > 0.08) return true;
+          if (Math.abs((Number(s.rollDeg || 0)) - PHYS.roll) > 0.05 || Math.abs(PHYS.rollVel) > 0.08) return true;
+          if (Math.abs(computeTargetZ() - PHYS.zG) > 0.002 || Math.abs(PHYS.zVel) > 0.004) return true;
+          if (Math.abs((Number(s.climbMpm || 0)) - PHYS.climb) > 0.25 || Math.abs(PHYS.climbVel) > 0.35) return true;
           return false;
         }
         window.isMotionPhysicsActive = isMotionPhysicsActive;
 
         function wakeMotionPhysics() {
-          PHYS.lastTs = performance.now();
+          const nowMs = performance.now();
+          const curTarget = Number(RT.heading || 0);
+          if (PHYS.lastHdgObsMs > 0) {
+            const obsDt = (nowMs - PHYS.lastHdgObsMs) / 1000;
+            if (obsDt >= 0.03 && obsDt <= 2.5) {
+              const dH = (((curTarget - PHYS.targetHdgPrev) % 360) + 540) % 360 - 180;
+              const instRate = Math.max(-75, Math.min(75, dH / obsDt));
+              PHYS.targetHdgRate = PHYS.targetHdgRate * 0.55 + instRate * 0.45;
+              PHYS.targetHdgPrev = curTarget;
+              PHYS.lastHdgObsMs = nowMs;
+            } else if (obsDt > 2.5) {
+              PHYS.targetHdgRate = 0;
+              PHYS.targetHdgPrev = curTarget;
+              PHYS.lastHdgObsMs = nowMs;
+            }
+          } else {
+            PHYS.targetHdgPrev = curTarget;
+            PHYS.lastHdgObsMs = nowMs;
+          }
+          if (!PHYS.lastTs) PHYS.lastTs = nowMs;
           if (typeof syncCanvasLoop === 'function') syncCanvasLoop();
         }
         window.wakeMotionPhysics = wakeMotionPhysics;
@@ -21682,8 +22015,7 @@
           const card = degToCardinal(hDeg);
           const hTag = (s.headingSrc === 1 && !RT.demoDrive) ? ' · MAG' : '';
 
-          // 1) Mechanical Liquid-Damped 3D Half-Cut Compass (Drive Card + Drive Modal)
-          // Use unwrapped -PHYS.hdg so crossing 359° <-> 0° NEVER flips backward!
+          // 1) Linear Critically-Damped 3D Half-Cut Compass + Turn-Rate Visual Bar
           const rotCss = `rotate(${(-PHYS.hdg).toFixed(2)}deg)`;
           const dRing = document.getElementById('dCardCompassRing');
           if (dRing) dRing.style.transform = rotCss;
@@ -21693,8 +22025,9 @@
           if (elHdg) elHdg.textContent = `${hDeg}° ${card}${hTag}`;
           const mHdg = document.getElementById('dmHeading');
           if (mHdg) mHdg.textContent = `${hDeg}° ${card}${hTag}`;
+          setBiBar('dCardTurnNeg', 'dCardTurnPos', PHYS.hdgVel, 35.0);
 
-          // 2) BIG All-in-One Integrated Cockpit Dial (Vehicle Card 'veh' + Vehicle Modal 'vm')
+          // 2) BIG All-in-One Integrated Cockpit Dial (Vehicle 'veh' + Drive 'drv' + Vehicle Modal 'vm')
           const latG = Math.max(-0.95, Math.min(0.95, PHYS.latG));
           const lonG = Math.max(-0.95, Math.min(0.95, PHYS.lonG));
           const zG = Math.max(0, Math.min(0.50, PHYS.zG));
@@ -21704,19 +22037,17 @@
           const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : (gSc ? gSc.ballBase : '#38bdf8'));
           const pitch = Math.max(-30, Math.min(30, PHYS.pitch));
           const roll = Math.max(-30, Math.min(30, PHYS.roll));
-          const climb = PHYS.climb;
+          const climb = Math.max(-60, Math.min(60, PHYS.climb));
 
-          // Inner dial coords (center 130,130, max ball excursion 64px)
           const hudGx = (130 + latG * 64).toFixed(1);
           const hudGy = (130 - lonG * 64).toFixed(1);
           const peakR = Math.min(72, Math.max(0, peakGVal * 64)).toFixed(1);
 
-          // Peripheral arc dashoffsets
-          const accFrac = lonG > 0.01 ? Math.min(1, lonG / 0.75) : 0;
-          const brkFrac = lonG < -0.01 ? Math.min(1, Math.abs(lonG) / 0.75) : 0;
-          const clbFrac = climb > 1.5 ? Math.min(1, climb / 120) : 0;
-          const dscFrac = climb < -1.5 ? Math.min(1, Math.abs(climb) / 120) : 0;
-          const zFrac = Math.min(1, zG / 0.30);
+          const accFrac = lonG > 0.008 ? Math.min(1, lonG / 0.85) : 0;
+          const brkFrac = lonG < -0.008 ? Math.min(1, Math.abs(lonG) / 0.85) : 0;
+          const clbFrac = climb > 0.8 ? Math.min(1, climb / 60.0) : 0;
+          const dscFrac = climb < -0.8 ? Math.min(1, Math.abs(climb) / 60.0) : 0;
+          const zFrac = Math.min(1, zG / 0.35);
           const zCol = zG >= 0.18 ? '#f43f5e' : (zG >= 0.08 ? '#f59e0b' : '#10b981');
 
           const accOff = (HUD_WING_LEN * (1 - accFrac)).toFixed(1);
@@ -21726,11 +22057,7 @@
           const zOff   = (HUD_Z_LEN * (1 - zFrac)).toFixed(1);
 
           const hdgShort = `${hDeg}° ${card}`;
-          const attTxt = `P ${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° · R ${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
-          const baroTxt = (s.hasBaro && s.baroHpa > 300)
-            ? `${s.baroHpa.toFixed(0)} hPa · ${climb >= 0 ? '+' : ''}${Math.round(climb)}m/m`
-            : `${fmtAlt(RT.altM)} · ${climb >= 0 ? '+' : ''}${Math.round(climb)}m/m`;
-          const horTf = `translate(130 130) rotate(${(-roll).toFixed(2)}) translate(0 ${(pitch * 2.1).toFixed(2)})`;
+          const horTf = `translate(130 130) rotate(${(-roll).toFixed(2)}) translate(0 ${(pitch * 1.55).toFixed(2)})`;
           const rollPtrTf = `rotate(${roll.toFixed(2)} 130 130)`;
           const hudCompTf = `rotate(${(-PHYS.hdg).toFixed(2)} 130 130)`;
 
@@ -21770,38 +22097,50 @@
             if (ht) ht.textContent = hdgShort;
             const tg = document.getElementById(p + 'HudTotalG');
             if (tg) { tg.textContent = totalG.toFixed(2) + ' G'; tg.setAttribute('fill', gCol); }
-            const ap = document.getElementById(p + 'HudAttPill');
-            if (ap) ap.textContent = attTxt;
-            const bp = document.getElementById(p + 'HudBaroPill');
-            if (bp) bp.textContent = baroTxt;
           });
 
-          // 3) Side Telemetry Stack (Vehicle Card + Vehicle Modal)
+          // 3) Visual-Candy Reactive Min/Max Bars (G-Dial Side Panel + Standalone IHU Sensor Mini-Cards)
+          ['veh', 'drv'].forEach(p => {
+            setBiBar(p + 'BarPitchNeg', p + 'BarPitchPos', pitch, 30.0);
+            setBiBar(p + 'BarRollNeg',  p + 'BarRollPos',  roll,  30.0);
+            setBiBar(p + 'BarPedalNeg', p + 'BarPedalPos', lonG,  1.0);
+            setBiBar(p + 'BarClimbNeg', p + 'BarClimbPos', climb, 60.0);
+            setBiBar(p + 'BarXNeg',     p + 'BarXPos',     latG,  1.0);
+            setBiBar(p + 'BarYNeg',     p + 'BarYPos',     lonG,  1.0);
+            const zf = document.getElementById(p + 'BarZFill');
+            if (zf) zf.style.width = Math.min(100, (zG / 0.50) * 100).toFixed(1) + '%';
+
+            const pc = document.getElementById(p + 'PitchCarG');
+            if (pc) pc.setAttribute('transform', `rotate(${(-pitch).toFixed(1)} 20 15)`);
+            const rc = document.getElementById(p + 'RollCarG');
+            if (rc) rc.setAttribute('transform', `rotate(${roll.toFixed(1)} 20 15)`);
+            setBiBar(p + 'SlopePitchNeg', p + 'SlopePitchPos', pitch, 30.0);
+            setBiBar(p + 'SlopeRollNeg',  p + 'SlopeRollPos',  roll,  30.0);
+            setBiBar(p + 'PedalBrakeBar', p + 'PedalAccelBar', lonG,  1.0);
+            setBiBar(p + 'BaroClimbNeg',  p + 'BaroClimbPos',  climb, 60.0);
+          });
+
+          // Vehicle Modal detailed readouts
           const pedalTxt = lonG > 0.04 ? `Accel +${lonG.toFixed(2)}G` : (lonG < -0.04 ? `Brake ${lonG.toFixed(2)}G` : 'Coast 0.00G');
           const pedalCol = lonG > 0.04 ? '#6ee7b7' : (lonG < -0.04 ? '#fda4af' : '#7dd3fc');
           const climbRound = Math.round(climb);
-          const climbTxt = climbRound > 3 ? `▲ +${climbRound} m/m` : (climbRound < -3 ? `▼ ${climbRound} m/m` : 'Level 0 m/m');
-          const climbCol = climbRound > 3 ? '#6ee7b7' : (climbRound < -3 ? '#fdba74' : '#7dd3fc');
+          const climbTxt = climbRound > 2 ? `▲ +${climbRound} m/m` : (climbRound < -2 ? `▼ ${climbRound} m/m` : 'Level 0 m/m');
+          const climbCol = climbRound > 2 ? '#6ee7b7' : (climbRound < -2 ? '#fdba74' : '#7dd3fc');
           const baroSideTxt = (s.hasBaro && s.baroHpa > 300) ? `${s.baroHpa.toFixed(0)} hPa · ${fmtAlt(RT.altM)}` : fmtAlt(RT.altM);
-
-          ['veh', 'drv', 'vm'].forEach(p => {
-            const sa = document.getElementById(p + 'SideAtt');
-            if (sa) sa.textContent = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° · ${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
-            const spEl = document.getElementById(p + 'SidePedal');
-            if (spEl) { spEl.textContent = pedalTxt; spEl.style.color = pedalCol; }
-            const sb = document.getElementById(p + 'SideBaro');
-            if (sb) sb.textContent = baroSideTxt;
-            const sc = document.getElementById(p + 'SideClimb');
-            if (sc) { sc.textContent = climbTxt; sc.style.color = climbCol; }
-            const sx = document.getElementById(p + 'SideX');
-            if (sx) sx.textContent = (p === 'vm') ? `${latG >= 0 ? '+' : ''}${latG.toFixed(2)} G` : `X ${latG >= 0 ? '+' : ''}${latG.toFixed(2)}`;
-            const sy = document.getElementById(p + 'SideY');
-            if (sy) sy.textContent = (p === 'vm') ? `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G` : `Y ${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
-            const sz = document.getElementById(p + 'SideZ');
-            if (sz) sz.textContent = (p === 'vm') ? `${zG.toFixed(2)} G` : `Z ${zG.toFixed(2)}`;
-          });
-
-          // Drive & Telemetry G-Force mini-card now uses the identical All-in-One G-Dial ('drv') above!
+          const vmSa = document.getElementById('vmSideAtt');
+          if (vmSa) vmSa.textContent = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° · ${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
+          const vmSp = document.getElementById('vmSidePedal');
+          if (vmSp) { vmSp.textContent = pedalTxt; vmSp.style.color = pedalCol; }
+          const vmSb = document.getElementById('vmSideBaro');
+          if (vmSb) vmSb.textContent = baroSideTxt;
+          const vmSc = document.getElementById('vmSideClimb');
+          if (vmSc) { vmSc.textContent = climbTxt; vmSc.style.color = climbCol; }
+          const vmSx = document.getElementById('vmSideX');
+          if (vmSx) vmSx.textContent = `${latG >= 0 ? '+' : ''}${latG.toFixed(2)} G`;
+          const vmSy = document.getElementById('vmSideY');
+          if (vmSy) vmSy.textContent = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G`;
+          const vmSz = document.getElementById('vmSideZ');
+          if (vmSz) vmSz.textContent = `${zG.toFixed(2)} G`;
         }
 
         function stepMotionPhysicsFrame(nowMs) {
@@ -21810,32 +22149,53 @@
             PHYS.ready = true;
             PHYS.lastTs = nowMs;
             PHYS.hdg = Number(RT.heading || 292);
+            PHYS.targetHdgPrev = PHYS.hdg;
             PHYS.latG = Number(s.latG || 0);
             PHYS.lonG = Number(s.lonG || 0);
             PHYS.zG = computeTargetZ();
-            PHYS.pitch = Number(s.pitchDeg || 0);
-            PHYS.roll = Number(s.rollDeg || 0);
-            PHYS.climb = Number(s.climbMpm || 0);
+            PHYS.pitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
+            PHYS.roll = Math.max(-30, Math.min(30, Number(s.rollDeg || 0)));
+            PHYS.climb = Math.max(-60, Math.min(60, Number(s.climbMpm || 0)));
             applyPhysicsToCockpitDials();
             return isMotionPhysicsActive();
           }
           const dt = Math.min(0.05, Math.max(0.004, (nowMs - PHYS.lastTs) / 1000));
           PHYS.lastTs = nowMs;
 
-          // Liquid-damped mechanical compass: shortest angular path + spring-damper inertia & momentum
-          const targetHdg = Number(RT.heading || 0);
-          const hErr = (((targetHdg - PHYS.hdg) % 360) + 540) % 360 - 180;
-          const hAcc = 22.0 * hErr - 6.8 * PHYS.hdgVel; // damping ratio ~0.725 (silky liquid marine compass!)
-          PHYS.hdgVel += hAcc * dt;
-          PHYS.hdg += PHYS.hdgVel * dt;
+          // 1) Angular-Velocity-Predictive Critically-Damped Compass
+          const obsAge = PHYS.lastHdgObsMs > 0 ? Math.min(0.65, Math.max(0, (nowMs - PHYS.lastHdgObsMs) / 1000)) : 0;
+          PHYS.targetHdgRate *= Math.exp(-dt / 0.55);
+          const predTargetHdg = Number(RT.heading || 0) + PHYS.targetHdgRate * Math.min(0.22, obsAge * 0.45);
+          const hErr = (((predTargetHdg - PHYS.hdg) % 360) + 540) % 360 - 180;
+          const unwrappedTarget = PHYS.hdg + hErr;
+          [PHYS.hdg, PHYS.hdgVel] = stepCriticallyDamped(PHYS.hdg, PHYS.hdgVel, unwrappedTarget, 6.2, dt);
 
-          // Smooth weighted-pendulum physics for G-ball, Horizon Pitch/Roll, Z-axis & Climb VSI
-          [PHYS.latG, PHYS.latVel]     = stepSpring(PHYS.latG,  PHYS.latVel,  Number(s.latG || 0),     48.0, 10.5, dt);
-          [PHYS.lonG, PHYS.lonVel]     = stepSpring(PHYS.lonG,  PHYS.lonVel,  Number(s.lonG || 0),     48.0, 10.5, dt);
-          [PHYS.zG,   PHYS.zVel]       = stepSpring(PHYS.zG,    PHYS.zVel,    computeTargetZ(),        24.0,  8.0, dt);
-          [PHYS.pitch, PHYS.pitchVel]  = stepSpring(PHYS.pitch, PHYS.pitchVel, Number(s.pitchDeg || 0), 28.0, 8.2, dt);
-          [PHYS.roll,  PHYS.rollVel]   = stepSpring(PHYS.roll,  PHYS.rollVel,  Number(s.rollDeg || 0),  28.0, 8.2, dt);
-          [PHYS.climb, PHYS.climbVel]  = stepSpring(PHYS.climb, PHYS.climbVel, Number(s.climbMpm || 0), 18.0, 7.2, dt);
+          // 2) Smart JS ZUPT Auto-Zeroing
+          let rawLatG = Number(s.latG || 0);
+          let rawLonG = Number(s.lonG || 0);
+          let rawPitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
+          let rawRoll = Math.max(-30, Math.min(30, Number(s.rollDeg || 0)));
+          const parked = !RT.demoDrive && Number(RT.speedKmh || 0) < 1.2;
+          if (parked) {
+            const zA = 1 - Math.exp(-dt / 2.2);
+            if (Math.abs(rawLatG) < 0.14) PHYS.jsBiasLat += (rawLatG - PHYS.jsBiasLat) * zA;
+            if (Math.abs(rawLonG) < 0.14) PHYS.jsBiasLon += (rawLonG - PHYS.jsBiasLon) * zA;
+            if (Math.abs(rawPitch) < 3.5) PHYS.jsZeroPitch += (rawPitch - PHYS.jsZeroPitch) * (zA * 0.4);
+            if (Math.abs(rawRoll) < 3.5)  PHYS.jsZeroRoll  += (rawRoll  - PHYS.jsZeroRoll)  * (zA * 0.4);
+          }
+          const tgtLatG = Math.max(-0.95, Math.min(0.95, rawLatG - PHYS.jsBiasLat));
+          const tgtLonG = Math.max(-0.95, Math.min(0.95, rawLonG - PHYS.jsBiasLon));
+          const tgtPitch = Math.max(-30, Math.min(30, rawPitch - PHYS.jsZeroPitch));
+          const tgtRoll  = Math.max(-30, Math.min(30, rawRoll  - PHYS.jsZeroRoll));
+          const tgtClimb = Math.max(-60, Math.min(60, Number(s.climbMpm || 0)));
+
+          // 3) Critically-Damped Linear Vehicle Dynamics
+          [PHYS.latG,  PHYS.latVel]   = stepCriticallyDamped(PHYS.latG,  PHYS.latVel,  tgtLatG,         8.6, dt);
+          [PHYS.lonG,  PHYS.lonVel]   = stepCriticallyDamped(PHYS.lonG,  PHYS.lonVel,  tgtLonG,         8.6, dt);
+          [PHYS.zG,    PHYS.zVel]     = stepCriticallyDamped(PHYS.zG,    PHYS.zVel,    computeTargetZ(),6.0, dt);
+          [PHYS.pitch, PHYS.pitchVel] = stepCriticallyDamped(PHYS.pitch, PHYS.pitchVel,tgtPitch,        6.4, dt);
+          [PHYS.roll,  PHYS.rollVel]  = stepCriticallyDamped(PHYS.roll,  PHYS.rollVel, tgtRoll,         6.4, dt);
+          [PHYS.climb, PHYS.climbVel] = stepCriticallyDamped(PHYS.climb, PHYS.climbVel,tgtClimb,        5.2, dt);
 
           applyPhysicsToCockpitDials();
           return isMotionPhysicsActive();
@@ -21902,68 +22262,40 @@
             if (pk) pk.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
           });
 
-          // 3) All Standalone IHU Sensor Mini-Cards (synced for both Vehicle & Drive cards)
-          const pitch = Math.max(-35, Math.min(35, Number(s.pitchDeg || 0)));
-          const roll = Math.max(-35, Math.min(35, Number(s.rollDeg || 0)));
+          // 3) All Standalone IHU Sensor Mini-Cards (Visual-Candy Edge Bars, +/-30° Pitch/Roll, +/-60 Desc/Clb)
+          const pitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
           const gradePct = Math.round(Math.tan(pitch * Math.PI / 180) * 100);
-          const brakePct = lonG < 0 ? Math.min(50, Math.abs(lonG) / 0.85 * 50) : 0;
-          const accelPct = lonG > 0 ? Math.min(50, lonG / 0.85 * 50) : 0;
           const rough = Math.max(0, Math.min(100, Math.round(Number(s.roughness || 0))));
-          const roughTxt = rough >= 55 ? 'Bumpy' : (rough >= 25 ? 'Moderate' : 'Smooth');
+          const roughTxt = rough >= 55 ? 'Rough' : (rough >= 25 ? 'Mod' : 'Smooth');
           const roughCol = rough >= 55 ? '#fda4af' : (rough >= 25 ? '#fde68a' : '#6ee7b7');
           const pSt = Number(s.perfState || 0);
           const pLbl = pSt === 2 ? (Number(s.perfElapsed || 0).toFixed(1) + 's') : (pSt === 1 ? 'ARMED' : (pSt === 3 ? 'DONE' : 'READY'));
           const pCls = 'imu-src-badge ' + (pSt === 2 ? 'src-align' : (pSt === 1 || pSt === 3 ? 'src-imu' : 'src-gps'));
-          const climb = Math.round(Number(s.climbMpm || 0));
+          const perfPct = Math.max(0, Math.min(100, Number(RT.speedKmh || 0)));
 
           ['veh', 'drv'].forEach(p => {
-            const pc = document.getElementById(p + 'PitchCarG');
-            if (pc) pc.setAttribute('transform', `rotate(${(-pitch).toFixed(1)} 20 15)`);
-            const rc = document.getElementById(p + 'RollCarG');
-            if (rc) rc.setAttribute('transform', `rotate(${roll.toFixed(1)} 20 15)`);
-            const pv = document.getElementById(p + 'PitchVal');
-            if (pv) pv.textContent = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}°`;
-            const rv = document.getElementById(p + 'RollVal');
-            if (rv) rv.textContent = `${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
             const gp = document.getElementById(p + 'GradePct');
-            if (gp) gp.textContent = `${gradePct >= 0 ? '+' : ''}${gradePct}% Grade`;
-
-            const bb = document.getElementById(p + 'PedalBrakeBar');
-            if (bb) bb.style.width = brakePct.toFixed(1) + '%';
-            const ab = document.getElementById(p + 'PedalAccelBar');
-            if (ab) ab.style.width = accelPct.toFixed(1) + '%';
+            if (gp) gp.textContent = `${gradePct >= 0 ? '+' : ''}${gradePct}%`;
             const pg = document.getElementById(p + 'PedalGVal');
-            if (pg) pg.textContent = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G`;
-            const hb = document.getElementById(p + 'HarshBrakeTxt');
-            if (hb) hb.textContent = 'Brk: ' + (s.harshBrakes || 0);
-            const ha = document.getElementById(p + 'HardAccelTxt');
-            if (ha) ha.textContent = 'Acc: ' + (s.hardAccels || 0);
-
+            if (pg) pg.textContent = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(1)}G`;
             const rb = document.getElementById(p + 'RoughBar');
             if (rb) rb.style.width = Math.max(4, rough) + '%';
-            const rval = document.getElementById(p + 'RoughVal');
-            if (rval) rval.textContent = rough + '%';
             const rl = document.getElementById(p + 'RoughLbl');
             if (rl) { rl.textContent = roughTxt; rl.style.color = roughCol; }
 
             const ps = document.getElementById(p + 'PerfState');
             if (ps) { ps.textContent = pLbl; ps.className = pCls; }
+            const pb = document.getElementById(p + 'PerfProgBar');
+            if (pb) pb.style.width = perfPct.toFixed(1) + '%';
             const p6 = document.getElementById(p + 'Perf060');
-            if (p6) p6.textContent = s.perf060 > 0 ? s.perf060.toFixed(1) + 's' : '--';
+            if (p6) p6.textContent = s.perf060 > 0 ? `60:${s.perf060.toFixed(1)}s` : '60:--';
             const p1 = document.getElementById(p + 'Perf0100');
-            if (p1) p1.textContent = s.perf0100 > 0 ? s.perf0100.toFixed(1) + 's' : '--';
-            const pB = document.getElementById(p + 'PerfBest');
-            if (pB) pB.textContent = s.perfBest > 0 ? s.perfBest.toFixed(1) + 's' : '--';
+            if (p1) p1.textContent = s.perf0100 > 0 ? `100:${s.perf0100.toFixed(1)}s` : '100:--';
 
             const bh = document.getElementById(p + 'BaroHpa');
-            if (bh) bh.textContent = (s.hasBaro && s.baroHpa > 300) ? s.baroHpa.toFixed(1) + ' hPa' : 'GPS Alt';
+            if (bh) bh.textContent = (s.hasBaro && s.baroHpa > 300) ? `${s.baroHpa.toFixed(0)} hPa` : 'm/m';
             const ba = document.getElementById(p + 'BaroAlt');
             if (ba) ba.textContent = fmtAlt(RT.altM);
-            const bc = document.getElementById(p + 'BaroClimb');
-            if (bc) {
-              bc.textContent = `${climb >= 0 ? '+' : ''}${climb} m/m`;
-              bc.style.color = climb > 3 ? '#6ee7b7' : (climb < -3 ? '#fda4af' : '#7dd3fc');
-            }
           });
         }
         window.updateFastCockpitIndicators = updateFastCockpitIndicators;
