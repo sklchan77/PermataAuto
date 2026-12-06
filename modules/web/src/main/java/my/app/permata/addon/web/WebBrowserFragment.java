@@ -22,7 +22,10 @@ import android.widget.LinearLayout;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import android.content.res.ColorStateList;
+
 import androidx.appcompat.widget.AppCompatImageView;
+import androidx.appcompat.widget.LinearLayoutCompat;
 import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.core.content.res.ResourcesCompat;
 
@@ -81,12 +84,30 @@ public class WebBrowserFragment extends MainActivityFragment
 	private boolean showingCockpit;
 	private boolean browserHasLoadedUrl;
 
-	// State for restoring URL EditText constraints when removing injected Home button
+	// State for restoring URL bar constraints & watching ToolBarView rebuilds
 	private boolean urlBarHomeSavedConstraints;
+	private int savedUrlAnchorId = View.NO_ID;
+	private int savedUrlWidth = ViewGroup.LayoutParams.WRAP_CONTENT;
 	private int savedUrlStartToStart = ConstraintLayout.LayoutParams.UNSET;
 	private int savedUrlStartToEnd = ConstraintLayout.LayoutParams.UNSET;
 	private int savedUrlLeftToLeft = ConstraintLayout.LayoutParams.UNSET;
 	private int savedUrlLeftToRight = ConstraintLayout.LayoutParams.UNSET;
+	@Nullable
+	private ToolBarView watchedToolBar;
+	private final View.OnLayoutChangeListener toolBarLayoutListener =
+			(v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+				if (this instanceof YoutubeFragment) return;
+				if (!showingCockpit && !isHidden() && isAdded() && v instanceof ToolBarView tb) {
+					if (tb.findViewById(URL_BAR_HOME_BTN_ID) == null && tb.getChildCount() > 0) {
+						tb.post(() -> {
+							if (!showingCockpit && !isHidden() && isAdded()
+									&& tb.findViewById(URL_BAR_HOME_BTN_ID) == null) {
+								attachUrlBarHomeButton(tb);
+							}
+						});
+					}
+				}
+			};
 
 	@Override
 	public int getFragmentId() {
@@ -506,10 +527,31 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	protected void registerListeners(MainActivityDelegate a) {
-		a.addBroadcastListener(this, MainActivityListener.ACTIVITY_DESTROY);
+		a.addBroadcastListener(this,
+				MainActivityListener.ACTIVITY_DESTROY
+						| MainActivityListener.FRAGMENT_CONTENT_CHANGED
+						| MainActivityListener.FRAGMENT_CHANGED);
+		if (!(this instanceof YoutubeFragment)) {
+			ToolBarView tb = a.getToolBar();
+			if (tb != null && watchedToolBar != tb) {
+				if (watchedToolBar != null) {
+					watchedToolBar.removeOnLayoutChangeListener(toolBarLayoutListener);
+				}
+				watchedToolBar = tb;
+				tb.addOnLayoutChangeListener(toolBarLayoutListener);
+			}
+			if (!showingCockpit && !isHidden() && isAdded()) {
+				updateUrlBarHomeButton(true);
+			}
+		}
 	}
 
 	protected void unregisterListeners(MainActivityDelegate a) {
+		if (watchedToolBar != null) {
+			watchedToolBar.removeOnLayoutChangeListener(toolBarLayoutListener);
+			removeUrlBarHomeButton(watchedToolBar);
+			watchedToolBar = null;
+		}
 		PermataWebView bWv = getBrowserWebView();
 		PermataWebView cWv = this.cockpitWebView;
 		WebBrowserAddon addon = getAddon();
@@ -522,7 +564,13 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	@Override
 	public void onActivityEvent(MainActivityDelegate a, long e) {
-		if (e == ACTIVITY_DESTROY) unregisterListeners(a);
+		if (e == ACTIVITY_DESTROY) {
+			unregisterListeners(a);
+		} else if (!(this instanceof YoutubeFragment)
+				&& (e == FRAGMENT_CONTENT_CHANGED || e == FRAGMENT_CHANGED)) {
+			boolean showHome = (a.getActiveFragment() == this) && !showingCockpit && !isHidden() && isAdded();
+			updateUrlBarHomeButton(showHome);
+		}
 	}
 
 	@Override
@@ -851,8 +899,9 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	/**
 	 * Injects or removes a 1-tap Cockpit Home button (R.drawable.standby_home) directly
-	 * inside the Web Browser URL bar (ToolBarView) next to the URL EditText whenever
-	 * browsing an external webpage, giving drivers instant 1-tap return to Cockpit Homepage.
+	 * inside the Web Browser URL bar (ToolBarView) on the left of the URL input whenever
+	 * browsing an external webpage. Automatically survives ToolBarView rebuilds from
+	 * WebToolBarMediator / FRAGMENT_CONTENT_CHANGED / page redirects.
 	 */
 	private void updateUrlBarHomeButton(boolean show) {
 		if (this instanceof YoutubeFragment) return;
@@ -861,7 +910,14 @@ public class WebBrowserFragment extends MainActivityFragment
 		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
 			ToolBarView tb = a.getToolBar();
 			if (tb == null) return;
-			if (!show || showingCockpit || isHidden() || !isAdded()) {
+			if (watchedToolBar != tb) {
+				if (watchedToolBar != null) {
+					watchedToolBar.removeOnLayoutChangeListener(toolBarLayoutListener);
+				}
+				watchedToolBar = tb;
+				tb.addOnLayoutChangeListener(toolBarLayoutListener);
+			}
+			if (!show || showingCockpit || isHidden() || !isAdded() || a.getActiveFragment() != this) {
 				removeUrlBarHomeButton(tb);
 				return;
 			}
@@ -873,16 +929,16 @@ public class WebBrowserFragment extends MainActivityFragment
 		View existing = tb.findViewById(URL_BAR_HOME_BTN_ID);
 		if (existing != null) {
 			if (existing.getVisibility() != View.VISIBLE) existing.setVisibility(View.VISIBLE);
-			syncHomeButtonTintAndStyle(tb, existing);
+			syncHomeButtonTintAndStyle(tb, existing, findFirstEditText(tb));
 			return;
 		}
 		EditText urlBox = findFirstEditText(tb);
-		if (urlBox == null || !(urlBox.getParent() instanceof ViewGroup parent)) {
-			// ToolBar mediator may populate its views on the next frame; retry once shortly
+		if (urlBox == null) {
+			// WebToolBarMediator may populate ToolBarView asynchronously on the next frame
 			tb.postDelayed(() -> {
 				if (!showingCockpit && !isHidden() && isAdded() && tb.findViewById(URL_BAR_HOME_BTN_ID) == null) {
 					EditText retryUrl = findFirstEditText(tb);
-					if (retryUrl != null && retryUrl.getParent() instanceof ViewGroup) {
+					if (retryUrl != null) {
 						insertHomeButtonBesideUrl(tb, retryUrl);
 					}
 				}
@@ -893,8 +949,18 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	private void insertHomeButtonBesideUrl(@NonNull ToolBarView tb, @NonNull EditText urlBox) {
-		if (!(urlBox.getParent() instanceof ViewGroup parent)) return;
 		if (tb.findViewById(URL_BAR_HOME_BTN_ID) != null) return;
+
+		// Walk up past any 1-child input wrapper (e.g. TextInputLayout/FrameLayout) to the bar row container
+		View urlAnchor = urlBox;
+		while (urlAnchor.getParent() instanceof ViewGroup p && p != tb) {
+			if (p.getChildCount() > 1
+					&& (p instanceof ConstraintLayout || p instanceof LinearLayoutCompat || p instanceof LinearLayout)) {
+				break;
+			}
+			urlAnchor = p;
+		}
+		if (!(urlAnchor.getParent() instanceof ViewGroup parent)) return;
 
 		Context ctx = dynCtx(tb.getContext());
 		AppCompatImageView btn = new AppCompatImageView(ctx);
@@ -906,30 +972,34 @@ public class WebBrowserFragment extends MainActivityFragment
 		btn.setImageDrawable(ResourcesCompat.getDrawable(ctx.getResources(), R.drawable.standby_home, ctx.getTheme()));
 		btn.setOnClickListener(v -> showCockpitLayer());
 
-		int btnSize = UiUtils.toIntPx(ctx, 36);
-		int pad = UiUtils.toIntPx(ctx, 6);
+		int btnSize = UiUtils.toIntPx(ctx, 40);
+		int pad = UiUtils.toIntPx(ctx, 7);
 		ImageView refIcon = findSiblingImageView(parent, tb);
 		if (refIcon != null) {
 			ViewGroup.LayoutParams rlp = refIcon.getLayoutParams();
 			if (rlp != null && rlp.width > 0 && rlp.height > 0) {
-				btnSize = Math.max(UiUtils.toIntPx(ctx, 28), Math.min(rlp.width, rlp.height));
+				btnSize = Math.max(UiUtils.toIntPx(ctx, 32), Math.min(rlp.width, rlp.height));
 			} else if (refIcon.getHeight() > 0) {
-				btnSize = refIcon.getHeight();
+				btnSize = Math.max(UiUtils.toIntPx(ctx, 32), refIcon.getHeight());
+			} else if (tb.getHeight() > 0) {
+				btnSize = Math.max(UiUtils.toIntPx(ctx, 32), Math.min(tb.getHeight(), UiUtils.toIntPx(ctx, 48)));
 			}
 			btn.setPadding(refIcon.getPaddingLeft(), refIcon.getPaddingTop(),
 					refIcon.getPaddingRight(), refIcon.getPaddingBottom());
 			if (refIcon.getBackground() != null && refIcon.getBackground().getConstantState() != null) {
 				btn.setBackground(refIcon.getBackground().getConstantState().newDrawable(ctx.getResources(), ctx.getTheme()));
 			}
-			btn.setImageTintList(refIcon.getImageTintList());
 		} else {
 			btn.setPadding(pad, pad, pad, pad);
 		}
+		syncHomeButtonTintAndStyle(tb, btn, urlBox);
 
-		if (parent instanceof ConstraintLayout && urlBox.getLayoutParams() instanceof ConstraintLayout.LayoutParams ulp) {
-			if (urlBox.getId() == View.NO_ID) {
-				urlBox.setId(View.generateViewId());
+		if (parent instanceof ConstraintLayout && urlAnchor.getLayoutParams() instanceof ConstraintLayout.LayoutParams ulp) {
+			if (urlAnchor.getId() == View.NO_ID) {
+				urlAnchor.setId(View.generateViewId());
 			}
+			savedUrlAnchorId = urlAnchor.getId();
+			savedUrlWidth = ulp.width;
 			savedUrlStartToStart = ulp.startToStart;
 			savedUrlStartToEnd = ulp.startToEnd;
 			savedUrlLeftToLeft = ulp.leftToLeft;
@@ -948,53 +1018,90 @@ public class WebBrowserFragment extends MainActivityFragment
 			} else {
 				hlp.startToStart = ConstraintLayout.LayoutParams.PARENT_ID;
 			}
-			hlp.setMarginStart(UiUtils.toIntPx(ctx, 4));
-			hlp.setMarginEnd(UiUtils.toIntPx(ctx, 2));
+			hlp.setMarginStart(UiUtils.toIntPx(ctx, 6));
+			hlp.setMarginEnd(UiUtils.toIntPx(ctx, 4));
 
 			ulp.startToStart = ConstraintLayout.LayoutParams.UNSET;
 			ulp.startToEnd = URL_BAR_HOME_BTN_ID;
 			ulp.leftToLeft = ConstraintLayout.LayoutParams.UNSET;
 			ulp.leftToRight = ConstraintLayout.LayoutParams.UNSET;
+			boolean hasEndAnchor = ulp.endToStart != ConstraintLayout.LayoutParams.UNSET
+					|| ulp.endToEnd != ConstraintLayout.LayoutParams.UNSET
+					|| ulp.rightToLeft != ConstraintLayout.LayoutParams.UNSET
+					|| ulp.rightToRight != ConstraintLayout.LayoutParams.UNSET;
+			if (hasEndAnchor && ulp.width == ViewGroup.LayoutParams.MATCH_PARENT) {
+				ulp.width = 0;
+			}
 
 			parent.addView(btn, hlp);
-			urlBox.setLayoutParams(ulp);
+			urlAnchor.setLayoutParams(ulp);
+		} else if (parent instanceof LinearLayoutCompat) {
+			int idx = Math.max(0, parent.indexOfChild(urlAnchor));
+			LinearLayoutCompat.LayoutParams hlp = new LinearLayoutCompat.LayoutParams(btnSize, btnSize);
+			hlp.gravity = android.view.Gravity.CENTER_VERTICAL;
+			hlp.setMarginStart(UiUtils.toIntPx(ctx, 6));
+			hlp.setMarginEnd(UiUtils.toIntPx(ctx, 4));
+			parent.addView(btn, idx, hlp);
 		} else if (parent instanceof LinearLayout) {
-			int idx = Math.max(0, parent.indexOfChild(urlBox));
+			int idx = Math.max(0, parent.indexOfChild(urlAnchor));
 			LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(btnSize, btnSize);
 			hlp.gravity = android.view.Gravity.CENTER_VERTICAL;
-			hlp.setMarginStart(UiUtils.toIntPx(ctx, 4));
-			hlp.setMarginEnd(UiUtils.toIntPx(ctx, 2));
+			hlp.setMarginStart(UiUtils.toIntPx(ctx, 6));
+			hlp.setMarginEnd(UiUtils.toIntPx(ctx, 4));
 			parent.addView(btn, idx, hlp);
 		} else {
+			int idx = Math.max(0, parent.indexOfChild(urlAnchor));
 			ViewGroup.LayoutParams hlp = new ViewGroup.LayoutParams(btnSize, btnSize);
-			parent.addView(btn, 0, hlp);
+			parent.addView(btn, idx, hlp);
 		}
+
+		parent.requestLayout();
+		Log.i("WebBrowserFragment: URL bar Cockpit Home button attached | parent="
+				+ parent.getClass().getSimpleName() + ", anchor=" + urlAnchor.getClass().getSimpleName()
+				+ ", btnSize=" + btnSize);
 	}
 
 	private void removeUrlBarHomeButton(@NonNull ToolBarView tb) {
 		View btn = tb.findViewById(URL_BAR_HOME_BTN_ID);
-		if (btn == null) return;
+		if (btn == null) {
+			urlBarHomeSavedConstraints = false;
+			savedUrlAnchorId = View.NO_ID;
+			return;
+		}
 		if (btn.getParent() instanceof ViewGroup parent) {
 			if (urlBarHomeSavedConstraints) {
-				EditText urlBox = findFirstEditText(parent);
-				if (urlBox != null && urlBox.getLayoutParams() instanceof ConstraintLayout.LayoutParams ulp) {
+				View anchor = (savedUrlAnchorId != View.NO_ID) ? parent.findViewById(savedUrlAnchorId) : findFirstEditText(parent);
+				if (anchor != null && anchor.getLayoutParams() instanceof ConstraintLayout.LayoutParams ulp) {
+					ulp.width = savedUrlWidth;
 					ulp.startToStart = savedUrlStartToStart;
 					ulp.startToEnd = savedUrlStartToEnd;
 					ulp.leftToLeft = savedUrlLeftToLeft;
 					ulp.leftToRight = savedUrlLeftToRight;
-					urlBox.setLayoutParams(ulp);
+					anchor.setLayoutParams(ulp);
 				}
 				urlBarHomeSavedConstraints = false;
+				savedUrlAnchorId = View.NO_ID;
 			}
 			parent.removeView(btn);
+			parent.requestLayout();
 		}
 	}
 
-	private void syncHomeButtonTintAndStyle(@NonNull ToolBarView tb, @NonNull View btn) {
+	private void syncHomeButtonTintAndStyle(@NonNull ToolBarView tb, @NonNull View btn, @Nullable EditText urlBox) {
 		if (!(btn instanceof ImageView iv)) return;
 		ImageView refIcon = findSiblingImageView(tb, tb);
-		if (refIcon != null && refIcon.getImageTintList() != null) {
-			iv.setImageTintList(refIcon.getImageTintList());
+		if (refIcon != null) {
+			if (refIcon.getImageTintList() != null) {
+				iv.setImageTintList(refIcon.getImageTintList());
+				return;
+			}
+			if (refIcon.getColorFilter() != null) {
+				iv.setColorFilter(refIcon.getColorFilter());
+				return;
+			}
+		}
+		if (urlBox != null) {
+			iv.setImageTintList(ColorStateList.valueOf(urlBox.getCurrentTextColor()));
 		}
 	}
 
