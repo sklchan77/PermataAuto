@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.7","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.7 (Pure HTML Hot-Update for Bridge API v4, plus optional native CockpitTelemetryEngine_v3.9.7.java): 1) Warm-process Trip Log auto-finalization fix discovered from Permata_6.log; 2) Startup static-dwell 3D orientation auto-zeroing + micro-shift detector + continuous straight-cruise level auto-zeroing for Roll/Pitch (+/-30 deg), Accel/Brake (+/-1G) and Climb/Desc (+/-60 m/m); 3) Click on G-Force mini-card (in both Vehicle & Care and Drive & Telemetry) opens dedicated live G-Force Details Page; 4) Full standalone Font Size (50%-200%, 2% steps below 100%, 4% steps above 100%), Font Type (12 families) and Font Style (8 styles) settings for every Cockpit Element Card, every Mini-Card and every individual Text Field."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.8","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.8 (Pure HTML Hot-Update for Bridge API v4 + optional CockpitTelemetryEngine_v3.9.8.java): 1) Tightly-Coupled GPS + IMU + Barometer Sensor Fusion across Accel/Brake (GPS dv/dt anchor), Cornering/Roll (GPS centripetal v*yawRate + straight-cruise lock), Pitch/Grade (GPS+Baro road slope protects real hills from being zeroed), and Climb/Descent (dual Baro+GPS vertical speed); 2) Live Auto-Zero & Calibration Speed Settings (Fast / Balanced / Steady presets + 5 standalone sliders + GPS+IMU Fusion toggle) in Settings (Sensors & Drive) and G-Force Details Page, synced to Master Cockpit Presets and native engine."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -6841,6 +6841,15 @@
           drive:     { speedo: true, globe: true, altitude: true, compass: true, stats: true, gforce: false, slope: false, perf: false, pedal: false, baro: false, rough: false }
         },
         imuEnabled: true,
+        autoZero: {
+          profile: 'balanced',
+          startupLockSec: 1.5,
+          microShiftSec: 2.0,
+          cruiseRollSec: 9.0,
+          cruisePitchSec: 14.0,
+          cruiseGBiasSec: 10.0,
+          gpsFusionOn: true
+        },
         tripHistoryCleared: false,
         scCat: 'All',
         backdropId: 'auto',
@@ -6915,6 +6924,7 @@
               layout: Object.assign({}, defaultState.layout, parsed.layout || {}, (parsed.layout && !parsed.layout.vehicle ? { vehicle: { on: false, c: 9, r: 5, w: 4, h: 4 } } : {})),
               fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {}),
               typo: (parsed.typo && typeof parsed.typo === 'object') ? Object.assign({}, parsed.typo) : {},
+              autoZero: Object.assign({}, defaultState.autoZero, (parsed.autoZero && typeof parsed.autoZero === 'object') ? parsed.autoZero : {}),
               cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {}),
               cardViews: Object.assign({}, JSON.parse(JSON.stringify(defaultState.cardViews)), parsed.cardViews || {}),
               miniLayouts: Object.assign({}, parsed.miniLayouts || {}),
@@ -17341,6 +17351,7 @@
         RT.smoothSpeedKmh = Number(snap.smoothSpeedKmh ?? RT.speedKmh);
         if (typeof snap.alt === 'number') RT.altM = snap.alt;
         if (typeof snap.heading === 'number' && snap.heading >= 0) RT.heading = snap.heading;
+        if (typeof updateGpsFusionKinematics === 'function') updateGpsFusionKinematics(snap);
 
         let placeChanged = false;
         if (snap.placeName && snap.placeName !== RT.gpsPlace) {
@@ -17436,6 +17447,9 @@
           if (snap && typeof snap.imuMode === 'number') RT.sensors.imuMode = snap.imuMode;
           if (snap && typeof snap.hasBaro === 'boolean') RT.sensors.hasBaro = snap.hasBaro;
           if (snap && typeof snap.headingSrc === 'number') RT.sensors.headingSrc = snap.headingSrc;
+          if (snap && typeof snap.gpsGradeDeg === 'number') RT.sensors.nativeGpsGradeDeg = snap.gpsGradeDeg;
+          if (snap && typeof snap.gpsLonG === 'number') RT.sensors.nativeGpsLonG = snap.gpsLonG;
+          if (snap && typeof snap.gpsLatG === 'number') RT.sensors.nativeGpsLatG = snap.gpsLatG;
           applyNativeTelemetrySnapshot(snap, false);
         },
         onFastSensors() {
@@ -20243,6 +20257,7 @@
             weatherZones: wZones,
             driveUnit: S.driveUnit || 'metric',
             imuEnabled: S.imuEnabled !== false,
+            autoZero: deepCloneJson(S.autoZero || defaultState.autoZero, defaultState.autoZero),
             scCat: S.scCat || 'All',
             shortcuts: deepCloneJson(S.shortcuts || DEFAULT_SHORTCUTS, []),
             poiCatOrder: Array.isArray(S.poiCatOrder) ? S.poiCatOrder.slice() : []
@@ -20266,7 +20281,7 @@
               'clockMode', 'use24h', 'autoTzOn', 'dualTzOn', 'dualTz',
               'ethnic', 'jakimZone', 'holidayCountry',
               'weatherUnit', 'weatherDualOn', 'weatherZones',
-              'driveUnit', 'imuEnabled', 'scCat', 'shortcuts'
+              'driveUnit', 'imuEnabled', 'autoZero', 'scCat', 'shortcuts'
             ];
             for (let i = 0; i < keys.length; i++) {
               const k = keys[i];
@@ -20445,6 +20460,7 @@
           }
           if (sn.driveUnit) S.driveUnit = sn.driveUnit;
           if (typeof sn.imuEnabled === 'boolean') S.imuEnabled = sn.imuEnabled;
+          if (sn.autoZero && typeof sn.autoZero === 'object') S.autoZero = Object.assign({}, defaultState.autoZero, sn.autoZero);
           if (sn.scCat) S.scCat = sn.scCat;
           if (Array.isArray(sn.shortcuts) && sn.shortcuts.length) S.shortcuts = sn.shortcuts;
           if (Array.isArray(sn.poiCatOrder)) S.poiCatOrder = sn.poiCatOrder;
@@ -21371,6 +21387,8 @@
                 </div>
               </div>
 
+              ${typeof buildAutoZeroSettingsPanelHtml === 'function' ? buildAutoZeroSettingsPanelHtml() : ''}
+
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
                 <div class="set-sec-title">Quick Access — Vehicle Care &amp; Drive Suites</div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -22176,7 +22194,23 @@
           staticSumLat: 0,
           staticSumLon: 0,
           staticSamples: 0,
-          lastZeroReason: 'Auto-Detecting Mount'
+          lastZeroReason: 'Auto-Detecting Mount',
+          gpsLonG: 0,
+          gpsLatG: 0,
+          gpsYawRateDegSec: 0,
+          gpsGradeDeg: 0,
+          gpsClimbMpm: 0,
+          lastGpsKinTs: 0,
+          prevGpsLat: null,
+          prevGpsLon: null,
+          prevGpsAlt: null,
+          prevGpsSpd: 0,
+          prevGpsHdg: 292,
+          prevGpsFixMs: 0,
+          gradeRefLat: null,
+          gradeRefLon: null,
+          gradeRefAlt: null,
+          gradeRefMs: 0
         };
 
         function stepCriticallyDamped(val, vel, target, omega, dt) {
@@ -22403,7 +22437,8 @@
             const pSt = Number(s.perfState || 0);
             const pTxt = pSt === 2 ? `RUN ${Number(s.perfElapsed || 0).toFixed(1)}s` : (pSt === 1 ? 'ARMED (0 km/h)' : (s.perf0100 > 0 ? `0-100: ${s.perf0100.toFixed(1)}s` : 'READY'));
             setGf('gfValSprint', pTxt);
-            setGf('gfZeroStatusTxt', `${PHYS.lastZeroReason} · Zero Offset P:${PHYS.jsZeroPitch.toFixed(1)}° R:${PHYS.jsZeroRoll.toFixed(1)}°`);
+            const gfFusTag = (S.autoZero && S.autoZero.gpsFusionOn === false) ? 'IMU Only' : `GPS+IMU (Grade ${PHYS.gpsGradeDeg >= 0 ? '+' : ''}${PHYS.gpsGradeDeg.toFixed(1)}° · Lon ${PHYS.gpsLonG >= 0 ? '+' : ''}${PHYS.gpsLonG.toFixed(2)}G · Lat ${PHYS.gpsLatG >= 0 ? '+' : ''}${PHYS.gpsLatG.toFixed(2)}G)`;
+            setGf('gfZeroStatusTxt', `${PHYS.lastZeroReason} · ${gfFusTag} · Zero P:${PHYS.jsZeroPitch.toFixed(1)}° R:${PHYS.jsZeroRoll.toFixed(1)}°`);
           }
         }
 
@@ -22434,7 +22469,15 @@
           const unwrappedTarget = PHYS.hdg + hErr;
           [PHYS.hdg, PHYS.hdgVel] = stepCriticallyDamped(PHYS.hdg, PHYS.hdgVel, unwrappedTarget, 6.2, dt);
 
-          // 2) v3.9.7 Smart Startup Static-Dwell Orientation Auto-Zeroing + Continuous Cruise Leveling
+          // 2) v3.9.8 Tightly-Coupled GPS + IMU + Baro Fusion & User-Configurable Auto-Zero
+          const az = (S.autoZero && typeof S.autoZero === 'object') ? S.autoZero : defaultState.autoZero;
+          const cfgStartupSec = Math.max(0.5, Math.min(4.0, Number(az.startupLockSec || 1.5)));
+          const cfgMicroSec   = Math.max(0.6, Math.min(5.0, Number(az.microShiftSec || 2.0)));
+          const cfgRollTau    = Math.max(3.0, Math.min(30.0, Number(az.cruiseRollSec || 9.0)));
+          const cfgPitchTau   = Math.max(4.0, Math.min(35.0, Number(az.cruisePitchSec || 14.0)));
+          const cfgGTau       = Math.max(3.0, Math.min(25.0, Number(az.cruiseGBiasSec || 10.0)));
+          const gpsFusionOn   = az.gpsFusionOn !== false;
+
           let rawLatG = Number(s.latG || 0);
           let rawLonG = Number(s.lonG || 0);
           let rawPitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
@@ -22442,6 +22485,13 @@
           let rawClimb = Math.max(-60, Math.min(60, Number(s.climbMpm || 0)));
           const spdNow = Number(RT.speedKmh || 0);
           const parked = !RT.demoDrive && spdNow < 1.5;
+
+          const gpsFresh = !RT.demoDrive && gpsFusionOn && RT.gpsLive && PHYS.lastGpsKinTs > 0 && (Date.now() - PHYS.lastGpsKinTs) <= 4500;
+          const gpsGrade = (typeof s.nativeGpsGradeDeg === 'number') ? s.nativeGpsGradeDeg : PHYS.gpsGradeDeg;
+          const gpsLonRef = (typeof s.nativeGpsLonG === 'number') ? s.nativeGpsLonG : PHYS.gpsLonG;
+          const gpsLatRef = (typeof s.nativeGpsLatG === 'number') ? s.nativeGpsLatG : PHYS.gpsLatG;
+          const gpsStraight = !gpsFresh || (Math.abs(PHYS.gpsYawRateDegSec) < 1.8 && Math.abs(gpsLonRef) < 0.055);
+          const gpsFlatRoad = !gpsFresh || (Math.abs(gpsGrade) < 1.6 && Math.abs(PHYS.gpsClimbMpm) < 5.0);
 
           if (!RT.demoDrive) {
             if (!PHYS.startupZeroDone) {
@@ -22456,13 +22506,14 @@
                   PHYS.staticSumLat += rawLatG;
                   PHYS.staticSumLon += rawLonG;
                   PHYS.staticSamples += 1;
-                  if (PHYS.staticDwellSec >= 1.4 && PHYS.staticSamples >= 12) {
+                  const minSmpl = Math.max(5, Math.round(cfgStartupSec * 8));
+                  if (PHYS.staticDwellSec >= cfgStartupSec && PHYS.staticSamples >= minSmpl) {
                     PHYS.jsZeroPitch = PHYS.staticSumPitch / PHYS.staticSamples;
                     PHYS.jsZeroRoll  = PHYS.staticSumRoll  / PHYS.staticSamples;
                     PHYS.jsBiasLat   = PHYS.staticSumLat   / PHYS.staticSamples;
                     PHYS.jsBiasLon   = PHYS.staticSumLon   / PHYS.staticSamples;
                     PHYS.startupZeroDone = true;
-                    PHYS.lastZeroReason = 'Startup Static Locked';
+                    PHYS.lastZeroReason = `Startup Locked (${cfgStartupSec.toFixed(1)}s)`;
                   }
                 } else {
                   PHYS.staticRefPitch = rawPitch;
@@ -22474,34 +22525,54 @@
                 }
               } else if (spdNow >= 12) {
                 PHYS.startupZeroDone = true;
-                PHYS.lastZeroReason = 'Driving Auto-Tracking';
+                PHYS.lastZeroReason = gpsFresh ? 'GPS+IMU Driving Lock' : 'Driving Auto-Tracking';
               }
             } else if (parked) {
-              const zA = 1 - Math.exp(-dt / 1.8);
+              const zA = 1 - Math.exp(-dt / Math.max(0.8, cfgMicroSec * 0.9));
               if (Math.abs(rawLatG) < 0.22) PHYS.jsBiasLat += (rawLatG - PHYS.jsBiasLat) * zA;
               if (Math.abs(rawLonG) < 0.22) PHYS.jsBiasLon += (rawLonG - PHYS.jsBiasLon) * zA;
               const pErr = rawPitch - PHYS.jsZeroPitch;
               const rErr = rawRoll - PHYS.jsZeroRoll;
-              if (Math.abs(pErr) < 12.0) PHYS.jsZeroPitch += pErr * (1 - Math.exp(-dt / 3.8));
-              if (Math.abs(rErr) < 12.0) PHYS.jsZeroRoll  += rErr * (1 - Math.exp(-dt / 3.8));
+              const mAlpha = 1 - Math.exp(-dt / Math.max(1.0, cfgMicroSec * 1.8));
+              if (Math.abs(pErr) < 12.0) PHYS.jsZeroPitch += pErr * mAlpha;
+              if (Math.abs(rErr) < 12.0) PHYS.jsZeroRoll  += rErr * mAlpha;
               PHYS.lastZeroReason = 'Parked ZUPT Auto-Zero';
-            } else if (spdNow >= 18 && Math.abs(PHYS.hdgVel) < 2.2 && Math.abs(rawLonG - PHYS.jsBiasLon) < 0.06 && Math.abs(rawLatG - PHYS.jsBiasLat) < 0.06) {
-              const cRollA  = 1 - Math.exp(-dt / 8.5);
-              const cPitchA = 1 - Math.exp(-dt / 14.0);
-              const cGA     = 1 - Math.exp(-dt / 10.0);
-              if (Math.abs(rawRoll - PHYS.jsZeroRoll) < 12.0)   PHYS.jsZeroRoll  += (rawRoll  - PHYS.jsZeroRoll)  * cRollA;
-              if (Math.abs(rawPitch - PHYS.jsZeroPitch) < 10.0 && Math.abs(rawClimb) < 4.5) PHYS.jsZeroPitch += (rawPitch - PHYS.jsZeroPitch) * cPitchA;
-              PHYS.jsBiasLat += (rawLatG - PHYS.jsBiasLat) * cGA;
-              PHYS.jsBiasLon += (rawLonG - PHYS.jsBiasLon) * cGA;
-              PHYS.lastZeroReason = 'Cruise Level Auto-Zero';
+            } else if (spdNow >= 18 && Math.abs(PHYS.hdgVel) < 2.4 && gpsStraight && Math.abs(rawLonG - PHYS.jsBiasLon) < 0.065 && Math.abs(rawLatG - PHYS.jsBiasLat) < 0.065) {
+              const cRollA  = 1 - Math.exp(-dt / cfgRollTau);
+              const cPitchA = (gpsFlatRoad && Math.abs(rawClimb) < 4.5) ? (1 - Math.exp(-dt / cfgPitchTau)) : 0;
+              const cGA     = 1 - Math.exp(-dt / cfgGTau);
+              if (Math.abs(rawRoll - PHYS.jsZeroRoll) < 12.0) PHYS.jsZeroRoll += (rawRoll - PHYS.jsZeroRoll) * cRollA;
+              if (cPitchA > 0 && Math.abs(rawPitch - PHYS.jsZeroPitch) < 10.0) PHYS.jsZeroPitch += (rawPitch - PHYS.jsZeroPitch) * cPitchA;
+              PHYS.jsBiasLat += ((gpsFresh ? (rawLatG - gpsLatRef) : rawLatG) - PHYS.jsBiasLat) * cGA;
+              PHYS.jsBiasLon += ((gpsFresh ? (rawLonG - gpsLonRef) : rawLonG) - PHYS.jsBiasLon) * cGA;
+              PHYS.lastZeroReason = gpsFresh
+                ? (gpsFlatRoad ? 'GPS+IMU Cruise Leveling' : 'GPS Hill-Protected Leveling')
+                : 'Cruise Level Auto-Zero';
             }
           }
 
-          const tgtLatG  = Math.max(-0.95, Math.min(0.95, RT.demoDrive ? rawLatG  : (rawLatG  - PHYS.jsBiasLat)));
-          const tgtLonG  = Math.max(-0.95, Math.min(0.95, RT.demoDrive ? rawLonG  : (rawLonG  - PHYS.jsBiasLon)));
-          const tgtPitch = Math.max(-30,   Math.min(30,   RT.demoDrive ? rawPitch : (rawPitch - PHYS.jsZeroPitch)));
-          const tgtRoll  = Math.max(-30,   Math.min(30,   RT.demoDrive ? rawRoll  : (rawRoll  - PHYS.jsZeroRoll)));
-          const tgtClimb = parked ? 0 : rawClimb;
+          let tgtLatG  = RT.demoDrive ? rawLatG  : (rawLatG  - PHYS.jsBiasLat);
+          let tgtLonG  = RT.demoDrive ? rawLonG  : (rawLonG  - PHYS.jsBiasLon);
+          let tgtPitch = RT.demoDrive ? rawPitch : (rawPitch - PHYS.jsZeroPitch);
+          let tgtRoll  = RT.demoDrive ? rawRoll  : (rawRoll  - PHYS.jsZeroRoll);
+          let tgtClimb = parked ? 0 : rawClimb;
+
+          if (gpsFresh && spdNow >= 8) {
+            const wGpsG = Math.min(0.24, Math.max(0, (spdNow - 8) / 45));
+            tgtLonG = tgtLonG * (1 - wGpsG) + gpsLonRef * wGpsG;
+            tgtLatG = tgtLatG * (1 - wGpsG) + gpsLatRef * wGpsG;
+            if (Math.abs(gpsGrade) >= 1.2) {
+              tgtPitch = tgtPitch * 0.84 + Math.max(-30, Math.min(30, gpsGrade)) * 0.16;
+            }
+            if (!s.hasBaro && Math.abs(rawClimb) < 0.2) {
+              tgtClimb = PHYS.gpsClimbMpm;
+            }
+          }
+          tgtLatG  = Math.max(-0.95, Math.min(0.95, tgtLatG));
+          tgtLonG  = Math.max(-0.95, Math.min(0.95, tgtLonG));
+          tgtPitch = Math.max(-30,   Math.min(30,   tgtPitch));
+          tgtRoll  = Math.max(-30,   Math.min(30,   tgtRoll));
+          tgtClimb = Math.max(-60,   Math.min(60,   tgtClimb));
 
           // 3) Critically-Damped Linear Vehicle Dynamics
           [PHYS.latG,  PHYS.latVel]   = stepCriticallyDamped(PHYS.latG,  PHYS.latVel,  tgtLatG,         8.6, dt);
@@ -22808,6 +22879,15 @@
                   <button type="button" class="btn-primary" id="gfAutoZeroBtn" style="height:36px;">🎯 Auto-Zero &amp; Calibrate Now</button>
                   <button type="button" class="btn-ghost" id="gfResetStatsBtn" style="height:36px;">↺ Reset Peak &amp; Sprint</button>
                   <button type="button" class="${S.imuEnabled !== false ? 'btn-primary' : 'btn-ghost'}" id="gfImuToggleBtn" style="height:36px;">📡 IMU: ${S.imuEnabled !== false ? 'ON' : 'OFF'}</button>
+                  <button type="button" class="${(!S.autoZero || S.autoZero.gpsFusionOn !== false) ? 'btn-primary' : 'btn-ghost'}" data-az-toggle-gps="1" style="height:36px;">🛰 GPS+IMU: ${(!S.autoZero || S.autoZero.gpsFusionOn !== false) ? 'ON' : 'OFF'}</button>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-size:calc(10.5px * var(--page-fs));font-weight:800;color:var(--text-secondary);">Auto-Zero Speed:</span>
+                  <div class="seg-toggle">
+                    <button type="button" class="seg-opt ${(S.autoZero?.profile)==='fast'?'active':''}" data-az-profile="fast">⚡ Fast</button>
+                    <button type="button" class="seg-opt ${(!S.autoZero || S.autoZero.profile==='balanced')?'active':''}" data-az-profile="balanced">⚖ Balanced</button>
+                    <button type="button" class="seg-opt ${(S.autoZero?.profile)==='steady'?'active':''}" data-az-profile="steady">🏔 Steady / Hills</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -23507,6 +23587,170 @@
             setTimeout(() => {
               try { drainNativeCompletedTrips(true); hydrateAndroidLocation(); } catch (ex) {}
             }, 350);
+          }
+        });
+
+        
+        // =====================================================================
+        // v3.9.8: TIGHTLY-COUPLED GPS+IMU KINEMATICS & AUTO-ZERO TUNING SUITE
+        // =====================================================================
+        const AUTO_ZERO_PROFILES = {
+          fast:     { profile: 'fast',     startupLockSec: 0.7, microShiftSec: 1.0, cruiseRollSec: 4.0,  cruisePitchSec: 6.0,  cruiseGBiasSec: 4.5  },
+          balanced: { profile: 'balanced', startupLockSec: 1.5, microShiftSec: 2.0, cruiseRollSec: 9.0,  cruisePitchSec: 14.0, cruiseGBiasSec: 10.0 },
+          steady:   { profile: 'steady',   startupLockSec: 2.6, microShiftSec: 3.6, cruiseRollSec: 18.0, cruisePitchSec: 26.0, cruiseGBiasSec: 18.0 }
+        };
+
+        function getAutoZeroCfg() {
+          if (!S.autoZero || typeof S.autoZero !== 'object') {
+            S.autoZero = Object.assign({}, defaultState.autoZero);
+          }
+          return S.autoZero;
+        }
+
+        function updateGpsFusionKinematics(snap) {
+          if (!snap || RT.demoDrive) return;
+          const nowMs = Number(snap.timeMs || Date.now());
+          const lat = Number(snap.lat);
+          const lon = Number(snap.lon);
+          const spd = Number(snap.speedKmh || 0);
+          const hdg = Number(snap.heading ?? RT.heading ?? 292);
+          const alt = Number(snap.alt ?? RT.altM ?? 18);
+          const acc = Number(snap.accuracy ?? 20);
+          if (isNaN(lat) || isNaN(lon)) return;
+
+          if (PHYS.prevGpsFixMs > 0) {
+            const dt = (nowMs - PHYS.prevGpsFixMs) / 1000;
+            if (dt >= 0.25 && dt <= 6.0 && acc <= 40) {
+              const dvMs = (spd - PHYS.prevGpsSpd) / 3.6;
+              const rawLonG = Math.max(-0.95, Math.min(0.95, (dvMs / dt) / 9.81));
+              const dHdg = (((hdg - PHYS.prevGpsHdg) % 360) + 540) % 360 - 180;
+              const yawRateDeg = dHdg / dt;
+              const yawRateRad = yawRateDeg * Math.PI / 180;
+              const rawLatG = Math.max(-0.95, Math.min(0.95, ((spd / 3.6) * yawRateRad) / 9.81));
+
+              PHYS.gpsLonG = PHYS.gpsLonG * 0.45 + rawLonG * 0.55;
+              PHYS.gpsLatG = PHYS.gpsLatG * 0.45 + rawLatG * 0.55;
+              PHYS.gpsYawRateDegSec = PHYS.gpsYawRateDegSec * 0.45 + yawRateDeg * 0.55;
+              PHYS.lastGpsKinTs = Date.now();
+            }
+          }
+          PHYS.prevGpsLat = lat;
+          PHYS.prevGpsLon = lon;
+          PHYS.prevGpsAlt = alt;
+          PHYS.prevGpsSpd = spd;
+          PHYS.prevGpsHdg = hdg;
+          PHYS.prevGpsFixMs = nowMs;
+
+          if (PHYS.gradeRefLat === null) {
+            PHYS.gradeRefLat = lat; PHYS.gradeRefLon = lon; PHYS.gradeRefAlt = alt; PHYS.gradeRefMs = nowMs;
+          } else {
+            const dDistM = haversineKmFast(PHYS.gradeRefLat, PHYS.gradeRefLon, lat, lon) * 1000;
+            const dTimeSec = (nowMs - PHYS.gradeRefMs) / 1000;
+            if (spd < 1.5) {
+              PHYS.gpsGradeDeg *= 0.65;
+              PHYS.gpsClimbMpm *= 0.50;
+              PHYS.gradeRefLat = lat; PHYS.gradeRefLon = lon; PHYS.gradeRefAlt = alt; PHYS.gradeRefMs = nowMs;
+            } else if (dDistM >= 22 && dTimeSec >= 1.4 && acc <= 35) {
+              const dAlt = alt - PHYS.gradeRefAlt;
+              const rawGrade = Math.max(-30, Math.min(30, Math.atan2(dAlt, dDistM) * 180 / Math.PI));
+              const rawClimb = Math.max(-60, Math.min(60, dAlt / Math.max(0.02, dTimeSec / 60)));
+              PHYS.gpsGradeDeg = PHYS.gpsGradeDeg * 0.55 + rawGrade * 0.45;
+              PHYS.gpsClimbMpm = PHYS.gpsClimbMpm * 0.55 + rawClimb * 0.45;
+              PHYS.gradeRefLat = lat; PHYS.gradeRefLon = lon; PHYS.gradeRefAlt = alt; PHYS.gradeRefMs = nowMs;
+            } else if (dTimeSec > 10) {
+              PHYS.gradeRefLat = lat; PHYS.gradeRefLon = lon; PHYS.gradeRefAlt = alt; PHYS.gradeRefMs = nowMs;
+            }
+          }
+        }
+        window.updateGpsFusionKinematics = updateGpsFusionKinematics;
+
+        function buildAutoZeroSettingsPanelHtml() {
+          const az = getAutoZeroCfg();
+          const gpsOn = az.gpsFusionOn !== false;
+          const sliderRow = (key, title, sub, min, max, step, val, unit) => `
+            <div class="font-row" style="grid-template-columns:1.35fr 1.25fr auto;">
+              <div>
+                <div class="font-row-title">${title}</div>
+                <div class="font-row-sub">${sub}</div>
+              </div>
+              <input type="range" class="cockpit-range" data-az-range="${key}" min="${min}" max="${max}" step="${step}" value="${val}">
+              <span class="font-pct-badge tabular" id="azVal_${key}" style="min-width:54px;">${Number(val).toFixed(step < 1 ? 1 : 0)}${unit}</span>
+            </div>`;
+          return `
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div class="set-sec-head">
+                <div>
+                  <div class="set-sec-title">🎯 Smart Auto-Zero &amp; GPS+IMU Sensor Fusion</div>
+                  <div class="set-sec-sub">Combines 50 Hz IMU transients with zero-drift GPS trajectory (dv/dt, centripetal turn &amp; hill slope)</div>
+                </div>
+                <button type="button" class="mini-chip" data-az-profile="balanced" style="padding:3px 9px;font-size:calc(10px * var(--page-fs));">↺ Reset Balanced</button>
+              </div>
+              <div class="set-row">
+                <div>
+                  <div class="set-row-lbl">Tightly-Coupled GPS + IMU Fusion</div>
+                  <div class="set-row-desc">Anchors Accel/Brake to GPS speed delta, protects real hills from pitch zeroing &amp; cross-checks cornering G</div>
+                </div>
+                <button type="button" class="${gpsOn ? 'btn-primary' : 'btn-ghost'}" data-az-toggle-gps="1" style="height:34px;">🛰 GPS+IMU: ${gpsOn ? 'ON' : 'OFF'}</button>
+              </div>
+              <div class="set-row">
+                <div>
+                  <div class="set-row-lbl">Calibration Speed Profile</div>
+                  <div class="set-row-desc">Choose instant response, balanced daily driving, or slow hill-hold for mountain/bridge climbs</div>
+                </div>
+                <div class="seg-toggle">
+                  <button type="button" class="seg-opt ${az.profile==='fast'?'active':''}" data-az-profile="fast">⚡ Fast</button>
+                  <button type="button" class="seg-opt ${az.profile==='balanced'?'active':''}" data-az-profile="balanced">⚖ Balanced</button>
+                  <button type="button" class="seg-opt ${az.profile==='steady'?'active':''}" data-az-profile="steady">🏔 Steady</button>
+                  ${az.profile==='custom' ? '<span class="seg-opt active" style="pointer-events:none;">Custom</span>' : ''}
+                </div>
+              </div>
+              ${sliderRow('startupLockSec', 'Startup Static Lock Time', 'Wait time after placing phone in mount before locking 0.0° Pitch & Roll', 0.5, 4.0, 0.1, az.startupLockSec, 's')}
+              ${sliderRow('microShiftSec',  'Parked Micro-Shift Re-Zero', 'Calm stop duration before smoothly erasing small mount nudges (1.5°–11.5°)', 0.6, 5.0, 0.2, az.microShiftSec, 's')}
+              ${sliderRow('cruiseRollSec',  'Straight-Cruise Roll Leveling', 'Faster erases residual mount tilt quicker; slower preserves long banked curves', 3.0, 30.0, 0.5, az.cruiseRollSec, 's')}
+              ${sliderRow('cruisePitchSec', 'Flat-Road Pitch Leveling', 'Erases driveway-slope startup tilt on flat roads (pauses automatically on GPS hills)', 4.0, 35.0, 1.0, az.cruisePitchSec, 's')}
+              ${sliderRow('cruiseGBiasSec', 'Cruise Accel / Brake G-Bias Trim', 'Speed of GPS-anchored longitudinal/lateral 0.00 G zeroing during steady cruise', 3.0, 25.0, 1.0, az.cruiseGBiasSec, 's')}
+            </div>`;
+        }
+        window.buildAutoZeroSettingsPanelHtml = buildAutoZeroSettingsPanelHtml;
+
+        document.addEventListener('click', function (e) {
+          const t = e.target;
+          const prof = t.closest('[data-az-profile]')?.getAttribute('data-az-profile');
+          if (prof && AUTO_ZERO_PROFILES[prof]) {
+            e.stopPropagation();
+            const curGps = getAutoZeroCfg().gpsFusionOn !== false;
+            S.autoZero = Object.assign({}, AUTO_ZERO_PROFILES[prof], { gpsFusionOn: curGps });
+            saveState();
+            if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+            if (document.getElementById('gforceModal')?.classList.contains('open')) renderGForceModal();
+            showToast(`🎯 Auto-Zero profile: ${prof === 'fast' ? '⚡ Fast' : (prof === 'steady' ? '🏔 Steady / Hill-Hold' : '⚖ Balanced')}`);
+            return;
+          }
+          if (t.closest('[data-az-toggle-gps]')) {
+            e.stopPropagation();
+            const az = getAutoZeroCfg();
+            az.gpsFusionOn = !(az.gpsFusionOn !== false);
+            saveState();
+            if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+            if (document.getElementById('gforceModal')?.classList.contains('open')) renderGForceModal();
+            showToast(az.gpsFusionOn ? '🛰 Tightly-Coupled GPS + IMU Fusion ON' : '📡 IMU-Only Mode (GPS Fusion OFF)');
+            return;
+          }
+        }, true);
+
+        document.addEventListener('input', function (e) {
+          const azKey = e.target.getAttribute && e.target.getAttribute('data-az-range');
+          if (azKey) {
+            const az = getAutoZeroCfg();
+            const val = Number(e.target.value);
+            if (!isNaN(val)) {
+              az[azKey] = val;
+              az.profile = 'custom';
+              saveState();
+              const lbl = document.getElementById('azVal_' + azKey);
+              const dec = Number(e.target.step || 1) < 1 ? 1 : 0;
+              if (lbl) lbl.textContent = val.toFixed(dec) + 's';
+            }
           }
         });
 
