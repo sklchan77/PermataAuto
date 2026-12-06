@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.4","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.4 (Pure HTML Hot-Update for Bridge API v4): 1) Enforced 2x2 minimum size & car-accessible touch targets exclusively for Quick Launch Hub shortcut app icons (shortcuts.grid) while keeping all other pills/buttons at 1x1 min; 2) Added double-click / double-tap manual size popup during Mini-Card Edit Mode to key in exact W, H, C, R directly; 3) Preserved all mini-card sizes across enable/disable toggles without auto-repacking; 4) Upgraded Drive & Telemetry G-Force mini-card to the identical All-in-One G-Force Dial from Vehicle & Care with 60 fps physics & 10 selectable scenes."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.5","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.5 (Pure HTML Hot-Update for Bridge API v4): Added Master Cockpit Homepage Presets — saves & restores 100% of your entire Cockpit Homepage (all 6 Element Cards, all Mini-Card sizes/positions/visibility, all 19 Typography scales, Global Theme, 24 Card Sub-Themes, 5x10 Instrument Scenes, Backdrop/Motion/Particles/Opacity/Glass/Dimmer, Top Bar, Auto-Hide Timeouts, Card & Mini Gaps, Pan & Zoom views, Clock/Heritage/Regional/Units/5 Weather Zones, IMU, and Quick Launch Shortcuts), with 1-tap Load, Update/Overwrite, In-App Rename, Delete, and JSON Export/Import."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -4680,6 +4680,112 @@
     }
     .msz-status.ok { background: rgba(16, 185, 129, 0.15); border-color: rgba(52, 211, 153, 0.48); color: #6ee7b7; }
     .msz-status.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.52); color: #fde68a; }
+    /* v3.9.5: Master Cockpit Homepage Presets */
+    #masterPresetRenameModal { z-index: 496; }
+    .mp-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 9px;
+    }
+    .mp-card {
+      position: relative;
+      padding: 10px 10px 9px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.048);
+      border: 1.5px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      transition: all 0.15s ease;
+    }
+    .mp-card:hover {
+      border-color: var(--accent-border);
+      background: rgba(255, 255, 255, 0.075);
+    }
+    .mp-card.active {
+      background: var(--accent-soft);
+      border: 2px solid var(--accent);
+      box-shadow: 0 0 18px var(--accent-glow), inset 0 0 12px var(--accent-soft);
+    }
+    .mp-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+    .mp-card-title {
+      font-size: calc(12.5px * var(--page-fs));
+      font-weight: 800;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mp-active-pill {
+      padding: 1.5px 7px;
+      border-radius: 999px;
+      font-size: 9px;
+      font-weight: 900;
+      letter-spacing: 0.05em;
+      background: var(--accent);
+      color: #060911;
+      flex-shrink: 0;
+    }
+    .mp-meta-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .mp-tag {
+      padding: 1.5px 6px;
+      border-radius: 6px;
+      font-size: calc(9.2px * var(--page-fs));
+      font-weight: 700;
+      background: rgba(6, 10, 18, 0.50);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .mp-card-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      margin-top: 1px;
+    }
+    .mp-act-btn {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 8px;
+      font-size: calc(10.5px * var(--page-fs));
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: all 0.14s ease;
+    }
+    .mp-act-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .mp-act-btn.load {
+      flex: 1;
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .mp-act-btn.load:hover { background: var(--accent); color: #060911; }
+    .mp-act-btn.del:hover { background: rgba(244, 63, 94, 0.30); border-color: #fb7185; color: #fff; }
+    body.theme-light .mp-card {
+      background: rgba(15, 23, 42, 0.05);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
+    body.theme-light .mp-tag {
+      background: rgba(255, 255, 255, 0.72);
+      border-color: rgba(15, 23, 42, 0.12);
+    }
     .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-k,
     .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-pct {
       font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
@@ -5195,6 +5301,32 @@
               </div>
             </div>
           </div>
+
+          <!-- ===============================================================
+               MODAL 12: RENAME MASTER COCKPIT PRESET (WEBVIEW-SAFE)
+               =============================================================== -->
+          <div class="modal-backdrop" id="masterPresetRenameModal" role="dialog" aria-modal="true">
+            <div class="modal-box compact" style="max-width:420px;">
+              <div class="modal-content-layer">
+                <div class="modal-head">
+                  <div>
+                    <h2 class="modal-title">✎ Rename Master Preset</h2>
+                    <div class="modal-sub">Update the display name for this full cockpit snapshot</div>
+                  </div>
+                  <button type="button" class="close-btn" data-close="masterPresetRenameModal">✕</button>
+                </div>
+                <div class="modal-body" style="gap:12px;">
+                  <input type="text" class="inp" id="mpRenameInp" maxlength="40" placeholder="Enter Master Preset name..." style="width:100%;">
+                  <div style="display:flex;justify-content:flex-end;gap:8px;">
+                    <button type="button" class="btn-ghost" data-close="masterPresetRenameModal" style="height:36px;">Cancel</button>
+                    <button type="button" class="btn-primary" id="mpRenameSaveBtn" style="height:36px;">✓ Save Name</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <input type="file" id="masterPresetImportInput" accept=".json,application/json" style="display:none;">
 
           <!-- FLOATING LIVE LAYOUT EDIT HUD -->
           <div class="matrix-edit-hud" id="matrixEditHud" role="toolbar" aria-label="Live Layout Edit Controls">
@@ -6318,6 +6450,8 @@
         gforceScene: 0,   // 0..9 (10 individual Vehicle G-Force Dial scenes)
         cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 }, // 0..23 standalone per card
         customPresets: [],
+        masterPresets: [],
+        activeMasterPresetId: '',
         poiCatOrder: [],  // Persisted user drag-and-drop sequence of the 25 POI categories
         tripHistoryMigratedV366: true,
         tripHistoryMigratedV375: true,
@@ -6435,7 +6569,30 @@
               if (Array.isArray(merged.customPresets)) {
                 merged.customPresets.forEach(cp => { if (cp && cp.layout) upgradeLayoutTo8(cp.layout); });
               }
+              if (Array.isArray(merged.masterPresets)) {
+                merged.masterPresets.forEach(mp => {
+                  if (mp && mp.layout) upgradeLayoutTo8(mp.layout);
+                  if (mp && mp.snapshot && mp.snapshot.layout) upgradeLayoutTo8(mp.snapshot.layout);
+                });
+              }
               merged.gridMigrated12x8 = true;
+            }
+            if (!Array.isArray(merged.masterPresets)) merged.masterPresets = [];
+            // One-time seamless migration of any legacy customPresets into masterPresets
+            if (Array.isArray(merged.customPresets) && merged.customPresets.length) {
+              merged.customPresets.forEach(cp => {
+                if (cp && cp.id && cp.layout && !merged.masterPresets.some(m => m.id === cp.id)) {
+                  merged.masterPresets.push({
+                    id: cp.id,
+                    name: cp.name || 'Saved Layout',
+                    savedAt: cp.savedAt || Date.now(),
+                    legacyLayoutOnly: !cp.snapshot,
+                    layout: cp.layout,
+                    snapshot: cp.snapshot || null
+                  });
+                }
+              });
+              merged.customPresets = [];
             }
             merged.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(Number(merged.cardTitleHideSec ?? 10))));
             if (!parsed.vehDialMigratedV391) {
@@ -15892,10 +16049,14 @@
             }
           } catch (ex) {}
           Object.assign(S, JSON.parse(JSON.stringify(defaultState)));
+          if (S.vehicleCare) S.vehicleCare.cabinDim = false;
+          document.body.classList.remove('cabin-dimmer');
           applyActiveTheme();
           applyFontScales();
+          applySpacingVars();
           applyBackdropVisuals();
           applyTopbarVisibility(false);
+          resetCardHeadAutoHideTimer();
           renderMatrix(); closeModal('settingsModal'); showToast('All settings reset to defaults');
           return;
         }
@@ -19447,18 +19608,429 @@
           return out;
         }
 
-        function saveCurrentLayoutAsCustomPreset(rawName) {
-          const name = String(rawName || '').trim() || ('My Layout #' + (S.customPresets.length + 1));
-          const item = {
-            id: 'custom_' + Date.now(),
-            name: name.slice(0, 36),
-            layout: cloneNormalizedCurrentLayout()
+        // =====================================================================
+        // v3.9.5: MASTER COCKPIT HOMEPAGE PRESETS (FULL EVERYTHING SNAPSHOT)
+        // Captures & restores 100% of Element Cards, Mini-Cards, Typography,
+        // Themes, Sub-Themes, 5x10 Instrument Scenes, Backdrop/Appearance,
+        // Timeouts, Gaps, Top Bar, Dimmer, Pan/Zoom, Clock, Heritage, Regional,
+        // Units, 5 Weather Zones, IMU, and Quick Launch Shortcuts!
+        // =====================================================================
+        if (!Array.isArray(S.masterPresets)) S.masterPresets = [];
+
+        function deepCloneJson(obj, fallback) {
+          try { return JSON.parse(JSON.stringify(obj)); } catch (e) { return fallback; }
+        }
+
+        function captureMasterCockpitSnapshot() {
+          const resolvedMiniLayouts = {};
+          const resolvedMiniVis = {};
+          MOD_ORDER.forEach(modId => {
+            const lay = getMiniLayoutForMod(modId);
+            const cleanLay = {};
+            Object.keys(lay).forEach(mid => {
+              cleanLay[mid] = { c: lay[mid].c, r: lay[mid].r, w: lay[mid].w, h: lay[mid].h };
+            });
+            resolvedMiniLayouts[modId] = cleanLay;
+
+            const visObj = {};
+            (ALL_MINI_META[modId] || []).forEach(m => {
+              visObj[m.id] = isMiniVisible(modId, m.id);
+            });
+            resolvedMiniVis[modId] = visObj;
+          });
+
+          const resolvedCardViews = {};
+          const resolvedCardThemes = {};
+          MOD_ORDER.forEach(modId => {
+            const v = getCardView(modId);
+            resolvedCardViews[modId] = { z: Number(v.z || 1), x: Number(v.x || 0), y: Number(v.y || 0) };
+            resolvedCardThemes[modId] = getCardTheme(modId).id;
+          });
+
+          const resolvedFonts = {};
+          FONT_SCOPES.forEach(sc => {
+            resolvedFonts[sc.key] = Math.max(75, Math.min(160, Number((S.fonts && S.fonts[sc.key]) || 100)));
+          });
+
+          const wZones = (Array.isArray(S.weatherZones) && S.weatherZones.length >= 5)
+            ? S.weatherZones.slice(0, 5)
+            : [S.weatherRegion1 || 'auto', S.weatherRegion2 || 'kl', 'jb', 'kk', 'tokyo'];
+
+          return {
+            v: 1,
+            layout: cloneNormalizedCurrentLayout(),
+            cardViews: resolvedCardViews,
+            miniLayouts: resolvedMiniLayouts,
+            miniVis: resolvedMiniVis,
+            themeId: S.themeId || 'solar_snow',
+            cardThemes: resolvedCardThemes,
+            speedoScene: ((Number(S.speedoScene) || 0) % SPEEDO_SCENES.length + SPEEDO_SCENES.length) % SPEEDO_SCENES.length,
+            compassScene: ((Number(S.compassScene) || 0) % COMPASS_SCENES.length + COMPASS_SCENES.length) % COMPASS_SCENES.length,
+            altitudeScene: ((Number(S.altitudeScene) || 0) % ALTITUDE_SCENES.length + ALTITUDE_SCENES.length) % ALTITUDE_SCENES.length,
+            globeScene: ((Number(S.globeScene) || 0) % GLOBE_SCENES.length + GLOBE_SCENES.length) % GLOBE_SCENES.length,
+            gforceScene: ((Number(S.gforceScene) || 0) % GFORCE_SCENES.length + GFORCE_SCENES.length) % GFORCE_SCENES.length,
+            fonts: resolvedFonts,
+            backdropId: S.backdropId || 'auto',
+            backdropMotionStyle: S.backdropMotionStyle || 'auto',
+            backdropParticleShape: S.backdropParticleShape || 'auto',
+            backdropOpacity: Math.max(0, Math.min(100, Number(S.backdropOpacity ?? 62))),
+            cardGlassAlpha: Math.max(0, Math.min(100, Number(S.cardGlassAlpha ?? 72))),
+            backdropMotion: S.backdropMotion !== false,
+            topbarHidden: !!S.topbarHidden,
+            cabinDim: !!(S.vehicleCare && S.vehicleCare.cabinDim),
+            cardTitleAutoHide: S.cardTitleAutoHide !== false,
+            cardTitleHideSec: Math.max(1, Math.min(60, Math.round(Number(S.cardTitleHideSec ?? 10)))),
+            cardGapPx: Math.max(0, Math.min(24, Math.round(Number(S.cardGapPx ?? 6)))),
+            miniGapPx: Math.max(0, Math.min(16, Math.round(Number(S.miniGapPx ?? 3)))),
+            clockMode: S.clockMode || 'digital',
+            use24h: S.use24h !== false,
+            autoTzOn: S.autoTzOn !== false,
+            dualTzOn: S.dualTzOn !== false,
+            dualTz: S.dualTz || 'Asia/Tokyo',
+            ethnic: S.ethnic || 'malay',
+            jakimZone: S.jakimZone || 'PNG01',
+            holidayCountry: S.holidayCountry || 'MY',
+            weatherUnit: S.weatherUnit || 'metric',
+            weatherDualOn: S.weatherDualOn !== false,
+            weatherZones: wZones,
+            driveUnit: S.driveUnit || 'metric',
+            imuEnabled: S.imuEnabled !== false,
+            scCat: S.scCat || 'All',
+            shortcuts: deepCloneJson(S.shortcuts || DEFAULT_SHORTCUTS, []),
+            poiCatOrder: Array.isArray(S.poiCatOrder) ? S.poiCatOrder.slice() : []
           };
-          S.customPresets.unshift(item);
-          if (S.customPresets.length > 24) S.customPresets = S.customPresets.slice(0, 24);
+        }
+
+        function masterSnapshotMatchesCurrent(snap) {
+          if (!snap || typeof snap !== 'object' || !snap.layout) return false;
+          try {
+            const cur = captureMasterCockpitSnapshot();
+            // Compare key cockpit configuration sections deterministically
+            const keys = [
+              'layout', 'cardViews', 'miniLayouts', 'miniVis',
+              'themeId', 'cardThemes',
+              'speedoScene', 'compassScene', 'altitudeScene', 'globeScene', 'gforceScene',
+              'fonts',
+              'backdropId', 'backdropMotionStyle', 'backdropParticleShape',
+              'backdropOpacity', 'cardGlassAlpha', 'backdropMotion',
+              'topbarHidden', 'cabinDim', 'cardTitleAutoHide', 'cardTitleHideSec',
+              'cardGapPx', 'miniGapPx',
+              'clockMode', 'use24h', 'autoTzOn', 'dualTzOn', 'dualTz',
+              'ethnic', 'jakimZone', 'holidayCountry',
+              'weatherUnit', 'weatherDualOn', 'weatherZones',
+              'driveUnit', 'imuEnabled', 'scCat', 'shortcuts'
+            ];
+            for (let i = 0; i < keys.length; i++) {
+              const k = keys[i];
+              if (snap[k] === undefined) continue;
+              if (JSON.stringify(cur[k]) !== JSON.stringify(snap[k])) return false;
+            }
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function getMatchedMasterPresetObj() {
+          if (!Array.isArray(S.masterPresets)) return null;
+          for (let i = 0; i < S.masterPresets.length; i++) {
+            const mp = S.masterPresets[i];
+            if (mp && mp.snapshot && masterSnapshotMatchesCurrent(mp.snapshot)) return mp;
+          }
+          return null;
+        }
+
+        function buildMasterPresetSummaryTags(mp) {
+          if (!mp || !mp.snapshot) {
+            return `<span class="mp-tag">Layout Only (Legacy)</span>`;
+          }
+          const sn = mp.snapshot;
+          const thName = sn.themeId === 'permata_app'
+            ? 'App Theme'
+            : (PERMATA_THEMES[sn.themeId]?.short || sn.themeId || 'Theme');
+          const bdMeta = BACKDROP_STYLES.find(b => b.id === sn.backdropId);
+          const bdTxt = bdMeta ? bdMeta.name.replace(/^[^\w一-鿿]+\s*/, '').slice(0, 14) : (sn.backdropId || 'Auto');
+          const subCount = MOD_ORDER.filter(m => sn.cardThemes && Number(sn.cardThemes[m] || 0) > 0).length;
+          let visMinis = 0;
+          MOD_ORDER.forEach(m => {
+            if (sn.miniVis && sn.miniVis[m]) {
+              visMinis += Object.values(sn.miniVis[m]).filter(Boolean).length;
+            }
+          });
+          const fsOverall = (sn.fonts && sn.fonts.overall) ? sn.fonts.overall : 100;
+          const tags = [
+            `🎨 ${thName}`,
+            subCount ? `✦ ${subCount} Sub-Theme${subCount > 1 ? 's' : ''}` : '',
+            `🧩 ${visMinis} Minis`,
+            `🔤 ${fsOverall}%`,
+            `⊞ Gap ${sn.cardGapPx ?? 6}/${sn.miniGapPx ?? 3}px`,
+            `⏱ ${sn.cardTitleAutoHide ? (sn.cardTitleHideSec ?? 10) + 's' : 'Titles On'}`,
+            sn.topbarHidden ? '⬆ Bar Hidden' : '',
+            sn.cabinDim ? '🌙 Dim' : '',
+            `🖼 ${bdTxt}`
+          ].filter(Boolean);
+          return tags.map(t => `<span class="mp-tag">${esc(t)}</span>`).join('');
+        }
+
+        function saveMasterCockpitPreset(rawName) {
+          if (!Array.isArray(S.masterPresets)) S.masterPresets = [];
+          const name = String(rawName || '').trim() || ('Master Cockpit #' + (S.masterPresets.length + 1));
+          const snap = captureMasterCockpitSnapshot();
+          const item = {
+            id: 'master_' + Date.now(),
+            name: name.slice(0, 40),
+            savedAt: Date.now(),
+            layout: deepCloneJson(snap.layout, {}),
+            snapshot: snap
+          };
+          S.masterPresets.unshift(item);
+          if (S.masterPresets.length > 16) S.masterPresets = S.masterPresets.slice(0, 16);
+          S.activeMasterPresetId = item.id;
           saveState();
-          refreshMatrixStudioIfOpen();
-          showToast('💾 Saved custom preset: ' + item.name);
+          refreshAllSettingsAndModals();
+          showToast('★ Saved Master Cockpit Preset: ' + item.name);
+        }
+
+        function overwriteMasterCockpitPreset(presetId) {
+          if (!Array.isArray(S.masterPresets)) return;
+          const mp = S.masterPresets.find(x => x.id === presetId);
+          if (!mp) return;
+          const snap = captureMasterCockpitSnapshot();
+          mp.layout = deepCloneJson(snap.layout, {});
+          mp.snapshot = snap;
+          mp.savedAt = Date.now();
+          mp.legacyLayoutOnly = false;
+          S.activeMasterPresetId = mp.id;
+          saveState();
+          refreshAllSettingsAndModals();
+          showToast('↻ Updated Master Preset with current Cockpit: ' + mp.name);
+        }
+
+        function applyMasterCockpitPreset(presetId) {
+          if (!Array.isArray(S.masterPresets)) return;
+          const mp = S.masterPresets.find(x => x.id === presetId);
+          if (!mp) return;
+
+          // Legacy layout-only preset fallback
+          if (!mp.snapshot) {
+            if (mp.layout) {
+              S.layout = deepCloneJson(mp.layout, S.layout);
+              if (mp.layout.ethnic && mp.layout.ethnic.on && S.ethnic === 'none') S.ethnic = 'malay';
+              saveState();
+              renderMatrix();
+              refreshAllSettingsAndModals();
+              showToast('⊞ Legacy layout applied: ' + mp.name + ' (tap ↻ Update to upgrade to full Master Preset)');
+            }
+            return;
+          }
+
+          const sn = deepCloneJson(mp.snapshot, null);
+          if (!sn) return;
+
+          // Exit edit modes cleanly so user sees the restored Cockpit immediately
+          RT.editMode = false;
+          RT.cardAdjustMode = false;
+          RT.cardAdjustTarget = 'ALL';
+          RT.miniEditMode = false;
+          RT.miniEditTarget = 'ALL';
+          const topEd = document.getElementById('topEditToggleBtn');
+          if (topEd) topEd.classList.remove('active');
+
+          // 1) Element Cards Layout & Per-Card Pan/Zoom
+          if (sn.layout) S.layout = Object.assign({}, deepCloneJson(defaultState.layout, {}), sn.layout);
+          if (sn.cardViews) {
+            S.cardViews = Object.assign({}, deepCloneJson(defaultState.cardViews, {}), sn.cardViews);
+          }
+
+          // 2) All Mini-Cards (Sizes, Positions & Visibility)
+          S.miniLayouts = sn.miniLayouts ? deepCloneJson(sn.miniLayouts, {}) : {};
+          if (sn.miniVis) {
+            S.miniVis = {};
+            MOD_ORDER.forEach(m => {
+              S.miniVis[m] = Object.assign({}, defaultState.miniVis[m] || {}, sn.miniVis[m] || {});
+            });
+          }
+
+          // 3) Global Theme, 24 Card Sub-Themes & 5x10 Instrument Scenes
+          if (sn.themeId) S.themeId = sn.themeId;
+          if (sn.cardThemes) S.cardThemes = Object.assign({}, defaultState.cardThemes, sn.cardThemes);
+          if (typeof sn.speedoScene === 'number') S.speedoScene = sn.speedoScene;
+          if (typeof sn.compassScene === 'number') S.compassScene = sn.compassScene;
+          if (typeof sn.altitudeScene === 'number') S.altitudeScene = sn.altitudeScene;
+          if (typeof sn.globeScene === 'number') S.globeScene = sn.globeScene;
+          if (typeof sn.gforceScene === 'number') S.gforceScene = sn.gforceScene;
+
+          // 4) All 19 Typography Scales
+          if (sn.fonts) S.fonts = Object.assign({}, defaultState.fonts, sn.fonts);
+
+          // 5) Appearance, Backdrop, Motion, Particles, Glass, Dimmer, Chrome, Timeouts & Gaps
+          if (sn.backdropId !== undefined) S.backdropId = sn.backdropId;
+          if (sn.backdropMotionStyle !== undefined) S.backdropMotionStyle = sn.backdropMotionStyle;
+          if (sn.backdropParticleShape !== undefined) S.backdropParticleShape = sn.backdropParticleShape;
+          if (typeof sn.backdropOpacity === 'number') S.backdropOpacity = sn.backdropOpacity;
+          if (typeof sn.cardGlassAlpha === 'number') S.cardGlassAlpha = sn.cardGlassAlpha;
+          if (typeof sn.backdropMotion === 'boolean') S.backdropMotion = sn.backdropMotion;
+          if (typeof sn.topbarHidden === 'boolean') S.topbarHidden = sn.topbarHidden;
+          if (typeof sn.cabinDim === 'boolean' && S.vehicleCare) S.vehicleCare.cabinDim = sn.cabinDim;
+          if (typeof sn.cardTitleAutoHide === 'boolean') S.cardTitleAutoHide = sn.cardTitleAutoHide;
+          if (typeof sn.cardTitleHideSec === 'number') S.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(sn.cardTitleHideSec)));
+          if (typeof sn.cardGapPx === 'number') S.cardGapPx = Math.max(0, Math.min(24, Math.round(sn.cardGapPx)));
+          if (typeof sn.miniGapPx === 'number') S.miniGapPx = Math.max(0, Math.min(16, Math.round(sn.miniGapPx)));
+
+          // 6) Clock, Heritage, Regional, Units, Weather Zones, IMU & Shortcuts
+          if (sn.clockMode) S.clockMode = sn.clockMode;
+          if (typeof sn.use24h === 'boolean') S.use24h = sn.use24h;
+          if (typeof sn.autoTzOn === 'boolean') S.autoTzOn = sn.autoTzOn;
+          if (typeof sn.dualTzOn === 'boolean') S.dualTzOn = sn.dualTzOn;
+          if (sn.dualTz) S.dualTz = sn.dualTz;
+          if (sn.ethnic) S.ethnic = sn.ethnic;
+          if (sn.jakimZone) S.jakimZone = sn.jakimZone;
+          if (sn.holidayCountry) S.holidayCountry = sn.holidayCountry;
+          if (sn.weatherUnit) S.weatherUnit = sn.weatherUnit;
+          if (typeof sn.weatherDualOn === 'boolean') S.weatherDualOn = sn.weatherDualOn;
+          if (Array.isArray(sn.weatherZones) && sn.weatherZones.length >= 2) {
+            S.weatherZones = sn.weatherZones.slice(0, 5);
+            while (S.weatherZones.length < 5) S.weatherZones.push('kl');
+            S.weatherRegion1 = S.weatherZones[0];
+            S.weatherRegion2 = S.weatherZones[1];
+          }
+          if (sn.driveUnit) S.driveUnit = sn.driveUnit;
+          if (typeof sn.imuEnabled === 'boolean') S.imuEnabled = sn.imuEnabled;
+          if (sn.scCat) S.scCat = sn.scCat;
+          if (Array.isArray(sn.shortcuts) && sn.shortcuts.length) S.shortcuts = sn.shortcuts;
+          if (Array.isArray(sn.poiCatOrder)) S.poiCatOrder = sn.poiCatOrder;
+
+          S.activeMasterPresetId = mp.id;
+
+          // Apply EVERY subsystem immediately!
+          applyActiveTheme();
+          const pvSel = document.getElementById('pvThemeSelect');
+          if (pvSel && S.themeId !== 'permata_app') pvSel.value = S.themeId;
+          applyBackdropVisuals();
+          applyFontScales();
+          applySpacingVars();
+          if (S.vehicleCare) document.body.classList.toggle('cabin-dimmer', !!S.vehicleCare.cabinDim);
+          applyTopbarVisibility(false);
+          resetCardHeadAutoHideTimer();
+          if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.setImuEnabled === 'function') {
+            try { window.PermataStandbyBridge.setImuEnabled(!!S.imuEnabled); } catch (ex) {}
+          }
+          saveState();
+          renderMatrix();
+          if (typeof applySpeedoSceneToDom === 'function') applySpeedoSceneToDom();
+          if (typeof applyCompassSceneToDom === 'function') applyCompassSceneToDom();
+          if (typeof applyAltitudeSceneToDom === 'function') applyAltitudeSceneToDom();
+          if (typeof applyGlobeSceneToDom === 'function') applyGlobeSceneToDom();
+          if (typeof applyGForceSceneToDom === 'function') applyGForceSceneToDom();
+          updateLiveClock();
+          updateLiveWeatherCard();
+          updateLiveEthnicCard();
+          updateLiveDrive();
+          if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+          if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
+          if (typeof refreshStaleWeather === 'function') refreshStaleWeather(false);
+          refreshAllSettingsAndModals();
+          showToast('★ Loaded Master Cockpit Preset: ' + mp.name);
+        }
+
+        let _mpRenameId = '';
+        function openMasterPresetRenameModal(presetId) {
+          const mp = (S.masterPresets || []).find(x => x.id === presetId);
+          if (!mp) return;
+          _mpRenameId = mp.id;
+          const modal = document.getElementById('masterPresetRenameModal');
+          const inp = document.getElementById('mpRenameInp');
+          if (inp) inp.value = mp.name || '';
+          if (modal) modal.classList.add('open');
+          setTimeout(() => { if (inp) { inp.focus(); inp.select(); } }, 40);
+        }
+
+        function commitMasterPresetRename() {
+          if (!_mpRenameId) return;
+          const inp = document.getElementById('mpRenameInp');
+          const newName = String(inp ? inp.value : '').trim().slice(0, 40);
+          if (!newName) { showToast('⚠ Please enter a preset name'); return; }
+          const mp = (S.masterPresets || []).find(x => x.id === _mpRenameId);
+          if (mp) {
+            mp.name = newName;
+            saveState();
+            refreshAllSettingsAndModals();
+            showToast('✎ Renamed Master Preset to: ' + newName);
+          }
+          _mpRenameId = '';
+          const modal = document.getElementById('masterPresetRenameModal');
+          if (modal) modal.classList.remove('open');
+        }
+
+        function exportMasterPresetsJson() {
+          const list = Array.isArray(S.masterPresets) ? S.masterPresets : [];
+          if (!list.length) {
+            showToast('⚠ Save at least 1 Master Cockpit Preset first before exporting');
+            return;
+          }
+          const payload = JSON.stringify({
+            app: 'permata_cockpit_master_presets',
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            masterPresets: list
+          }, null, 2);
+          try {
+            const blob = new Blob([payload], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'permata_master_presets.json';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            showToast(`📤 Exported ${list.length} Master Preset${list.length > 1 ? 's' : ''} (.json)`);
+          } catch (e) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(payload).then(() => showToast('📋 Copied Master Presets JSON to clipboard'));
+            } else {
+              showToast('⚠ Export unavailable in this browser');
+            }
+          }
+        }
+
+        function importMasterPresetsJson(rawText) {
+          try {
+            const parsed = JSON.parse(rawText);
+            const incoming = Array.isArray(parsed)
+              ? parsed
+              : (Array.isArray(parsed && parsed.masterPresets) ? parsed.masterPresets : []);
+            const valid = incoming.filter(x => x && typeof x === 'object' && (x.snapshot || x.layout));
+            if (!valid.length) {
+              showToast('⚠ No valid Master Cockpit Presets found in file');
+              return;
+            }
+            if (!Array.isArray(S.masterPresets)) S.masterPresets = [];
+            let added = 0;
+            valid.forEach(item => {
+              const id = item.id || ('master_imp_' + Date.now() + '_' + Math.floor(Math.random() * 999));
+              const exists = S.masterPresets.find(x => x.id === id);
+              const entry = {
+                id: exists ? ('master_imp_' + Date.now() + '_' + added) : id,
+                name: String(item.name || 'Imported Preset').slice(0, 40),
+                savedAt: item.savedAt || Date.now(),
+                layout: deepCloneJson(item.layout || (item.snapshot && item.snapshot.layout) || {}, {}),
+                snapshot: item.snapshot ? deepCloneJson(item.snapshot, null) : null
+              };
+              S.masterPresets.unshift(entry);
+              added++;
+            });
+            if (S.masterPresets.length > 16) S.masterPresets = S.masterPresets.slice(0, 16);
+            saveState();
+            refreshAllSettingsAndModals();
+            showToast(`📥 Imported ${added} Master Cockpit Preset${added > 1 ? 's' : ''}`);
+          } catch (e) {
+            showToast('⚠ Invalid JSON preset file');
+          }
+        }
+
+        function saveCurrentLayoutAsCustomPreset(rawName) {
+          saveMasterCockpitPreset(rawName);
         }
 
         function refreshMatrixStudioIfOpen() {
@@ -19862,18 +20434,31 @@
               </div>`;
           }).join('');
 
-          const customCardsHtml = S.customPresets.length
-            ? S.customPresets.map(cp => {
-                const isAct = cp.id === activeId;
+          const matchedMaster = getMatchedMasterPresetObj();
+          const matchedMasterId = matchedMaster ? matchedMaster.id : null;
+          const masterList = Array.isArray(S.masterPresets) ? S.masterPresets : [];
+          const masterCardsHtml = masterList.length
+            ? masterList.map(mp => {
+                const isAct = mp.id === matchedMasterId;
+                const dStr = mp.savedAt ? new Date(mp.savedAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
+                const layPreview = (mp.snapshot && mp.snapshot.layout) || mp.layout || {};
                 return `
-                  <button type="button" class="preset-card-btn ${isAct ? 'active' : ''}" data-v373-preset="${esc(cp.id)}" title="${esc(cp.name)}">
-                    <span class="preset-del-btn" role="button" tabindex="0" data-v373-del-custom="${esc(cp.id)}" title="Delete saved preset">✕</span>
-                    ${isAct ? '<span class="preset-active-badge">ACTIVE</span>' : ''}
-                    ${buildPresetMiniSvg(cp.layout)}
-                    <span class="preset-card-lbl">★ ${esc(cp.name)}</span>
-                  </button>`;
+                  <div class="mp-card ${isAct ? 'active' : ''}">
+                    <div class="mp-card-head">
+                      <span class="mp-card-title" title="${esc(mp.name)}">★ ${esc(mp.name)}</span>
+                      ${isAct ? '<span class="mp-active-pill">ACTIVE</span>' : (dStr ? `<span style="font-size:9.5px;color:var(--text-muted);flex-shrink:0;">${esc(dStr)}</span>` : '')}
+                    </div>
+                    ${buildPresetMiniSvg(layPreview)}
+                    <div class="mp-meta-tags">${buildMasterPresetSummaryTags(mp)}</div>
+                    <div class="mp-card-actions">
+                      <button type="button" class="mp-act-btn load" data-mp-load="${esc(mp.id)}" title="Load this complete Master Cockpit Homepage Preset">▶ Load All</button>
+                      <button type="button" class="mp-act-btn" data-mp-update="${esc(mp.id)}" title="Overwrite with your current Cockpit Homepage settings">↻</button>
+                      <button type="button" class="mp-act-btn" data-mp-rename="${esc(mp.id)}" title="Rename this Master Preset">✎</button>
+                      <button type="button" class="mp-act-btn del" data-mp-del="${esc(mp.id)}" title="Delete this Master Preset">✕</button>
+                    </div>
+                  </div>`;
               }).join('')
-            : '<div style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);padding:4px 2px;">No custom presets saved yet. Arrange cards in Live Edit Mode, then save your preset above.</div>';
+            : '<div style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);padding:6px 2px;line-height:1.45;">No Master Cockpit Presets saved yet. Customize your Element Cards, Mini-Cards, Typography, Themes, Sub-Themes, Instrument Scenes, Gaps &amp; Timeouts — then save a full snapshot above to restore everything identically in 1 tap!</div>';
 
           const presetsHtml = MATRIX_PRESETS.map((p, idx) => {
             const isAct = p.id === activeId;
@@ -19886,17 +20471,34 @@
           }).join('');
 
           return `
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;border-color:var(--accent-border);">
+              <div class="set-sec-head">
+                <div>
+                  <div class="set-sec-title">★ Master Cockpit Homepage Presets (${masterList.length}/16)</div>
+                  <div class="set-sec-sub">Saves &amp; restores EVERYTHING identically: Element Cards, Mini-Cards, Typography, Themes, Sub-Themes, Instrument Scenes, Backdrop, Timeouts, Gaps, Pan/Zoom, Clock, Units &amp; Shortcuts</div>
+                </div>
+                <span class="preset-status-pill ${matchedMaster ? 'matched' : ''}">${matchedMaster ? '★ Active: ' + esc(matchedMaster.name) : '✦ Unsaved Changes'}</span>
+              </div>
+              <div class="custom-save-bar">
+                <input type="text" class="inp" id="masterPresetNameInp" maxlength="40" placeholder="Name Master Preset (e.g. Night Highway, Daily Penang)..." style="flex:1;min-width:170px;height:36px;">
+                <button type="button" class="btn-primary" data-mp-save="1" style="height:36px;">💾 Save Master Preset</button>
+                <button type="button" class="btn-ghost" data-mp-export="1" style="height:36px;padding:0 10px;" title="Export all Master Presets to JSON">📤 Export</button>
+                <button type="button" class="btn-ghost" data-mp-import="1" style="height:36px;padding:0 10px;" title="Import Master Presets from JSON">📥 Import</button>
+              </div>
+              <div class="mp-grid">${masterCardsHtml}</div>
+            </div>
+
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
               <div class="set-sec-head">
                 <div>
                   <div class="set-sec-title">Live Interactive Edit Modes &amp; Master Resets</div>
-                  <div class="set-sec-sub">Resize any mini-card from 1×1 up to 12×12 (full Element Card) with automatic content scaling</div>
+                  <div class="set-sec-sub">Resize any mini-card (double-click in Mini-Card Mode to key in size) with automatic content scaling</div>
                 </div>
-                <span class="preset-status-pill ${activePre ? 'matched' : ''}">${activePre ? '✓ ' + esc(activePre.name) : '✦ Custom Layout'}</span>
+                <span class="preset-status-pill ${activePre ? 'matched' : ''}">${activePre ? '⊞ Grid: ' + esc(activePre.name) : '✦ Custom Grid'}</span>
               </div>
               <div style="display:flex;gap:7px;flex-wrap:wrap;">
                 <button type="button" class="btn-primary" data-v373-edit="1" style="height:35px;">⊞ ${RT.editMode ? 'Exit Card Drag' : 'Drag &amp; Resize Cards'}</button>
-                <button type="button" class="btn-primary" data-v375-toggle-miniedit="1" style="height:35px;">🧩 Edit Mini-Cards (1×1–12×12)</button>
+                <button type="button" class="btn-primary" data-v375-toggle-miniedit="1" style="height:35px;">🧩 Edit Mini-Cards</button>
                 <button type="button" class="btn-ghost" data-v374-toggle-panzoom="1" style="height:35px;">🔍 Pan &amp; Zoom</button>
               </div>
               <div class="set-master-bar">
@@ -19926,16 +20528,12 @@
 
             <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
               <div class="set-sec-head">
-                <div class="set-sec-title">Matrix Presets (12×8 Grid) &amp; Custom Saves</div>
+                <div>
+                  <div class="set-sec-title">36 Built-In 12×8 Grid Templates (Layout Only)</div>
+                  <div class="set-sec-sub">Changes card grid positions only while keeping your themes, fonts &amp; settings</div>
+                </div>
               </div>
               <div class="preset-legend-bar">${legendHtml}</div>
-              <div class="custom-save-bar">
-                <input type="text" class="inp" id="v373CustomPresetInp" placeholder="Name your current layout (e.g. Penang Highway)..." style="flex:1;min-width:170px;height:36px;">
-                <button type="button" class="btn-primary" data-v373-save-custom="1" style="height:36px;">💾 Save Preset</button>
-              </div>
-              <div class="set-sec-title" style="margin-top:2px;">★ My Saved Presets (${S.customPresets.length})</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px;">${customCardsHtml}</div>
-              <div class="set-sec-title" style="margin-top:4px;">36 Built-In Matrix Presets</div>
               <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px;">${presetsHtml}</div>
             </div>`;
         }
@@ -20332,6 +20930,20 @@
               </div>
 
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="set-sec-head">
+                  <div>
+                    <div class="set-sec-title">★ Master Cockpit Presets Backup (${(S.masterPresets || []).length} Saved)</div>
+                    <div class="set-sec-sub">Export or import all your full Cockpit Homepage presets as a portable <code>.json</code> file</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-primary" data-set-open-modal="matrixModal" style="height:36px;">★ Manage Master Presets</button>
+                  <button type="button" class="btn-ghost" data-mp-export="1" style="height:36px;">📤 Export Presets (.json)</button>
+                  <button type="button" class="btn-ghost" data-mp-import="1" style="height:36px;">📥 Import Presets (.json)</button>
+                </div>
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
                 <div class="set-sec-title">Master Reset Center</div>
                 <div class="set-master-bar">
                   <button type="button" class="btn-ghost" data-master-reset-elems="1" style="height:38px;">↺ Master Reset: All Element Cards</button>
@@ -20671,23 +21283,77 @@
             return;
           }
 
+          // v3.9.5: Master Cockpit Homepage Presets Click Actions
+          if (e.target.closest('[data-mp-save]')) {
+            e.preventDefault(); e.stopPropagation();
+            const inp = document.getElementById('masterPresetNameInp');
+            saveMasterCockpitPreset(inp ? inp.value : '');
+            return;
+          }
+          const mpLoad = e.target.closest('[data-mp-load]')?.getAttribute('data-mp-load');
+          if (mpLoad) {
+            e.preventDefault(); e.stopPropagation();
+            applyMasterCockpitPreset(mpLoad);
+            return;
+          }
+          const mpUpd = e.target.closest('[data-mp-update]')?.getAttribute('data-mp-update');
+          if (mpUpd) {
+            e.preventDefault(); e.stopPropagation();
+            overwriteMasterCockpitPreset(mpUpd);
+            return;
+          }
+          const mpRen = e.target.closest('[data-mp-rename]')?.getAttribute('data-mp-rename');
+          if (mpRen) {
+            e.preventDefault(); e.stopPropagation();
+            openMasterPresetRenameModal(mpRen);
+            return;
+          }
+          if (e.target.closest('#mpRenameSaveBtn')) {
+            e.preventDefault(); e.stopPropagation();
+            commitMasterPresetRename();
+            return;
+          }
+          const mpDel = e.target.closest('[data-mp-del]')?.getAttribute('data-mp-del');
+          if (mpDel) {
+            e.preventDefault(); e.stopPropagation();
+            const found = (S.masterPresets || []).find(x => x.id === mpDel);
+            S.masterPresets = (S.masterPresets || []).filter(x => x.id !== mpDel);
+            if (S.activeMasterPresetId === mpDel) S.activeMasterPresetId = '';
+            saveState();
+            refreshAllSettingsAndModals();
+            showToast('🗑 Deleted Master Preset' + (found ? ': ' + found.name : ''));
+            return;
+          }
+          if (e.target.closest('[data-mp-export]')) {
+            e.preventDefault(); e.stopPropagation();
+            exportMasterPresetsJson();
+            return;
+          }
+          if (e.target.closest('[data-mp-import]')) {
+            e.preventDefault(); e.stopPropagation();
+            const fInp = document.getElementById('masterPresetImportInput');
+            if (fInp) { fInp.value = ''; fInp.click(); }
+            return;
+          }
+
           const delBtn = e.target.closest('[data-v373-del-custom]');
           if (delBtn) {
             e.preventDefault();
             e.stopPropagation();
             const cid = delBtn.getAttribute('data-v373-del-custom');
-            const found = S.customPresets.find(x => x.id === cid);
+            const found = (S.masterPresets || []).find(x => x.id === cid) || S.customPresets.find(x => x.id === cid);
             S.customPresets = S.customPresets.filter(x => x.id !== cid);
+            S.masterPresets = (S.masterPresets || []).filter(x => x.id !== cid);
             saveState();
-            refreshMatrixStudioIfOpen();
+            refreshAllSettingsAndModals();
             showToast('🗑 Deleted preset' + (found ? ': ' + found.name : ''));
             return;
           }
 
           if (e.target.closest('[data-v373-save-custom]')) {
             e.stopPropagation();
-            const inp = document.getElementById('v373CustomPresetInp');
-            saveCurrentLayoutAsCustomPreset(inp ? inp.value : '');
+            const inp = document.getElementById('masterPresetNameInp') || document.getElementById('v373CustomPresetInp');
+            saveMasterCockpitPreset(inp ? inp.value : '');
             return;
           }
 
@@ -20702,7 +21368,7 @@
             if (matrixModalEl) {
               matrixModalEl.classList.add('open');
               renderV374MatrixStudio(matrixModalBody, false);
-              setTimeout(() => document.getElementById('v373CustomPresetInp')?.focus(), 60);
+              setTimeout(() => document.getElementById('masterPresetNameInp')?.focus(), 60);
             }
             return;
           }
@@ -20895,8 +21561,30 @@
           if (e.key === 'Enter' && e.target && ['mszInpW', 'mszInpH', 'mszInpC', 'mszInpR'].includes(e.target.id)) {
             e.preventDefault();
             applyMiniSizeModalValues();
+            return;
+          }
+          if (e.key === 'Enter' && e.target && e.target.id === 'masterPresetNameInp') {
+            e.preventDefault();
+            saveMasterCockpitPreset(e.target.value);
+            return;
+          }
+          if (e.key === 'Enter' && e.target && e.target.id === 'mpRenameInp') {
+            e.preventDefault();
+            commitMasterPresetRename();
           }
         });
+
+        const mpImpInp = document.getElementById('masterPresetImportInput');
+        if (mpImpInp) {
+          mpImpInp.addEventListener('change', function () {
+            const file = mpImpInp.files && mpImpInp.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function () { importMasterPresetsJson(String(reader.result || '')); };
+            reader.onerror = function () { showToast('⚠ Could not read preset file'); };
+            reader.readAsText(file);
+          });
+        }
 
         document.addEventListener('dblclick', function (e) {
           const gf = e.target.closest('[data-gforce-interactive]');
