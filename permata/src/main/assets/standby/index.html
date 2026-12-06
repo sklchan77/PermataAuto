@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.3","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.3 (Pure HTML Hot-Update for Bridge API v4): Fixed empty mini-cards in Weather (Hourly Strip), Ethnic/Tong Shu (Daily Almanac) and Vehicle & Care (Service & Care) caused by legacy @container max-height rules firing after .mini-card became a CSS size container; refined horizontal strip responsiveness (Weather Metrics 4-col, Vehicle Quick Actions 4-col) and micro/narrow density thresholds for 1x1-12x12 mini-card scaling."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.4","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.4 (Pure HTML Hot-Update for Bridge API v4): 1) Enforced 2x2 minimum size & car-accessible touch targets exclusively for Quick Launch Hub shortcut app icons (shortcuts.grid) while keeping all other pills/buttons at 1x1 min; 2) Added double-click / double-tap manual size popup during Mini-Card Edit Mode to key in exact W, H, C, R directly; 3) Preserved all mini-card sizes across enable/disable toggles without auto-repacking; 4) Upgraded Drive & Telemetry G-Force mini-card to the identical All-in-One G-Force Dial from Vehicle & Care with 60 fps physics & 10 selectable scenes."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -4542,56 +4542,144 @@
       grid-template-columns: 1fr;
     }
 
-    /* Shortcuts / Quick Launch Mini-Cards */
+    /* Shortcuts / Quick Launch Mini-Cards (Car-Accessible Min 2x2 Floor ONLY on Shortcut Icon Tiles) */
     .mini-card[data-mini-mod="shortcuts"][data-mini-id="cats"] .sc-cat-btn {
       font-size: calc(11px * var(--mc-scale) * var(--fs-overall) * var(--fs-shortcuts)) !important;
       padding: calc(3.5px * var(--mc-scale)) calc(9px * var(--mc-scale));
     }
     .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-grid {
-      grid-template-columns: repeat(auto-fill, minmax(calc(clamp(54px, 92px * var(--mc-scale), 165px)), 1fr)) !important;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(clamp(84px, 108px * var(--mc-scale), 175px))), 1fr)) !important;
     }
     .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-tile {
-      min-height: calc(clamp(46px, 76px * var(--mc-scale), 135px)) !important;
-      padding: calc(7px * var(--mc-scale)) calc(5px * var(--mc-scale)) !important;
-      gap: calc(4px * var(--mc-scale)) !important;
+      min-height: calc(clamp(74px, 86px * var(--mc-scale), 140px)) !important;
+      padding: calc(clamp(6px, 8px * var(--mc-scale), 12px)) calc(clamp(5px, 6px * var(--mc-scale), 10px)) !important;
+      gap: calc(clamp(4px, 5px * var(--mc-scale), 8px)) !important;
     }
     .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-icon-box {
-      width: calc(clamp(22px, 38px * var(--mc-scale), 64px)) !important;
-      height: calc(clamp(22px, 38px * var(--mc-scale), 64px)) !important;
+      width: calc(clamp(38px, 44px * var(--mc-scale), 68px)) !important;
+      height: calc(clamp(38px, 44px * var(--mc-scale), 68px)) !important;
     }
     .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-name {
-      font-size: calc(11.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-shortcuts)) !important;
+      font-size: calc(clamp(10.5px, 12px * var(--mc-scale), 16px) * var(--fs-overall) * var(--fs-shortcuts)) !important;
     }
     .mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"] .sc-sub {
-      font-size: calc(8.8px * var(--mc-scale) * var(--fs-overall) * var(--fs-shortcuts)) !important;
+      font-size: calc(clamp(8.5px, 9.2px * var(--mc-scale), 12px) * var(--fs-overall) * var(--fs-shortcuts)) !important;
     }
 
-    /* Vehicle & Care Mini-Cards (including BIG All-in-One G-Dial!) */
-    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-grade-line {
+    /* All-in-One G-Force Dial Mini-Card (Shared identically by Vehicle & Care + Drive & Telemetry) */
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-grade-line,
+    .mini-card[data-mini-mod="drive"][data-mini-id="gforce"] .veh-grade-line {
       font-size: calc(12.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
     }
-    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-peak-pill {
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-peak-pill,
+    .mini-card[data-mini-mod="drive"][data-mini-id="gforce"] .veh-peak-pill {
       font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
     }
-    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-k {
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-k,
+    .mini-card[data-mini-mod="drive"][data-mini-id="gforce"] .veh-hud-k {
       font-size: calc(7.8px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
     }
-    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-v {
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-v,
+    .mini-card[data-mini-mod="drive"][data-mini-id="gforce"] .veh-hud-v {
       font-size: calc(10.5px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
     }
-    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-xyz-item {
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-hud-xyz-item,
+    .mini-card[data-mini-mod="drive"][data-mini-id="gforce"] .veh-hud-xyz-item {
       font-size: calc(8.6px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
     }
-    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-ring-box {
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-ring-box,
+    .mini-card[data-mini-mod="drive"][data-mini-id="gforce"] .veh-eco-ring-box {
       width: calc(clamp(28px, 44px * var(--mc-scale), 76px)) !important;
       height: calc(clamp(28px, 44px * var(--mc-scale), 76px)) !important;
     }
-    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-num {
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-num,
+    .mini-card[data-mini-mod="drive"][data-mini-id="gforce"] .veh-eco-num {
       font-size: calc(13px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
     }
-    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-tag {
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="deck"] .veh-eco-tag,
+    .mini-card[data-mini-mod="drive"][data-mini-id="gforce"] .veh-eco-tag {
       font-size: calc(7px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
     }
+    #miniSizeModal { z-index: 495; }
+    .msz-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .msz-field {
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 12px;
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .msz-lbl {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .msz-ctrl {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .msz-num-inp {
+      flex: 1;
+      min-width: 0;
+      height: 36px;
+      text-align: center;
+      font-size: 16px;
+      font-weight: 900;
+      border-radius: 9px;
+      background: rgba(6, 10, 18, 0.85);
+      border: 1px solid var(--accent-border);
+      color: var(--text-primary);
+      outline: none;
+    }
+    .msz-step-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: var(--text-primary);
+      font-size: 18px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .msz-step-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .msz-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .msz-chip {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      color: var(--text-primary);
+    }
+    .msz-chip:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .msz-status {
+      padding: 8px 11px;
+      border-radius: 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .msz-status.ok { background: rgba(16, 185, 129, 0.15); border-color: rgba(52, 211, 153, 0.48); color: #6ee7b7; }
+    .msz-status.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.52); color: #fde68a; }
     .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-k,
     .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-pct {
       font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
@@ -5086,6 +5174,24 @@
                   </div>
                 </div>
                 <div class="modal-body" id="vehicleModalBody"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===============================================================
+               MODAL 11: MANUAL MINI-CARD SIZE & POSITION EDITOR (DOUBLE-CLICK)
+               =============================================================== -->
+          <div class="modal-backdrop" id="miniSizeModal" role="dialog" aria-modal="true">
+            <div class="modal-box compact" style="max-width:440px;">
+              <div class="modal-content-layer">
+                <div class="modal-head">
+                  <div>
+                    <h2 class="modal-title" id="mszTitle">📐 Set Mini-Card Size</h2>
+                    <div class="modal-sub" id="mszSub">12×12 Grid • Key in exact width &amp; height</div>
+                  </div>
+                  <button type="button" class="close-btn" data-close="miniSizeModal">✕</button>
+                </div>
+                <div class="modal-body" id="miniSizeModalBody"></div>
               </div>
             </div>
           </div>
@@ -15937,7 +16043,7 @@
       // 1) Any Drive sub-instrument (Speedo, Compass, Altitude, Globe outer) -> cycles its 10 bespoke scenes
       // 2) Any of the 5 Cockpit Cards (Clock, Weather, Ethnic, Quick Launch, Drive card area) -> cycles its 24 standalone themes
       function detectCardOrInstrumentThemeTarget(el) {
-        if (!el || RT.editMode) return null;
+        if (!el || RT.editMode || RT.miniEditMode || RT.cardAdjustMode) return null;
         if (el.closest('button, input, select, [data-launch-url], [data-globe-drag], .nav-map-interactive, .w-dn-interactive, .modal-backdrop')) return null;
         if (el.closest('[data-globe-scene]')) return 'inst:globe';
         if (el.closest('[data-alt-interactive]')) return 'inst:alt';
@@ -17171,15 +17277,17 @@
 
         function applyGForceSceneToDom() {
           const sc = getGForceScene();
-          const deck = document.getElementById('vehCardDeck');
-          if (deck) {
-            deck.style.background = sc.cardBg;
-            deck.style.borderColor = sc.cardBorder;
-          }
-          const cardSvgBox = document.getElementById('vehDialSvgBox');
-          if (cardSvgBox) cardSvgBox.innerHTML = buildIntegratedVehicleDialSvg('veh');
-          const cPill = document.getElementById('vehGForceScenePill');
-          if (cPill) cPill.textContent = sc.icon + ' ' + sc.short;
+          ['veh', 'drv'].forEach(p => {
+            const deck = document.getElementById(p + 'CardDeck');
+            if (deck) {
+              deck.style.background = sc.cardBg;
+              deck.style.borderColor = sc.cardBorder;
+            }
+            const cardSvgBox = document.getElementById(p + 'DialSvgBox');
+            if (cardSvgBox) cardSvgBox.innerHTML = buildIntegratedVehicleDialSvg(p);
+            const cPill = document.getElementById(p + 'GForceScenePill');
+            if (cPill) cPill.textContent = sc.icon + ' ' + sc.short;
+          });
 
           const vmWrap = document.getElementById('vmDialWrap');
           if (vmWrap) vmWrap.innerHTML = buildIntegratedVehicleDialSvg('vm');
@@ -17357,13 +17465,75 @@
         }
         window.buildIntegratedVehicleDialSvg = buildIntegratedVehicleDialSvg;
 
+        function buildAllInOneGForceDeckHtml(p) {
+          const vc = S.vehicleCare || {};
+          const sc = getGForceScene();
+          const eco = Math.max(0, Math.min(100, Math.round(vc.ecoScore || 94)));
+          const ecoCirc = 138.2;
+          const ecoOff = (ecoCirc * (1 - eco / 100)).toFixed(1);
+          return `
+              <div class="veh-deck" id="${p}CardDeck" data-gforce-interactive="1" style="background:${sc.cardBg};border-color:${sc.cardBorder};" title="Double-click to cycle 10 G-Force Dial Color Schemes &amp; Scenes">
+                <span class="gforce-scene-pill" id="${p}GForceScenePill">${sc.icon} ${sc.short}</span>
+                <div class="veh-radar-box" id="${p}DialSvgBox">
+                  ${buildIntegratedVehicleDialSvg(p)}
+                </div>
+                <div class="veh-hud-side">
+                  <div class="veh-hud-top-row">
+                    <div class="veh-deck-mid">
+                      <div class="veh-grade-line" id="${p}HeroTitle">${getEcoGradeLabel(eco)}</div>
+                      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                        <span class="veh-peak-pill tabular" id="${p}PeakPill">Peak ${Number(vc.peakG || 0).toFixed(2)} G</span>
+                        <span class="imu-src-badge src-gps" id="${p}ImuSrcBadge" title="Live sensor source (IMU = Accel+Gyro, ALIGN = Learning mount angle, GPS = GPS fallback)">GPS</span>
+                      </div>
+                    </div>
+                    <div class="veh-eco-ring-box" title="Eco Driving Smoothness Score">
+                      <svg viewBox="0 0 54 54">
+                        <defs>
+                          <linearGradient id="${p}EcoGrad" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#34d399"/>
+                            <stop offset="100%" stop-color="#38bdf8"/>
+                          </linearGradient>
+                        </defs>
+                        <circle cx="27" cy="27" r="22" fill="rgba(4,8,16,0.55)" stroke="rgba(255,255,255,0.10)" stroke-width="4.5"/>
+                        <circle id="${p}EcoArc" cx="27" cy="27" r="22" fill="none" stroke="url(#${p}EcoGrad)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${ecoCirc}" stroke-dashoffset="${ecoOff}"/>
+                      </svg>
+                      <div class="veh-eco-ring-text">
+                        <span class="veh-eco-num tabular" id="${p}EcoNum">${eco}</span>
+                        <span class="veh-eco-tag">ECO</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="veh-hud-metrics tabular">
+                    <div class="veh-hud-cell">
+                      <span class="veh-hud-k">⛰ Pitch / Roll</span>
+                      <span class="veh-hud-v" id="${p}SideAtt">0.0° · 0.0°</span>
+                    </div>
+                    <div class="veh-hud-cell">
+                      <span class="veh-hud-k">🚦 Accel / Brk</span>
+                      <span class="veh-hud-v" id="${p}SidePedal" style="color:#7dd3fc;">Coast 0.00G</span>
+                    </div>
+                    <div class="veh-hud-cell">
+                      <span class="veh-hud-k">🌡 Baro / Alt</span>
+                      <span class="veh-hud-v" id="${p}SideBaro">-- hPa</span>
+                    </div>
+                    <div class="veh-hud-cell">
+                      <span class="veh-hud-k">▲ Climb / ▼ Desc</span>
+                      <span class="veh-hud-v" id="${p}SideClimb" style="color:#7dd3fc;">Level 0 m/m</span>
+                    </div>
+                  </div>
+                  <div class="veh-hud-xyz-strip tabular">
+                    <span class="veh-hud-xyz-item" id="${p}SideX" style="color:#38bdf8;">X 0.00</span>
+                    <span class="veh-hud-xyz-item" id="${p}SideY" style="color:#34d399;">Y 0.00</span>
+                    <span class="veh-hud-xyz-item" id="${p}SideZ" style="color:#fbbf24;">Z 0.00</span>
+                  </div>
+                </div>
+              </div>`;
+        }
+
         function buildVehicleCardHtml() {
           const vc = S.vehicleCare;
           const th = getCardTheme('vehicle');
           const st = getDriveStateBadge();
-          const eco = Math.max(0, Math.min(100, Math.round(vc.ecoScore || 94)));
-          const ecoCirc = 138.2;
-          const ecoOff = (ecoCirc * (1 - eco / 100)).toFixed(1);
           const oilInt = Math.max(1000, Number(vc.oilIntervalKm || 10000));
           const oilKm = Math.max(0, Math.round(vc.oilLeftKm || 0));
           const oilPct = Math.max(0, Math.min(100, Math.round((oilKm / oilInt) * 100)));
@@ -17388,62 +17558,7 @@
               </div>
             </div>
             <div class="veh-body" id="vehCardBody">
-              <div class="veh-deck" id="vehCardDeck" data-gforce-interactive="1" style="background:${getGForceScene().cardBg};border-color:${getGForceScene().cardBorder};" title="Double-click to cycle 10 G-Force Dial Color Schemes &amp; Scenes">
-                <span class="gforce-scene-pill" id="vehGForceScenePill">${getGForceScene().icon} ${getGForceScene().short}</span>
-                <div class="veh-radar-box" id="vehDialSvgBox">
-                  ${buildIntegratedVehicleDialSvg('veh')}
-                </div>
-                <div class="veh-hud-side">
-                  <div class="veh-hud-top-row">
-                    <div class="veh-deck-mid">
-                      <div class="veh-grade-line" id="vehHeroTitle">${getEcoGradeLabel(eco)}</div>
-                      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                        <span class="veh-peak-pill tabular" id="vehPeakPill">Peak ${Number(vc.peakG || 0).toFixed(2)} G</span>
-                        <span class="imu-src-badge src-gps" id="vehImuSrcBadge" title="Live sensor source (IMU = Accel+Gyro, ALIGN = Learning mount angle, GPS = GPS fallback)">GPS</span>
-                      </div>
-                    </div>
-                    <div class="veh-eco-ring-box" title="Eco Driving Smoothness Score">
-                      <svg viewBox="0 0 54 54">
-                        <defs>
-                          <linearGradient id="vehEcoGrad" x1="0" y1="0" x2="1" y2="1">
-                            <stop offset="0%" stop-color="#34d399"/>
-                            <stop offset="100%" stop-color="#38bdf8"/>
-                          </linearGradient>
-                        </defs>
-                        <circle cx="27" cy="27" r="22" fill="rgba(4,8,16,0.55)" stroke="rgba(255,255,255,0.10)" stroke-width="4.5"/>
-                        <circle id="vehEcoArc" cx="27" cy="27" r="22" fill="none" stroke="url(#vehEcoGrad)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${ecoCirc}" stroke-dashoffset="${ecoOff}"/>
-                      </svg>
-                      <div class="veh-eco-ring-text">
-                        <span class="veh-eco-num tabular" id="vehEcoNum">${eco}</span>
-                        <span class="veh-eco-tag">ECO</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="veh-hud-metrics tabular">
-                    <div class="veh-hud-cell">
-                      <span class="veh-hud-k">⛰ Pitch / Roll</span>
-                      <span class="veh-hud-v" id="vehSideAtt">0.0° · 0.0°</span>
-                    </div>
-                    <div class="veh-hud-cell">
-                      <span class="veh-hud-k">🚦 Accel / Brk</span>
-                      <span class="veh-hud-v" id="vehSidePedal" style="color:#7dd3fc;">Coast 0.00G</span>
-                    </div>
-                    <div class="veh-hud-cell">
-                      <span class="veh-hud-k">🌡 Baro / Alt</span>
-                      <span class="veh-hud-v" id="vehSideBaro">-- hPa</span>
-                    </div>
-                    <div class="veh-hud-cell">
-                      <span class="veh-hud-k">▲ Climb / ▼ Desc</span>
-                      <span class="veh-hud-v" id="vehSideClimb" style="color:#7dd3fc;">Level 0 m/m</span>
-                    </div>
-                  </div>
-                  <div class="veh-hud-xyz-strip tabular">
-                    <span class="veh-hud-xyz-item" id="vehSideX" style="color:#38bdf8;">X 0.00</span>
-                    <span class="veh-hud-xyz-item" id="vehSideY" style="color:#34d399;">Y 0.00</span>
-                    <span class="veh-hud-xyz-item" id="vehSideZ" style="color:#fbbf24;">Z 0.00</span>
-                  </div>
-                </div>
-              </div>
+              ${buildAllInOneGForceDeckHtml('veh')}
 
               <div class="veh-grid">
                 <div class="veh-tile ${oilCls}" id="vehOilTile">
@@ -17667,9 +17782,9 @@
                               "w": 6,
                               "h": 4,
                               "prio": 4,
-                              "minW": 110,
-                              "minH": 48,
-                              "label": "2D G-Force Radar"
+                              "minW": 130,
+                              "minH": 70,
+                              "label": "All-in-One G-Dial"
                     },
                     "slope": {
                               "c": 7,
@@ -17828,6 +17943,12 @@
           }
 };
 
+        function getMiniMinGridSize(modId, miniId) {
+          // Minimum 2x2 grid floor ONLY for Quick Launch Hub shortcut app icons (shortcuts.grid); all other mini-cards, buttons & pills allow 1x1
+          if (modId === 'shortcuts' && miniId === 'grid') return { minW: 2, minH: 2 };
+          return { minW: 1, minH: 1 };
+        }
+
         function getMiniLayoutForMod(modId) {
           const def = DEFAULT_MINI_LAYOUTS[modId];
           if (!def) return {};
@@ -17837,11 +17958,12 @@
           Object.keys(def).forEach(mid => {
             const d = def[mid];
             const sv = saved[mid];
+            const lim = getMiniMinGridSize(modId, mid);
             out[mid] = {
               c: (sv && typeof sv.c === 'number') ? Math.max(1, Math.min(12, sv.c)) : d.c,
               r: (sv && typeof sv.r === 'number') ? Math.max(1, Math.min(12, sv.r)) : d.r,
-              w: (sv && typeof sv.w === 'number') ? Math.max(1, Math.min(12, sv.w)) : d.w,
-              h: (sv && typeof sv.h === 'number') ? Math.max(1, Math.min(12, sv.h)) : d.h,
+              w: (sv && typeof sv.w === 'number') ? Math.max(lim.minW, Math.min(12, sv.w)) : Math.max(lim.minW, d.w),
+              h: (sv && typeof sv.h === 'number') ? Math.max(lim.minH, Math.min(12, sv.h)) : Math.max(lim.minH, d.h),
               prio: d.prio, minW: d.minW, minH: d.minH, label: d.label
             };
             if (out[mid].c + out[mid].w - 1 > 12) out[mid].c = Math.max(1, 13 - out[mid].w);
@@ -17886,7 +18008,7 @@
             { id: 'altitude', icon: '🏔', label: 'Altitude',          refW: 72,  refH: 112, sceneKey: 'altitudeScene' },
             { id: 'compass',  icon: '🧭', label: '3D Compass',        refW: 165, refH: 82,  sceneKey: 'compassScene' },
             { id: 'stats',    icon: '🛣', label: 'Trip Stats',        refW: 260, refH: 42 },
-            { id: 'gforce',   icon: '🎯', label: '2D G-Force',        refW: 155, refH: 78 },
+            { id: 'gforce',   icon: '🎯', label: 'All-in-One G-Dial', refW: 265, refH: 145, sceneKey: 'gforceScene' },
             { id: 'slope',    icon: '⛰', label: 'Pitch & Roll',      refW: 155, refH: 74 },
             { id: 'perf',     icon: '⏱', label: '0–100 Launch',      refW: 155, refH: 74 },
             { id: 'pedal',    icon: '🚦', label: 'Accel / Brake Bar', refW: 155, refH: 68 },
@@ -17953,6 +18075,54 @@
           refreshAllSettingsAndModals();
           const meta = (ALL_MINI_META[modId] || []).find(x => x.id === miniId);
           showToast(`⤢ ${meta ? meta.label : miniId} expanded to 100% (12×12)`);
+        }
+
+        function findOpenMiniSlot(modId, lay, targetId, w, h) {
+          const others = Object.keys(lay).filter(k => k !== targetId && isMiniVisible(modId, k));
+          for (let r = 1; r <= 13 - h; r++) {
+            for (let c = 1; c <= 13 - w; c++) {
+              const cand = { c, r, w, h };
+              if (!others.some(k => boxesOverlap(cand, lay[k]))) return { c, r };
+            }
+          }
+          return null;
+        }
+
+        function toggleMiniVisibilityKeepSizes(modId, miniId, nextOn) {
+          if (!DEFAULT_MINI_LAYOUTS[modId] || !DEFAULT_MINI_LAYOUTS[modId][miniId]) return false;
+          const curOn = isMiniVisible(modId, miniId);
+          const wantOn = (typeof nextOn === 'boolean') ? nextOn : !curOn;
+          if (!wantOn && getVisibleMiniIds(modId).length <= 1) {
+            showToast('★ Keep at least 1 mini-card visible in ' + (MOD_COLORS[modId]?.short || modId));
+            return false;
+          }
+          // Snapshot ALL mini-card sizes & positions before toggling so every card strictly preserves its exact size
+          const lay = getMiniLayoutForMod(modId);
+          if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
+          if (!S.miniVis[modId]) S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId] || {});
+          S.miniVis[modId][miniId] = wantOn;
+
+          // If enabling a mini-card whose saved (c, r) overlaps another visible mini-card,
+          // keep its exact w x h and look for an unoccupied (c, r) without modifying any other card!
+          if (wantOn && lay[miniId]) {
+            const cfg = lay[miniId];
+            const others = Object.keys(lay).filter(k => k !== miniId && isMiniVisible(modId, k));
+            if (others.some(k => boxesOverlap(cfg, lay[k]))) {
+              const spot = findOpenMiniSlot(modId, lay, miniId, cfg.w, cfg.h);
+              if (spot) {
+                cfg.c = spot.c;
+                cfg.r = spot.r;
+              }
+            }
+          }
+          saveMiniLayoutForMod(modId, lay);
+          renderMatrix();
+          if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+          if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
+          refreshAllSettingsAndModals();
+          if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
+          if (document.getElementById('driveModal')?.classList.contains('open')) renderDriveModal();
+          return true;
         }
 
         function autoPackMiniLayoutForMod(modId) {
@@ -18090,32 +18260,14 @@
 
         function buildIhuSensorMiniNode(modId, sensorId) {
           const p = modId === 'drive' ? 'drv' : 'veh';
+          if (sensorId === 'gforce') {
+            const tmp = document.createElement('div');
+            tmp.innerHTML = buildAllInOneGForceDeckHtml(p).trim();
+            return tmp.firstElementChild;
+          }
           const wrap = document.createElement('div');
           wrap.className = 'ihu-sensor-card';
-          if (sensorId === 'gforce') {
-            wrap.innerHTML = `
-              <div class="ihu-head">
-                <span class="ihu-title">🎯 2D G-Force</span>
-                <span class="imu-src-badge src-gps" id="${p}ImuSrcBadge">GPS</span>
-              </div>
-              <div class="ihu-drv-g-wrap">
-                <svg class="ihu-drv-g-svg" viewBox="0 0 60 60">
-                  <circle cx="30" cy="30" r="27" fill="rgba(4,8,18,0.88)" stroke="rgba(148,163,184,0.34)" stroke-width="1.2"/>
-                  <circle cx="30" cy="30" r="18" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="0.9" stroke-dasharray="2 2"/>
-                  <circle cx="30" cy="30" r="9" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="0.9"/>
-                  <line x1="6" y1="30" x2="54" y2="30" stroke="rgba(148,163,184,0.20)" stroke-width="0.9"/>
-                  <line x1="30" y1="6" x2="30" y2="54" stroke="rgba(148,163,184,0.20)" stroke-width="0.9"/>
-                  <line id="${p}GTrail" x1="30" y1="30" x2="30" y2="30" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/>
-                  <circle id="${p}GBallGlow" cx="30" cy="30" r="7" fill="#38bdf8" opacity="0.24"/>
-                  <circle id="${p}GBallDot" cx="30" cy="30" r="3.8" fill="#38bdf8" stroke="#fff" stroke-width="1.1"/>
-                </svg>
-                <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
-                  <div class="ihu-val-lg tabular" id="${p}GTotalVal">0.00 G</div>
-                  <div class="ihu-sub tabular" id="${p}GPeakVal">Peak 0.00 G</div>
-                  <div class="ihu-sub tabular" id="${p}GAxesVal">L 0.0 · F 0.0</div>
-                </div>
-              </div>`;
-          } else if (sensorId === 'slope') {
+          if (sensorId === 'slope') {
             wrap.innerHTML = `
               <div class="ihu-head">
                 <span class="ihu-title">⛰ Pitch &amp; Roll</span>
@@ -18430,13 +18582,8 @@
               const cfg = lay[mid];
               mc.classList.remove('mini-auto-hidden');
               if (cfg) {
-                if (cards.length === 1 && !hasCustomMiniLayout) {
-                  mc.style.gridColumn = '1 / span 12';
-                  mc.style.gridRow = '1 / span 12';
-                } else {
-                  mc.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
-                  mc.style.gridRow = `${cfg.r} / span ${cfg.h}`;
-                }
+                mc.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
+                mc.style.gridRow = `${cfg.r} / span ${cfg.h}`;
               }
             });
             updateMiniCardContentFit(card);
@@ -18472,6 +18619,153 @@
           }
         }
 
+        let _mszCtx = null;
+        let _lastMiniTapKey = '';
+        let _lastMiniTapMs = 0;
+        let _lastMiniModalOpenMs = 0;
+
+        function openMiniSizeModal(modId, miniId) {
+          const now = Date.now();
+          if (now - _lastMiniModalOpenMs < 320) return;
+          _lastMiniModalOpenMs = now;
+          const modal = document.getElementById('miniSizeModal');
+          const body = document.getElementById('miniSizeModalBody');
+          const titleEl = document.getElementById('mszTitle');
+          const subEl = document.getElementById('mszSub');
+          if (!modal || !body) return;
+          const lay = getMiniLayoutForMod(modId);
+          const cfg = lay[miniId];
+          if (!cfg) return;
+          const meta = (ALL_MINI_META[modId] || []).find(x => x.id === miniId);
+          const lim = getMiniMinGridSize(modId, miniId);
+          _mszCtx = { modId, miniId, minW: lim.minW, minH: lim.minH, w: cfg.w, h: cfg.h, c: cfg.c, r: cfg.r };
+
+          if (titleEl) titleEl.textContent = `📐 ${meta ? meta.icon + ' ' + meta.label : cfg.label}`;
+          if (subEl) subEl.textContent = `${MOD_COLORS[modId]?.label || modId} • 12×12 Grid (Min ${lim.minW}×${lim.minH})`;
+
+          const presets = lim.minW >= 2
+            ? [[2,2],[4,4],[6,4],[6,6],[12,4],[12,6],[12,10],[12,12]]
+            : [[1,1],[2,2],[4,4],[6,4],[6,6],[12,2],[12,4],[12,6],[12,12]];
+
+          body.innerHTML = `
+            <div class="msz-grid">
+              <div class="msz-field">
+                <span class="msz-lbl">Width (${lim.minW}–12)</span>
+                <div class="msz-ctrl">
+                  <button type="button" class="msz-step-btn" data-msz-step="w:-1">−</button>
+                  <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="mszInpW" min="${lim.minW}" max="12" value="${cfg.w}">
+                  <button type="button" class="msz-step-btn" data-msz-step="w:1">+</button>
+                </div>
+              </div>
+              <div class="msz-field">
+                <span class="msz-lbl">Height (${lim.minH}–12)</span>
+                <div class="msz-ctrl">
+                  <button type="button" class="msz-step-btn" data-msz-step="h:-1">−</button>
+                  <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="mszInpH" min="${lim.minH}" max="12" value="${cfg.h}">
+                  <button type="button" class="msz-step-btn" data-msz-step="h:1">+</button>
+                </div>
+              </div>
+              <div class="msz-field">
+                <span class="msz-lbl">Column C (1–12)</span>
+                <div class="msz-ctrl">
+                  <button type="button" class="msz-step-btn" data-msz-step="c:-1">−</button>
+                  <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="mszInpC" min="1" max="12" value="${cfg.c}">
+                  <button type="button" class="msz-step-btn" data-msz-step="c:1">+</button>
+                </div>
+              </div>
+              <div class="msz-field">
+                <span class="msz-lbl">Row R (1–12)</span>
+                <div class="msz-ctrl">
+                  <button type="button" class="msz-step-btn" data-msz-step="r:-1">−</button>
+                  <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="mszInpR" min="1" max="12" value="${cfg.r}">
+                  <button type="button" class="msz-step-btn" data-msz-step="r:1">+</button>
+                </div>
+              </div>
+            </div>
+            <div>
+              <div class="msz-lbl" style="margin-bottom:6px;">Quick Sizes</div>
+              <div class="msz-presets">
+                ${presets.map(([pw, ph]) => `<button type="button" class="msz-chip tabular" data-msz-preset="${pw}:${ph}">${pw}×${ph}</button>`).join('')}
+              </div>
+            </div>
+            <div class="msz-status ok" id="mszStatusBox"></div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn-ghost" id="mszAutoSpotBtn" style="height:36px;padding:0 12px;">🎯 Find Open Spot</button>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button type="button" class="btn-ghost" data-close="miniSizeModal" style="height:36px;">Cancel</button>
+                <button type="button" class="btn-primary" id="mszApplyBtn" style="height:36px;">✓ Set Size</button>
+              </div>
+            </div>`;
+          modal.classList.add('open');
+          updateMiniSizeModalStatus();
+          setTimeout(() => {
+            const wInp = document.getElementById('mszInpW');
+            if (wInp) { wInp.focus(); wInp.select(); }
+          }, 40);
+        }
+
+        function readMiniSizeModalValues(clampPos) {
+          if (!_mszCtx) return null;
+          const wEl = document.getElementById('mszInpW');
+          const hEl = document.getElementById('mszInpH');
+          const cEl = document.getElementById('mszInpC');
+          const rEl = document.getElementById('mszInpR');
+          let w = Math.max(_mszCtx.minW, Math.min(12, Math.round(Number(wEl?.value || _mszCtx.w))));
+          let h = Math.max(_mszCtx.minH, Math.min(12, Math.round(Number(hEl?.value || _mszCtx.h))));
+          let c = Math.max(1, Math.min(12, Math.round(Number(cEl?.value || _mszCtx.c))));
+          let r = Math.max(1, Math.min(12, Math.round(Number(rEl?.value || _mszCtx.r))));
+          if (clampPos) {
+            if (c + w - 1 > 12) c = Math.max(1, 13 - w);
+            if (r + h - 1 > 12) r = Math.max(1, 13 - h);
+            if (wEl) wEl.value = String(w);
+            if (hEl) hEl.value = String(h);
+            if (cEl) cEl.value = String(c);
+            if (rEl) rEl.value = String(r);
+          }
+          _mszCtx.w = w; _mszCtx.h = h; _mszCtx.c = c; _mszCtx.r = r;
+          return { w, h, c, r };
+        }
+
+        function updateMiniSizeModalStatus() {
+          if (!_mszCtx) return;
+          const stBox = document.getElementById('mszStatusBox');
+          if (!stBox) return;
+          const vals = readMiniSizeModalValues(false);
+          const cFit = Math.max(1, Math.min(13 - vals.w, vals.c));
+          const rFit = Math.max(1, Math.min(13 - vals.h, vals.r));
+          const cand = { c: cFit, r: rFit, w: vals.w, h: vals.h };
+          const lay = getMiniLayoutForMod(_mszCtx.modId);
+          const hits = Object.keys(lay).filter(k => k !== _mszCtx.miniId && isMiniVisible(_mszCtx.modId, k) && boxesOverlap(cand, lay[k]));
+          if (!hits.length) {
+            stBox.className = 'msz-status ok';
+            stBox.textContent = `✓ Fits cleanly at C${cFit} R${rFit} (${vals.w}×${vals.h}) — no overlap`;
+          } else {
+            const names = hits.map(k => lay[k]?.label || k).join(', ');
+            stBox.className = 'msz-status warn';
+            stBox.textContent = `⚠ Overlaps with ${names} — tap "Find Open Spot" or Set Size directly`;
+          }
+        }
+
+        function applyMiniSizeModalValues() {
+          if (!_mszCtx) return;
+          const vals = readMiniSizeModalValues(true);
+          const lay = getMiniLayoutForMod(_mszCtx.modId);
+          const cfg = lay[_mszCtx.miniId];
+          if (!cfg) return;
+          cfg.c = vals.c;
+          cfg.r = vals.r;
+          cfg.w = vals.w;
+          cfg.h = vals.h;
+          saveMiniLayoutForMod(_mszCtx.modId, lay);
+          const modal = document.getElementById('miniSizeModal');
+          if (modal) modal.classList.remove('open');
+          renderMatrix();
+          if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+          if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
+          refreshAllSettingsAndModals();
+          showToast(`📐 ${cfg.label} set to ${vals.w}×${vals.h} (C${vals.c} R${vals.r})`);
+        }
+
         function bindMiniCardDragAndResize(card, modId) {
           const host = card.querySelector('.mini-grid-host');
           if (!host) return;
@@ -18492,6 +18786,12 @@
             const rh = mc.querySelector(':scope > .mini-edit-overlay .mini-resize-handle');
             if (!ov) return;
 
+            ov.ondblclick = function (e) {
+              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn')) return;
+              e.preventDefault(); e.stopPropagation();
+              openMiniSizeModal(modId, mid);
+            };
+
             ov.onpointerdown = function (e) {
               if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn')) return;
               e.preventDefault(); e.stopPropagation();
@@ -18504,7 +18804,7 @@
               const ch = Math.max(6, hRect.height / 12);
               const sx = e.clientX, sy = e.clientY;
               const sc = cfg.c, sr = cfg.r, w = cfg.w, h = cfg.h;
-              let nc = sc, nr = sr, swapId = null;
+              let nc = sc, nr = sr, swapId = null, movedPx = 0;
 
               mc.classList.add('mini-dragging');
               ghost.style.display = 'flex';
@@ -18515,6 +18815,8 @@
 
               const onMove = ev => {
                 const dx = ev.clientX - sx, dy = ev.clientY - sy;
+                movedPx = Math.max(movedPx, Math.hypot(dx, dy));
+                if (movedPx < 6) return;
                 mc.style.transform = `translate3d(${dx}px,${dy}px,0) scale(1.03)`;
                 nc = Math.max(1, Math.min(13 - w, Math.round(sc + dx / cw)));
                 nr = Math.max(1, Math.min(13 - h, Math.round(sr + dy / ch)));
@@ -18548,6 +18850,20 @@
                 mc.style.transform = '';
                 ghost.style.display = 'none';
 
+                if (movedPx < 8) {
+                  const tapKey = modId + ':' + mid;
+                  const nowMs = Date.now();
+                  if (_lastMiniTapKey === tapKey && nowMs - _lastMiniTapMs < 420) {
+                    _lastMiniTapKey = '';
+                    _lastMiniTapMs = 0;
+                    openMiniSizeModal(modId, mid);
+                    return;
+                  }
+                  _lastMiniTapKey = tapKey;
+                  _lastMiniTapMs = nowMs;
+                  return;
+                }
+
                 const cand = { c: nc, r: nr, w, h };
                 const hits = Object.keys(lay).filter(k => k !== mid && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
                 if (swapId && lay[swapId]) {
@@ -18577,6 +18893,7 @@
                 const lay = getMiniLayoutForMod(modId);
                 const cfg = lay[mid];
                 if (!cfg) return;
+                const lim = getMiniMinGridSize(modId, mid);
                 const hRect = host.getBoundingClientRect();
                 const cw = Math.max(6, hRect.width / 12);
                 const ch = Math.max(6, hRect.height / 12);
@@ -18592,8 +18909,8 @@
 
                 const onMove = ev => {
                   const dx = ev.clientX - sx, dy = ev.clientY - sy;
-                  const tryW = Math.max(1, Math.min(13 - cfg.c, Math.round(sw + dx / cw)));
-                  const tryH = Math.max(1, Math.min(13 - cfg.r, Math.round(sh + dy / ch)));
+                  const tryW = Math.max(lim.minW, Math.min(13 - cfg.c, Math.round(sw + dx / cw)));
+                  const tryH = Math.max(lim.minH, Math.min(13 - cfg.r, Math.round(sh + dy / ch)));
                   const cand = { c: cfg.c, r: cfg.r, w: tryW, h: tryH };
                   const blocked = Object.keys(lay).some(k => k !== mid && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
                   if (!blocked) {
@@ -18871,7 +19188,7 @@
           if (hudEl) hudEl.classList.toggle('open', !!(RT.editMode || RT.cardAdjustMode || RT.miniEditMode));
           if (hudTitle) {
             hudTitle.textContent = RT.miniEditMode
-              ? '🧩 Mini-Card Mode • Drag to Move/Swap • Drag ⤡ to Resize inside Cards'
+              ? '🧩 Mini-Card Mode • Drag to Move/Swap • ⤡ Resize • 2× Click to Key In Size'
               : (RT.cardAdjustMode
                 ? '🔍 Card Pan & Zoom Mode • Drag to Pan, Pinch/Scroll to Zoom'
                 : '⊞ 12×8 Grid • Drag Cards Freely or Drag ⤡ to Resize');
@@ -19523,7 +19840,7 @@
                 <div class="set-mini-item ${on ? 'is-on' : ''}">
                   <div style="min-width:0;flex:1;">
                     <div style="font-size:calc(11.5px * var(--page-fs));font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item.icon} ${esc(item.label)}</div>
-                    <div style="font-size:calc(9.5px * var(--page-fs));color:var(--text-secondary);" class="tabular">${on ? `Size ${cfg.w}×${cfg.h} (1×1–12×12)` : 'Hidden'}</div>
+                    <div style="font-size:calc(9.5px * var(--page-fs));color:var(--text-secondary);" class="tabular">${on ? `Size ${cfg.w}×${cfg.h} (${(modId === 'shortcuts' && item.id === 'grid') ? '2×2' : '1×1'}–12×12)` : `Hidden (${cfg.w}×${cfg.h} kept)`}</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                     <button type="button" class="set-mini-btn ${on ? 'on' : ''}" data-all-mini-toggle="${modId}:${item.id}" title="Show or hide this mini-card">${on ? 'ON' : 'OFF'}</button>
@@ -20065,24 +20382,65 @@
             soloFillMiniCard(mId, sId);
             return;
           }
+          // v3.9.4: Manual Mini-Card Size Popup Controls
+          const mszStep = e.target.closest('[data-msz-step]')?.getAttribute('data-msz-step');
+          if (mszStep && _mszCtx) {
+            e.preventDefault(); e.stopPropagation();
+            const [field, dStr] = mszStep.split(':');
+            const inpMap = { w: 'mszInpW', h: 'mszInpH', c: 'mszInpC', r: 'mszInpR' };
+            const el = document.getElementById(inpMap[field]);
+            if (el) {
+              const minV = field === 'w' ? _mszCtx.minW : (field === 'h' ? _mszCtx.minH : 1);
+              el.value = String(Math.max(minV, Math.min(12, Math.round(Number(el.value || minV)) + Number(dStr))));
+              readMiniSizeModalValues(true);
+              updateMiniSizeModalStatus();
+            }
+            return;
+          }
+          const mszPre = e.target.closest('[data-msz-preset]')?.getAttribute('data-msz-preset');
+          if (mszPre && _mszCtx) {
+            e.preventDefault(); e.stopPropagation();
+            const [pw, ph] = mszPre.split(':').map(Number);
+            const wEl = document.getElementById('mszInpW');
+            const hEl = document.getElementById('mszInpH');
+            if (wEl) wEl.value = String(Math.max(_mszCtx.minW, Math.min(12, pw)));
+            if (hEl) hEl.value = String(Math.max(_mszCtx.minH, Math.min(12, ph)));
+            readMiniSizeModalValues(true);
+            updateMiniSizeModalStatus();
+            return;
+          }
+          if (e.target.closest('#mszAutoSpotBtn') && _mszCtx) {
+            e.preventDefault(); e.stopPropagation();
+            const vals = readMiniSizeModalValues(true);
+            const lay = getMiniLayoutForMod(_mszCtx.modId);
+            const spot = findOpenMiniSlot(_mszCtx.modId, lay, _mszCtx.miniId, vals.w, vals.h);
+            if (spot) {
+              const cEl = document.getElementById('mszInpC');
+              const rEl = document.getElementById('mszInpR');
+              if (cEl) cEl.value = String(spot.c);
+              if (rEl) rEl.value = String(spot.r);
+              readMiniSizeModalValues(true);
+              updateMiniSizeModalStatus();
+              showToast(`🎯 Open spot found: C${spot.c} R${spot.r} (${vals.w}×${vals.h})`);
+            } else {
+              showToast(`⚠ No free ${vals.w}×${vals.h} spot right now — try a smaller size or move another mini-card`);
+            }
+            return;
+          }
+          if (e.target.closest('#mszApplyBtn') && _mszCtx) {
+            e.preventDefault(); e.stopPropagation();
+            applyMiniSizeModalValues();
+            return;
+          }
+
           const allMiniTog = e.target.closest('[data-all-mini-toggle]')?.getAttribute('data-all-mini-toggle');
           if (allMiniTog) {
             e.preventDefault(); e.stopPropagation();
             const [mId, sId] = allMiniTog.split(':');
-            const curOn = isMiniVisible(mId, sId);
-            if (curOn && getVisibleMiniIds(mId).length <= 1) {
-              showToast('★ Keep at least 1 mini-card visible in ' + (MOD_COLORS[mId]?.short || mId));
-              return;
+            if (toggleMiniVisibilityKeepSizes(mId, sId)) {
+              const meta = (ALL_MINI_META[mId] || []).find(x => x.id === sId);
+              showToast(`${S.miniVis[mId][sId] ? '✓ Shown' : '✕ Hidden'} (sizes kept): ${meta ? meta.label : sId}`);
             }
-            if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
-            if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId] || {});
-            S.miniVis[mId][sId] = !curOn;
-            autoPackMiniLayoutForMod(mId);
-            renderMatrix();
-            if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
-            refreshAllSettingsAndModals();
-            const meta = (ALL_MINI_META[mId] || []).find(x => x.id === sId);
-            showToast(`${S.miniVis[mId][sId] ? '✓ Shown' : '✕ Hidden'}: ${meta ? meta.label : sId}`);
             return;
           }
           const rstElem = e.target.closest('[data-reset-elem-card]')?.getAttribute('data-reset-elem-card');
@@ -20188,7 +20546,7 @@
             const sm = document.getElementById('settingsModal');
             if (sm) sm.classList.remove('open');
             renderMatrix();
-            showToast(RT.miniEditMode ? '🧩 Mini-Card Mode ON — drag to move/swap, ⤡ resize (1×1–12×12), or tap ⤢ to Fill 100%' : '⊞ Returned to 12×8 Grid Drag & Resize');
+            showToast(RT.miniEditMode ? '🧩 Mini-Card Mode ON — Drag to Move/Swap, ⤡ Resize, or 2× Click any mini-card to key in size' : '⊞ Returned to 12×8 Grid Drag & Resize');
             return;
           }
           const miniOne = e.target.closest('[data-v375-mini-card]')?.getAttribute('data-v375-mini-card');
@@ -20220,23 +20578,10 @@
           if (ihuToggle) {
             e.preventDefault(); e.stopPropagation();
             const [mId, sId] = ihuToggle.split(':');
-            const curOn = isMiniVisible(mId, sId);
-            if (curOn && getVisibleMiniIds(mId).length <= 1) {
-              showToast('★ Keep at least 1 mini-card visible');
-              return;
+            if (toggleMiniVisibilityKeepSizes(mId, sId)) {
+              const meta = (IHU_SENSOR_META[mId] || []).find(x => x.id === sId);
+              showToast(`${S.miniVis[mId][sId] ? '✓ Shown' : '✕ Hidden'} (sizes kept): ${meta ? meta.label : sId}`);
             }
-            if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
-            if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId]);
-            S.miniVis[mId][sId] = !curOn;
-            autoPackMiniLayoutForMod(mId);
-            renderMatrix();
-            if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
-            if (document.getElementById('vehicleModal')?.classList.contains('open')) renderVehicleModal();
-            if (document.getElementById('driveModal')?.classList.contains('open')) renderDriveModal();
-            if (document.getElementById('matrixModal')?.classList.contains('open')) renderV374MatrixStudio(document.getElementById('matrixModalBody'), false);
-            if (document.getElementById('settingsModal')?.classList.contains('open') && RT.settingsTab === 'modules') renderV374MatrixStudio(document.getElementById('settingsModalBody'), true);
-            const meta = (IHU_SENSOR_META[mId] || []).find(x => x.id === sId);
-            showToast(`${S.miniVis[mId][sId] ? '✓ Added' : '✕ Hidden'} ${meta ? meta.label : sId} in ${mId === 'drive' ? 'Drive' : 'Vehicle'}`);
             return;
           }
 
@@ -20244,17 +20589,9 @@
           if (miniHide) {
             e.preventDefault(); e.stopPropagation();
             const [mId, sId] = miniHide.split(':');
-            if (getVisibleMiniIds(mId).length <= 1) {
-              showToast('★ Keep at least 1 mini-card visible');
-              return;
+            if (toggleMiniVisibilityKeepSizes(mId, sId, false)) {
+              showToast('✕ Mini-card hidden — all other mini-card sizes preserved');
             }
-            if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
-            if (!S.miniVis[mId]) S.miniVis[mId] = Object.assign({}, defaultState.miniVis[mId] || {});
-            S.miniVis[mId][sId] = false;
-            autoPackMiniLayoutForMod(mId);
-            renderMatrix();
-            refreshAllSettingsAndModals();
-            showToast('✕ Mini-card hidden (re-enable anytime in ⚙ Settings → Layout & Cards)');
             return;
           }
 
@@ -20549,10 +20886,24 @@
           }
         }, true);
 
+        document.addEventListener('input', function (e) {
+          if (e.target && ['mszInpW', 'mszInpH', 'mszInpC', 'mszInpR'].includes(e.target.id)) {
+            updateMiniSizeModalStatus();
+          }
+        });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' && e.target && ['mszInpW', 'mszInpH', 'mszInpC', 'mszInpR'].includes(e.target.id)) {
+            e.preventDefault();
+            applyMiniSizeModalValues();
+          }
+        });
+
         document.addEventListener('dblclick', function (e) {
           const gf = e.target.closest('[data-gforce-interactive]');
           if (gf && !RT.editMode && !RT.cardAdjustMode && !RT.miniEditMode && !e.target.closest('button')) {
             if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
+            if (RT.driveOpenTimer) { clearTimeout(RT.driveOpenTimer); RT.driveOpenTimer = null; }
+            if (RT.cardOpenTimer) { clearTimeout(RT.cardOpenTimer); RT.cardOpenTimer = null; }
             e.preventDefault();
             e.stopPropagation();
             cycleGForceScene();
@@ -20575,6 +20926,8 @@
             if (now - _lastGfTapMs < 360) {
               _lastGfTapMs = 0;
               if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
+              if (RT.driveOpenTimer) { clearTimeout(RT.driveOpenTimer); RT.driveOpenTimer = null; }
+              if (RT.cardOpenTimer) { clearTimeout(RT.cardOpenTimer); RT.cardOpenTimer = null; }
               e.preventDefault();
               e.stopPropagation();
               cycleGForceScene();
@@ -20693,7 +21046,7 @@
           const rollPtrTf = `rotate(${roll.toFixed(2)} 130 130)`;
           const hudCompTf = `rotate(${(-PHYS.hdg).toFixed(2)} 130 130)`;
 
-          ['veh', 'vm'].forEach(p => {
+          ['veh', 'drv', 'vm'].forEach(p => {
             const cRing = document.getElementById(p + 'HudCompassRing');
             if (!cRing) return;
             cRing.setAttribute('transform', hudCompTf);
@@ -20743,7 +21096,7 @@
           const climbCol = climbRound > 3 ? '#6ee7b7' : (climbRound < -3 ? '#fdba74' : '#7dd3fc');
           const baroSideTxt = (s.hasBaro && s.baroHpa > 300) ? `${s.baroHpa.toFixed(0)} hPa · ${fmtAlt(RT.altM)}` : fmtAlt(RT.altM);
 
-          ['veh', 'vm'].forEach(p => {
+          ['veh', 'drv', 'vm'].forEach(p => {
             const sa = document.getElementById(p + 'SideAtt');
             if (sa) sa.textContent = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° · ${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
             const spEl = document.getElementById(p + 'SidePedal');
@@ -20760,17 +21113,7 @@
             if (sz) sz.textContent = (p === 'vm') ? `${zG.toFixed(2)} G` : `Z ${zG.toFixed(2)}`;
           });
 
-          // 4) Standalone Drive 2D G-Force mini-card (60x60 box) smoothly synced to physics
-          const dDot = document.getElementById('drvGBallDot');
-          if (dDot) {
-            const dgx = (30 + latG * 22).toFixed(1);
-            const dgy = (30 - lonG * 22).toFixed(1);
-            dDot.setAttribute('cx', dgx); dDot.setAttribute('cy', dgy); dDot.setAttribute('fill', gCol);
-            const dGlow = document.getElementById('drvGBallGlow');
-            if (dGlow) { dGlow.setAttribute('cx', dgx); dGlow.setAttribute('cy', dgy); dGlow.setAttribute('fill', gCol); }
-            const dTrail = document.getElementById('drvGTrail');
-            if (dTrail) { dTrail.setAttribute('x2', dgx); dTrail.setAttribute('y2', dgy); dTrail.setAttribute('stroke', gCol); }
-          }
+          // Drive & Telemetry G-Force mini-card now uses the identical All-in-One G-Dial ('drv') above!
         }
 
         function stepMotionPhysicsFrame(nowMs) {
@@ -20866,8 +21209,10 @@
             if (ga) ga.textContent = `X ${latG >= 0 ? '+' : ''}${latG.toFixed(2)} · Y ${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
           });
 
-          const pk = document.getElementById('vehPeakPill');
-          if (pk) pk.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
+          ['veh', 'drv'].forEach(p => {
+            const pk = document.getElementById(p + 'PeakPill');
+            if (pk) pk.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
+          });
 
           // 3) All Standalone IHU Sensor Mini-Cards (synced for both Vehicle & Drive cards)
           const pitch = Math.max(-35, Math.min(35, Number(s.pitchDeg || 0)));
@@ -20989,12 +21334,16 @@
           }
 
           const eco = Math.max(0, Math.min(100, Math.round(S.vehicleCare.ecoScore || 94)));
-          const ecoArc = document.getElementById('vehEcoArc');
-          if (ecoArc) ecoArc.setAttribute('stroke-dashoffset', (138.2 * (1 - eco / 100)).toFixed(1));
-          const ecoNum = document.getElementById('vehEcoNum');
-          if (ecoNum) ecoNum.textContent = String(eco);
-          const titleEl = document.getElementById('vehHeroTitle');
-          if (titleEl) titleEl.textContent = getEcoGradeLabel(eco);
+          const ecoDashOff = (138.2 * (1 - eco / 100)).toFixed(1);
+          const ecoGrade = getEcoGradeLabel(eco);
+          ['veh', 'drv'].forEach(p => {
+            const ecoArc = document.getElementById(p + 'EcoArc');
+            if (ecoArc) ecoArc.setAttribute('stroke-dashoffset', ecoDashOff);
+            const ecoNum = document.getElementById(p + 'EcoNum');
+            if (ecoNum) ecoNum.textContent = String(eco);
+            const titleEl = document.getElementById(p + 'HeroTitle');
+            if (titleEl) titleEl.textContent = ecoGrade;
+          });
 
           const oilInt = Math.max(1000, Number(S.vehicleCare.oilIntervalKm || 10000));
           const oilKm = Math.max(0, Math.round(S.vehicleCare.oilLeftKm || 0));
