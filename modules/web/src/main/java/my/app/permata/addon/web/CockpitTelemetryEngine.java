@@ -55,6 +55,7 @@ import my.app.utils.log.Log;
 @Keep
 public final class CockpitTelemetryEngine {
 	private static final String PREFS_NAME = "permata_standby_dashboard";
+	private static final String KEY_STATE_JSON = "state_json";
 	private static final String KEY_NATIVE_ACTIVE_TRIP = "native_active_trip_json";
 	private static final String KEY_NATIVE_COMPLETED_TRIPS = "native_completed_trips_json";
 	private static final String KEY_IMU_ENABLED = "imu_fusion_enabled";
@@ -176,7 +177,7 @@ public final class CockpitTelemetryEngine {
 	private final float[] staticRefUp = new float[]{0f, 0f, 1f};
 	private boolean hasStaticRefUp = false;
 
-	// Micro-Shift / Mount-Slip Detector (2 deg .. 12 deg nudge re-zeroing)
+	// Micro-Shift / Mount-Slip Detector (1.5 deg .. 11.5 deg nudge re-zeroing)
 	private boolean microShiftPending = false;
 	private long microShiftStartMs = 0L;
 	private double microShiftSumX = 0.0;
@@ -184,6 +185,29 @@ public final class CockpitTelemetryEngine {
 	private double microShiftSumZ = 0.0;
 	private int microShiftSamples = 0;
 	private long lastSteadyCruiseNs = 0L;
+
+	// v3.9.8: Live User-Configurable Auto-Zero & GPS+IMU Fusion Parameters (auto-synced from state_json)
+	private volatile boolean gpsFusionEnabled = true;
+	private volatile long cfgStartupDwellMs = 1500L;
+	private volatile long cfgMicroShiftMs = 2000L;
+	private volatile double cfgCruiseRollTauSec = 9.0;
+	private volatile double cfgCruisePitchTauSec = 14.0;
+	private volatile double cfgCruiseGBiasTauSec = 10.0;
+
+	// v3.9.8: Tightly-Coupled GPS-Aided INS Ground-Truth Telemetry State
+	private double latestGpsLonG = 0.0;
+	private double latestGpsLatG = 0.0;
+	private double latestGpsYawRateRadSec = 0.0;
+	private double latestGpsGradeDeg = 0.0;
+	private double latestGpsClimbMpm = 0.0;
+	private long lastGpsKinMs = 0L;
+	private double smoothGpsAltM = 18.0;
+	private boolean hasSmoothGpsAlt = false;
+	private double gradeRefAltM = 18.0;
+	private double gradeRefLat = 0.0;
+	private double gradeRefLon = 0.0;
+	private long gradeRefMs = 0L;
+	private boolean hasGradeRef = false;
 
 	// v3.9.6: 2D Kinematic Kalman & Anti-Teleport Trip Filter
 	private boolean hasKalmanPos = false;
@@ -369,6 +393,12 @@ public final class CockpitTelemetryEngine {
 		}
 	};
 
+	private final SharedPreferences.OnSharedPreferenceChangeListener prefsSyncListener = (sp, key) -> {
+		if (KEY_STATE_JSON.equals(key)) {
+			syncAutoZeroConfigFromPrefs();
+		}
+	};
+
 	private CockpitTelemetryEngine(@NonNull Context ctx) {
 		this.appCtx = ctx.getApplicationContext();
 		this.prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -376,6 +406,33 @@ public final class CockpitTelemetryEngine {
 		this.mountYawLocked = prefs.getBoolean(KEY_IMU_YAW_LOCKED, false);
 		if (this.mountYawLocked) {
 			this.mountYawRad = Double.longBitsToDouble(prefs.getLong(KEY_IMU_YAW_RAD, 0L));
+		}
+		syncAutoZeroConfigFromPrefs();
+		this.prefs.registerOnSharedPreferenceChangeListener(prefsSyncListener);
+	}
+
+	public void syncAutoZeroConfigFromPrefs() {
+		try {
+			String raw = prefs.getString(KEY_STATE_JSON, "");
+			if (raw == null || raw.isEmpty()) return;
+			JSONObject root = new JSONObject(raw);
+			JSONObject az = root.optJSONObject("autoZero");
+			if (az == null) return;
+			double sSec = clamp(az.optDouble("startupLockSec", 1.5), 0.5, 4.0);
+			double mSec = clamp(az.optDouble("microShiftSec", 2.0), 0.6, 5.0);
+			double rSec = clamp(az.optDouble("cruiseRollSec", 9.0), 3.0, 30.0);
+			double pSec = clamp(az.optDouble("cruisePitchSec", 14.0), 4.0, 35.0);
+			double gSec = clamp(az.optDouble("cruiseGBiasSec", 10.0), 3.0, 25.0);
+			boolean gFus = az.optBoolean("gpsFusionOn", true);
+			synchronized (lock) {
+				cfgStartupDwellMs = Math.round(sSec * 1000.0);
+				cfgMicroShiftMs = Math.round(mSec * 1000.0);
+				cfgCruiseRollTauSec = rSec;
+				cfgCruisePitchTauSec = pSec;
+				cfgCruiseGBiasTauSec = gSec;
+				gpsFusionEnabled = gFus;
+			}
+		} catch (Exception ignored) {
 		}
 	}
 
@@ -610,6 +667,12 @@ public final class CockpitTelemetryEngine {
 			lastGyroNs = 0L;
 			lastLinAccNs = 0L;
 			lastSteadyCruiseNs = 0L;
+			hasGradeRef = false;
+			latestGpsLonG = 0.0;
+			latestGpsLatG = 0.0;
+			latestGpsYawRateRadSec = 0.0;
+			latestGpsGradeDeg = 0.0;
+			latestGpsClimbMpm = 0.0;
 		}
 		if (!locationUpdatesActive) return;
 		locationUpdatesActive = false;
@@ -920,7 +983,8 @@ public final class CockpitTelemetryEngine {
 								staticRefUp[0] = staticRefUp[0] * 0.9f + ux * 0.1f;
 								staticRefUp[1] = staticRefUp[1] * 0.9f + uy * 0.1f;
 								staticRefUp[2] = staticRefUp[2] * 0.9f + uz * 0.1f;
-								if ((nowMs - staticDwellStartMs) >= 1500L && staticUpSamples >= 8) {
+								int minSamples = Math.max(4, (int) Math.round(cfgStartupDwellMs / 180.0));
+								if ((nowMs - staticDwellStartMs) >= cfgStartupDwellMs && staticUpSamples >= minSamples) {
 									double sn = Math.sqrt(staticUpSumX * staticUpSumX + staticUpSumY * staticUpSumY + staticUpSumZ * staticUpSumZ);
 									if (sn > 0.01) {
 										float axU = (float) (staticUpSumX / sn);
@@ -991,13 +1055,16 @@ public final class CockpitTelemetryEngine {
 					// -----------------------------------------------------------------
 					double dotZero = clamp(ux * zeroUpPhone[0] + uy * zeroUpPhone[1] + uz * zeroUpPhone[2], -1.0, 1.0);
 					double zeroDiffDeg = Math.toDegrees(Math.acos(dotZero));
+					boolean gpsFresh = gpsFusionEnabled && gpsLive && (nowMs - lastGpsKinMs) <= 4500L && lastAccuracy <= 38f;
+					boolean gpsStraight = !gpsFresh || (Math.abs(latestGpsYawRateRadSec) < 0.025 && Math.abs(latestGpsLonG) < 0.055);
+					boolean gpsFlatRoad = !gpsFresh || (Math.abs(latestGpsGradeDeg) < 1.6 && Math.abs(latestGpsClimbMpm) < 5.0);
 					boolean isParkedSteady = (liveSpeedKmh < 1.5 && (!hasHwGyro || latestGyroMagRadSec < 0.055) && latestLinAccMagMs2 < 0.45);
-					boolean isStraightCruise = (liveSpeedKmh >= 18.0 && Math.abs(yawRateRadSec) < 0.022
-							&& Math.abs(curLonG) < 0.055 && Math.abs(curLatG) < 0.055 && Math.abs(climbRateMpm) < 4.5);
+					boolean isStraightCruise = (liveSpeedKmh >= 18.0 && Math.abs(yawRateRadSec) < 0.024
+							&& Math.abs(curLonG) < 0.060 && Math.abs(curLatG) < 0.060 && gpsStraight);
 
 					if (isParkedSteady && zeroDiffDeg < 11.5) {
 						// Smart Micro-Shift / Parked Level Re-Zero:
-						// If resting offset is 1.5..11.5 deg and stays calm for 2.0s, smoothly zero it!
+						// If resting offset is 1.5..11.5 deg and stays calm for cfgMicroShiftMs, smoothly zero it!
 						if (zeroDiffDeg >= 1.5) {
 							if (!microShiftPending) {
 								microShiftPending = true;
@@ -1007,7 +1074,8 @@ public final class CockpitTelemetryEngine {
 							} else {
 								microShiftSumX += ux; microShiftSumY += uy; microShiftSumZ += uz;
 								microShiftSamples++;
-								if ((nowMs - microShiftStartMs) >= 2000L && microShiftSamples >= 10) {
+								int minShiftSamples = Math.max(5, (int) Math.round(cfgMicroShiftMs / 200.0));
+								if ((nowMs - microShiftStartMs) >= cfgMicroShiftMs && microShiftSamples >= minShiftSamples) {
 									double msn = Math.sqrt(microShiftSumX*microShiftSumX + microShiftSumY*microShiftSumY + microShiftSumZ*microShiftSumZ);
 									if (msn > 0.01) {
 										// Smoothly blend zeroUpPhone toward the settled resting orientation
@@ -1036,13 +1104,33 @@ public final class CockpitTelemetryEngine {
 						microShiftPending = false;
 						microShiftSamples = 0;
 						if (isStraightCruise && zeroDiffDeg < 12.0) {
-							// Straight-line steady cruise level observer (tau ~ 9s): cancels any driveway-slope startup tilt!
+							// v3.9.8 Hill-Aware Straight-Cruise Level Observer:
+							// Uses separate Roll & Pitch time constants + GPS road grade so real climbs are NEVER zeroed out!
 							double dtCruise = (lastSteadyCruiseNs > 0L) ? clamp((tsNs - lastSteadyCruiseNs) * 1e-9, 0.005, 0.12) : 0.02;
 							lastSteadyCruiseNs = tsNs;
-							float cAlpha = (float) (1.0 - Math.exp(-dtCruise / 9.0));
-							zeroUpPhone[0] = zeroUpPhone[0] * (1f - cAlpha) + ux * cAlpha;
-							zeroUpPhone[1] = zeroUpPhone[1] * (1f - cAlpha) + uy * cAlpha;
-							zeroUpPhone[2] = zeroUpPhone[2] * (1f - cAlpha) + uz * cAlpha;
+							double[] bZ = computeHorizontalBasis(zeroUpPhone);
+							double cY = Math.cos(mountYawRad), sY = Math.sin(mountYawRad);
+							double fx = bZ[0] * cY + bZ[3] * sY;
+							double fy = bZ[1] * cY + bZ[4] * sY;
+							double fz = bZ[2] * cY + bZ[5] * sY;
+							double rx = -bZ[0] * sY + bZ[3] * cY;
+							double ry = -bZ[1] * sY + bZ[4] * cY;
+							double rz = -bZ[2] * sY + bZ[5] * cY;
+
+							double dux = ux - zeroUpPhone[0];
+							double duy = uy - zeroUpPhone[1];
+							double duz = uz - zeroUpPhone[2];
+							double errPitchComp = dux * fx + duy * fy + duz * fz;
+							double errRollComp  = dux * rx + duy * ry + duz * rz;
+
+							double aRoll = 1.0 - Math.exp(-dtCruise / Math.max(3.0, cfgCruiseRollTauSec));
+							double aPitch = (gpsFlatRoad && Math.abs(climbRateMpm) < 4.5)
+									? (1.0 - Math.exp(-dtCruise / Math.max(4.0, cfgCruisePitchTauSec)))
+									: 0.0; // Real uphill/downhill detected by GPS/Baro -> preserve true pitch!
+
+							zeroUpPhone[0] += (float) (errRollComp * aRoll * rx + errPitchComp * aPitch * fx);
+							zeroUpPhone[1] += (float) (errRollComp * aRoll * ry + errPitchComp * aPitch * fy);
+							zeroUpPhone[2] += (float) (errRollComp * aRoll * rz + errPitchComp * aPitch * fz);
 							float zn = (float) Math.sqrt(zeroUpPhone[0]*zeroUpPhone[0] + zeroUpPhone[1]*zeroUpPhone[1] + zeroUpPhone[2]*zeroUpPhone[2]);
 							if (zn > 0.01f) { zeroUpPhone[0] /= zn; zeroUpPhone[1] /= zn; zeroUpPhone[2] /= zn; }
 						} else {
@@ -1113,22 +1201,40 @@ public final class CockpitTelemetryEngine {
 					double rawLatG = clamp((-rawHorizFwd0 * s + rawHorizRight0 * c) / 9.81, -1.10, 1.10);
 
 					boolean isStationary = (liveSpeedKmh < 1.5 && Math.abs(yawRateRadSec) < 0.045);
+					boolean gpsKinFresh = gpsFusionEnabled && gpsLive && (nowMs - lastGpsKinMs) <= 3500L && lastAccuracy <= 38f;
 					if (isStationary && Math.abs(rawLonG) < 0.22 && Math.abs(rawLatG) < 0.22) {
 						double bAlpha = 1.0 - Math.exp(-dt / 1.1);
 						biasLonG += (rawLonG - biasLonG) * bAlpha;
 						biasLatG += (rawLatG - biasLatG) * bAlpha;
+					} else if (gpsKinFresh && liveSpeedKmh >= 12.0 && Math.abs(latestGpsLonG) < 0.045 && Math.abs(latestGpsYawRateRadSec) < 0.025) {
+						// v3.9.8 GPS-Anchored Accel/Brake & Lat-G Bias Trim:
+						// Cancels mount-pitch gravity bleed on hills so steady 60 km/h uphill reads 0.00 G!
+						double cAlpha = 1.0 - Math.exp(-dt / Math.max(3.0, cfgCruiseGBiasTauSec));
+						biasLonG += ((rawLonG - latestGpsLonG) - biasLonG) * cAlpha;
+						biasLatG += ((rawLatG - latestGpsLatG) - biasLatG) * cAlpha;
 					} else if (liveSpeedKmh >= 15.0 && Math.abs(yawRateRadSec) < 0.018 && Math.abs(rawLonG - biasLonG) < 0.055 && Math.abs(rawLatG - biasLatG) < 0.055) {
-						double cAlpha = 1.0 - Math.exp(-dt / 10.0);
+						double cAlpha = 1.0 - Math.exp(-dt / Math.max(3.0, cfgCruiseGBiasTauSec));
 						biasLonG += (rawLonG - biasLonG) * cAlpha;
 						biasLatG += (rawLatG - biasLatG) * cAlpha;
 					}
-					biasLonG = clamp(biasLonG, -0.25, 0.25);
-					biasLatG = clamp(biasLatG, -0.25, 0.25);
+					biasLonG = clamp(biasLonG, -0.30, 0.30);
+					biasLatG = clamp(biasLatG, -0.30, 0.30);
 
 					double lonG = clamp(rawLonG - biasLonG, -0.95, 0.95);
 					double latG = clamp(rawLatG - biasLatG, -0.95, 0.95);
 
-					if (hasHwGyro && liveSpeedKmh >= 8.0) {
+					// v3.9.8 Tightly-Coupled GPS + Gyro + Accel Complementary Fusion:
+					// Fast 50 Hz IMU transients + zero-drift GPS ground-truth trajectory!
+					if (gpsKinFresh && liveSpeedKmh >= 8.0) {
+						double wGpsLon = clamp((liveSpeedKmh - 6.0) / 30.0, 0.0, 0.28);
+						lonG = lonG * (1.0 - wGpsLon) + latestGpsLonG * wGpsLon;
+						double vMs = liveSpeedKmh / 3.6;
+						double kinLatG = hasHwGyro
+								? clamp(((vMs * yawRateRadSec) / 9.81) * 0.65 + latestGpsLatG * 0.35, -0.95, 0.95)
+								: latestGpsLatG;
+						double wKin = clamp((liveSpeedKmh - 8.0) / 32.0, 0.0, 0.45);
+						latG = latG * (1.0 - wKin) + kinLatG * wKin;
+					} else if (hasHwGyro && liveSpeedKmh >= 8.0) {
 						double vMs = liveSpeedKmh / 3.6;
 						double kinLatG = clamp((vMs * yawRateRadSec) / 9.81, -0.95, 0.95);
 						double wKin = clamp((liveSpeedKmh - 8.0) / 32.0, 0.0, 0.42);
@@ -1190,7 +1296,13 @@ public final class CockpitTelemetryEngine {
 		// Dynamic-G Decoupling: lower gravity blend during strong cornering/braking so centrifugal force never causes fake roll
 		boolean highDynG = (curTotalG > 0.14 || Math.abs(yawRateRadSec) > 0.09);
 		double gBlend = hasHwGyro ? (highDynG ? 0.03 : 0.12) : (highDynG ? 0.06 : 0.20);
-		curPitchDeg = clamp(curPitchDeg * (1.0 - gBlend) + rawPitch * gBlend, -30.0, 30.0);
+		double fusedPitchTarget = rawPitch;
+		if (gpsFusionEnabled && gpsLive && liveSpeedKmh >= 15.0 && lastAccuracy <= 32f
+				&& (System.currentTimeMillis() - lastGpsKinMs) <= 4500L && Math.abs(latestGpsGradeDeg) >= 1.2) {
+			// Blend GPS/Baro true road slope into pitch target so real hills stay accurate
+			fusedPitchTarget = rawPitch * 0.78 + clamp(latestGpsGradeDeg, -30.0, 30.0) * 0.22;
+		}
+		curPitchDeg = clamp(curPitchDeg * (1.0 - gBlend) + fusedPitchTarget * gBlend, -30.0, 30.0);
 		curRollDeg = clamp(curRollDeg * (1.0 - gBlend) + rawRoll * gBlend, -30.0, 30.0);
 	}
 
@@ -1476,8 +1588,17 @@ public final class CockpitTelemetryEngine {
 				double vMs = liveSpeedKmh / 3.6;
 				double refLonMs2 = clamp(dSpdMs, -10.5, 10.5);
 				double refLatMs2 = clamp(vMs * effYawRate, -10.5, 10.5);
+				double gpsOnlyLatMs2 = clamp(vMs * gpsYawRateRad, -10.5, 10.5);
 				double gpsLonG = clamp(refLonMs2 / 9.81, -0.95, 0.95);
 				double gpsLatG = clamp(refLatMs2 / 9.81, -0.95, 0.95);
+
+				// v3.9.8: Store filtered GPS-only kinematic ground truth for continuous GPS+IMU fusion
+				if (!isTeleportSpike && acc <= 38f) {
+					latestGpsLonG = latestGpsLonG * 0.45 + gpsLonG * 0.55;
+					latestGpsLatG = latestGpsLatG * 0.45 + clamp(gpsOnlyLatMs2 / 9.81, -0.95, 0.95) * 0.55;
+					latestGpsYawRateRadSec = latestGpsYawRateRadSec * 0.45 + gpsYawRateRad * 0.55;
+					lastGpsKinMs = nowMs;
+				}
 
 				double refMag = Math.hypot(refLonMs2, refLatMs2);
 				if (imuEnabled && hasUpPhone && !phoneDisturbed && !isTeleportSpike
@@ -1700,12 +1821,57 @@ public final class CockpitTelemetryEngine {
 			this.lastSpeedKmh = cleanSpeed;
 			if (loc.hasAltitude() && !isTeleportSpike) {
 				this.lastAltM = loc.getAltitude();
+				if (!hasSmoothGpsAlt) {
+					smoothGpsAltM = this.lastAltM;
+					hasSmoothGpsAlt = true;
+				} else if (acc <= 35f) {
+					smoothGpsAltM = smoothGpsAltM * 0.72 + this.lastAltM * 0.28;
+				}
 				if (hasBarometer && baroHpa > 300.0 && acc <= 35f) {
 					double rawBaroAlt = 44330.0 * (1.0 - Math.pow(baroHpa / 1013.25, 0.1903));
 					double targetOff = this.lastAltM - rawBaroAlt;
 					baroAltOffsetM = hasBaroOffset ? (baroAltOffsetM * 0.90 + targetOff * 0.10) : targetOff;
 					hasBaroOffset = true;
 					baroLiveAltM = rawBaroAlt + baroAltOffsetM;
+				}
+				// v3.9.8: GPS + Baro Road-Grade Pitch & Vertical Climb/Descent Rate
+				double altNow = (hasBarometer && hasBaroOffset) ? baroLiveAltM : smoothGpsAltM;
+				if (!hasGradeRef) {
+					gradeRefAltM = altNow;
+					gradeRefLat = lat;
+					gradeRefLon = lon;
+					gradeRefMs = nowMs;
+					hasGradeRef = true;
+				} else {
+					double dDistM = haversineKm(gradeRefLat, gradeRefLon, lat, lon) * 1000.0;
+					double dTimeSec = (nowMs - gradeRefMs) / 1000.0;
+					if (liveSpeedKmh < 1.5) {
+						latestGpsGradeDeg *= 0.65;
+						latestGpsClimbMpm *= 0.50;
+						if (!hasBarometer) {
+							climbRateMpm *= 0.45;
+							if (Math.abs(climbRateMpm) < 0.3) climbRateMpm = 0.0;
+						}
+						gradeRefAltM = altNow; gradeRefLat = lat; gradeRefLon = lon; gradeRefMs = nowMs;
+					} else if (dDistM >= 22.0 && dTimeSec >= 1.5 && acc <= 32f) {
+						double dAltM = altNow - gradeRefAltM;
+						double rawGradeDeg = clamp(Math.toDegrees(Math.atan2(dAltM, dDistM)), -30.0, 30.0);
+						double rawGpsClimb = clamp((dAltM / Math.max(0.02, dTimeSec / 60.0)), -60.0, 60.0);
+						latestGpsGradeDeg = latestGpsGradeDeg * 0.55 + rawGradeDeg * 0.45;
+						latestGpsClimbMpm = latestGpsClimbMpm * 0.55 + rawGpsClimb * 0.45;
+						if (gpsFusionEnabled) {
+							if (!hasBarometer) {
+								// Phone without barometer: GPS smoothly drives Climb/Desc indicator!
+								climbRateMpm = climbRateMpm * 0.55 + latestGpsClimbMpm * 0.45;
+							} else {
+								// Phone with barometer: gently fuse GPS vertical rate to kill baro pressure drift!
+								climbRateMpm = climbRateMpm * 0.82 + latestGpsClimbMpm * 0.18;
+							}
+						}
+						gradeRefAltM = altNow; gradeRefLat = lat; gradeRefLon = lon; gradeRefMs = nowMs;
+					} else if (dTimeSec > 10.0) {
+						gradeRefAltM = altNow; gradeRefLat = lat; gradeRefLon = lon; gradeRefMs = nowMs;
+					}
 				}
 			}
 
@@ -2133,6 +2299,10 @@ public final class CockpitTelemetryEngine {
 				o.put("imuEnabled", imuEnabled);
 				o.put("imuMode", imuModeCode);
 				o.put("hasBaro", hasBarometer);
+				o.put("gpsFusionEnabled", gpsFusionEnabled);
+				o.put("gpsGradeDeg", Math.round(latestGpsGradeDeg * 10.0) / 10.0);
+				o.put("gpsLonG", Math.round(latestGpsLonG * 100.0) / 100.0);
+				o.put("gpsLatG", Math.round(latestGpsLatG * 100.0) / 100.0);
 				o.put("accuracy", lastAccuracy);
 				o.put("gpsLive", gpsLive);
 				o.put("timeMs", lastFixWallMs > 0L ? lastFixWallMs : System.currentTimeMillis());
