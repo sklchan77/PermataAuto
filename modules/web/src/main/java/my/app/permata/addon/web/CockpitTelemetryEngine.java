@@ -149,19 +149,41 @@ public final class CockpitTelemetryEngine {
 	private boolean hasHwCompassRot;
 	private boolean hasBarometer;
 
-	// v3.9.6: Gyroscope + Wahba 2D Procrustes Auto-Alignment + ZUPT Auto-Zeroing + Fused EKF Compass
+	// v3.9.7: Startup Static-Dwell 3D Orientation Capture + Micro-Shift Detector + Dynamic-G Decoupling
+	//         + Straight-Cruise Level Observer + Wahba 2D Procrustes + Baro Drift Auto-Zero
 	private final float[] gyroBias = new float[]{0f, 0f, 0f};
 	private long lastGyroNs = 0L;
 	private long lastLinAccNs = 0L;
 	private double yawRateRadSec = 0.0;
 	private double pitchRateDegSec = 0.0;
 	private double rollRateDegSec = 0.0;
+	private double latestGyroMagRadSec = 0.0;
+	private double latestLinAccMagMs2 = 0.0;
 	private double biasLonG = 0.0;
 	private double biasLatG = 0.0;
 	private double fusedHeadingDeg = 292.0;
 	private boolean hasFusedHeading = false;
 	private double magCabinOffsetDeg = 0.0;
 	private boolean hasMagCabinOffset = false;
+
+	// Startup Static-Dwell Orientation Auto-Zeroing (prevents tilted phone mount from causing permanent roll!)
+	private boolean mountStaticLocked = false;
+	private long staticDwellStartMs = 0L;
+	private double staticUpSumX = 0.0;
+	private double staticUpSumY = 0.0;
+	private double staticUpSumZ = 0.0;
+	private int staticUpSamples = 0;
+	private final float[] staticRefUp = new float[]{0f, 0f, 1f};
+	private boolean hasStaticRefUp = false;
+
+	// Micro-Shift / Mount-Slip Detector (2 deg .. 12 deg nudge re-zeroing)
+	private boolean microShiftPending = false;
+	private long microShiftStartMs = 0L;
+	private double microShiftSumX = 0.0;
+	private double microShiftSumY = 0.0;
+	private double microShiftSumZ = 0.0;
+	private int microShiftSamples = 0;
+	private long lastSteadyCruiseNs = 0L;
 
 	// v3.9.6: 2D Kinematic Kalman & Anti-Teleport Trip Filter
 	private boolean hasKalmanPos = false;
@@ -458,10 +480,18 @@ public final class CockpitTelemetryEngine {
 				System.arraycopy(upPhone, 0, zeroUpPhone, 0, 3);
 				hasMountUp = true;
 				hasZeroUp = true;
+				mountStaticLocked = true;
 			} else {
 				hasMountUp = false;
 				hasZeroUp = false;
+				mountStaticLocked = false;
 			}
+			staticDwellStartMs = 0L;
+			staticUpSumX = 0.0; staticUpSumY = 0.0; staticUpSumZ = 0.0; staticUpSamples = 0;
+			hasStaticRefUp = false;
+			microShiftPending = false;
+			microShiftStartMs = 0L;
+			microShiftSamples = 0;
 			mountYawRad = 0.0;
 			mountYawLocked = false;
 			yawSinSum = 0.0;
@@ -474,6 +504,7 @@ public final class CockpitTelemetryEngine {
 			curLatG = 0.0;
 			curLonG = 0.0;
 			curTotalG = 0.0;
+			climbRateMpm = 0.0;
 			biasLonG = 0.0;
 			biasLatG = 0.0;
 			yawRateRadSec = 0.0;
@@ -483,6 +514,7 @@ public final class CockpitTelemetryEngine {
 			fastPushDirty = true;
 		}
 		prefs.edit().remove(KEY_IMU_YAW_RAD).putBoolean(KEY_IMU_YAW_LOCKED, false).apply();
+		Log.i("CockpitTelemetryEngine: [IMU] manual auto-zero & recalibration triggered");
 		pushFastSensorFrameIfVisible();
 	}
 
@@ -564,6 +596,21 @@ public final class CockpitTelemetryEngine {
 	private void stopLocationUpdatesInternal() {
 		mainHandler.removeCallbacks(fastPushLoop);
 		unregisterSensorsInternal();
+		synchronized (lock) {
+			// v3.9.7 fix (Permata_6.log): allow warm-process singleton to cleanly re-evaluate & finalize
+			// persisted/in-RAM trips AND re-run startup static phone-mount auto-zeroing on next car launch!
+			bootRecovered = false;
+			mountStaticLocked = false;
+			staticDwellStartMs = 0L;
+			staticUpSumX = 0.0; staticUpSumY = 0.0; staticUpSumZ = 0.0; staticUpSamples = 0;
+			hasStaticRefUp = false;
+			microShiftPending = false;
+			microShiftStartMs = 0L;
+			microShiftSamples = 0;
+			lastGyroNs = 0L;
+			lastLinAccNs = 0L;
+			lastSteadyCruiseNs = 0L;
+		}
 		if (!locationUpdatesActive) return;
 		locationUpdatesActive = false;
 		mainHandler.removeCallbacks(dwellWatchdog);
@@ -684,7 +731,12 @@ public final class CockpitTelemetryEngine {
 			if (hpa > 300.0 && hpa < 1100.0) {
 				synchronized (lock) {
 					hasBarometer = true;
-					baroHpa = (baroHpa <= 0.0) ? hpa : (baroHpa * 0.86 + hpa * 0.14);
+					// Reject sudden cabin AC / door-slam pressure spikes (> 0.65 hPa jump)
+					if (baroHpa > 300.0 && Math.abs(hpa - baroHpa) > 0.65) {
+						baroHpa = baroHpa * 0.96 + hpa * 0.04;
+					} else {
+						baroHpa = (baroHpa <= 0.0) ? hpa : (baroHpa * 0.86 + hpa * 0.14);
+					}
 					double rawBaroAlt = 44330.0 * (1.0 - Math.pow(baroHpa / 1013.25, 0.1903));
 					if (!hasBaroOffset) {
 						baroAltOffsetM = lastAltM - rawBaroAlt;
@@ -697,7 +749,13 @@ public final class CockpitTelemetryEngine {
 					} else if ((nowMs - lastClimbSampleMs) >= 1200L) {
 						double dtMin = (nowMs - lastClimbSampleMs) / 60000.0;
 						double rate = (baroLiveAltM - lastClimbAltM) / Math.max(0.01, dtMin);
-						climbRateMpm = climbRateMpm * 0.62 + clamp(rate, -60.0, 60.0) * 0.38;
+						if (liveSpeedKmh < 1.5) {
+							// Auto-zero barometric thermal drift when car is parked!
+							climbRateMpm *= 0.45;
+							if (Math.abs(climbRateMpm) < 0.3) climbRateMpm = 0.0;
+						} else {
+							climbRateMpm = climbRateMpm * 0.62 + clamp(rate, -60.0, 60.0) * 0.38;
+						}
 						lastClimbAltM = baroLiveAltM;
 						lastClimbSampleMs = nowMs;
 					}
@@ -707,7 +765,7 @@ public final class CockpitTelemetryEngine {
 			return;
 		}
 
-		// v3.9.6: 50 Hz Gyroscope — Vehicle Yaw-Rate, Pitch/Roll Rate, ZUPT Bias Tracking & Continuous Heading Integration
+		// v3.9.7: 50 Hz Gyroscope — Vehicle Yaw-Rate, Pitch/Roll Rate, ZUPT Bias Tracking & Continuous Heading
 		if (type == Sensor.TYPE_GYROSCOPE && event.values.length >= 3) {
 			long tsNs = event.timestamp;
 			synchronized (lock) {
@@ -719,22 +777,38 @@ public final class CockpitTelemetryEngine {
 				float gy = event.values[1];
 				float gz = event.values[2];
 				double gMag = Math.sqrt(gx * gx + gy * gy + gz * gz);
+				latestGyroMagRadSec = latestGyroMagRadSec * 0.65 + gMag * 0.35;
 
-				if (!phoneDisturbed && liveSpeedKmh < 1.2 && gMag < 0.06) {
-					gyroBias[0] = gyroBias[0] * 0.985f + gx * 0.015f;
-					gyroBias[1] = gyroBias[1] * 0.985f + gy * 0.015f;
-					gyroBias[2] = gyroBias[2] * 0.985f + gz * 0.015f;
+				// ZUPT Gyro Bias Tracking when phone is stationary & calm
+				if (!phoneDisturbed && liveSpeedKmh < 1.5 && gMag < 0.065) {
+					gyroBias[0] = gyroBias[0] * 0.98f + gx * 0.02f;
+					gyroBias[1] = gyroBias[1] * 0.98f + gy * 0.02f;
+					gyroBias[2] = gyroBias[2] * 0.98f + gz * 0.02f;
 				}
 
 				double wx = gx - gyroBias[0];
 				double wy = gy - gyroBias[1];
 				double wz = gz - gyroBias[2];
+				double calMag = Math.sqrt(wx * wx + wy * wy + wz * wz);
+
+				// Sudden hand-pickup / twist detector (> 1.45 rad/s angular rate)
+				if (calMag > 1.45 && liveSpeedKmh < 12.0) {
+					phoneDisturbed = true;
+					disturbedUntilMs = nowMs + 1600L;
+					stableSinceMs = 0L;
+					mountStaticLocked = false;
+					staticDwellStartMs = 0L;
+					staticUpSumX = 0.0; staticUpSumY = 0.0; staticUpSumZ = 0.0; staticUpSamples = 0;
+					imuModeCode = 0;
+				}
 
 				if (hasUpPhone && !phoneDisturbed) {
-					double rawYawRate = -(wx * upPhone[0] + wy * upPhone[1] + wz * upPhone[2]);
+					double[] refUp = hasZeroUp ? new double[]{zeroUpPhone[0], zeroUpPhone[1], zeroUpPhone[2]}
+							: new double[]{upPhone[0], upPhone[1], upPhone[2]};
+					double rawYawRate = -(wx * refUp[0] + wy * refUp[1] + wz * refUp[2]);
 					yawRateRadSec = yawRateRadSec * 0.72 + rawYawRate * 0.28;
 
-					double[] basis = computeHorizontalBasis(zeroUpPhone);
+					double[] basis = computeHorizontalBasis(hasZeroUp ? zeroUpPhone : upPhone);
 					double c = Math.cos(mountYawRad);
 					double s = Math.sin(mountYawRad);
 					double fx = basis[0] * c + basis[3] * s;
@@ -757,16 +831,18 @@ public final class CockpitTelemetryEngine {
 					if (Math.abs(dYawDeg) < 25.0) {
 						fusedHeadingDeg = wrap360(fusedHeadingDeg + dYawDeg);
 						if (hasHwCompassVal && liveSpeedKmh < 10.0) {
-							double calMag = wrap360(hwCompassDeg + (hasMagCabinOffset ? magCabinOffsetDeg : 0.0));
-							double magErr = wrap180(calMag - fusedHeadingDeg);
+							double calCompass = wrap360(hwCompassDeg + (hasMagCabinOffset ? magCabinOffsetDeg : 0.0));
+							double magErr = wrap180(calCompass - fusedHeadingDeg);
 							fusedHeadingDeg = wrap360(fusedHeadingDeg + magErr * (0.035 * Math.min(1.0, dt * 50.0)));
 						}
 						liveHeading = fusedHeadingDeg;
 						fastPushDirty = true;
 					}
 
-					curPitchDeg = clamp(curPitchDeg + pitchRateDegSec * dt * 0.65, -30.0, 30.0);
-					curRollDeg = clamp(curRollDeg + rollRateDegSec * dt * 0.65, -30.0, 30.0);
+					if (mountStaticLocked) {
+						curPitchDeg = clamp(curPitchDeg + pitchRateDegSec * dt * 0.65, -30.0, 30.0);
+						curRollDeg = clamp(curRollDeg + rollRateDegSec * dt * 0.65, -30.0, 30.0);
+					}
 				}
 			}
 			return;
@@ -805,6 +881,7 @@ public final class CockpitTelemetryEngine {
 			return;
 		}
 
+		// v3.9.7: Startup Static-Dwell Orientation Auto-Zeroing + Micro-Shift Re-Zero + Straight-Cruise Leveling
 		if (type == Sensor.TYPE_GAME_ROTATION_VECTOR) {
 			try {
 				SensorManager.getRotationMatrixFromVector(rotMatGame, event.values);
@@ -813,60 +890,168 @@ public final class CockpitTelemetryEngine {
 				if (norm > 0.01f) {
 					ux /= norm; uy /= norm; uz /= norm;
 				}
+				long tsNs = event.timestamp;
 				synchronized (lock) {
 					upPhone[0] = ux; upPhone[1] = uy; upPhone[2] = uz;
 					hasUpPhone = true;
-					if (!hasMountUp) {
-						System.arraycopy(upPhone, 0, mountUpPhone, 0, 3);
-						hasMountUp = true;
-					}
-					if (!hasZeroUp) {
-						System.arraycopy(upPhone, 0, zeroUpPhone, 0, 3);
-						hasZeroUp = true;
-					}
-					double dotMount = clamp(ux * mountUpPhone[0] + uy * mountUpPhone[1] + uz * mountUpPhone[2], -1.0, 1.0);
-					double tiltDiffDeg = Math.toDegrees(Math.acos(dotMount));
-					if (tiltDiffDeg > 14.0) {
-						phoneDisturbed = true;
-						disturbedUntilMs = nowMs + 2200L;
-						stableSinceMs = 0L;
-						imuModeCode = 0;
-					} else if (phoneDisturbed) {
-						if (nowMs >= disturbedUntilMs) {
-							if (stableSinceMs == 0L) {
-								stableSinceMs = nowMs;
-								System.arraycopy(upPhone, 0, mountUpPhone, 0, 3);
-							} else if ((nowMs - stableSinceMs) >= 2200L) {
-								phoneDisturbed = false;
-								System.arraycopy(upPhone, 0, mountUpPhone, 0, 3);
-								System.arraycopy(upPhone, 0, zeroUpPhone, 0, 3);
-								hasZeroUp = true;
-								mountYawLocked = false;
-								yawSinSum = 0.0; yawCosSum = 0.0; yawAlignSamples = 0;
-								biasLonG = 0.0; biasLatG = 0.0;
-								imuModeCode = imuEnabled ? 1 : 0;
+
+					// -----------------------------------------------------------------
+					// PHASE A: STARTUP STATIC-DWELL AUTO-ZEROING (ANY MOUNT ANGLE!)
+					// Waits for user to place phone statically for 1.5s, then averages
+					// exact gravity vector -> 0.0 deg Pitch & 0.0 deg Roll guaranteed!
+					// -----------------------------------------------------------------
+					if (!mountStaticLocked) {
+						boolean calm = (!hasHwGyro || latestGyroMagRadSec < 0.075) && latestLinAccMagMs2 < 0.65;
+						if (!hasStaticRefUp) {
+							staticRefUp[0] = ux; staticRefUp[1] = uy; staticRefUp[2] = uz;
+							hasStaticRefUp = true;
+							staticDwellStartMs = nowMs;
+							staticUpSumX = ux; staticUpSumY = uy; staticUpSumZ = uz;
+							staticUpSamples = 1;
+						} else {
+							double dotRef = clamp(ux * staticRefUp[0] + uy * staticRefUp[1] + uz * staticRefUp[2], -1.0, 1.0);
+							double deltaRefDeg = Math.toDegrees(Math.acos(dotRef));
+							if (calm && deltaRefDeg < 1.2) {
+								staticUpSumX += ux;
+								staticUpSumY += uy;
+								staticUpSumZ += uz;
+								staticUpSamples++;
+								// Slowly track ref inside dwell window
+								staticRefUp[0] = staticRefUp[0] * 0.9f + ux * 0.1f;
+								staticRefUp[1] = staticRefUp[1] * 0.9f + uy * 0.1f;
+								staticRefUp[2] = staticRefUp[2] * 0.9f + uz * 0.1f;
+								if ((nowMs - staticDwellStartMs) >= 1500L && staticUpSamples >= 8) {
+									double sn = Math.sqrt(staticUpSumX * staticUpSumX + staticUpSumY * staticUpSumY + staticUpSumZ * staticUpSumZ);
+									if (sn > 0.01) {
+										float axU = (float) (staticUpSumX / sn);
+										float ayU = (float) (staticUpSumY / sn);
+										float azU = (float) (staticUpSumZ / sn);
+										mountUpPhone[0] = axU; mountUpPhone[1] = ayU; mountUpPhone[2] = azU;
+										zeroUpPhone[0] = axU; zeroUpPhone[1] = ayU; zeroUpPhone[2] = azU;
+										hasMountUp = true;
+										hasZeroUp = true;
+										mountStaticLocked = true;
+										phoneDisturbed = false;
+										curPitchDeg = 0.0;
+										curRollDeg = 0.0;
+										imuModeCode = imuEnabled ? (mountYawLocked ? 2 : 1) : 0;
+										Log.i("CockpitTelemetryEngine: [IMU] startup static-dwell auto-zero locked (samples=" + staticUpSamples + ")");
+									}
+								}
+							} else {
+								// Phone still being handled/placed — reset static dwell window cleanly
+								staticRefUp[0] = ux; staticRefUp[1] = uy; staticRefUp[2] = uz;
+								staticDwellStartMs = nowMs;
+								staticUpSumX = ux; staticUpSumY = uy; staticUpSumZ = uz;
+								staticUpSamples = 1;
 							}
 						}
-					} else {
-						mountUpPhone[0] = mountUpPhone[0] * 0.996f + ux * 0.004f;
-						mountUpPhone[1] = mountUpPhone[1] * 0.996f + uy * 0.004f;
-						mountUpPhone[2] = mountUpPhone[2] * 0.996f + uz * 0.004f;
-						float mn = (float) Math.sqrt(mountUpPhone[0]*mountUpPhone[0] + mountUpPhone[1]*mountUpPhone[1] + mountUpPhone[2]*mountUpPhone[2]);
-						if (mn > 0.01f) { mountUpPhone[0] /= mn; mountUpPhone[1] /= mn; mountUpPhone[2] /= mn; }
+						// While waiting for static lock, keep Pitch/Roll cleanly at 0.0 instead of false tilt!
+						if (!mountStaticLocked) {
+							if (!hasMountUp) { System.arraycopy(upPhone, 0, mountUpPhone, 0, 3); hasMountUp = true; }
+							if (!hasZeroUp) { System.arraycopy(upPhone, 0, zeroUpPhone, 0, 3); hasZeroUp = true; }
+							curPitchDeg *= 0.7;
+							curRollDeg *= 0.7;
+							fastPushDirty = true;
+							return;
+						}
+					}
 
-						double dotZero = clamp(ux * zeroUpPhone[0] + uy * zeroUpPhone[1] + uz * zeroUpPhone[2], -1.0, 1.0);
-						double zeroDiffDeg = Math.toDegrees(Math.acos(dotZero));
-						if (liveSpeedKmh < 1.2 && Math.abs(yawRateRadSec) < 0.03 && zeroDiffDeg < 3.5) {
-							zeroUpPhone[0] = zeroUpPhone[0] * 0.992f + ux * 0.008f;
-							zeroUpPhone[1] = zeroUpPhone[1] * 0.992f + uy * 0.008f;
-							zeroUpPhone[2] = zeroUpPhone[2] * 0.992f + uz * 0.008f;
+					// -----------------------------------------------------------------
+					// PHASE B: LARGE DISTURBANCE / RE-MOUNT DETECTOR (> 12 deg shift)
+					// -----------------------------------------------------------------
+					double dotMount = clamp(ux * mountUpPhone[0] + uy * mountUpPhone[1] + uz * mountUpPhone[2], -1.0, 1.0);
+					double tiltDiffDeg = Math.toDegrees(Math.acos(dotMount));
+					if (tiltDiffDeg > 12.0) {
+						phoneDisturbed = true;
+						disturbedUntilMs = nowMs + 1800L;
+						stableSinceMs = 0L;
+						mountStaticLocked = false;
+						hasStaticRefUp = false;
+						staticDwellStartMs = 0L;
+						staticUpSamples = 0;
+						mountYawLocked = false;
+						yawSinSum = 0.0; yawCosSum = 0.0; yawAlignSamples = 0;
+						biasLonG = 0.0; biasLatG = 0.0;
+						imuModeCode = 0;
+						Log.i("CockpitTelemetryEngine: [IMU] phone re-mount detected (" + String.format(Locale.US, "%.1f", tiltDiffDeg) + " deg) -> re-running static auto-zero");
+						return;
+					}
+
+					// Slow mount envelope tracking
+					mountUpPhone[0] = mountUpPhone[0] * 0.996f + ux * 0.004f;
+					mountUpPhone[1] = mountUpPhone[1] * 0.996f + uy * 0.004f;
+					mountUpPhone[2] = mountUpPhone[2] * 0.996f + uz * 0.004f;
+					float mn = (float) Math.sqrt(mountUpPhone[0]*mountUpPhone[0] + mountUpPhone[1]*mountUpPhone[1] + mountUpPhone[2]*mountUpPhone[2]);
+					if (mn > 0.01f) { mountUpPhone[0] /= mn; mountUpPhone[1] /= mn; mountUpPhone[2] /= mn; }
+
+					// -----------------------------------------------------------------
+					// PHASE C: CONTINUOUS ADAPTIVE AUTO-ZEROING (ZUPT + MICRO-SHIFT + STRAIGHT CRUISE)
+					// Eliminates permanent roll/pitch from tilted mount slip or sloped driveway!
+					// -----------------------------------------------------------------
+					double dotZero = clamp(ux * zeroUpPhone[0] + uy * zeroUpPhone[1] + uz * zeroUpPhone[2], -1.0, 1.0);
+					double zeroDiffDeg = Math.toDegrees(Math.acos(dotZero));
+					boolean isParkedSteady = (liveSpeedKmh < 1.5 && (!hasHwGyro || latestGyroMagRadSec < 0.055) && latestLinAccMagMs2 < 0.45);
+					boolean isStraightCruise = (liveSpeedKmh >= 18.0 && Math.abs(yawRateRadSec) < 0.022
+							&& Math.abs(curLonG) < 0.055 && Math.abs(curLatG) < 0.055 && Math.abs(climbRateMpm) < 4.5);
+
+					if (isParkedSteady && zeroDiffDeg < 11.5) {
+						// Smart Micro-Shift / Parked Level Re-Zero:
+						// If resting offset is 1.5..11.5 deg and stays calm for 2.0s, smoothly zero it!
+						if (zeroDiffDeg >= 1.5) {
+							if (!microShiftPending) {
+								microShiftPending = true;
+								microShiftStartMs = nowMs;
+								microShiftSumX = ux; microShiftSumY = uy; microShiftSumZ = uz;
+								microShiftSamples = 1;
+							} else {
+								microShiftSumX += ux; microShiftSumY += uy; microShiftSumZ += uz;
+								microShiftSamples++;
+								if ((nowMs - microShiftStartMs) >= 2000L && microShiftSamples >= 10) {
+									double msn = Math.sqrt(microShiftSumX*microShiftSumX + microShiftSumY*microShiftSumY + microShiftSumZ*microShiftSumZ);
+									if (msn > 0.01) {
+										// Smoothly blend zeroUpPhone toward the settled resting orientation
+										float tx = (float) (microShiftSumX / msn);
+										float ty = (float) (microShiftSumY / msn);
+										float tz = (float) (microShiftSumZ / msn);
+										zeroUpPhone[0] = zeroUpPhone[0] * 0.72f + tx * 0.28f;
+										zeroUpPhone[1] = zeroUpPhone[1] * 0.72f + ty * 0.28f;
+										zeroUpPhone[2] = zeroUpPhone[2] * 0.72f + tz * 0.28f;
+										float zn = (float) Math.sqrt(zeroUpPhone[0]*zeroUpPhone[0] + zeroUpPhone[1]*zeroUpPhone[1] + zeroUpPhone[2]*zeroUpPhone[2]);
+										if (zn > 0.01f) { zeroUpPhone[0] /= zn; zeroUpPhone[1] /= zn; zeroUpPhone[2] /= zn; }
+									}
+								}
+							}
+						} else {
+							microShiftPending = false;
+							microShiftSamples = 0;
+							// Sub-1.5 deg fine ZUPT trim
+							zeroUpPhone[0] = zeroUpPhone[0] * 0.985f + ux * 0.015f;
+							zeroUpPhone[1] = zeroUpPhone[1] * 0.985f + uy * 0.015f;
+							zeroUpPhone[2] = zeroUpPhone[2] * 0.985f + uz * 0.015f;
 							float zn = (float) Math.sqrt(zeroUpPhone[0]*zeroUpPhone[0] + zeroUpPhone[1]*zeroUpPhone[1] + zeroUpPhone[2]*zeroUpPhone[2]);
 							if (zn > 0.01f) { zeroUpPhone[0] /= zn; zeroUpPhone[1] /= zn; zeroUpPhone[2] /= zn; }
 						}
-
-						updatePitchAndRollLocked(ux, uy, uz);
-						fastPushDirty = true;
+					} else {
+						microShiftPending = false;
+						microShiftSamples = 0;
+						if (isStraightCruise && zeroDiffDeg < 12.0) {
+							// Straight-line steady cruise level observer (tau ~ 9s): cancels any driveway-slope startup tilt!
+							double dtCruise = (lastSteadyCruiseNs > 0L) ? clamp((tsNs - lastSteadyCruiseNs) * 1e-9, 0.005, 0.12) : 0.02;
+							lastSteadyCruiseNs = tsNs;
+							float cAlpha = (float) (1.0 - Math.exp(-dtCruise / 9.0));
+							zeroUpPhone[0] = zeroUpPhone[0] * (1f - cAlpha) + ux * cAlpha;
+							zeroUpPhone[1] = zeroUpPhone[1] * (1f - cAlpha) + uy * cAlpha;
+							zeroUpPhone[2] = zeroUpPhone[2] * (1f - cAlpha) + uz * cAlpha;
+							float zn = (float) Math.sqrt(zeroUpPhone[0]*zeroUpPhone[0] + zeroUpPhone[1]*zeroUpPhone[1] + zeroUpPhone[2]*zeroUpPhone[2]);
+							if (zn > 0.01f) { zeroUpPhone[0] /= zn; zeroUpPhone[1] /= zn; zeroUpPhone[2] /= zn; }
+						} else {
+							lastSteadyCruiseNs = 0L;
+						}
 					}
+
+					updatePitchAndRollLocked(ux, uy, uz);
+					fastPushDirty = true;
 				}
 			} catch (Exception ignored) {
 			}
@@ -893,17 +1078,21 @@ public final class CockpitTelemetryEngine {
 				if (!imuEnabled || !hasUpPhone) return;
 				double dt = (lastLinAccNs > 0L) ? clamp((tsNs - lastLinAccNs) * 1e-9, 0.004, 0.12) : 0.02;
 				lastLinAccNs = tsNs;
+				double aMag = Math.sqrt(ax * ax + ay * ay + az * az);
+				latestLinAccMagMs2 = latestLinAccMagMs2 * 0.72 + aMag * 0.28;
 
-				double[] basis = computeHorizontalBasis(upPhone);
+				// Project linear acceleration into true horizontal plane perpendicular to calibrated gravity axis
+				float[] refUp = hasZeroUp ? zeroUpPhone : upPhone;
+				double[] basis = computeHorizontalBasis(refUp);
 				double aFwd0 = ax * basis[0] + ay * basis[1] + az * basis[2];
 				double aRight0 = ax * basis[3] + ay * basis[4] + az * basis[5];
-				double aUp = ax * upPhone[0] + ay * upPhone[1] + az * upPhone[2];
+				double aUp = ax * refUp[0] + ay * refUp[1] + az * refUp[2];
 
 				double alphaRaw = 1.0 - Math.exp(-dt / 0.075);
 				rawHorizFwd0 += (aFwd0 - rawHorizFwd0) * alphaRaw;
 				rawHorizRight0 += (aRight0 - rawHorizRight0) * alphaRaw;
 
-				if (!phoneDisturbed) {
+				if (!phoneDisturbed && mountStaticLocked) {
 					double vSq = (liveSpeedKmh < 1.5) ? 0.0 : Math.min(25.0, aUp * aUp);
 					double alphaRms = 1.0 - Math.exp(-dt / 0.22);
 					vertRmsSq += (vSq - vertRmsSq) * alphaRms;
@@ -911,8 +1100,8 @@ public final class CockpitTelemetryEngine {
 					curRoughness = clamp((rms / 3.2) * 100.0, 0.0, 100.0);
 				}
 
-				if (phoneDisturbed) {
-					imuModeCode = 0;
+				if (phoneDisturbed || !mountStaticLocked) {
+					imuModeCode = phoneDisturbed ? 0 : 1;
 					return;
 				}
 
@@ -923,18 +1112,18 @@ public final class CockpitTelemetryEngine {
 					double rawLonG = clamp((rawHorizFwd0 * c + rawHorizRight0 * s) / 9.81, -1.10, 1.10);
 					double rawLatG = clamp((-rawHorizFwd0 * s + rawHorizRight0 * c) / 9.81, -1.10, 1.10);
 
-					boolean isStationary = (liveSpeedKmh < 1.2 && Math.abs(yawRateRadSec) < 0.045);
-					if (isStationary && Math.abs(rawLonG) < 0.18 && Math.abs(rawLatG) < 0.18) {
-						double bAlpha = 1.0 - Math.exp(-dt / 1.4);
+					boolean isStationary = (liveSpeedKmh < 1.5 && Math.abs(yawRateRadSec) < 0.045);
+					if (isStationary && Math.abs(rawLonG) < 0.22 && Math.abs(rawLatG) < 0.22) {
+						double bAlpha = 1.0 - Math.exp(-dt / 1.1);
 						biasLonG += (rawLonG - biasLonG) * bAlpha;
 						biasLatG += (rawLatG - biasLatG) * bAlpha;
-					} else if (liveSpeedKmh >= 15.0 && Math.abs(yawRateRadSec) < 0.018 && Math.abs(rawLonG - biasLonG) < 0.05 && Math.abs(rawLatG - biasLatG) < 0.05) {
-						double cAlpha = 1.0 - Math.exp(-dt / 14.0);
+					} else if (liveSpeedKmh >= 15.0 && Math.abs(yawRateRadSec) < 0.018 && Math.abs(rawLonG - biasLonG) < 0.055 && Math.abs(rawLatG - biasLatG) < 0.055) {
+						double cAlpha = 1.0 - Math.exp(-dt / 10.0);
 						biasLonG += (rawLonG - biasLonG) * cAlpha;
 						biasLatG += (rawLatG - biasLatG) * cAlpha;
 					}
-					biasLonG = clamp(biasLonG, -0.22, 0.22);
-					biasLatG = clamp(biasLatG, -0.22, 0.22);
+					biasLonG = clamp(biasLonG, -0.25, 0.25);
+					biasLatG = clamp(biasLatG, -0.25, 0.25);
 
 					double lonG = clamp(rawLonG - biasLonG, -0.95, 0.95);
 					double latG = clamp(rawLatG - biasLatG, -0.95, 0.95);
@@ -942,7 +1131,7 @@ public final class CockpitTelemetryEngine {
 					if (hasHwGyro && liveSpeedKmh >= 8.0) {
 						double vMs = liveSpeedKmh / 3.6;
 						double kinLatG = clamp((vMs * yawRateRadSec) / 9.81, -0.95, 0.95);
-						double wKin = clamp((liveSpeedKmh - 8.0) / 32.0, 0.0, 0.38);
+						double wKin = clamp((liveSpeedKmh - 8.0) / 32.0, 0.0, 0.42);
 						latG = latG * (1.0 - wKin) + kinLatG * wKin;
 					}
 
@@ -950,7 +1139,7 @@ public final class CockpitTelemetryEngine {
 					curLonG += (lonG - curLonG) * gAlpha;
 					curLatG += (latG - curLatG) * gAlpha;
 					if (isStationary) {
-						double zDecay = Math.exp(-dt / 0.45);
+						double zDecay = Math.exp(-dt / 0.40);
 						curLonG *= zDecay;
 						curLatG *= zDecay;
 					}
@@ -998,7 +1187,9 @@ public final class CockpitTelemetryEngine {
 		double sinRoll = clamp(ux * rx + uy * ry + uz * rz, -0.5, 0.5);
 		double rawPitch = clamp(Math.toDegrees(Math.asin(sinPitch)), -30.0, 30.0);
 		double rawRoll = clamp(Math.toDegrees(Math.asin(sinRoll)), -30.0, 30.0);
-		double gBlend = hasHwGyro ? 0.12 : 0.20;
+		// Dynamic-G Decoupling: lower gravity blend during strong cornering/braking so centrifugal force never causes fake roll
+		boolean highDynG = (curTotalG > 0.14 || Math.abs(yawRateRadSec) > 0.09);
+		double gBlend = hasHwGyro ? (highDynG ? 0.03 : 0.12) : (highDynG ? 0.06 : 0.20);
 		curPitchDeg = clamp(curPitchDeg * (1.0 - gBlend) + rawPitch * gBlend, -30.0, 30.0);
 		curRollDeg = clamp(curRollDeg * (1.0 - gBlend) + rawRoll * gBlend, -30.0, 30.0);
 	}
@@ -1305,6 +1496,7 @@ public final class CockpitTelemetryEngine {
 							if (!mountYawLocked) {
 								mountYawLocked = true;
 								imuModeCode = 2;
+								Log.i("CockpitTelemetryEngine: [IMU] 3D Wahba mount-yaw locked (" + String.format(Locale.US, "%.1f", Math.toDegrees(mountYawRad)) + " deg)");
 							}
 							if (yawAlignSamples <= 6 || (yawAlignSamples % 8 == 0)) {
 								prefs.edit()
@@ -1446,6 +1638,7 @@ public final class CockpitTelemetryEngine {
 						tripPoints.add(new double[]{lat, lon});
 					}
 					checkpointActiveTripLocked(true);
+					Log.i("CockpitTelemetryEngine: [TRIP] confirmed active trip " + activeTripId + " from " + tripStartPlace);
 				} else if (armLowSpeedSec >= 16.0) {
 					resetTripLocked(lat, lon, placeNow);
 				}
@@ -1701,6 +1894,24 @@ public final class CockpitTelemetryEngine {
 		synchronized (lock) {
 			if (bootRecovered) return;
 			bootRecovered = true;
+
+			// v3.9.7 fix (Permata_6.log): if the singleton stayed alive in RAM across a car->phone
+			// or car->park->car session gap, finalize stale in-RAM driving trip immediately!
+			if ("driving".equals(tripState)) {
+				long inRamAgeMs = (lastFixWallMs > 0L) ? (System.currentTimeMillis() - lastFixWallMs) : 0L;
+				boolean inRamStale = inRamAgeMs >= 45_000L || (lastSpeedKmh < 5.0 && inRamAgeMs >= 10_000L);
+				if (inRamStale) {
+					if (tripKm >= 0.15 && tripSec >= 15.0) {
+						Log.i("CockpitTelemetryEngine: [TRIP] warm-resume auto-finalizing stale in-RAM trip " + activeTripId + " (age=" + (inRamAgeMs / 1000L) + "s)");
+						finalizeActiveTripLocked(true);
+					} else {
+						resetTripLocked(lastLat, lastLon, cachedPlaceName);
+					}
+					return;
+				}
+				return; // Recent active trip still valid in RAM
+			}
+
 			String raw = prefs.getString(KEY_NATIVE_ACTIVE_TRIP, "");
 			if (raw == null || raw.isEmpty()) return;
 			try {
@@ -1757,6 +1968,7 @@ public final class CockpitTelemetryEngine {
 		JSONObject rec = buildTripRecordLocked(isAutoSave, false);
 		if (rec != null) {
 			enqueueCompletedTripLocked(rec);
+			Log.i("CockpitTelemetryEngine: [TRIP] finalized " + rec.optString("id") + " (" + rec.optDouble("distKm") + " km, " + rec.optInt("durationMin") + "m, auto=" + isAutoSave + ")");
 		}
 		resetTripLocked(lastLat, lastLon, cachedPlaceName);
 		return rec;
