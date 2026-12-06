@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.6","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.6 (Pure HTML Hot-Update for Bridge API v4, plus optional native CockpitTelemetryEngine.java): 1) Critically-damped linear 60 fps vehicle-dynamics physics & smart auto-zeroing for G-Force, Pitch/Roll (+/-30 deg), Desc/Clb (+/-60 m/m), and X/Y/Z with zero rigid pausing; 2) Angular-velocity-predictive linear compass algorithm + dynamic Turn-Rate bar on 3D Half-Cut Compass & G-Dial; 3) Visual-candy min/max edge-labeled reactive color bars across G-Dial, Compass, IHU sensor cards, Weather metrics & Drive stats; 4) Smart kinematic Point A to Point B Trip Log spike-removal sanitizer & smooth Catmull-Rom road curves."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.7","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.7 (Pure HTML Hot-Update for Bridge API v4, plus optional native CockpitTelemetryEngine_v3.9.7.java): 1) Warm-process Trip Log auto-finalization fix discovered from Permata_6.log; 2) Startup static-dwell 3D orientation auto-zeroing + micro-shift detector + continuous straight-cruise level auto-zeroing for Roll/Pitch (+/-30 deg), Accel/Brake (+/-1G) and Climb/Desc (+/-60 m/m); 3) Click on G-Force mini-card (in both Vehicle & Care and Drive & Telemetry) opens dedicated live G-Force Details Page; 4) Full standalone Font Size (50%-200%, 2% steps below 100%, 4% steps above 100%), Font Type (12 families) and Font Style (8 styles) settings for every Cockpit Element Card, every Mini-Card and every individual Text Field."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -66,6 +66,7 @@
       --fs-modal-dialogs: 1;
       --fs-vehicle: 1;
       --fs-modal-vehicle: 1;
+      --fs-modal-gforce: 1;
       --page-fs: 1;
 
       /* Cockpit Backdrop Opacity & Adjustable Grid Gaps */
@@ -4913,6 +4914,184 @@
       background: rgba(15, 23, 42, 0.06);
       border-color: rgba(15, 23, 42, 0.14);
     }
+
+    /* v3.9.7: Dedicated G-Force Details Modal & Full Per-Field Typography Studio */
+    #gforceModal { z-index: 445; }
+    .gf-hero-grid {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 16px;
+      align-items: center;
+    }
+    @media (max-width: 720px) {
+      .gf-hero-grid { grid-template-columns: 1fr; justify-items: center; }
+    }
+    .gf-dial-stage {
+      width: min(290px, 76vw);
+      height: min(290px, 76vw);
+      aspect-ratio: 1 / 1;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .gf-dial-stage svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.65));
+    }
+    .gf-bar-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    @media (max-width: 620px) {
+      .gf-bar-grid { grid-template-columns: 1fr; }
+    }
+    .gf-bar-card {
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 13px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .gf-bar-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .gf-bar-title {
+      font-size: calc(10.5px * var(--page-fs));
+      font-weight: 800;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .gf-bar-val {
+      font-size: calc(14px * var(--page-fs));
+      font-weight: 900;
+      color: var(--text-primary);
+    }
+    .gf-scene-strip {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .gf-scene-strip::-webkit-scrollbar { height: 4px; }
+    .gf-scene-strip::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.3); border-radius: 99px; }
+
+    /* v3.9.7: Typography Studio (50%-200% Font Size + Font Type + Font Style per Card / Mini-Card / Field) */
+    .typo-scope-tabs {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .typo-scope-btn {
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      font-size: calc(11.5px * var(--page-fs));
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.14s ease;
+    }
+    .typo-scope-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--text-primary); }
+    .typo-scope-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+      box-shadow: 0 0 12px var(--accent-glow);
+    }
+    .typo-group-box {
+      border-radius: 13px;
+      background: rgba(255, 255, 255, 0.032);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .typo-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 11px;
+      background: rgba(6, 10, 18, 0.44);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .typo-row.is-custom {
+      border-color: var(--accent-border);
+      background: rgba(56, 189, 248, 0.07);
+    }
+    .typo-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .typo-row-ctrls {
+      display: grid;
+      grid-template-columns: minmax(165px, 1.35fr) minmax(120px, 1fr) minmax(115px, 1fr) auto;
+      gap: 7px;
+      align-items: center;
+    }
+    @media (max-width: 640px) {
+      .typo-row-ctrls { grid-template-columns: 1fr 1fr; }
+    }
+    .typo-size-ctrl {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .typo-sel {
+      height: 32px;
+      padding: 0 8px;
+      border-radius: 8px;
+      background: rgba(6, 10, 18, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-primary);
+      font-size: calc(11.5px * var(--page-fs));
+      font-weight: 700;
+      width: 100%;
+      outline: none;
+    }
+    .typo-sel option { background: #0d1424; color: #f4f7fc; }
+    .typo-preview-chip {
+      padding: 2px 8px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: var(--text-primary);
+      font-size: 11px;
+      white-space: nowrap;
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body.theme-light .gf-bar-card,
+    body.theme-light .typo-group-box,
+    body.theme-light .typo-row {
+      background: rgba(15, 23, 42, 0.055);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
+    body.theme-light .typo-sel {
+      background: rgba(255, 255, 255, 0.92);
+      border-color: rgba(15, 23, 42, 0.18);
+      color: #0f172a;
+    }
     .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-k,
     .mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-pct {
       font-size: calc(9px * var(--mc-scale) * var(--fs-overall) * var(--fs-vehicle)) !important;
@@ -5454,6 +5633,27 @@
           </div>
 
           <input type="file" id="masterPresetImportInput" accept=".json,application/json" style="display:none;">
+
+          <!-- ===============================================================
+               MODAL 13: DEDICATED G-FORCE & MOTION DYNAMICS DETAILS PAGE
+               =============================================================== -->
+          <div class="modal-backdrop" id="gforceModal" role="dialog" aria-modal="true">
+            <div class="modal-box">
+              <div class="modal-content-layer">
+                <div class="modal-head">
+                  <div>
+                    <h2 class="modal-title">🎯 G-Force &amp; Motion Dynamics Telemetry</h2>
+                    <div class="modal-sub">Live 3D Flight Horizon (±30° Pitch/Roll), Braking/Accel (±1G), Climb/Desc (±60) &amp; Smart Auto-Zero Calibration</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="modal-quick-fs" id="gforceModalQuickFs"></div>
+                    <button type="button" class="close-btn" data-close="gforceModal">✕</button>
+                  </div>
+                </div>
+                <div class="modal-body" id="gforceModalBody"></div>
+              </div>
+            </div>
+          </div>
 
           <!-- FLOATING LIVE LAYOUT EDIT HUD -->
           <div class="matrix-edit-hud" id="matrixEditHud" role="toolbar" aria-label="Live Layout Edit Controls">
@@ -6685,8 +6885,10 @@
           modal_settings: 100,
           modal_dialogs: 100,
           vehicle: 100,
-          modal_vehicle: 100
+          modal_vehicle: 100,
+          modal_gforce: 100
         },
+        typo: {},
         layout: JSON.parse(JSON.stringify(MATRIX_PRESETS[0].layout)),
         shortcuts: JSON.parse(JSON.stringify(DEFAULT_SHORTCUTS)),
         tripHistory: buildSeedTrips(),
@@ -6712,6 +6914,7 @@
             const merged = Object.assign({}, defaultState, parsed, {
               layout: Object.assign({}, defaultState.layout, parsed.layout || {}, (parsed.layout && !parsed.layout.vehicle ? { vehicle: { on: false, c: 9, r: 5, w: 4, h: 4 } } : {})),
               fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {}),
+              typo: (parsed.typo && typeof parsed.typo === 'object') ? Object.assign({}, parsed.typo) : {},
               cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {}),
               cardViews: Object.assign({}, JSON.parse(JSON.stringify(defaultState.cardViews)), parsed.cardViews || {}),
               miniLayouts: Object.assign({}, parsed.miniLayouts || {}),
@@ -7126,6 +7329,7 @@
         { key: 'modal_matrix',       group: 'modal',   label: 'Modal: Matrix Layout Studio',      sub: '12×4 grid presets & homepage module switches',                   cssVar: '--fs-modal-matrix' },
         { key: 'modal_settings',     group: 'modal',   label: 'Modal: Cockpit Settings',          sub: 'General, Backdrop, Fonts, Units & Update drawer pages',          cssVar: '--fs-modal-settings' },
         { key: 'modal_vehicle',      group: 'modal',   label: 'Modal: Vehicle & Journey Care',   sub: 'Service countdown editor, Eco telemetry & highway emergency',     cssVar: '--fs-modal-vehicle' },
+        { key: 'modal_gforce',       group: 'modal',   label: 'Modal: G-Force Details Page',     sub: 'Live flight horizon, Pitch/Roll, Accel/Brake, Climb/Desc & IMU', cssVar: '--fs-modal-gforce' },
         { key: 'modal_dialogs',      group: 'modal',   label: 'Modal: Shortcut & Update Dialogs', sub: 'Add/Edit Shortcut popup & HTML update confirmation dialog',      cssVar: '--fs-modal-dialogs' }
       ];
 
@@ -7140,18 +7344,44 @@
         if (modalId === 'ethnicModal') return 'modal_ethnic';
         if (modalId === 'matrixModal') return 'modal_matrix';
         if (modalId === 'vehicleModal') return 'modal_vehicle';
+        if (modalId === 'gforceModal') return 'modal_gforce';
         if (modalId === 'settingsModal') return 'modal_settings';
         if (modalId === 'shortcutModal' || modalId === 'updaterDialogModal') return 'modal_dialogs';
         return 'overall';
       }
 
+      // v3.9.7 Discrete Non-Uniform Font Size Scale:
+      // 50% -> 100% in 2% steps (25 stops: idx 0..25), 100% -> 200% in 4% steps (25 stops: idx 25..50)
+      const FONT_SIZE_STEPS = [];
+      for (let _v = 50; _v < 100; _v += 2) FONT_SIZE_STEPS.push(_v);
+      FONT_SIZE_STEPS.push(100);
+      for (let _v = 104; _v <= 200; _v += 4) FONT_SIZE_STEPS.push(_v);
+
+      function snapFontSizePct(raw) {
+        const n = Math.max(50, Math.min(200, Math.round(Number(raw || 100))));
+        if (n <= 100) return Math.max(50, Math.min(100, Math.round(n / 2) * 2));
+        return Math.max(100, Math.min(200, 100 + Math.round((n - 100) / 4) * 4));
+      }
+      function fontSizeToIdx(pct) {
+        const s = snapFontSizePct(pct);
+        return s <= 100 ? Math.round((s - 50) / 2) : 25 + Math.round((s - 100) / 4);
+      }
+      function idxToFontSize(idx) {
+        const i = Math.max(0, Math.min(FONT_SIZE_STEPS.length - 1, Math.round(Number(idx ?? 25))));
+        return FONT_SIZE_STEPS[i];
+      }
+      function stepFontSizePct(curPct, dir) {
+        const i = fontSizeToIdx(curPct);
+        return idxToFontSize(i + (Number(dir) >= 0 ? 1 : -1));
+      }
+
       function renderModalQuickFsHtml(modalId) {
         const key = getModalFontScopeKey(modalId);
-        const pct = Math.max(75, Math.min(160, Number((S.fonts && S.fonts[key]) || 100)));
+        const pct = snapFontSizePct((S.fonts && S.fonts[key]) || 100);
         return `
-          <button type="button" class="modal-qfs-btn" data-modal-fstep="${modalId}:-5" title="Decrease font size for this page">A−</button>
-          <span class="modal-qfs-val tabular" title="Standalone font scale for this page">${pct}%</span>
-          <button type="button" class="modal-qfs-btn" data-modal-fstep="${modalId}:5" title="Increase font size for this page">A+</button>
+          <button type="button" class="modal-qfs-btn" data-modal-fstep="${modalId}:-1" title="Decrease font size (2% below 100%, 4% above 100%)">A−</button>
+          <span class="modal-qfs-val tabular" title="Standalone font scale (50%–200%)">${pct}%</span>
+          <button type="button" class="modal-qfs-btn" data-modal-fstep="${modalId}:1" title="Increase font size (2% below 100%, 4% above 100%)">A+</button>
         `;
       }
 
@@ -7165,7 +7395,8 @@
           ['settingsModal', 'settingsModalQuickFs'],
           ['shortcutModal', 'shortcutModalQuickFs'],
           ['updaterDialogModal', 'updaterModalQuickFs'],
-          ['vehicleModal', 'vehicleModalQuickFs']
+          ['vehicleModal', 'vehicleModalQuickFs'],
+          ['gforceModal', 'gforceModalQuickFs']
         ];
         pairs.forEach(([mId, qId]) => {
           const modalEl = document.getElementById(mId);
@@ -7240,12 +7471,13 @@
         const r = document.documentElement.style;
         const f = S.fonts || defaultState.fonts;
         FONT_SCOPES.forEach(sc => {
-          const pct = Math.max(75, Math.min(160, Number(f[sc.key] || 100)));
+          const pct = snapFontSizePct(f[sc.key] || 100);
           r.setProperty(sc.cssVar, (pct / 100).toFixed(2));
         });
-        const calPct = Math.max(75, Math.min(160, Number(f.modal_calendar || 100)));
+        const calPct = snapFontSizePct(f.modal_calendar || 100);
         r.setProperty('--fs-calendar', (calPct / 100).toFixed(2));
         syncAllModalFontVars();
+        if (typeof applyGranularTypography === 'function') applyGranularTypography();
       }
 
       function resolveEffectiveBackdropId() {
@@ -15807,6 +16039,25 @@
 
         // Open main modals from card bodies (disambiguate single-click vs double-click so 2x tap cycles 24 card themes / Drive scenes)
         if (RT.globeJustDragged || t.closest('[data-globe-drag]')) return;
+        const gfHit = t.closest('#vehCardDeck, #drvCardDeck');
+        if (gfHit && !RT.editMode && !RT.miniEditMode && !RT.cardAdjustMode && !t.closest('button')) {
+          if (e.detail >= 2) {
+            clearTimeout(RT.gforceOpenTimer); RT.gforceOpenTimer = null;
+            clearTimeout(RT.cardOpenTimer); RT.cardOpenTimer = null;
+            clearTimeout(RT.driveOpenTimer); RT.driveOpenTimer = null;
+            clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null;
+            return;
+          }
+          clearTimeout(RT.gforceOpenTimer);
+          clearTimeout(RT.cardOpenTimer);
+          clearTimeout(RT.driveOpenTimer);
+          clearTimeout(RT.vehOpenTimer);
+          RT.gforceOpenTimer = setTimeout(() => {
+            RT.gforceOpenTimer = null;
+            if (typeof openGForceModal === 'function') openGForceModal();
+          }, 260);
+          return;
+        }
         const om = t.closest('[data-open-modal]')?.dataset.openModal;
         if (om && !RT.editMode && !RT.miniEditMode && !RT.cardAdjustMode) {
           if (e.detail >= 2) {
@@ -15827,7 +16078,7 @@
           const [mId, dStr] = mFStep.split(':');
           const key = getModalFontScopeKey(mId);
           if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
-          S.fonts[key] = Math.max(75, Math.min(160, Number(S.fonts[key] || 100) + Number(dStr)));
+          S.fonts[key] = stepFontSizePct(S.fonts[key] || 100, Number(dStr));
           saveState();
           applyFontScales();
           const sc = FONT_SCOPES.find(x => x.key === key);
@@ -16206,11 +16457,11 @@
         if (fStep) {
           const [key, dStr] = fStep.split(':');
           if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
-          S.fonts[key] = Math.max(75, Math.min(160, Number(S.fonts[key] || 100) + Number(dStr)));
+          S.fonts[key] = stepFontSizePct(S.fonts[key] || 100, Number(dStr));
           saveState(); applyFontScales();
           const rng = document.querySelector(`[data-font-range="${key}"]`);
           const lbl = document.getElementById('fontPct_' + key);
-          if (rng) rng.value = String(S.fonts[key]);
+          if (rng) rng.value = String(fontSizeToIdx(S.fonts[key]));
           if (lbl) lbl.textContent = S.fonts[key] + '%';
           return;
         }
@@ -16369,7 +16620,7 @@
         if (t.dataset && t.dataset.fontRange) {
           const key = t.dataset.fontRange;
           if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
-          S.fonts[key] = Math.max(75, Math.min(160, Number(t.value || 100)));
+          S.fonts[key] = idxToFontSize(t.value);
           saveState(); applyFontScales();
           const lbl = document.getElementById('fontPct_' + key);
           if (lbl) lbl.textContent = S.fonts[key] + '%';
@@ -17691,6 +17942,10 @@
           if (vmWrap) vmWrap.innerHTML = buildIntegratedVehicleDialSvg('vm');
           const vmPill = document.getElementById('vmGForceScenePill');
           if (vmPill) vmPill.textContent = `${sc.icon} ${sc.name} (2× click)`;
+          const gfWrap = document.getElementById('gfDialWrap');
+          if (gfWrap) gfWrap.innerHTML = buildIntegratedVehicleDialSvg('gf');
+          const gfPill = document.getElementById('gfScenePill');
+          if (gfPill) gfPill.textContent = `${sc.icon} ${sc.name} (2× click)`;
 
           if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
         }
@@ -19941,7 +20196,7 @@
 
           const resolvedFonts = {};
           FONT_SCOPES.forEach(sc => {
-            resolvedFonts[sc.key] = Math.max(75, Math.min(160, Number((S.fonts && S.fonts[sc.key]) || 100)));
+            resolvedFonts[sc.key] = snapFontSizePct((S.fonts && S.fonts[sc.key]) || 100);
           });
 
           const wZones = (Array.isArray(S.weatherZones) && S.weatherZones.length >= 5)
@@ -19962,6 +20217,7 @@
             globeScene: ((Number(S.globeScene) || 0) % GLOBE_SCENES.length + GLOBE_SCENES.length) % GLOBE_SCENES.length,
             gforceScene: ((Number(S.gforceScene) || 0) % GFORCE_SCENES.length + GFORCE_SCENES.length) % GFORCE_SCENES.length,
             fonts: resolvedFonts,
+            typo: deepCloneJson(S.typo || {}, {}),
             backdropId: S.backdropId || 'auto',
             backdropMotionStyle: S.backdropMotionStyle || 'auto',
             backdropParticleShape: S.backdropParticleShape || 'auto',
@@ -20002,7 +20258,7 @@
               'layout', 'cardViews', 'miniLayouts', 'miniVis',
               'themeId', 'cardThemes',
               'speedoScene', 'compassScene', 'altitudeScene', 'globeScene', 'gforceScene',
-              'fonts',
+              'fonts', 'typo',
               'backdropId', 'backdropMotionStyle', 'backdropParticleShape',
               'backdropOpacity', 'cardGlassAlpha', 'backdropMotion',
               'topbarHidden', 'cabinDim', 'cardTitleAutoHide', 'cardTitleHideSec',
@@ -20152,8 +20408,9 @@
           if (typeof sn.globeScene === 'number') S.globeScene = sn.globeScene;
           if (typeof sn.gforceScene === 'number') S.gforceScene = sn.gforceScene;
 
-          // 4) All 19 Typography Scales
+          // 4) All Typography Scales & Per-Field Font Size/Type/Style Rules
           if (sn.fonts) S.fonts = Object.assign({}, defaultState.fonts, sn.fonts);
+          S.typo = (sn.typo && typeof sn.typo === 'object') ? deepCloneJson(sn.typo, {}) : {};
 
           // 5) Appearance, Backdrop, Motion, Particles, Glass, Dimmer, Chrome, Timeouts & Gaps
           if (sn.backdropId !== undefined) S.backdropId = sn.backdropId;
@@ -20991,44 +21248,7 @@
           } else if (RT.settingsTab === 'layout') {
             body.innerHTML = buildStandardizedLayoutAndMiniHtml();
           } else if (RT.settingsTab === 'fonts') {
-            const f = S.fonts || defaultState.fonts;
-            const renderFontRow = sc => {
-              const val = Math.max(75, Math.min(160, Number(f[sc.key] || 100)));
-              return `
-                <div class="font-row">
-                  <div>
-                    <div class="font-row-title">${sc.label}</div>
-                    <div class="font-row-sub">${sc.sub}</div>
-                  </div>
-                  <button type="button" class="font-step-btn" data-font-step="${sc.key}:-5">−</button>
-                  <input type="range" class="cockpit-range" data-font-range="${sc.key}" min="75" max="160" step="5" value="${val}">
-                  <div style="display:flex;align-items:center;gap:6px;">
-                    <button type="button" class="font-step-btn" data-font-step="${sc.key}:5">+</button>
-                    <span class="font-pct-badge tabular" id="fontPct_${sc.key}">${val}%</span>
-                  </div>
-                </div>`;
-            };
-            const cockpitScopes = FONT_SCOPES.filter(x => x.group === 'cockpit');
-            const modalScopes = FONT_SCOPES.filter(x => x.group === 'modal');
-            body.innerHTML = `
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">Auto IHU Scale: <strong style="color:var(--accent);" class="tabular">${Math.round((RT.uiScale || 1) * 100)}%</strong> • Mini-cards also auto-scale proportionally to their box size</div>
-                <button type="button" class="btn-ghost" id="resetFontsBtn" style="height:34px;">↺ Reset All Typography (100%)</button>
-              </div>
-              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
-                <div class="font-section-hdr">
-                  <span>🖥 Cockpit Dashboard Elements (${cockpitScopes.length})</span>
-                  <button type="button" class="mini-chip" data-reset-font-group="cockpit" style="padding:2px 8px;font-size:calc(10px * var(--page-fs));">↺ Reset Cockpit</button>
-                </div>
-                ${cockpitScopes.map(renderFontRow).join('')}
-              </div>
-              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
-                <div class="font-section-hdr">
-                  <span>🪟 Standalone Modal Pages (${modalScopes.length})</span>
-                  <button type="button" class="mini-chip" data-reset-font-group="modal" style="padding:2px 8px;font-size:calc(10px * var(--page-fs));">↺ Reset Modals</button>
-                </div>
-                ${modalScopes.map(renderFontRow).join('')}
-              </div>`;
+            body.innerHTML = buildTypographyStudioHtml();
           } else if (RT.settingsTab === 'regional') {
             body.innerHTML = `
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
@@ -21836,7 +22056,7 @@
           }
 
           const vehCardBody = e.target.closest('#vehCardBody');
-          if (vehCardBody && !RT.editMode && !RT.cardAdjustMode && !RT.miniEditMode && !e.target.closest('button')) {
+          if (vehCardBody && !RT.editMode && !RT.cardAdjustMode && !RT.miniEditMode && !e.target.closest('button') && !e.target.closest('#vehCardDeck')) {
             if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
             RT.vehOpenTimer = setTimeout(() => {
               RT.vehOpenTimer = null;
@@ -21882,6 +22102,7 @@
         document.addEventListener('dblclick', function (e) {
           const gf = e.target.closest('[data-gforce-interactive]');
           if (gf && !RT.editMode && !RT.cardAdjustMode && !RT.miniEditMode && !e.target.closest('button')) {
+            if (RT.gforceOpenTimer) { clearTimeout(RT.gforceOpenTimer); RT.gforceOpenTimer = null; }
             if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
             if (RT.driveOpenTimer) { clearTimeout(RT.driveOpenTimer); RT.driveOpenTimer = null; }
             if (RT.cardOpenTimer) { clearTimeout(RT.cardOpenTimer); RT.cardOpenTimer = null; }
@@ -21906,6 +22127,7 @@
             const now = Date.now();
             if (now - _lastGfTapMs < 360) {
               _lastGfTapMs = 0;
+              if (RT.gforceOpenTimer) { clearTimeout(RT.gforceOpenTimer); RT.gforceOpenTimer = null; }
               if (RT.vehOpenTimer) { clearTimeout(RT.vehOpenTimer); RT.vehOpenTimer = null; }
               if (RT.driveOpenTimer) { clearTimeout(RT.driveOpenTimer); RT.driveOpenTimer = null; }
               if (RT.cardOpenTimer) { clearTimeout(RT.cardOpenTimer); RT.cardOpenTimer = null; }
@@ -21944,7 +22166,17 @@
           jsBiasLat: 0,
           jsBiasLon: 0,
           jsZeroPitch: 0,
-          jsZeroRoll: 0
+          jsZeroRoll: 0,
+          startupZeroDone: false,
+          staticDwellSec: 0,
+          staticRefPitch: null,
+          staticRefRoll: null,
+          staticSumPitch: 0,
+          staticSumRoll: 0,
+          staticSumLat: 0,
+          staticSumLon: 0,
+          staticSamples: 0,
+          lastZeroReason: 'Auto-Detecting Mount'
         };
 
         function stepCriticallyDamped(val, vel, target, omega, dt) {
@@ -22061,7 +22293,7 @@
           const rollPtrTf = `rotate(${roll.toFixed(2)} 130 130)`;
           const hudCompTf = `rotate(${(-PHYS.hdg).toFixed(2)} 130 130)`;
 
-          ['veh', 'drv', 'vm'].forEach(p => {
+          ['veh', 'drv', 'vm', 'gf'].forEach(p => {
             const cRing = document.getElementById(p + 'HudCompassRing');
             if (!cRing) return;
             cRing.setAttribute('transform', hudCompTf);
@@ -22141,6 +22373,38 @@
           if (vmSy) vmSy.textContent = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G`;
           const vmSz = document.getElementById('vmSideZ');
           if (vmSz) vmSz.textContent = `${zG.toFixed(2)} G`;
+
+          // 4) Dedicated G-Force Mini-Card Details Page ('gf' 60 fps live bars & exact telemetry)
+          if (document.getElementById('gforceModal')?.classList.contains('open')) {
+            setBiBar('gfBarPitchNeg', 'gfBarPitchPos', pitch, 30.0);
+            setBiBar('gfBarRollNeg',  'gfBarRollPos',  roll,  30.0);
+            setBiBar('gfBarPedalNeg', 'gfBarPedalPos', lonG,  1.0);
+            setBiBar('gfBarClimbNeg', 'gfBarClimbPos', climb, 60.0);
+            setBiBar('gfBarXNeg',     'gfBarXPos',     latG,  1.0);
+            setBiBar('gfBarYNeg',     'gfBarYPos',     lonG,  1.0);
+            setBiBar('gfBarTurnNeg',  'gfBarTurnPos',  PHYS.hdgVel, 35.0);
+            const gzf = document.getElementById('gfBarZFill');
+            if (gzf) gzf.style.width = Math.min(100, (zG / 0.50) * 100).toFixed(1) + '%';
+            const setGf = (id, v, col) => { const el = document.getElementById(id); if (el) { el.textContent = v; if (col) el.style.color = col; } };
+            const gradePct = Math.round(Math.tan(pitch * Math.PI / 180) * 100);
+            setGf('gfValPitch', `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° (${gradePct >= 0 ? '+' : ''}${gradePct}%)`);
+            setGf('gfValRoll',  `${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`);
+            setGf('gfValPedal', pedalTxt, pedalCol);
+            setGf('gfValClimb', climbTxt, climbCol);
+            setGf('gfValX', `${latG >= 0 ? '+' : ''}${latG.toFixed(2)} G`);
+            setGf('gfValY', `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G`);
+            setGf('gfValZ', `${zG.toFixed(2)} G (${Math.round(Number(s.roughness || 0))}%)`);
+            setGf('gfValTurn', `${hDeg}° ${card} (${PHYS.hdgVel >= 0 ? '+' : ''}${PHYS.hdgVel.toFixed(1)}°/s)`);
+            setGf('gfValPeak', `${peakGVal.toFixed(2)} G`);
+            const ecoVal = Math.max(0, Math.min(100, Math.round(Number((S.vehicleCare && S.vehicleCare.ecoScore) || s.ecoScore || 94))));
+            setGf('gfValEco', `${ecoVal}/100`);
+            setGf('gfValBaro', baroSideTxt);
+            setGf('gfValEvents', `Brk ${s.harshBrakes || 0} · Acc ${s.hardAccels || 0}`);
+            const pSt = Number(s.perfState || 0);
+            const pTxt = pSt === 2 ? `RUN ${Number(s.perfElapsed || 0).toFixed(1)}s` : (pSt === 1 ? 'ARMED (0 km/h)' : (s.perf0100 > 0 ? `0-100: ${s.perf0100.toFixed(1)}s` : 'READY'));
+            setGf('gfValSprint', pTxt);
+            setGf('gfZeroStatusTxt', `${PHYS.lastZeroReason} · Zero Offset P:${PHYS.jsZeroPitch.toFixed(1)}° R:${PHYS.jsZeroRoll.toFixed(1)}°`);
+          }
         }
 
         function stepMotionPhysicsFrame(nowMs) {
@@ -22170,24 +22434,74 @@
           const unwrappedTarget = PHYS.hdg + hErr;
           [PHYS.hdg, PHYS.hdgVel] = stepCriticallyDamped(PHYS.hdg, PHYS.hdgVel, unwrappedTarget, 6.2, dt);
 
-          // 2) Smart JS ZUPT Auto-Zeroing
+          // 2) v3.9.7 Smart Startup Static-Dwell Orientation Auto-Zeroing + Continuous Cruise Leveling
           let rawLatG = Number(s.latG || 0);
           let rawLonG = Number(s.lonG || 0);
           let rawPitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
           let rawRoll = Math.max(-30, Math.min(30, Number(s.rollDeg || 0)));
-          const parked = !RT.demoDrive && Number(RT.speedKmh || 0) < 1.2;
-          if (parked) {
-            const zA = 1 - Math.exp(-dt / 2.2);
-            if (Math.abs(rawLatG) < 0.14) PHYS.jsBiasLat += (rawLatG - PHYS.jsBiasLat) * zA;
-            if (Math.abs(rawLonG) < 0.14) PHYS.jsBiasLon += (rawLonG - PHYS.jsBiasLon) * zA;
-            if (Math.abs(rawPitch) < 3.5) PHYS.jsZeroPitch += (rawPitch - PHYS.jsZeroPitch) * (zA * 0.4);
-            if (Math.abs(rawRoll) < 3.5)  PHYS.jsZeroRoll  += (rawRoll  - PHYS.jsZeroRoll)  * (zA * 0.4);
+          let rawClimb = Math.max(-60, Math.min(60, Number(s.climbMpm || 0)));
+          const spdNow = Number(RT.speedKmh || 0);
+          const parked = !RT.demoDrive && spdNow < 1.5;
+
+          if (!RT.demoDrive) {
+            if (!PHYS.startupZeroDone) {
+              if (parked) {
+                const stableTilt = PHYS.staticRefPitch === null ||
+                  (Math.abs(rawPitch - PHYS.staticRefPitch) < 1.2 && Math.abs(rawRoll - PHYS.staticRefRoll) < 1.2);
+                if (stableTilt && Math.abs(rawLatG) < 0.22 && Math.abs(rawLonG) < 0.22) {
+                  if (PHYS.staticRefPitch === null) { PHYS.staticRefPitch = rawPitch; PHYS.staticRefRoll = rawRoll; }
+                  PHYS.staticDwellSec += dt;
+                  PHYS.staticSumPitch += rawPitch;
+                  PHYS.staticSumRoll += rawRoll;
+                  PHYS.staticSumLat += rawLatG;
+                  PHYS.staticSumLon += rawLonG;
+                  PHYS.staticSamples += 1;
+                  if (PHYS.staticDwellSec >= 1.4 && PHYS.staticSamples >= 12) {
+                    PHYS.jsZeroPitch = PHYS.staticSumPitch / PHYS.staticSamples;
+                    PHYS.jsZeroRoll  = PHYS.staticSumRoll  / PHYS.staticSamples;
+                    PHYS.jsBiasLat   = PHYS.staticSumLat   / PHYS.staticSamples;
+                    PHYS.jsBiasLon   = PHYS.staticSumLon   / PHYS.staticSamples;
+                    PHYS.startupZeroDone = true;
+                    PHYS.lastZeroReason = 'Startup Static Locked';
+                  }
+                } else {
+                  PHYS.staticRefPitch = rawPitch;
+                  PHYS.staticRefRoll = rawRoll;
+                  PHYS.staticDwellSec = 0;
+                  PHYS.staticSumPitch = 0; PHYS.staticSumRoll = 0;
+                  PHYS.staticSumLat = 0; PHYS.staticSumLon = 0;
+                  PHYS.staticSamples = 0;
+                }
+              } else if (spdNow >= 12) {
+                PHYS.startupZeroDone = true;
+                PHYS.lastZeroReason = 'Driving Auto-Tracking';
+              }
+            } else if (parked) {
+              const zA = 1 - Math.exp(-dt / 1.8);
+              if (Math.abs(rawLatG) < 0.22) PHYS.jsBiasLat += (rawLatG - PHYS.jsBiasLat) * zA;
+              if (Math.abs(rawLonG) < 0.22) PHYS.jsBiasLon += (rawLonG - PHYS.jsBiasLon) * zA;
+              const pErr = rawPitch - PHYS.jsZeroPitch;
+              const rErr = rawRoll - PHYS.jsZeroRoll;
+              if (Math.abs(pErr) < 12.0) PHYS.jsZeroPitch += pErr * (1 - Math.exp(-dt / 3.8));
+              if (Math.abs(rErr) < 12.0) PHYS.jsZeroRoll  += rErr * (1 - Math.exp(-dt / 3.8));
+              PHYS.lastZeroReason = 'Parked ZUPT Auto-Zero';
+            } else if (spdNow >= 18 && Math.abs(PHYS.hdgVel) < 2.2 && Math.abs(rawLonG - PHYS.jsBiasLon) < 0.06 && Math.abs(rawLatG - PHYS.jsBiasLat) < 0.06) {
+              const cRollA  = 1 - Math.exp(-dt / 8.5);
+              const cPitchA = 1 - Math.exp(-dt / 14.0);
+              const cGA     = 1 - Math.exp(-dt / 10.0);
+              if (Math.abs(rawRoll - PHYS.jsZeroRoll) < 12.0)   PHYS.jsZeroRoll  += (rawRoll  - PHYS.jsZeroRoll)  * cRollA;
+              if (Math.abs(rawPitch - PHYS.jsZeroPitch) < 10.0 && Math.abs(rawClimb) < 4.5) PHYS.jsZeroPitch += (rawPitch - PHYS.jsZeroPitch) * cPitchA;
+              PHYS.jsBiasLat += (rawLatG - PHYS.jsBiasLat) * cGA;
+              PHYS.jsBiasLon += (rawLonG - PHYS.jsBiasLon) * cGA;
+              PHYS.lastZeroReason = 'Cruise Level Auto-Zero';
+            }
           }
-          const tgtLatG = Math.max(-0.95, Math.min(0.95, rawLatG - PHYS.jsBiasLat));
-          const tgtLonG = Math.max(-0.95, Math.min(0.95, rawLonG - PHYS.jsBiasLon));
-          const tgtPitch = Math.max(-30, Math.min(30, rawPitch - PHYS.jsZeroPitch));
-          const tgtRoll  = Math.max(-30, Math.min(30, rawRoll  - PHYS.jsZeroRoll));
-          const tgtClimb = Math.max(-60, Math.min(60, Number(s.climbMpm || 0)));
+
+          const tgtLatG  = Math.max(-0.95, Math.min(0.95, RT.demoDrive ? rawLatG  : (rawLatG  - PHYS.jsBiasLat)));
+          const tgtLonG  = Math.max(-0.95, Math.min(0.95, RT.demoDrive ? rawLonG  : (rawLonG  - PHYS.jsBiasLon)));
+          const tgtPitch = Math.max(-30,   Math.min(30,   RT.demoDrive ? rawPitch : (rawPitch - PHYS.jsZeroPitch)));
+          const tgtRoll  = Math.max(-30,   Math.min(30,   RT.demoDrive ? rawRoll  : (rawRoll  - PHYS.jsZeroRoll)));
+          const tgtClimb = parked ? 0 : rawClimb;
 
           // 3) Critically-Damped Linear Vehicle Dynamics
           [PHYS.latG,  PHYS.latVel]   = stepCriticallyDamped(PHYS.latG,  PHYS.latVel,  tgtLatG,         8.6, dt);
@@ -22422,6 +22736,782 @@
         if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isImuEnabled === 'function') {
           try { S.imuEnabled = !!window.PermataStandbyBridge.isImuEnabled(); } catch (e) {}
         }
+        
+        // =====================================================================
+        // v3.9.7: DEDICATED G-FORCE MINI-CARD DETAILS PAGE (#gforceModal)
+        // =====================================================================
+        function triggerSmartAutoZeroNow() {
+          const s = RT.sensors || {};
+          PHYS.jsZeroPitch = Number(s.pitchDeg || 0);
+          PHYS.jsZeroRoll  = Number(s.rollDeg || 0);
+          PHYS.jsBiasLat   = Number(s.latG || 0);
+          PHYS.jsBiasLon   = Number(s.lonG || 0);
+          PHYS.pitch = 0; PHYS.pitchVel = 0;
+          PHYS.roll = 0;  PHYS.rollVel = 0;
+          PHYS.latG = 0;  PHYS.latVel = 0;
+          PHYS.lonG = 0;  PHYS.lonVel = 0;
+          PHYS.climb = 0; PHYS.climbVel = 0;
+          PHYS.startupZeroDone = true;
+          PHYS.lastZeroReason = 'Manual Zero Calibrated';
+          if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.recalibrateImu === 'function') {
+            try {
+              window.PermataStandbyBridge.recalibrateImu();
+              PHYS.jsZeroPitch = 0; PHYS.jsZeroRoll = 0; PHYS.jsBiasLat = 0; PHYS.jsBiasLon = 0;
+            } catch (ex) {}
+          }
+          if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
+          showToast('🎯 All sensors auto-zeroed (0.0° Pitch/Roll • 0.00G • 0 m/m)');
+        }
+        window.triggerSmartAutoZeroNow = triggerSmartAutoZeroNow;
+
+        function renderGForceModal() {
+          const body = document.getElementById('gforceModalBody');
+          if (!body) return;
+          const sc = getGForceScene();
+          const s = RT.sensors || {};
+          const vc = S.vehicleCare || {};
+          const imuMode = Number(s.imuMode || 0);
+          const srcTxt = imuMode === 2 ? 'IMU 3D LOCKED' : (imuMode === 1 ? 'AUTO-ALIGNING MOUNT' : 'GPS + SMART AUTO-ZERO');
+          const srcCls = imuMode === 2 ? 'src-imu' : (imuMode === 1 ? 'src-align' : 'src-gps');
+          const scenePills = GFORCE_SCENES.map(g =>
+            `<button type="button" class="ihu-toggle-chip ${g.id === sc.id ? 'on' : ''}" data-gf-pick-scene="${g.id}">${g.icon} ${esc(g.short)}</button>`
+          ).join('');
+
+          body.innerHTML = `
+            <div class="glass-panel gf-hero-grid" style="background:${sc.cardBg};border-color:${sc.cardBorder};">
+              <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+                <div class="gf-dial-stage" id="gfDialWrap" data-gforce-interactive="1" title="Double-click to cycle 10 G-Force Dial Scenes">
+                  ${buildIntegratedVehicleDialSvg('gf')}
+                </div>
+                <span class="inst-scene-badge" id="gfScenePill" style="font-size:10px;padding:2px 9px;">${sc.icon} ${esc(sc.name)} (2× click)</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:9px;min-width:0;width:100%;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-size:calc(10.5px * var(--page-fs));font-weight:800;color:var(--text-secondary);letter-spacing:0.06em;">SMART 3D VEHICLE DYNAMICS ENGINE</div>
+                    <div style="font-size:calc(17px * var(--page-fs));font-weight:900;margin-top:2px;">${esc(getEcoGradeLabel(Math.round(vc.ecoScore || 94)))}</div>
+                  </div>
+                  <span class="imu-src-badge ${srcCls}" style="font-size:calc(10px * var(--page-fs));padding:3px 9px;">${srcTxt}</span>
+                </div>
+                <div style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);background:rgba(4,8,18,0.45);border:1px solid rgba(255,255,255,0.09);border-radius:10px;padding:7px 10px;" id="gfZeroStatusTxt">
+                  ${esc(PHYS.lastZeroReason)} · Zero Offset P:${PHYS.jsZeroPitch.toFixed(1)}° R:${PHYS.jsZeroRoll.toFixed(1)}°
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;" class="tabular">
+                  <div class="d-stat"><div class="d-stat-k">Peak G</div><div class="d-stat-v" id="gfValPeak" style="color:#7dd3fc;">${Number(vc.peakG || 0).toFixed(2)} G</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Eco Score</div><div class="d-stat-v" id="gfValEco" style="color:#6ee7b7;">${Math.round(vc.ecoScore || 94)}/100</div></div>
+                  <div class="d-stat"><div class="d-stat-k">0–100 Sprint</div><div class="d-stat-v" id="gfValSprint" style="color:#fde68a;">READY</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Events</div><div class="d-stat-v" id="gfValEvents">Brk 0 · Acc 0</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Baro / Alt</div><div class="d-stat-v" id="gfValBaro">${fmtAlt(RT.altM)}</div></div>
+                  <div class="d-stat"><div class="d-stat-k">Turn / Hdg</div><div class="d-stat-v" id="gfValTurn">--</div></div>
+                </div>
+                <div style="display:flex;gap:7px;flex-wrap:wrap;">
+                  <button type="button" class="btn-primary" id="gfAutoZeroBtn" style="height:36px;">🎯 Auto-Zero &amp; Calibrate Now</button>
+                  <button type="button" class="btn-ghost" id="gfResetStatsBtn" style="height:36px;">↺ Reset Peak &amp; Sprint</button>
+                  <button type="button" class="${S.imuEnabled !== false ? 'btn-primary' : 'btn-ghost'}" id="gfImuToggleBtn" style="height:36px;">📡 IMU: ${S.imuEnabled !== false ? 'ON' : 'OFF'}</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="gf-bar-grid tabular">
+              <div class="gf-bar-card">
+                <div class="gf-bar-top"><span class="gf-bar-title">⛰ Pitch Angle (Slope)</span><span class="gf-bar-val" id="gfValPitch">0.0° (0%)</span></div>
+                <div class="vc-bar-track"><div class="vc-bar-fill neg" id="gfBarPitchNeg" style="background:linear-gradient(270deg,#38bdf8,#818cf8);"></div><div class="vc-bar-fill pos" id="gfBarPitchPos" style="background:linear-gradient(90deg,#34d399,#fbbf24);"></div><div class="vc-bar-zero"></div></div>
+                <div class="vc-bar-edges"><span>-30° Nose Down</span><span>0° Level</span><span>+30° Climb</span></div>
+              </div>
+              <div class="gf-bar-card">
+                <div class="gf-bar-top"><span class="gf-bar-title">⚖ Roll Angle (Bank)</span><span class="gf-bar-val" id="gfValRoll">0.0°</span></div>
+                <div class="vc-bar-track"><div class="vc-bar-fill neg" id="gfBarRollNeg" style="background:linear-gradient(270deg,#38bdf8,#c084fc);"></div><div class="vc-bar-fill pos" id="gfBarRollPos" style="background:linear-gradient(90deg,#34d399,#f472b6);"></div><div class="vc-bar-zero"></div></div>
+                <div class="vc-bar-edges"><span>-30° Left Bank</span><span>0° Level</span><span>+30° Right Bank</span></div>
+              </div>
+              <div class="gf-bar-card">
+                <div class="gf-bar-top"><span class="gf-bar-title">🚦 Brake / Acceleration</span><span class="gf-bar-val" id="gfValPedal">Coast 0.00G</span></div>
+                <div class="vc-bar-track"><div class="vc-bar-fill neg" id="gfBarPedalNeg" style="background:linear-gradient(270deg,#f59e0b,#f43f5e);"></div><div class="vc-bar-fill pos" id="gfBarPedalPos" style="background:linear-gradient(90deg,#10b981,#38bdf8);"></div><div class="vc-bar-zero"></div></div>
+                <div class="vc-bar-edges"><span>-1.0G Brake</span><span>0G Coast</span><span>+1.0G Accel</span></div>
+              </div>
+              <div class="gf-bar-card">
+                <div class="gf-bar-top"><span class="gf-bar-title">▲ Descent / Climb Rate</span><span class="gf-bar-val" id="gfValClimb">Level 0 m/m</span></div>
+                <div class="vc-bar-track"><div class="vc-bar-fill neg" id="gfBarClimbNeg" style="background:linear-gradient(270deg,#fb923c,#f43f5e);"></div><div class="vc-bar-fill pos" id="gfBarClimbPos" style="background:linear-gradient(90deg,#22d3ee,#10b981);"></div><div class="vc-bar-zero"></div></div>
+                <div class="vc-bar-edges"><span>-60 m/m Desc</span><span>0 Level</span><span>+60 m/m Climb</span></div>
+              </div>
+              <div class="gf-bar-card">
+                <div class="gf-bar-top"><span class="gf-bar-title">↔ Lateral G (X Cornering)</span><span class="gf-bar-val" id="gfValX" style="color:#38bdf8;">0.00 G</span></div>
+                <div class="vc-bar-track"><div class="vc-bar-fill neg" id="gfBarXNeg" style="background:#38bdf8;"></div><div class="vc-bar-fill pos" id="gfBarXPos" style="background:#38bdf8;"></div><div class="vc-bar-zero"></div></div>
+                <div class="vc-bar-edges"><span>-1.0G Left</span><span>0G</span><span>+1.0G Right</span></div>
+              </div>
+              <div class="gf-bar-card">
+                <div class="gf-bar-top"><span class="gf-bar-title">↕ Longitudinal G (Y Drive)</span><span class="gf-bar-val" id="gfValY" style="color:#34d399;">0.00 G</span></div>
+                <div class="vc-bar-track"><div class="vc-bar-fill neg" id="gfBarYNeg" style="background:#f43f5e;"></div><div class="vc-bar-fill pos" id="gfBarYPos" style="background:#34d399;"></div><div class="vc-bar-zero"></div></div>
+                <div class="vc-bar-edges"><span>-1.0G Decel</span><span>0G</span><span>+1.0G Accel</span></div>
+              </div>
+              <div class="gf-bar-card">
+                <div class="gf-bar-top"><span class="gf-bar-title">〰 Vertical Bump (Z Surface)</span><span class="gf-bar-val" id="gfValZ" style="color:#fbbf24;">0.00 G (0%)</span></div>
+                <div class="vc-bar-track"><div class="vc-bar-fill" id="gfBarZFill" style="background:linear-gradient(90deg,#10b981,#fbbf24,#f43f5e);"></div></div>
+                <div class="vc-bar-edges"><span>0.0G Smooth</span><span>0.25G Mod</span><span>0.50G Rough</span></div>
+              </div>
+              <div class="gf-bar-card">
+                <div class="gf-bar-top"><span class="gf-bar-title">🧭 Yaw Turn Rate</span><span class="gf-bar-val" style="color:var(--accent);">◀ Left / Right ▶</span></div>
+                <div class="vc-bar-track"><div class="vc-bar-fill neg" id="gfBarTurnNeg" style="background:linear-gradient(270deg,#38bdf8,#818cf8);"></div><div class="vc-bar-fill pos" id="gfBarTurnPos" style="background:linear-gradient(90deg,#34d399,#fbbf24);"></div><div class="vc-bar-zero"></div></div>
+                <div class="vc-bar-edges"><span>-35°/s Left</span><span>0 Straight</span><span>+35°/s Right</span></div>
+              </div>
+            </div>
+
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:7px;">
+              <div class="set-sec-title">🎨 10 Bespoke G-Force Dial Color Schemes</div>
+              <div class="gf-scene-strip">${scenePills}</div>
+            </div>`;
+        }
+
+        function openGForceModal() {
+          const m = document.getElementById('gforceModal');
+          if (!m) return;
+          renderGForceModal();
+          m.classList.add('open');
+          syncAllModalFontVars();
+          if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
+          if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
+        }
+        window.openGForceModal = openGForceModal;
+
+        // =====================================================================
+        // v3.9.7: COMPLETE STANDALONE TYPOGRAPHY ENGINE
+        // Range: 50%..200% (2% steps < 100%, 4% steps > 100%) + 12 Font Types
+        // + 8 Font Styles for EVERY Cockpit Card, Mini-Card & Text Field!
+        // =====================================================================
+        const TYPO_FAMILIES = [
+          { id: 'inherit',   name: 'Inherit / Default',   css: '' },
+          { id: 'system',    name: 'System Sans',         css: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' },
+          { id: 'humanist',  name: 'Clean Humanist',      css: '"Trebuchet MS", "Segoe UI", Roboto, sans-serif' },
+          { id: 'geometric', name: 'Modern Geometric',    css: '"Avenir Next", "Century Gothic", Futura, sans-serif' },
+          { id: 'condensed', name: 'Motorsport Condensed',css: '"Roboto Condensed", "Arial Narrow", "Helvetica Neue", sans-serif' },
+          { id: 'tech',      name: 'Cockpit Tech Mono',   css: '"Roboto Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace' },
+          { id: 'digital',   name: 'Digital Telemetry',   css: '"Courier New", "Droid Sans Mono", monospace' },
+          { id: 'serif',     name: 'Luxury Serif',        css: 'Georgia, "Times New Roman", "Noto Serif", serif' },
+          { id: 'classic',   name: 'Editorial Classic',   css: '"Palatino Linotype", "Book Antiqua", Palatino, serif' },
+          { id: 'rounded',   name: 'Soft Rounded',        css: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", sans-serif' },
+          { id: 'display',   name: 'Bold Impact Display', css: 'Impact, "Arial Black", "Roboto Black", sans-serif' },
+          { id: 'cursive',   name: 'Elegant Script',      css: '"Brush Script MT", "Segoe Script", cursive' }
+        ];
+
+        const TYPO_STYLES = [
+          { id: 'inherit',     name: 'Inherit Style',   weight: '',    style: '',       transform: '' },
+          { id: 'normal',      name: 'Regular (400)',   weight: '400', style: 'normal', transform: 'none' },
+          { id: 'medium',      name: 'Semi-Bold (600)', weight: '600', style: 'normal', transform: 'none' },
+          { id: 'bold',        name: 'Bold (800)',      weight: '800', style: 'normal', transform: 'none' },
+          { id: 'black',       name: 'Black (900)',     weight: '900', style: 'normal', transform: 'none' },
+          { id: 'italic',      name: 'Italic',          weight: '500', style: 'italic', transform: 'none' },
+          { id: 'bold-italic', name: 'Bold Italic',     weight: '800', style: 'italic', transform: 'none' },
+          { id: 'upper-bold',  name: 'UPPERCASE Bold',  weight: '800', style: 'normal', transform: 'uppercase' }
+        ];
+
+        const TYPO_TREE = {
+          global: {
+            label: 'Global & Top Bar', icon: '🌐',
+            card: { key: 'global.cockpit', label: 'Entire Cockpit Homepage Default', sample: 'PERMATA AUTO 20:16', sel: '.cockpit-shell' },
+            groups: [
+              {
+                miniKey: 'topbar', miniLabel: 'Top Cockpit Status Bar', miniSel: '.cockpit-topbar',
+                fields: [
+                  { key: 'topbar.brand',   label: 'Brand Name (PERMATA AUTO)', sample: 'PERMATA AUTO',      sel: '.cockpit-topbar .brand-name' },
+                  { key: 'topbar.theme',   label: 'Theme Status Pill',         sample: 'Minor Snow',        sel: '.cockpit-topbar .theme-badge' },
+                  { key: 'topbar.buttons', label: 'Top Bar Buttons',           sample: 'Layout • Settings', sel: '.cockpit-topbar .tb-btn' }
+                ]
+              }
+            ]
+          },
+          clock: {
+            label: 'Clock & Calendar', icon: '⏱',
+            card: { key: 'card.clock', label: 'Clock & Calendar Card (All Text)', sample: '20:16:08', sel: '.widget-card[data-mod="clock"]' },
+            groups: [
+              {
+                miniKey: 'clock.head', miniLabel: 'Card Header', miniSel: '.widget-card[data-mod="clock"] > .widget-head',
+                fields: [
+                  { key: 'clock.head.title',   label: 'Card Header Title',       sample: 'CLOCK & TIME',  sel: '.widget-card[data-mod="clock"] > .widget-head .widget-kicker' },
+                  { key: 'clock.head.toggles', label: 'Digital/Analog & 24H/12H',sample: 'Digital • 24H', sel: '.widget-card[data-mod="clock"] > .widget-head .seg-opt' }
+                ]
+              },
+              {
+                miniKey: 'clock.hero', miniLabel: 'Mini-Card: Time Display', miniSel: '.mini-card[data-mini-mod="clock"][data-mini-id="hero"]',
+                fields: [
+                  { key: 'clock.hero.time', label: 'Main Digital Clock Digits', sample: '20:16:08', sel: '#liveDigitalTime' },
+                  { key: 'clock.hero.ampm', label: 'AM / PM Badge',             sample: 'PM',       sel: '#liveDigitalAmPm' }
+                ]
+              },
+              {
+                miniKey: 'clock.pills', miniLabel: 'Mini-Card: Sweep, Alerts & Analog Info', miniSel: '.mini-card[data-mini-mod="clock"][data-mini-id="pills"]',
+                fields: [
+                  { key: 'clock.pills.hol',     label: 'Next Holiday Pill',       sample: '🎄 Christmas', sel: '#liveNextHolPill' },
+                  { key: 'clock.pills.alarm',   label: 'Next Alarm Pill',         sample: '⏰ 06:30',      sel: '#liveNextAlarmPill' },
+                  { key: 'clock.pills.anaDate', label: 'Analog Side Date',        sample: 'Sun, 6 Dec',   sel: '.mini-card[data-mini-mod="clock"] .analog-date-big' },
+                  { key: 'clock.pills.anaSub',  label: 'Analog Ethnic Subtitle',  sample: '21 Jam 1448H', sel: '.mini-card[data-mini-mod="clock"] .analog-sub-line' }
+                ]
+              },
+              {
+                miniKey: 'clock.footer', miniLabel: 'Mini-Card: Date & Dual TZ', miniSel: '.mini-card[data-mini-mod="clock"][data-mini-id="footer"]',
+                fields: [
+                  { key: 'clock.footer.date',   label: 'Gregorian Date Line',    sample: 'Sun, 6 Dec 2026', sel: '#liveGregDate' },
+                  { key: 'clock.footer.ethnic', label: 'Ethnic Date Line',       sample: 'Jamadilakhir',    sel: '#liveEthnicDate' },
+                  { key: 'clock.footer.day',    label: 'Daylight Progress Text', sample: 'Daylight 68%',    sel: '.mini-card[data-mini-mod="clock"] .daylight-wrap' },
+                  { key: 'clock.footer.tz',     label: 'Dual Time Zone Pill',    sample: 'Tokyo 21:16',     sel: '#liveDualTz, #liveClockTzBadge' }
+                ]
+              }
+            ]
+          },
+          weather: {
+            label: 'Weather & Climate', icon: '☀',
+            card: { key: 'card.weather', label: 'Weather & Climate Card (All Text)', sample: '31° Partly Cloudy', sel: '.widget-card[data-mod="weather"]' },
+            groups: [
+              {
+                miniKey: 'weather.head', miniLabel: 'Card Header', miniSel: '.widget-card[data-mod="weather"] > .widget-head',
+                fields: [
+                  { key: 'weather.head.title', label: 'Card Header Title',     sample: 'WEATHER',      sel: '.widget-card[data-mod="weather"] > .widget-head .widget-kicker' },
+                  { key: 'weather.head.loc',   label: 'Location & Dual Chips', sample: 'Penang • KL',  sel: '#wCardLoc, #wCardDualMini' }
+                ]
+              },
+              {
+                miniKey: 'weather.hero', miniLabel: 'Mini-Card: Current Weather', miniSel: '.mini-card[data-mini-mod="weather"][data-mini-id="hero"]',
+                fields: [
+                  { key: 'weather.hero.temp',  label: 'Main Temperature',       sample: '31°',           sel: '#wCardTemp' },
+                  { key: 'weather.hero.cond',  label: 'Condition Label',        sample: 'Partly Cloudy', sel: '#wCardCond' },
+                  { key: 'weather.hero.feels', label: 'Feels Like Text',        sample: 'Feels 35°C',    sel: '#wCardFeels' },
+                  { key: 'weather.hero.hilo',  label: 'Hi / Lo Pill',           sample: 'H 33° · L 25°', sel: '#wCardHiLo' },
+                  { key: 'weather.hero.uv',    label: 'UV Index Badge',         sample: 'UV 7 · Mod',    sel: '#wCardUvBadge' },
+                  { key: 'weather.hero.sun',   label: 'Sunrise / Sunset Line',  sample: '☀ 07:05',       sel: '.mini-card[data-mini-mod="weather"] .w-sun-line' }
+                ]
+              },
+              {
+                miniKey: 'weather.hourly', miniLabel: 'Mini-Card: Hourly Strip', miniSel: '.mini-card[data-mini-mod="weather"][data-mini-id="hourly"]',
+                fields: [
+                  { key: 'weather.hourly.time', label: 'Hourly Time Labels',    sample: '21:00',  sel: '#wCardHourlyStrip .w-hr-time' },
+                  { key: 'weather.hourly.temp', label: 'Hourly Temperatures',   sample: '29°',    sel: '#wCardHourlyStrip .w-hr-temp' },
+                  { key: 'weather.hourly.rain', label: 'Hourly Rain % Labels',  sample: '💧35%',  sel: '#wCardHourlyStrip .w-hr-rainlbl' }
+                ]
+              },
+              {
+                miniKey: 'weather.metrics', miniLabel: 'Mini-Card: Climate Metrics', miniSel: '.mini-card[data-mini-mod="weather"][data-mini-id="metrics"]',
+                fields: [
+                  { key: 'weather.metrics.lbl', label: 'Metric Titles (Rain/Hum/Wind/hPa)', sample: '💧 RAIN', sel: '.mini-card[data-mini-mod="weather"][data-mini-id="metrics"] .w-m-lbl' },
+                  { key: 'weather.metrics.val', label: 'Metric Values',                      sample: '72%',     sel: '#wCardRain, #wCardHum, #wCardWind, #wCardPress' }
+                ]
+              }
+            ]
+          },
+          ethnic: {
+            label: 'Malaysian Heritage', icon: '✦',
+            card: { key: 'card.ethnic', label: 'Malaysian Heritage Card (All Text)', sample: 'Waktu Solat • 农历', sel: '.widget-card[data-mod="ethnic"]' },
+            groups: [
+              {
+                miniKey: 'ethnic.head', miniLabel: 'Card Header', miniSel: '.widget-card[data-mod="ethnic"] > .widget-head',
+                fields: [
+                  { key: 'ethnic.head.title', label: 'Card Header Title', sample: 'HERITAGE', sel: '.widget-card[data-mod="ethnic"] > .widget-head .widget-kicker' },
+                  { key: 'ethnic.head.chips', label: 'Zone / Term Chips', sample: 'PNG01',    sel: '.widget-card[data-mod="ethnic"] > .widget-head .mini-chip' }
+                ]
+              },
+              {
+                miniKey: 'ethnic.banner', miniLabel: 'Mini-Card: Heritage Banner', miniSel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="banner"]',
+                fields: [
+                  { key: 'ethnic.banner.kicker', label: 'Banner Kicker Line',  sample: 'NEXT PRAYER', sel: '.mini-card[data-mini-mod="ethnic"] .ethnic-banner-kicker' },
+                  { key: 'ethnic.banner.main',   label: 'Banner Main Heading', sample: 'Isyak 20:17', sel: '.mini-card[data-mini-mod="ethnic"] .ethnic-banner-main' },
+                  { key: 'ethnic.banner.badge',  label: 'Banner Right Badge',  sample: 'in 12m',      sel: '.mini-card[data-mini-mod="ethnic"] .ethnic-banner-badge' }
+                ]
+              },
+              {
+                miniKey: 'ethnic.facts', miniLabel: 'Mini-Card: Daily Almanac / Facts', miniSel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="facts"]',
+                fields: [
+                  { key: 'ethnic.facts.k', label: 'Fact Labels', sample: 'HIJRI DATE',    sel: '.mini-card[data-mini-mod="ethnic"] .e-fact-k' },
+                  { key: 'ethnic.facts.v', label: 'Fact Values', sample: '21 Jam 1448H',  sel: '.mini-card[data-mini-mod="ethnic"] .e-fact-v' }
+                ]
+              },
+              {
+                miniKey: 'ethnic.schedule', miniLabel: 'Mini-Card: Schedule / Prayer Grid', miniSel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="schedule"]',
+                fields: [
+                  { key: 'ethnic.sched.k',    label: 'Prayer / Hour Titles',    sample: 'Subuh',   sel: '.mini-card[data-mini-mod="ethnic"] .e-cell-k' },
+                  { key: 'ethnic.sched.v',    label: 'Prayer / Hour Times',     sample: '05:56',   sel: '.mini-card[data-mini-mod="ethnic"] .e-cell-v' },
+                  { key: 'ethnic.sched.chip', label: 'Auspicious / Info Chips', sample: '宜 出行', sel: '.mini-card[data-mini-mod="ethnic"] .ethnic-chip' }
+                ]
+              }
+            ]
+          },
+          shortcuts: {
+            label: 'Quick Launch Hub', icon: '⚡',
+            card: { key: 'card.shortcuts', label: 'Quick Launch Hub Card (All Text)', sample: 'YouTube • Waze', sel: '.widget-card[data-mod="shortcuts"]' },
+            groups: [
+              {
+                miniKey: 'shortcuts.head', miniLabel: 'Card Header', miniSel: '.widget-card[data-mod="shortcuts"] > .widget-head',
+                fields: [
+                  { key: 'shortcuts.head.title', label: 'Card Header Title',       sample: 'QUICK LAUNCH',  sel: '.widget-card[data-mod="shortcuts"] > .widget-head .widget-kicker' },
+                  { key: 'shortcuts.head.btns',  label: 'Apps Count / Manage / +', sample: '11 Apps • +Add',sel: '.widget-card[data-mod="shortcuts"] > .widget-head .mini-chip' }
+                ]
+              },
+              {
+                miniKey: 'shortcuts.cats', miniLabel: 'Mini-Card: Categories', miniSel: '.mini-card[data-mini-mod="shortcuts"][data-mini-id="cats"]',
+                fields: [
+                  { key: 'shortcuts.cats.btn', label: 'Category Filter Pills', sample: 'All • Reels • Media', sel: '.mini-card[data-mini-mod="shortcuts"] .sc-cat-btn' }
+                ]
+              },
+              {
+                miniKey: 'shortcuts.grid', miniLabel: 'Mini-Card: App Tiles', miniSel: '.mini-card[data-mini-mod="shortcuts"][data-mini-id="grid"]',
+                fields: [
+                  { key: 'shortcuts.grid.name', label: 'App Tile Names',       sample: 'Google Maps', sel: '.mini-card[data-mini-mod="shortcuts"] .sc-name' },
+                  { key: 'shortcuts.grid.sub',  label: 'App Category Subtext', sample: 'REELS',       sel: '.mini-card[data-mini-mod="shortcuts"] .sc-sub' }
+                ]
+              }
+            ]
+          },
+          drive: {
+            label: 'Drive & 3D Compass', icon: '🧭',
+            card: { key: 'card.drive', label: 'Drive & Telemetry Card (All Text)', sample: '88 km/h • 292° WNW', sel: '.widget-card[data-mod="drive"]' },
+            groups: [
+              {
+                miniKey: 'drive.head', miniLabel: 'Card Header', miniSel: '.widget-card[data-mod="drive"] > .widget-head',
+                fields: [
+                  { key: 'drive.head.title', label: 'Card Header Title', sample: 'DRIVE & COMPASS', sel: '.widget-card[data-mod="drive"] > .widget-head .widget-kicker' },
+                  { key: 'drive.head.gps',   label: 'GPS Live Badge',    sample: '● GPS LIVE',      sel: '#dCardGpsStatus' }
+                ]
+              },
+              {
+                miniKey: 'drive.speedo', miniLabel: 'Mini-Card: Speedometer', miniSel: '.mini-card[data-mini-mod="drive"][data-mini-id="speedo"]',
+                fields: [
+                  { key: 'drive.speedo.val',   label: 'Live Speed Number',   sample: '88',               sel: '#dCardSpeed' },
+                  { key: 'drive.speedo.unit',  label: 'Speed Unit',          sample: 'KM/H',             sel: '#dCardSpeedUnit' },
+                  { key: 'drive.speedo.road',  label: 'Road / Location Pill',sample: '📍 Air Itam',      sel: '#dCardRoad' },
+                  { key: 'drive.speedo.ticks', label: 'Dial Scale Numbers',  sample: '0 20 40 ... 220',  sel: '#dCardSpeedoSvgHolder text' },
+                  { key: 'drive.speedo.badge', label: 'Scene Badge',         sample: 'Sapphire',         sel: '#dCardSpeedoScenePill' }
+                ]
+              },
+              {
+                miniKey: 'drive.globe', miniLabel: 'Mini-Card: 3D GPS Globe', miniSel: '.mini-card[data-mini-mod="drive"][data-mini-id="globe"]',
+                fields: [
+                  { key: 'drive.globe.coords', label: 'Lat / Lon Coordinates', sample: '5.29°N 100.26°E', sel: '#dCardGlobeCoords' },
+                  { key: 'drive.globe.badges', label: 'Globe Mode & Scene',    sample: 'GLOBE • Earth',   sel: '#dCardGlobeModeBadge, #dCardGlobeScenePill' }
+                ]
+              },
+              {
+                miniKey: 'drive.altitude', miniLabel: 'Mini-Card: Altitude', miniSel: '.mini-card[data-mini-mod="drive"][data-mini-id="altitude"]',
+                fields: [
+                  { key: 'drive.alt.head', label: 'Altitude Header & Scene', sample: 'ALT • Peak', sel: '.mini-card[data-mini-mod="drive"][data-mini-id="altitude"] .alt-vis-head, #dCardAltScenePill' },
+                  { key: 'drive.alt.val',  label: 'Altitude Reading',        sample: '18 m',       sel: '#dCardAlt' },
+                  { key: 'drive.alt.zone', label: 'Elevation Zone Label',    sample: 'Coastal',    sel: '#dCardAltZone' }
+                ]
+              },
+              {
+                miniKey: 'drive.compass', miniLabel: 'Mini-Card: 3D Compass', miniSel: '.mini-card[data-mini-mod="drive"][data-mini-id="compass"]',
+                fields: [
+                  { key: 'drive.comp.hdg',   label: 'Heading Degree Pill',  sample: '292° WNW',    sel: '#dCardHeading' },
+                  { key: 'drive.comp.turn',  label: 'Turn-Rate L/R Labels', sample: '◀L  R▶',      sel: '.mini-card[data-mini-mod="drive"][data-mini-id="compass"] .vc-comp-turn-lbl' },
+                  { key: 'drive.comp.ring',  label: 'Compass Ring N/E/S/W', sample: 'N NE E S W',  sel: '#dCardCompassRing text' },
+                  { key: 'drive.comp.badge', label: 'Compass Scene Badge',  sample: 'Sapphire',    sel: '#dCardCompassScenePill' }
+                ]
+              },
+              {
+                miniKey: 'drive.stats', miniLabel: 'Mini-Card: Trip Stats', miniSel: '.mini-card[data-mini-mod="drive"][data-mini-id="stats"]',
+                fields: [
+                  { key: 'drive.stats.k', label: 'Stat Titles (Trip/Max/Time)', sample: 'TRIP • MAX', sel: '.mini-card[data-mini-mod="drive"][data-mini-id="stats"] .d-stat-k' },
+                  { key: 'drive.stats.v', label: 'Stat Values',                 sample: '12.4 km',    sel: '#dCardTrip, #dCardMax, #dCardTime' }
+                ]
+              },
+              {
+                miniKey: 'drive.gforce', miniLabel: 'Mini-Card: Drive G-Force Dial', miniSel: '.mini-card[data-mini-mod="drive"][data-mini-id="gforce"]',
+                fields: [
+                  { key: 'drive.gf.title',  label: 'Eco Grade Title',      sample: 'Silky Smooth',  sel: '#drvHeroTitle' },
+                  { key: 'drive.gf.badges', label: 'Peak G & IMU Badge',   sample: 'Peak 0.24 G',   sel: '#drvPeakPill, #drvImuSrcBadge' },
+                  { key: 'drive.gf.eco',    label: 'Eco Ring Score & Tag', sample: '94 ECO',        sel: '#drvEcoNum, #drvCardDeck .veh-eco-tag' },
+                  { key: 'drive.gf.bars',   label: 'Bar Titles',           sample: '⛰ PITCH',       sel: '#drvCardDeck .vc-bar-lbl' },
+                  { key: 'drive.gf.edges',  label: 'Bar Min/Max Edges',    sample: '-30° / +30°',   sel: '#drvCardDeck .vc-bar-edges' },
+                  { key: 'drive.gf.svg',    label: 'Dial Inner G & Hdg',   sample: '0.00 G',        sel: '#drvDialSvgBox text' }
+                ]
+              },
+              {
+                miniKey: 'drive.ihu', miniLabel: 'Mini-Cards: Drive IHU Sensors (Slope/Perf/Pedal/Baro/Rough)', miniSel: '.mini-card[data-mini-mod="drive"] .ihu-sensor-card',
+                fields: [
+                  { key: 'drive.ihu.title', label: 'Sensor Titles',         sample: '⛰ PITCH & ROLL', sel: '.mini-card[data-mini-mod="drive"] .ihu-title' },
+                  { key: 'drive.ihu.sub',   label: 'Sensor Readouts/Badges',sample: 'Smooth • READY',  sel: '.mini-card[data-mini-mod="drive"] .ihu-sub, .mini-card[data-mini-mod="drive"] .imu-src-badge' },
+                  { key: 'drive.ihu.edges', label: 'Sensor Bar Min/Max',    sample: '-30° / +30°',     sel: '.mini-card[data-mini-mod="drive"] .ihu-sensor-card .vc-bar-edges' }
+                ]
+              }
+            ]
+          },
+          vehicle: {
+            label: 'Vehicle & Care', icon: '🚘',
+            card: { key: 'card.vehicle', label: 'Vehicle & Journey Care Card (All Text)', sample: 'Oil 8,400 km • 94 ECO', sel: '.widget-card[data-mod="vehicle"]' },
+            groups: [
+              {
+                miniKey: 'vehicle.head', miniLabel: 'Card Header', miniSel: '.widget-card[data-mod="vehicle"] > .widget-head',
+                fields: [
+                  { key: 'vehicle.head.title', label: 'Card Header Title', sample: 'VEHICLE & CARE', sel: '.widget-card[data-mod="vehicle"] > .widget-head .widget-kicker' },
+                  { key: 'vehicle.head.state', label: 'Drive State Badge', sample: '● CRUISING',     sel: '#vehStateBadge' }
+                ]
+              },
+              {
+                miniKey: 'vehicle.deck', miniLabel: 'Mini-Card: All-in-One G-Dial', miniSel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="deck"]',
+                fields: [
+                  { key: 'vehicle.gf.title',  label: 'Eco Grade Title',      sample: 'Silky Smooth',  sel: '#vehHeroTitle' },
+                  { key: 'vehicle.gf.badges', label: 'Peak G & IMU Badge',   sample: 'Peak 0.24 G',   sel: '#vehPeakPill, #vehImuSrcBadge' },
+                  { key: 'vehicle.gf.eco',    label: 'Eco Ring Score & Tag', sample: '94 ECO',        sel: '#vehEcoNum, #vehCardDeck .veh-eco-tag' },
+                  { key: 'vehicle.gf.bars',   label: 'Bar Titles',           sample: '⛰ PITCH',       sel: '#vehCardDeck .vc-bar-lbl' },
+                  { key: 'vehicle.gf.edges',  label: 'Bar Min/Max Edges',    sample: '-30° / +30°',   sel: '#vehCardDeck .vc-bar-edges' },
+                  { key: 'vehicle.gf.svg',    label: 'Dial Inner G & Hdg',   sample: '0.00 G',        sel: '#vehDialSvgBox text' }
+                ]
+              },
+              {
+                miniKey: 'vehicle.care', miniLabel: 'Mini-Card: Service & Care', miniSel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="care"]',
+                fields: [
+                  { key: 'vehicle.care.k',   label: 'Care Tile Titles (Oil/Roadtax/Tyre/TnG)', sample: '🛢 OIL SERVICE', sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-k' },
+                  { key: 'vehicle.care.v',   label: 'Care Tile Values',                        sample: '8,420 km left',  sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-v' },
+                  { key: 'vehicle.care.pct', label: 'Care Tile % & Days Badges',               sample: '84%',            sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="care"] .veh-pct' }
+                ]
+              },
+              {
+                miniKey: 'vehicle.actions', miniLabel: 'Mini-Card: Quick Actions', miniSel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="actions"]',
+                fields: [
+                  { key: 'vehicle.act.btn', label: 'Action Buttons (Petrol/R&R/Save/Dim)', sample: '⛽ Petrol • 🌙 Dim', sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="actions"] .veh-act-btn' }
+                ]
+              },
+              {
+                miniKey: 'vehicle.ihu', miniLabel: 'Mini-Cards: Vehicle IHU Sensors (Slope/Pedal/Rough/Perf/Baro)', miniSel: '.mini-card[data-mini-mod="vehicle"] .ihu-sensor-card',
+                fields: [
+                  { key: 'vehicle.ihu.title', label: 'Sensor Titles',         sample: '⛰ PITCH & ROLL', sel: '.mini-card[data-mini-mod="vehicle"] .ihu-title' },
+                  { key: 'vehicle.ihu.sub',   label: 'Sensor Readouts/Badges',sample: 'Smooth • READY',  sel: '.mini-card[data-mini-mod="vehicle"] .ihu-sub, .mini-card[data-mini-mod="vehicle"] .imu-src-badge' },
+                  { key: 'vehicle.ihu.edges', label: 'Sensor Bar Min/Max',    sample: '-30° / +30°',     sel: '.mini-card[data-mini-mod="vehicle"] .ihu-sensor-card .vc-bar-edges' }
+                ]
+              }
+            ]
+          }
+        };
+
+        const TYPO_LOOKUP = {};
+        Object.keys(TYPO_TREE).forEach(scopeId => {
+          const sec = TYPO_TREE[scopeId];
+          TYPO_LOOKUP[sec.card.key] = { sel: sec.card.sel, isContainer: true, label: sec.card.label };
+          sec.groups.forEach(g => {
+            TYPO_LOOKUP['mini.' + g.miniKey] = { sel: g.miniSel, isContainer: true, label: g.miniLabel };
+            g.fields.forEach(f => {
+              TYPO_LOOKUP[f.key] = { sel: f.sel, isContainer: false, label: f.label };
+            });
+          });
+        });
+
+        function getTypoEntry(key) {
+          const raw = (S.typo && S.typo[key]) || {};
+          return {
+            size: snapFontSizePct(raw.size || 100),
+            family: raw.family || 'inherit',
+            style: raw.style || 'inherit'
+          };
+        }
+
+        function setTypoEntry(key, patch) {
+          if (!S.typo || typeof S.typo !== 'object') S.typo = {};
+          const cur = getTypoEntry(key);
+          const next = Object.assign({}, cur, patch);
+          next.size = snapFontSizePct(next.size || 100);
+          if (next.size === 100 && next.family === 'inherit' && next.style === 'inherit') {
+            delete S.typo[key];
+          } else {
+            S.typo[key] = next;
+          }
+          saveState();
+          applyGranularTypography();
+        }
+
+        function applyGranularTypography() {
+          let styleEl = document.getElementById('permataTypoSheet');
+          if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = 'permataTypoSheet';
+            document.head.appendChild(styleEl);
+          }
+          const rules = [];
+          const typoMap = (S.typo && typeof S.typo === 'object') ? S.typo : {};
+
+          const emitKey = (key, meta) => {
+            const raw = typoMap[key];
+            if (!raw) return;
+            const entry = getTypoEntry(key);
+            const famObj = TYPO_FAMILIES.find(x => x.id === entry.family);
+            const stObj = TYPO_STYLES.find(x => x.id === entry.style);
+            const propDecls = [];
+            if (famObj && famObj.css) propDecls.push(`font-family:${famObj.css} !important;`);
+            if (stObj && stObj.id !== 'inherit') {
+              if (stObj.weight) propDecls.push(`font-weight:${stObj.weight} !important;`);
+              if (stObj.style) propDecls.push(`font-style:${stObj.style} !important;`);
+              if (stObj.transform) propDecls.push(`text-transform:${stObj.transform} !important;`);
+            }
+            const hasSize = entry.size && entry.size !== 100;
+            const mult = (entry.size / 100).toFixed(2);
+            if (!propDecls.length && !hasSize) return;
+
+            const selectors = meta.sel.split(',').map(s => s.trim()).filter(Boolean);
+            if (meta.isContainer) {
+              if (propDecls.length) {
+                rules.push(`${selectors.map(s => `${s}, ${s} *`).join(', ')} { ${propDecls.join('')} }`);
+              }
+              if (hasSize) {
+                if (key === 'global.cockpit') {
+                  rules.push(`:root { --fs-overall:${mult}; }`);
+                } else if (key.startsWith('card.')) {
+                  const mId = key.slice(5);
+                  rules.push(`:root { --fs-${mId}:${mult}; }`);
+                } else {
+                  rules.push(`${selectors.map(s => `${s} > *`).join(', ')} { zoom:${mult}; }`);
+                }
+              }
+            } else {
+              const szDecl = hasSize
+                ? (meta.sel.includes(' text') ? `font-size:calc(1em * ${mult}) !important;` : `zoom:${mult};`)
+                : '';
+              rules.push(`${selectors.join(', ')} { ${propDecls.join('')}${szDecl} }`);
+            }
+          };
+
+          Object.keys(TYPO_TREE).forEach(scopeId => {
+            const sec = TYPO_TREE[scopeId];
+            emitKey(sec.card.key, TYPO_LOOKUP[sec.card.key]);
+            sec.groups.forEach(g => {
+              emitKey('mini.' + g.miniKey, TYPO_LOOKUP['mini.' + g.miniKey]);
+              g.fields.forEach(f => emitKey(f.key, TYPO_LOOKUP[f.key]));
+            });
+          });
+
+          styleEl.textContent = rules.join('\n');
+        }
+        window.applyGranularTypography = applyGranularTypography;
+
+        if (!RT.typoTab) RT.typoTab = 'clock';
+
+        function buildTypoControlRowHtml(key, label, sample, isMajor) {
+          const e = getTypoEntry(key);
+          const idx = fontSizeToIdx(e.size);
+          const isCustom = e.size !== 100 || e.family !== 'inherit' || e.style !== 'inherit';
+          const famObj = TYPO_FAMILIES.find(x => x.id === e.family);
+          const stObj = TYPO_STYLES.find(x => x.id === e.style);
+          const prevStyle = [
+            famObj && famObj.css ? `font-family:${famObj.css}` : '',
+            stObj && stObj.weight ? `font-weight:${stObj.weight}` : '',
+            stObj && stObj.style ? `font-style:${stObj.style}` : '',
+            stObj && stObj.transform ? `text-transform:${stObj.transform}` : ''
+          ].filter(Boolean).join(';');
+          return `
+            <div class="typo-row ${isCustom ? 'is-custom' : ''}" data-typo-row="${esc(key)}">
+              <div class="typo-row-top">
+                <span style="font-size:calc(${isMajor ? '12.5px' : '11.8px'} * var(--page-fs));font-weight:${isMajor ? '800' : '700'};color:${isMajor ? 'var(--accent)' : 'var(--text-primary)'};">${esc(label)}</span>
+                <span class="typo-preview-chip" style="${prevStyle}">${esc(sample || 'Aa 12:34')}</span>
+              </div>
+              <div class="typo-row-ctrls">
+                <div class="typo-size-ctrl">
+                  <button type="button" class="font-step-btn" style="width:28px;height:28px;font-size:13px;" data-typo-step="${esc(key)}:-1" title="Decrease (-2% below 100%, -4% above 100%)">−</button>
+                  <input type="range" class="cockpit-range" data-typo-size="${esc(key)}" min="0" max="50" step="1" value="${idx}" title="50%–200% (2% steps below 100%, 4% steps above 100%)">
+                  <button type="button" class="font-step-btn" style="width:28px;height:28px;font-size:13px;" data-typo-step="${esc(key)}:1" title="Increase (+2% below 100%, +4% above 100%)">+</button>
+                  <span class="font-pct-badge tabular" id="typoPct_${esc(key)}" style="min-width:46px;padding:3px 5px;font-size:11px;">${e.size}%</span>
+                </div>
+                <select class="typo-sel" data-typo-fam="${esc(key)}" aria-label="Font type for ${esc(label)}">
+                  ${TYPO_FAMILIES.map(f => `<option value="${f.id}" ${f.id === e.family ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}
+                </select>
+                <select class="typo-sel" data-typo-sty="${esc(key)}" aria-label="Font style for ${esc(label)}">
+                  ${TYPO_STYLES.map(st => `<option value="${st.id}" ${st.id === e.style ? 'selected' : ''}>${esc(st.name)}</option>`).join('')}
+                </select>
+                <button type="button" class="set-mini-btn rst" data-typo-reset="${esc(key)}" title="Reset to default">↺</button>
+              </div>
+            </div>`;
+        }
+
+        function buildTypographyStudioHtml() {
+          const activeTab = RT.typoTab || 'clock';
+          const scopeKeys = ['global', 'clock', 'weather', 'ethnic', 'shortcuts', 'drive', 'vehicle'];
+          const tabsHtml = scopeKeys.map(k => {
+            const sec = TYPO_TREE[k];
+            return `<button type="button" class="typo-scope-btn ${activeTab === k ? 'active' : ''}" data-typo-tab="${k}">${sec.icon} ${esc(sec.label)}</button>`;
+          }).join('');
+
+          const sec = TYPO_TREE[activeTab] || TYPO_TREE.clock;
+          let contentHtml = `
+            <div class="typo-group-box">
+              <div class="set-sec-head">
+                <span class="set-sec-title">${sec.icon} ${esc(sec.label)} — Card-Level Typography</span>
+                <button type="button" class="mini-chip" data-typo-reset-scope="${activeTab}" style="padding:2px 8px;font-size:calc(10px * var(--page-fs));">↺ Reset ${esc(sec.label)}</button>
+              </div>
+              ${buildTypoControlRowHtml(sec.card.key, sec.card.label, sec.card.sample, true)}
+            </div>
+            ${sec.groups.map(g => `
+              <div class="typo-group-box">
+                <div class="set-sec-title" style="font-size:calc(11px * var(--page-fs));">🧩 ${esc(g.miniLabel)}</div>
+                ${buildTypoControlRowHtml('mini.' + g.miniKey, g.miniLabel + ' (All Mini-Card Text)', g.fields[0]?.sample || 'Aa 123', true)}
+                ${g.fields.map(f => buildTypoControlRowHtml(f.key, '↳ ' + f.label, f.sample, false)).join('')}
+              </div>`).join('')}`;
+
+          if (activeTab === 'global') {
+            const modalScopes = FONT_SCOPES.filter(x => x.group === 'modal');
+            const renderModalFontRow = sc => {
+              const val = snapFontSizePct((S.fonts && S.fonts[sc.key]) || 100);
+              const idx = fontSizeToIdx(val);
+              return `
+                <div class="font-row">
+                  <div><div class="font-row-title">${sc.label}</div><div class="font-row-sub">${sc.sub}</div></div>
+                  <button type="button" class="font-step-btn" data-font-step="${sc.key}:-1">−</button>
+                  <input type="range" class="cockpit-range" data-font-range="${sc.key}" min="0" max="50" step="1" value="${idx}">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <button type="button" class="font-step-btn" data-font-step="${sc.key}:1">+</button>
+                    <span class="font-pct-badge tabular" id="fontPct_${sc.key}">${val}%</span>
+                  </div>
+                </div>`;
+            };
+            contentHtml += `
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="font-section-hdr">
+                  <span>🪟 Standalone Modal Pages (${modalScopes.length}) • 50%–200%</span>
+                  <button type="button" class="mini-chip" data-reset-font-group="modal" style="padding:2px 8px;font-size:calc(10px * var(--page-fs));">↺ Reset Modals</button>
+                </div>
+                ${modalScopes.map(renderModalFontRow).join('')}
+              </div>`;
+          }
+
+          const customCount = Object.keys(S.typo || {}).length;
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);">Range: <strong style="color:var(--accent);">50%–200%</strong> (2% steps &lt;100%, 4% steps &gt;100%) • Custom Rules: <strong style="color:var(--accent);">${customCount}</strong></div>
+              <button type="button" class="btn-ghost" id="resetAllTypoMasterBtn" style="height:32px;font-size:calc(11px * var(--page-fs));">↺ Reset ALL Font Sizes, Types &amp; Styles</button>
+            </div>
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+              <div class="set-sec-title">Select Cockpit Element Card / Mini-Cards / Text Fields</div>
+              <div class="typo-scope-tabs">${tabsHtml}</div>
+            </div>
+            ${contentHtml}`;
+        }
+
+        // Event handlers for G-Force Modal + Full Typography Studio
+        document.addEventListener('click', function (e) {
+          const t = e.target;
+          if (t.closest('#gfAutoZeroBtn')) {
+            e.stopPropagation();
+            triggerSmartAutoZeroNow();
+            renderGForceModal();
+            return;
+          }
+          if (t.closest('#gfResetStatsBtn')) {
+            e.stopPropagation();
+            if (S.vehicleCare) { S.vehicleCare.peakG = 0; S.vehicleCare.ecoScore = 95; saveState(); }
+            if (RT.sensors) { RT.sensors.peakG = 0; RT.sensors.harshBrakes = 0; RT.sensors.hardAccels = 0; RT.sensors.perf060 = 0; RT.sensors.perf0100 = 0; }
+            if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.resetPerfTimer === 'function') {
+              try { window.PermataStandbyBridge.resetPerfTimer(); } catch (ex) {}
+            }
+            renderGForceModal();
+            showToast('↺ Peak G, Brake/Accel counters & Sprint timer reset');
+            return;
+          }
+          if (t.closest('#gfImuToggleBtn')) {
+            e.stopPropagation();
+            S.imuEnabled = !(S.imuEnabled !== false);
+            saveState();
+            if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.setImuEnabled === 'function') {
+              try { window.PermataStandbyBridge.setImuEnabled(!!S.imuEnabled); } catch (ex) {}
+            }
+            renderGForceModal();
+            showToast(S.imuEnabled ? '📡 Hardware IMU Sensor Fusion ON' : '📡 Hardware IMU Sensor Fusion OFF');
+            return;
+          }
+          const gfScene = t.closest('[data-gf-pick-scene]')?.getAttribute('data-gf-pick-scene');
+          if (gfScene != null) {
+            e.stopPropagation();
+            S.gforceScene = Number(gfScene) || 0;
+            saveState();
+            applyGForceSceneToDom();
+            renderGForceModal();
+            return;
+          }
+
+          // Typography Studio interactions
+          const tt = t.closest('[data-typo-tab]')?.getAttribute('data-typo-tab');
+          if (tt) {
+            e.stopPropagation();
+            RT.typoTab = tt;
+            renderSettingsModal();
+            return;
+          }
+          const tStep = t.closest('[data-typo-step]')?.getAttribute('data-typo-step');
+          if (tStep) {
+            e.stopPropagation();
+            const idx = tStep.lastIndexOf(':');
+            const key = tStep.slice(0, idx), dir = Number(tStep.slice(idx + 1));
+            const cur = getTypoEntry(key);
+            const nextSz = stepFontSizePct(cur.size, dir);
+            setTypoEntry(key, { size: nextSz });
+            const pct = document.getElementById('typoPct_' + key);
+            if (pct) pct.textContent = nextSz + '%';
+            const rng = document.querySelector(`[data-typo-size="${key}"]`);
+            if (rng) rng.value = String(fontSizeToIdx(nextSz));
+            return;
+          }
+          const tRst = t.closest('[data-typo-reset]')?.getAttribute('data-typo-reset');
+          if (tRst) {
+            e.stopPropagation();
+            setTypoEntry(tRst, { size: 100, family: 'inherit', style: 'inherit' });
+            renderSettingsModal();
+            return;
+          }
+          const tRstScope = t.closest('[data-typo-reset-scope]')?.getAttribute('data-typo-reset-scope');
+          if (tRstScope && TYPO_TREE[tRstScope]) {
+            e.stopPropagation();
+            const sec = TYPO_TREE[tRstScope];
+            if (S.typo) {
+              delete S.typo[sec.card.key];
+              sec.groups.forEach(g => {
+                delete S.typo['mini.' + g.miniKey];
+                g.fields.forEach(f => delete S.typo[f.key]);
+              });
+            }
+            saveState();
+            applyGranularTypography();
+            renderSettingsModal();
+            showToast(`↺ Reset ${sec.label} typography to defaults`);
+            return;
+          }
+          if (t.closest('#resetAllTypoMasterBtn')) {
+            e.stopPropagation();
+            S.typo = {};
+            FONT_SCOPES.forEach(sc => { S.fonts[sc.key] = 100; });
+            saveState();
+            applyFontScales();
+            renderSettingsModal();
+            showToast('↺ Reset ALL Cockpit & Modal font sizes, types & styles');
+            return;
+          }
+        }, true);
+
+        document.addEventListener('input', function (e) {
+          const key = e.target.getAttribute && e.target.getAttribute('data-typo-size');
+          if (key) {
+            const val = idxToFontSize(e.target.value);
+            setTypoEntry(key, { size: val });
+            const pct = document.getElementById('typoPct_' + key);
+            if (pct) pct.textContent = val + '%';
+          }
+        });
+
+        document.addEventListener('change', function (e) {
+          const famKey = e.target.getAttribute && e.target.getAttribute('data-typo-fam');
+          if (famKey) {
+            setTypoEntry(famKey, { family: e.target.value || 'inherit' });
+            renderSettingsModal();
+            return;
+          }
+          const styKey = e.target.getAttribute && e.target.getAttribute('data-typo-sty');
+          if (styKey) {
+            setTypoEntry(styKey, { style: e.target.value || 'inherit' });
+            renderSettingsModal();
+            return;
+          }
+        });
+
+        // Warm-Resume Completed Trip Drain on visibility regain (complements Permata_6.log Java fix)
+        document.addEventListener('visibilitychange', function () {
+          if (!document.hidden && RT.nativeEngineActive && typeof drainNativeCompletedTrips === 'function') {
+            setTimeout(() => {
+              try { drainNativeCompletedTrips(true); hydrateAndroidLocation(); } catch (ex) {}
+            }, 350);
+          }
+        });
+
+        applyGranularTypography();
+
         applyFontScales();
         applySpacingVars();
         renderMatrix();
