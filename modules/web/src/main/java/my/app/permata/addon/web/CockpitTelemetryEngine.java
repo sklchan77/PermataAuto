@@ -186,6 +186,12 @@ public final class CockpitTelemetryEngine {
 	private int microShiftSamples = 0;
 	private long lastSteadyCruiseNs = 0L;
 
+	// v3.9.9: Shock-Resilient Sustained Re-Mount & Road-Jolt Immunity State
+	private long remountExceedStartMs = 0L;
+	private long gyroDisturbStartMs = 0L;
+	private long lastRoadShockMs = 0L;
+	private double latestVertShockMs2 = 0.0;
+
 	// v3.9.8: Live User-Configurable Auto-Zero & GPS+IMU Fusion Parameters (auto-synced from state_json)
 	private volatile boolean gpsFusionEnabled = true;
 	private volatile long cfgStartupDwellMs = 1500L;
@@ -549,6 +555,9 @@ public final class CockpitTelemetryEngine {
 			microShiftPending = false;
 			microShiftStartMs = 0L;
 			microShiftSamples = 0;
+			remountExceedStartMs = 0L;
+			gyroDisturbStartMs = 0L;
+			lastRoadShockMs = 0L;
 			mountYawRad = 0.0;
 			mountYawLocked = false;
 			yawSinSum = 0.0;
@@ -664,6 +673,9 @@ public final class CockpitTelemetryEngine {
 			microShiftPending = false;
 			microShiftStartMs = 0L;
 			microShiftSamples = 0;
+			remountExceedStartMs = 0L;
+			gyroDisturbStartMs = 0L;
+			lastRoadShockMs = 0L;
 			lastGyroNs = 0L;
 			lastLinAccNs = 0L;
 			lastSteadyCruiseNs = 0L;
@@ -854,15 +866,27 @@ public final class CockpitTelemetryEngine {
 				double wz = gz - gyroBias[2];
 				double calMag = Math.sqrt(wx * wx + wy * wy + wz * wz);
 
-				// Sudden hand-pickup / twist detector (> 1.45 rad/s angular rate)
-				if (calMag > 1.45 && liveSpeedKmh < 12.0) {
-					phoneDisturbed = true;
-					disturbedUntilMs = nowMs + 1600L;
-					stableSinceMs = 0L;
-					mountStaticLocked = false;
-					staticDwellStartMs = 0L;
-					staticUpSumX = 0.0; staticUpSumY = 0.0; staticUpSumZ = 0.0; staticUpSamples = 0;
-					imuModeCode = 0;
+				// v3.9.9 Hardened Hand-Pickup Detector:
+				// Only triggers when PARKED (< 4 km/h) AND sustained > 2.2 rad/s for >= 280ms.
+				// Road bumps, potholes, speed humps & steering turns while driving NEVER unlock the mount!
+				if (liveSpeedKmh < 4.0 && calMag > 2.20) {
+					if (gyroDisturbStartMs == 0L) {
+						gyroDisturbStartMs = nowMs;
+					} else if ((nowMs - gyroDisturbStartMs) >= 280L) {
+						phoneDisturbed = true;
+						disturbedUntilMs = nowMs + 1200L;
+						stableSinceMs = 0L;
+						gyroDisturbStartMs = 0L;
+						// Do NOT wipe mountStaticLocked here — let sustained tilt verifier decide if mount actually moved!
+					}
+				} else {
+					gyroDisturbStartMs = 0L;
+					if (phoneDisturbed && nowMs >= disturbedUntilMs && calMag < 0.35) {
+						phoneDisturbed = false;
+						if (mountStaticLocked && imuEnabled) {
+							imuModeCode = mountYawLocked ? 2 : 1;
+						}
+					}
 				}
 
 				if (hasUpPhone && !phoneDisturbed) {
@@ -959,12 +983,19 @@ public final class CockpitTelemetryEngine {
 					hasUpPhone = true;
 
 					// -----------------------------------------------------------------
-					// PHASE A: STARTUP STATIC-DWELL AUTO-ZEROING (ANY MOUNT ANGLE!)
-					// Waits for user to place phone statically for 1.5s, then averages
-					// exact gravity vector -> 0.0 deg Pitch & 0.0 deg Roll guaranteed!
+					// PHASE A: STARTUP STATIC-DWELL AUTO-ZEROING + DRIVING AUTO-RECOVERY
+					// Parked: exact calm gravity lock (0.0 deg Pitch & Roll guaranteed).
+					// Moving (>= 5 km/h): vibration-tolerant rolling auto-lock so the
+					// horizon NEVER gets stuck flat while driving!
 					// -----------------------------------------------------------------
 					if (!mountStaticLocked) {
-						boolean calm = (!hasHwGyro || latestGyroMagRadSec < 0.075) && latestLinAccMagMs2 < 0.65;
+						boolean moving = liveSpeedKmh >= 5.0;
+						boolean calm = moving
+								? ((!hasHwGyro || latestGyroMagRadSec < 0.32) && latestLinAccMagMs2 < 2.40)
+								: ((!hasHwGyro || latestGyroMagRadSec < 0.095) && latestLinAccMagMs2 < 0.78);
+						double maxDeltaDeg = moving ? 4.0 : 1.5;
+						long reqDwellMs = moving ? Math.min(cfgStartupDwellMs, 1000L) : cfgStartupDwellMs;
+
 						if (!hasStaticRefUp) {
 							staticRefUp[0] = ux; staticRefUp[1] = uy; staticRefUp[2] = uz;
 							hasStaticRefUp = true;
@@ -974,17 +1005,16 @@ public final class CockpitTelemetryEngine {
 						} else {
 							double dotRef = clamp(ux * staticRefUp[0] + uy * staticRefUp[1] + uz * staticRefUp[2], -1.0, 1.0);
 							double deltaRefDeg = Math.toDegrees(Math.acos(dotRef));
-							if (calm && deltaRefDeg < 1.2) {
+							if (calm && deltaRefDeg < maxDeltaDeg) {
 								staticUpSumX += ux;
 								staticUpSumY += uy;
 								staticUpSumZ += uz;
 								staticUpSamples++;
-								// Slowly track ref inside dwell window
 								staticRefUp[0] = staticRefUp[0] * 0.9f + ux * 0.1f;
 								staticRefUp[1] = staticRefUp[1] * 0.9f + uy * 0.1f;
 								staticRefUp[2] = staticRefUp[2] * 0.9f + uz * 0.1f;
-								int minSamples = Math.max(4, (int) Math.round(cfgStartupDwellMs / 180.0));
-								if ((nowMs - staticDwellStartMs) >= cfgStartupDwellMs && staticUpSamples >= minSamples) {
+								int minSamples = Math.max(4, (int) Math.round(reqDwellMs / 180.0));
+								if ((nowMs - staticDwellStartMs) >= reqDwellMs && staticUpSamples >= minSamples) {
 									double sn = Math.sqrt(staticUpSumX * staticUpSumX + staticUpSumY * staticUpSumY + staticUpSumZ * staticUpSumZ);
 									if (sn > 0.01) {
 										float axU = (float) (staticUpSumX / sn);
@@ -996,56 +1026,74 @@ public final class CockpitTelemetryEngine {
 										hasZeroUp = true;
 										mountStaticLocked = true;
 										phoneDisturbed = false;
+										remountExceedStartMs = 0L;
 										curPitchDeg = 0.0;
 										curRollDeg = 0.0;
 										imuModeCode = imuEnabled ? (mountYawLocked ? 2 : 1) : 0;
-										Log.i("CockpitTelemetryEngine: [IMU] startup static-dwell auto-zero locked (samples=" + staticUpSamples + ")");
+										Log.i("CockpitTelemetryEngine: [IMU] " + (moving ? "driving rolling" : "startup static-dwell") + " auto-zero locked (samples=" + staticUpSamples + ")");
 									}
 								}
 							} else {
-								// Phone still being handled/placed — reset static dwell window cleanly
 								staticRefUp[0] = ux; staticRefUp[1] = uy; staticRefUp[2] = uz;
 								staticDwellStartMs = nowMs;
 								staticUpSumX = ux; staticUpSumY = uy; staticUpSumZ = uz;
 								staticUpSamples = 1;
 							}
 						}
-						// While waiting for static lock, keep Pitch/Roll cleanly at 0.0 instead of false tilt!
 						if (!mountStaticLocked) {
 							if (!hasMountUp) { System.arraycopy(upPhone, 0, mountUpPhone, 0, 3); hasMountUp = true; }
 							if (!hasZeroUp) { System.arraycopy(upPhone, 0, zeroUpPhone, 0, 3); hasZeroUp = true; }
-							curPitchDeg *= 0.7;
-							curRollDeg *= 0.7;
+							if (moving && hasZeroUp) {
+								// Keep live Pitch/Roll responsive even while rolling-lock finishes!
+								updatePitchAndRollLocked(ux, uy, uz);
+							} else {
+								curPitchDeg *= 0.7;
+								curRollDeg *= 0.7;
+							}
 							fastPushDirty = true;
 							return;
 						}
 					}
 
 					// -----------------------------------------------------------------
-					// PHASE B: LARGE DISTURBANCE / RE-MOUNT DETECTOR (> 12 deg shift)
+					// PHASE B: v3.9.9 SUSTAINED SHOCK-IMMUNE RE-MOUNT DETECTOR
+					// Prevents road bumps, potholes & steep 12-18 deg hills from EVER
+					// falsely triggering re-mount and flattening Roll/Pitch!
 					// -----------------------------------------------------------------
 					double dotMount = clamp(ux * mountUpPhone[0] + uy * mountUpPhone[1] + uz * mountUpPhone[2], -1.0, 1.0);
 					double tiltDiffDeg = Math.toDegrees(Math.acos(dotMount));
-					if (tiltDiffDeg > 12.0) {
-						phoneDisturbed = true;
-						disturbedUntilMs = nowMs + 1800L;
-						stableSinceMs = 0L;
-						mountStaticLocked = false;
-						hasStaticRefUp = false;
-						staticDwellStartMs = 0L;
-						staticUpSamples = 0;
-						mountYawLocked = false;
-						yawSinSum = 0.0; yawCosSum = 0.0; yawAlignSamples = 0;
-						biasLonG = 0.0; biasLatG = 0.0;
-						imuModeCode = 0;
-						Log.i("CockpitTelemetryEngine: [IMU] phone re-mount detected (" + String.format(Locale.US, "%.1f", tiltDiffDeg) + " deg) -> re-running static auto-zero");
-						return;
+					boolean drivingNow = liveSpeedKmh >= 5.0;
+					double remountDegThresh = drivingNow ? 28.0 : 20.0;
+					long remountDurThreshMs = (tiltDiffDeg > 45.0) ? 550L : (drivingNow ? 1600L : 750L);
+					if (tiltDiffDeg > remountDegThresh) {
+						if (remountExceedStartMs == 0L) {
+							remountExceedStartMs = nowMs;
+						} else if ((nowMs - remountExceedStartMs) >= remountDurThreshMs) {
+							phoneDisturbed = true;
+							disturbedUntilMs = nowMs + 1200L;
+							stableSinceMs = 0L;
+							remountExceedStartMs = 0L;
+							mountStaticLocked = false;
+							hasStaticRefUp = false;
+							staticDwellStartMs = 0L;
+							staticUpSamples = 0;
+							if (tiltDiffDeg > 25.0) {
+								mountYawLocked = false;
+								yawSinSum = 0.0; yawCosSum = 0.0; yawAlignSamples = 0;
+							}
+							biasLonG = 0.0; biasLatG = 0.0;
+							imuModeCode = 1;
+							Log.i("CockpitTelemetryEngine: [IMU] sustained phone re-mount detected (" + String.format(Locale.US, "%.1f", tiltDiffDeg) + " deg) -> re-running auto-zero");
+							return;
+						}
+					} else {
+						remountExceedStartMs = 0L;
 					}
 
-					// Slow mount envelope tracking
-					mountUpPhone[0] = mountUpPhone[0] * 0.996f + ux * 0.004f;
-					mountUpPhone[1] = mountUpPhone[1] * 0.996f + uy * 0.004f;
-					mountUpPhone[2] = mountUpPhone[2] * 0.996f + uz * 0.004f;
+					// Keep mountUpPhone anchored closely to zeroUpPhone so hills/curves don't create fake divergence
+					mountUpPhone[0] = mountUpPhone[0] * 0.985f + zeroUpPhone[0] * 0.015f;
+					mountUpPhone[1] = mountUpPhone[1] * 0.985f + zeroUpPhone[1] * 0.015f;
+					mountUpPhone[2] = mountUpPhone[2] * 0.985f + zeroUpPhone[2] * 0.015f;
 					float mn = (float) Math.sqrt(mountUpPhone[0]*mountUpPhone[0] + mountUpPhone[1]*mountUpPhone[1] + mountUpPhone[2]*mountUpPhone[2]);
 					if (mn > 0.01f) { mountUpPhone[0] /= mn; mountUpPhone[1] /= mn; mountUpPhone[2] /= mn; }
 
@@ -1059,7 +1107,8 @@ public final class CockpitTelemetryEngine {
 					boolean gpsStraight = !gpsFresh || (Math.abs(latestGpsYawRateRadSec) < 0.025 && Math.abs(latestGpsLonG) < 0.055);
 					boolean gpsFlatRoad = !gpsFresh || (Math.abs(latestGpsGradeDeg) < 1.6 && Math.abs(latestGpsClimbMpm) < 5.0);
 					boolean isParkedSteady = (liveSpeedKmh < 1.5 && (!hasHwGyro || latestGyroMagRadSec < 0.055) && latestLinAccMagMs2 < 0.45);
-					boolean isStraightCruise = (liveSpeedKmh >= 18.0 && Math.abs(yawRateRadSec) < 0.024
+					boolean roadCalm = (nowMs - lastRoadShockMs) > 1200L && latestLinAccMagMs2 < 1.45;
+					boolean isStraightCruise = (liveSpeedKmh >= 18.0 && roadCalm && Math.abs(yawRateRadSec) < 0.024
 							&& Math.abs(curLonG) < 0.060 && Math.abs(curLatG) < 0.060 && gpsStraight);
 
 					if (isParkedSteady && zeroDiffDeg < 11.5) {
@@ -1175,6 +1224,10 @@ public final class CockpitTelemetryEngine {
 				double aFwd0 = ax * basis[0] + ay * basis[1] + az * basis[2];
 				double aRight0 = ax * basis[3] + ay * basis[4] + az * basis[5];
 				double aUp = ax * refUp[0] + ay * refUp[1] + az * refUp[2];
+				latestVertShockMs2 = Math.abs(aUp);
+				if (latestVertShockMs2 > 5.5 || aMag > 7.5) {
+					lastRoadShockMs = nowMs;
+				}
 
 				double alphaRaw = 1.0 - Math.exp(-dt / 0.075);
 				rawHorizFwd0 += (aFwd0 - rawHorizFwd0) * alphaRaw;
@@ -1293,9 +1346,10 @@ public final class CockpitTelemetryEngine {
 		double sinRoll = clamp(ux * rx + uy * ry + uz * rz, -0.5, 0.5);
 		double rawPitch = clamp(Math.toDegrees(Math.asin(sinPitch)), -30.0, 30.0);
 		double rawRoll = clamp(Math.toDegrees(Math.asin(sinRoll)), -30.0, 30.0);
-		// Dynamic-G Decoupling: lower gravity blend during strong cornering/braking so centrifugal force never causes fake roll
+		// Dynamic-G & Pothole Shock Decoupling: lower gravity blend during strong cornering/braking/bumps so shocks never kick horizon!
+		boolean inRoadShock = (System.currentTimeMillis() - lastRoadShockMs) < 450L;
 		boolean highDynG = (curTotalG > 0.14 || Math.abs(yawRateRadSec) > 0.09);
-		double gBlend = hasHwGyro ? (highDynG ? 0.03 : 0.12) : (highDynG ? 0.06 : 0.20);
+		double gBlend = inRoadShock ? 0.015 : (hasHwGyro ? (highDynG ? 0.03 : 0.12) : (highDynG ? 0.06 : 0.20));
 		double fusedPitchTarget = rawPitch;
 		if (gpsFusionEnabled && gpsLive && liveSpeedKmh >= 15.0 && lastAccuracy <= 32f
 				&& (System.currentTimeMillis() - lastGpsKinMs) <= 4500L && Math.abs(latestGpsGradeDeg) >= 1.2) {
