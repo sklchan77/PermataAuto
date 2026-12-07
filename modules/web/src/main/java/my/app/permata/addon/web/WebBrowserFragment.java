@@ -190,6 +190,19 @@ public class WebBrowserFragment extends MainActivityFragment
 			this.cockpitWebView = cWv;
 			this.cockpitBridge = bridge;
 
+			boolean carAutoStartCockpit = false;
+			if (pendingUrl == null && cWv.isCar() && MainActivityPrefs.get().getCockpitAutoStartAaPref()) {
+				MainActivityDelegate del = MainActivityDelegate.getActivityDelegate(ctx).peek();
+				if (del == null || del.consumePendingCockpitAutoStart()) {
+					carAutoStartCockpit = true;
+					bridge.activateCarAutoStartFullScreen();
+					if (del == null) {
+						MainActivityDelegate.getActivityDelegate(ctx)
+								.onSuccess(MainActivityDelegate::consumePendingCockpitAutoStart);
+					}
+				}
+			}
+
 			bridge.onUrlUpdated(StandbyBridge.STANDBY_URL);
 			cWv.loadUrl(StandbyBridge.STANDBY_URL);
 
@@ -199,7 +212,7 @@ public class WebBrowserFragment extends MainActivityFragment
 					initialExternalUrl = pendingUrl;
 				}
 				pendingUrl = null;
-			} else if (addon.isStartLastUrl()) {
+			} else if (!carAutoStartCockpit && addon.isStartLastUrl()) {
 				String last = addon.getLastUrl();
 				if (last != null && !last.trim().isEmpty() && !StandbyBridge.isStandbyUrl(last)) {
 					initialExternalUrl = last;
@@ -628,7 +641,9 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public boolean isRootPage() {
 		if (!(this instanceof YoutubeFragment)) {
-			if (showingCockpit) return true;
+			if (showingCockpit) {
+				return cockpitBridge == null || !cockpitBridge.isEffectiveCockpitFullScreen();
+			}
 			return false;
 		}
 		PermataWebView v = getBrowserWebView();
@@ -640,7 +655,7 @@ public class WebBrowserFragment extends MainActivityFragment
 	public boolean onBackPressed() {
 		if (!(this instanceof YoutubeFragment)) {
 			if (showingCockpit) {
-				if (cockpitBridge != null && cockpitBridge.isCockpitFullScreenPref()) {
+				if (cockpitBridge != null && cockpitBridge.isEffectiveCockpitFullScreen()) {
 					Context ctx = getContext();
 					if (ctx != null) {
 						MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> {
