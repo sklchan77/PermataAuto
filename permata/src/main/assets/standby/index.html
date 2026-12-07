@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.16","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.16: Kept all v3.9.13 aviation/motorsport G-Force upgrades (zero-overlap D2 360-deg compass rim, machined metallic bezel, sapphire sheen, 10 luxury scenes, live numeric readouts on side HUD bars, beautified G-Force modal) while fixing the CSS cascade layout regression (pinned Sapphire pill out of grid flow to restore classic 2-column layout), fixing the Z-axis dial strength bars (re-anchored outside the Z 0.00 pill edges so 100% of the arc is visible from 0.01G upward), and clearing the -30-deg pitch label above the 0.00 G pill."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.17","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.17: Car IHU opt-in Auto-Start Full-Screen sync — respects native Car Auto-Start Full-Screen session without clobbering phone preferences, auto-hides the Cockpit top bar on Car full-screen boot for pure edge-to-edge dashboard coverage, and cleanly restores bars on Back or Exit Full."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -7582,6 +7582,9 @@
         tsCalOpen: false,
         tsCalView: null,
         topbarHandleTimer: null,
+        carAutoStartSession: false,
+        carAutoStartFsActive: false,
+        carAutoStartTopbarHidden: false,
         cardHeadHideTimer: null,
         cardAdjustMode: false,
         cardAdjustTarget: 'ALL',
@@ -17575,8 +17578,12 @@
         if (topbarRevealHandleEl) topbarRevealHandleEl.classList.remove('visible');
       }
 
+      function isTopbarCurrentlyHidden() {
+        return !!S.topbarHidden || !!RT.carAutoStartTopbarHidden;
+      }
+
       function wakeTopbarHandle() {
-        if (!S.topbarHidden || !topbarRevealHandleEl) return;
+        if (!isTopbarCurrentlyHidden() || !topbarRevealHandleEl) return;
         topbarRevealHandleEl.classList.add('visible');
         clearTimeout(RT.topbarHandleTimer);
         RT.topbarHandleTimer = setTimeout(() => {
@@ -17587,7 +17594,7 @@
 
       function applyTopbarVisibility(wakeHandle) {
         if (!cockpitShellEl) return;
-        const hidden = !!S.topbarHidden;
+        const hidden = isTopbarCurrentlyHidden();
         cockpitShellEl.classList.toggle('topbar-hidden', hidden);
         if (hidden) {
           if (wakeHandle) wakeTopbarHandle();
@@ -17608,14 +17615,17 @@
       });
       topbarRevealHandleEl?.addEventListener('click', e => {
         e.stopPropagation();
-        S.topbarHidden = false;
-        saveState();
+        RT.carAutoStartTopbarHidden = false;
+        if (S.topbarHidden) {
+          S.topbarHidden = false;
+          saveState();
+        }
         applyTopbarVisibility(false);
       });
 
       // Wake the minimal drop-down arrow whenever the user touches the cockpit while topbar is hidden
       const onCockpitUserTouch = e => {
-        if (!S.topbarHidden) return;
+        if (!isTopbarCurrentlyHidden()) return;
         if (e.target && e.target.closest && e.target.closest('#topbarRevealHandle')) {
           wakeTopbarHandle();
           return;
@@ -18194,8 +18204,17 @@
           }
         },
         onFullScreenChanged(enabled) {
-          S.cockpitFullScreen = !!enabled;
-          saveState();
+          const on = !!enabled;
+          if (RT.carAutoStartSession) {
+            RT.carAutoStartFsActive = on;
+            if (!on && RT.carAutoStartTopbarHidden) {
+              RT.carAutoStartTopbarHidden = false;
+              if (typeof applyTopbarVisibility === 'function') applyTopbarVisibility(false);
+            }
+          } else {
+            S.cockpitFullScreen = on;
+            saveState();
+          }
           if (typeof updateCockpitFullScreenUi === 'function') updateCockpitFullScreenUi();
         },
         onNativeSync(snap) {
@@ -24710,8 +24729,12 @@
         // =====================================================================
         // v3.9.9: MASTER FULL-SCREEN COCKPIT CONTROLLER (URL + STATUS + NAV + MEDIA BARS)
         // =====================================================================
+        function isCockpitFullScreenEffective() {
+          return RT.carAutoStartSession ? !!RT.carAutoStartFsActive : !!S.cockpitFullScreen;
+        }
+
         function updateCockpitFullScreenUi() {
-          const on = !!S.cockpitFullScreen;
+          const on = isCockpitFullScreenEffective();
           const tbBtn = document.getElementById('topFullScreenBtn');
           if (tbBtn) {
             tbBtn.classList.toggle('active', on);
@@ -24728,8 +24751,16 @@
 
         function applyCockpitFullScreen(enabled, announce) {
           const on = !!enabled;
-          S.cockpitFullScreen = on;
-          saveState();
+          if (RT.carAutoStartSession) {
+            RT.carAutoStartFsActive = on;
+            if (!on && RT.carAutoStartTopbarHidden) {
+              RT.carAutoStartTopbarHidden = false;
+              if (typeof applyTopbarVisibility === 'function') applyTopbarVisibility(false);
+            }
+          } else {
+            S.cockpitFullScreen = on;
+            saveState();
+          }
           updateCockpitFullScreenUi();
 
           const b = window.PermataStandbyBridge;
@@ -24755,15 +24786,27 @@
         document.addEventListener('click', function (e) {
           if (e.target.closest('#topFullScreenBtn') || e.target.closest('#setMasterFullScreenToggle')) {
             e.stopPropagation();
-            applyCockpitFullScreen(!S.cockpitFullScreen, true);
+            applyCockpitFullScreen(!isCockpitFullScreenEffective(), true);
             if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
           }
         }, true);
 
-        // Cold-boot sync with native StandbyBridge
+        // Cold-boot sync with native StandbyBridge (respects Car IHU Auto-Start Full-Screen setting)
         (function syncFullScreenOnBoot() {
-          updateCockpitFullScreenUi();
           const b = window.PermataStandbyBridge;
+          if (b && typeof b.isCarAutoStartFullScreenActive === 'function') {
+            try {
+              if (b.isCarAutoStartFullScreenActive()) {
+                RT.carAutoStartSession = true;
+                RT.carAutoStartFsActive = true;
+                RT.carAutoStartTopbarHidden = true;
+                updateCockpitFullScreenUi();
+                if (typeof applyTopbarVisibility === 'function') applyTopbarVisibility(false);
+                return;
+              }
+            } catch (e) {}
+          }
+          updateCockpitFullScreenUi();
           if (b && typeof b.setCockpitFullScreen === 'function') {
             try { b.setCockpitFullScreen(!!S.cockpitFullScreen); } catch (e) {}
           }
