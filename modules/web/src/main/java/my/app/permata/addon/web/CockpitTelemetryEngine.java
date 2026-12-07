@@ -200,6 +200,18 @@ public final class CockpitTelemetryEngine {
 	private volatile double cfgCruisePitchTauSec = 14.0;
 	private volatile double cfgCruiseGBiasTauSec = 10.0;
 
+	// v3.9.10: Power & Telemetry Profile + Adaptive Parked Throttling + Deadband IPC
+	private volatile int powerProfileCode = 1; // 0=PERFORMANCE, 1=BALANCED, 2=SAVER
+	private volatile double cfgTripDwellSec = 300.0; // 180s / 300s / 600s
+	private long currentGpsIntervalMs = GPS_UPDATE_INTERVAL_MS;
+	private long parkedIdleSinceMs = 0L;
+	private double lastPushedSpeed = -999.0;
+	private double lastPushedHeading = -999.0;
+	private double lastPushedPitch = -999.0;
+	private double lastPushedRoll = -999.0;
+	private double lastPushedLonG = -999.0;
+	private double lastPushedLatG = -999.0;
+
 	// v3.9.8: Tightly-Coupled GPS-Aided INS Ground-Truth Telemetry State
 	private double latestGpsLonG = 0.0;
 	private double latestGpsLatG = 0.0;
@@ -372,18 +384,44 @@ public final class CockpitTelemetryEngine {
 		public void run() {
 			if (!cockpitVisible) return;
 			boolean pushNow;
+			long nextDelayMs;
+			long nowMs = System.currentTimeMillis();
 			synchronized (lock) {
-				pushNow = fastPushDirty || (System.currentTimeMillis() - lastFastPushMs) >= 500L;
+				boolean parkedQuiet = (liveSpeedKmh < 1.5) && "idle".equals(tripState)
+						&& parkedIdleSinceMs > 0L && (nowMs - parkedIdleSinceMs) >= 10_000L;
+				if (powerProfileCode == 0) {
+					nextDelayMs = FAST_PUSH_INTERVAL_MS; // 20 Hz always
+				} else if (powerProfileCode == 2) {
+					nextDelayMs = parkedQuiet ? 500L : 100L; // 10 Hz driving, 2 Hz parked
+				} else {
+					nextDelayMs = parkedQuiet ? 250L : FAST_PUSH_INTERVAL_MS; // 20 Hz driving, 4 Hz parked
+				}
+
+				long elapsed = nowMs - lastFastPushMs;
+				long heartbeatMs = parkedQuiet ? 1000L : 500L;
+				boolean sigDelta = Math.abs(liveSpeedKmh - lastPushedSpeed) >= 0.20
+						|| Math.abs(wrap180(liveHeading - lastPushedHeading)) >= 0.30
+						|| Math.abs(curPitchDeg - lastPushedPitch) >= 0.10
+						|| Math.abs(curRollDeg - lastPushedRoll) >= 0.10
+						|| Math.abs(curLonG - lastPushedLonG) >= 0.010
+						|| Math.abs(curLatG - lastPushedLatG) >= 0.010;
+				pushNow = (fastPushDirty && (!parkedQuiet || sigDelta)) || elapsed >= heartbeatMs;
 				if (pushNow) {
 					fastPushDirty = false;
-					lastFastPushMs = System.currentTimeMillis();
+					lastFastPushMs = nowMs;
+					lastPushedSpeed = liveSpeedKmh;
+					lastPushedHeading = liveHeading;
+					lastPushedPitch = curPitchDeg;
+					lastPushedRoll = curRollDeg;
+					lastPushedLonG = curLonG;
+					lastPushedLatG = curLatG;
 				}
 			}
 			if (pushNow) {
 				pushFastSensorFrameIfVisible();
 			}
 			if (cockpitVisible) {
-				mainHandler.postDelayed(this, FAST_PUSH_INTERVAL_MS);
+				mainHandler.postDelayed(this, nextDelayMs);
 			}
 		}
 	};
@@ -423,20 +461,38 @@ public final class CockpitTelemetryEngine {
 			if (raw == null || raw.isEmpty()) return;
 			JSONObject root = new JSONObject(raw);
 			JSONObject az = root.optJSONObject("autoZero");
-			if (az == null) return;
-			double sSec = clamp(az.optDouble("startupLockSec", 1.5), 0.5, 4.0);
-			double mSec = clamp(az.optDouble("microShiftSec", 2.0), 0.6, 5.0);
-			double rSec = clamp(az.optDouble("cruiseRollSec", 9.0), 3.0, 30.0);
-			double pSec = clamp(az.optDouble("cruisePitchSec", 14.0), 4.0, 35.0);
-			double gSec = clamp(az.optDouble("cruiseGBiasSec", 10.0), 3.0, 25.0);
-			boolean gFus = az.optBoolean("gpsFusionOn", true);
+			JSONObject tel = root.optJSONObject("telemetry");
+			boolean profileChanged = false;
 			synchronized (lock) {
-				cfgStartupDwellMs = Math.round(sSec * 1000.0);
-				cfgMicroShiftMs = Math.round(mSec * 1000.0);
-				cfgCruiseRollTauSec = rSec;
-				cfgCruisePitchTauSec = pSec;
-				cfgCruiseGBiasTauSec = gSec;
-				gpsFusionEnabled = gFus;
+				if (az != null) {
+					double sSec = clamp(az.optDouble("startupLockSec", 1.5), 0.5, 4.0);
+					double mSec = clamp(az.optDouble("microShiftSec", 2.0), 0.6, 5.0);
+					double rSec = clamp(az.optDouble("cruiseRollSec", 9.0), 3.0, 30.0);
+					double pSec = clamp(az.optDouble("cruisePitchSec", 14.0), 4.0, 35.0);
+					double gSec = clamp(az.optDouble("cruiseGBiasSec", 10.0), 3.0, 25.0);
+					cfgStartupDwellMs = Math.round(sSec * 1000.0);
+					cfgMicroShiftMs = Math.round(mSec * 1000.0);
+					cfgCruiseRollTauSec = rSec;
+					cfgCruisePitchTauSec = pSec;
+					cfgCruiseGBiasTauSec = gSec;
+					gpsFusionEnabled = az.optBoolean("gpsFusionOn", true);
+				}
+				if (tel != null) {
+					String prof = tel.optString("powerProfile", "balanced");
+					int newCode = "performance".equals(prof) ? 0 : ("saver".equals(prof) ? 2 : 1);
+					if (newCode != powerProfileCode) {
+						powerProfileCode = newCode;
+						profileChanged = true;
+					}
+					double dwellMin = clamp(tel.optDouble("tripDwellMin", 5.0), 1.0, 30.0);
+					cfgTripDwellSec = dwellMin * 60.0;
+				}
+			}
+			if (profileChanged && locationUpdatesActive) {
+				mainHandler.post(() -> {
+					updateAdaptiveLocationRateInternal();
+					syncSensorRegistrationInternal();
+				});
 			}
 		} catch (Exception ignored) {
 		}
@@ -635,16 +691,23 @@ public final class CockpitTelemetryEngine {
 		LocationManager lm = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
 		if (lm == null) return;
 
+		long targetIntervalMs = computeDesiredGpsIntervalMs();
+		currentGpsIntervalMs = targetIntervalMs;
 		boolean registered = false;
+		boolean fusedRegistered = false;
 		if (fine) {
-			registered |= registerProviderSafe(lm, LocationManager.GPS_PROVIDER);
+			registered |= registerProviderSafe(lm, LocationManager.GPS_PROVIDER, targetIntervalMs);
 		}
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-			registered |= registerProviderSafe(lm, LocationManager.FUSED_PROVIDER);
+			fusedRegistered = registerProviderSafe(lm, LocationManager.FUSED_PROVIDER, targetIntervalMs);
+			registered |= fusedRegistered;
 		}
-		registered |= registerProviderSafe(lm, LocationManager.NETWORK_PROVIDER);
+		// v3.9.10: Skip redundant NETWORK_PROVIDER when Android 12+ FUSED_PROVIDER is active (saves Wi-Fi/Cell scans)
+		if (!fusedRegistered) {
+			registered |= registerProviderSafe(lm, LocationManager.NETWORK_PROVIDER, targetIntervalMs);
+		}
 		if (!registered) {
-			registered = registerProviderSafe(lm, LocationManager.PASSIVE_PROVIDER);
+			registered = registerProviderSafe(lm, LocationManager.PASSIVE_PROVIDER, targetIntervalMs);
 		}
 		locationUpdatesActive = registered;
 		if (registered) {
@@ -700,17 +763,76 @@ public final class CockpitTelemetryEngine {
 		Log.i("CockpitTelemetryEngine: native GPS & IMU sensors stopped (all activities destroyed)");
 	}
 
+	private long computeDesiredGpsIntervalMs() {
+		long nowMs = System.currentTimeMillis();
+		synchronized (lock) {
+			boolean parkedLong = (liveSpeedKmh < 2.0) && "idle".equals(tripState)
+					&& parkedIdleSinceMs > 0L && (nowMs - parkedIdleSinceMs) >= 12_000L;
+			if (powerProfileCode == 0) {
+				return GPS_UPDATE_INTERVAL_MS; // 500 ms Performance
+			}
+			if (powerProfileCode == 2) {
+				return parkedLong ? 3000L : 1000L; // 1 Hz driving, 3 s parked (Battery Saver)
+			}
+			// Balanced: 500 ms (2 Hz) driving; 2 s when parked & idle
+			return parkedLong ? 2000L : GPS_UPDATE_INTERVAL_MS;
+		}
+	}
+
+	@SuppressLint("MissingPermission")
+	private void updateAdaptiveLocationRateInternal() {
+		if (!locationUpdatesActive) return;
+		long desired = computeDesiredGpsIntervalMs();
+		if (desired == currentGpsIntervalMs) return;
+		LocationManager lm = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
+		if (lm == null) return;
+		try {
+			lm.removeUpdates(locationListener);
+			boolean fine = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION);
+			boolean fusedRegistered = false;
+			boolean registered = false;
+			if (fine) registered |= registerProviderSafe(lm, LocationManager.GPS_PROVIDER, desired);
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+				fusedRegistered = registerProviderSafe(lm, LocationManager.FUSED_PROVIDER, desired);
+				registered |= fusedRegistered;
+			}
+			if (!fusedRegistered) registered |= registerProviderSafe(lm, LocationManager.NETWORK_PROVIDER, desired);
+			if (!registered) registered = registerProviderSafe(lm, LocationManager.PASSIVE_PROVIDER, desired);
+			if (registered) {
+				currentGpsIntervalMs = desired;
+				Log.i("CockpitTelemetryEngine: [PWR] adaptive GPS interval -> " + desired + "ms (profile=" + powerProfileCode + ")");
+			}
+		} catch (Exception ex) {
+			Log.d(ex, "CockpitTelemetryEngine: adaptive GPS update skipped");
+		}
+	}
+
 	private void syncSensorRegistrationInternal() {
 		boolean driving;
+		boolean parkedQuiet;
+		int prof;
+		long nowMs = System.currentTimeMillis();
 		synchronized (lock) {
 			driving = "driving".equals(tripState) || "arming".equals(tripState);
+			parkedQuiet = (liveSpeedKmh < 1.5) && "idle".equals(tripState)
+					&& parkedIdleSinceMs > 0L && (nowMs - parkedIdleSinceMs) >= 10_000L;
+			prof = powerProfileCode;
 		}
 		boolean wantSensors = cockpitVisible || (imuEnabled && driving);
 		if (!wantSensors) {
 			unregisterSensorsInternal();
 			return;
 		}
-		int targetDelay = cockpitVisible ? SensorManager.SENSOR_DELAY_GAME : SensorManager.SENSOR_DELAY_UI;
+		int targetDelay;
+		if (!cockpitVisible) {
+			targetDelay = SensorManager.SENSOR_DELAY_UI;
+		} else if (prof == 0) {
+			targetDelay = SensorManager.SENSOR_DELAY_GAME;
+		} else if (prof == 2) {
+			targetDelay = SensorManager.SENSOR_DELAY_UI;
+		} else {
+			targetDelay = parkedQuiet ? SensorManager.SENSOR_DELAY_UI : SensorManager.SENSOR_DELAY_GAME;
+		}
 		if (sensorsRegistered && currentSensorDelay == targetDelay) return;
 		unregisterSensorsInternal();
 
@@ -1382,12 +1504,12 @@ public final class CockpitTelemetryEngine {
 	}
 
 	@SuppressLint("MissingPermission")
-	private boolean registerProviderSafe(@NonNull LocationManager lm, @NonNull String provider) {
+	private boolean registerProviderSafe(@NonNull LocationManager lm, @NonNull String provider, long intervalMs) {
 		try {
 			if (lm.getProvider(provider) == null) return false;
 			lm.requestLocationUpdates(
 					provider,
-					GPS_UPDATE_INTERVAL_MS,
+					intervalMs,
 					GPS_MIN_DISTANCE_M,
 					locationListener,
 					Looper.getMainLooper());
@@ -1440,10 +1562,16 @@ public final class CockpitTelemetryEngine {
 				fastPushDirty = true;
 				changed = true;
 			}
+			if ("idle".equals(tripState) && liveSpeedKmh < 1.8) {
+				if (parkedIdleSinceMs == 0L) parkedIdleSinceMs = nowMs;
+			} else {
+				parkedIdleSinceMs = 0L;
+			}
 			if ("driving".equals(tripState)) {
 				boolean isUrbanJam = (tripJamCount >= 2)
 						|| (tripSec >= 120.0 && (tripKm / Math.max(0.03, tripSec / 3600.0)) < 22.0);
-				double dwellLimitSec = isUrbanJam ? 360.0 : 300.0; // 5m normal, 6m urban traffic jam
+				double baseDwell = clamp(cfgTripDwellSec, 60.0, 1800.0);
+				double dwellLimitSec = isUrbanJam ? (baseDwell + 60.0) : baseDwell;
 				if (lastSpeedKmh < 3.0) {
 					tripJamDwell = true;
 					if (dwellStartMs == 0L) {
@@ -1477,6 +1605,10 @@ public final class CockpitTelemetryEngine {
 				resetTripLocked(lastLat, lastLon, cachedPlaceName);
 				changed = true;
 			}
+		}
+		if (locationUpdatesActive) {
+			updateAdaptiveLocationRateInternal();
+			syncSensorRegistrationInternal();
 		}
 		if (changed) {
 			notifyListenerIfVisible();
