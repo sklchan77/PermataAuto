@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.9","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.9: 1) Master True Full-Screen Cockpit Toggle (hides Web Browser URL bar, Status bar, Navigation bar & Media Playing bar edge-to-edge, auto-restores when leaving Cockpit) + 1-tap Cockpit Home button injected right on the Web Browser URL bar; 2) Hardened Shock-Immune IMU Motion Dynamics (eliminates false 12 deg bump re-mount lockouts & 6-minute flat Roll/Pitch stalls caught in Permata.log, adds driving rolling auto-recovery and pothole shock decoupling)."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.11","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.11: Drive & Telemetry 3D Globe/Map Mini-Card upgraded with 4 seamless map viewing modes (3D North Up, 3D Follow Vehicle Heading, 2D North Up, 2D Follow Vehicle Heading), true 3D perspective tilted driving map & rotating 3D Globe, clutter-free [3D/2D | N↑/H↑] header capsule + clickable rotating North compass rose, heading-aware touch panning, and Master Preset persistence."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -503,8 +503,8 @@
       min-height: 0;
       padding: calc(max(4px, var(--card-gap)) * var(--ui-scale)) calc(max(5px, var(--card-gap)) * var(--ui-scale)) calc(max(5px, var(--card-gap)) * var(--ui-scale));
       display: grid;
-      grid-template-columns: repeat(12, minmax(0, 1fr));
-      grid-template-rows: repeat(8, minmax(0, 1fr));
+      grid-template-columns: repeat(24, minmax(0, 1fr));
+      grid-template-rows: repeat(16, minmax(0, 1fr));
       gap: calc(var(--card-gap) * var(--ui-scale));
       overflow: hidden;
     }
@@ -3284,7 +3284,7 @@
       background-image:
         linear-gradient(to right, rgba(56, 189, 248, 0.10) 1px, transparent 1px),
         linear-gradient(to bottom, rgba(56, 189, 248, 0.10) 1px, transparent 1px);
-      background-size: calc(100% / 12) calc(100% / 8);
+      background-size: calc(100% / 24) calc(100% / 16);
     }
     .matrix-snap-ghost {
       pointer-events: none;
@@ -5269,6 +5269,201 @@
       border-color: rgba(15, 23, 42, 0.14);
     }
 
+    /* =========================================================================
+       19. v3.9.10: INLINE VISUAL TYPOGRAPHY DOCK, 24x16 ELEMENT EDITOR &
+           CONTROLLED MAX-2x AUTO-STRETCH GRAPHICS/IMAGES
+       ========================================================================= */
+    .mini-typo-btn {
+      position: absolute;
+      bottom: 3px;
+      left: 3px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 6px;
+      background: rgba(168, 85, 247, 0.34);
+      border: 1px solid rgba(192, 132, 252, 0.78);
+      color: #f3e8ff;
+      font-size: 9.5px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 30;
+    }
+    .mini-typo-btn:hover {
+      background: #a855f7;
+      color: #ffffff;
+    }
+    .inline-typo-dock {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
+      max-height: 44%;
+      z-index: 260;
+      display: none;
+      flex-direction: column;
+      border-radius: 18px;
+      background: rgba(8, 13, 24, 0.90);
+      border: 1.5px solid var(--accent-border);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.78), 0 0 24px var(--accent-glow);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      overflow: hidden;
+    }
+    .inline-typo-dock.open { display: flex; animation: fadeIn 0.15s ease; }
+    .inline-typo-dock.dock-top {
+      top: calc(56px * var(--ui-scale));
+      bottom: auto;
+    }
+    .cockpit-shell.topbar-hidden .inline-typo-dock.dock-top {
+      top: 10px;
+    }
+    .inline-typo-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+      background: rgba(6, 10, 18, 0.68);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+    .inline-typo-pills {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .inline-typo-pills::-webkit-scrollbar { display: none; }
+    .inline-typo-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 9px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .inline-typo-body::-webkit-scrollbar { width: 5px; }
+    .inline-typo-body::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.35); border-radius: 99px; }
+    .typo-live-highlight {
+      outline: 2.5px solid #c084fc !important;
+      outline-offset: -2px;
+      box-shadow: 0 0 24px rgba(192, 132, 252, 0.52), inset 0 0 14px rgba(192, 132, 252, 0.18) !important;
+      z-index: 46 !important;
+    }
+    body.theme-light .inline-typo-dock {
+      background: rgba(248, 250, 252, 0.94);
+      border-color: var(--accent-border);
+    }
+    body.theme-light .inline-typo-head {
+      background: rgba(255, 255, 255, 0.84);
+    }
+    /* Controlled Max-2x Auto-Stretch Graphic Boxes */
+    .v3910-stretch-box {
+      aspect-ratio: auto !important;
+      max-width: 100% !important;
+      max-height: 100% !important;
+      min-width: 12px !important;
+      min-height: 12px !important;
+    }
+    .v3910-stretch-box > svg,
+    .v3910-stretch-box > canvas,
+    .v3910-stretch-box > img {
+      width: 100% !important;
+      height: 100% !important;
+      max-width: 100% !important;
+      max-height: 100% !important;
+      display: block;
+    }
+    .v3910-stretch-box > img {
+      object-fit: fill !important;
+    }
+    .mini-card .v3910-stretch-svg {
+      aspect-ratio: auto !important;
+      max-width: 100% !important;
+      max-height: 100% !important;
+    }
+
+    /* v3.9.11: Clutter-Free 3D/2D & North-Up / Heading-Up Map View Capsule */
+    .globe-ctrl-pill {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(6, 10, 18, 0.78);
+      border: 1px solid var(--accent-border);
+      border-radius: 999px;
+      padding: 1px 2px;
+      gap: 1px;
+      flex-shrink: 0;
+      z-index: 6;
+    }
+    .globe-ctrl-btn {
+      padding: 1.5px 5.5px;
+      border-radius: 999px;
+      font-size: calc(8px * var(--ui-scale));
+      font-weight: 900;
+      letter-spacing: 0.03em;
+      color: var(--text-primary);
+      line-height: 1.15;
+      white-space: nowrap;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .globe-ctrl-btn:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .globe-ctrl-btn.is-dim-2d {
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.20);
+    }
+    .globe-ctrl-btn.is-dim-3d {
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .globe-ctrl-btn.is-north {
+      color: #fda4af;
+    }
+    .globe-ctrl-btn.is-heading {
+      color: #67e8f9;
+      background: rgba(34, 211, 238, 0.22);
+    }
+    .globe-ctrl-sep {
+      width: 1px;
+      height: 9px;
+      background: rgba(255, 255, 255, 0.18);
+      flex-shrink: 0;
+    }
+    .globe-box-top .globe-mode-badge {
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .globe-box-top .globe-mode-badge:hover {
+      background: var(--accent-soft);
+    }
+    body.theme-light .globe-ctrl-pill {
+      background: rgba(255, 255, 255, 0.86);
+      border-color: rgba(15, 23, 42, 0.22);
+    }
+    body.theme-light .globe-ctrl-sep {
+      background: rgba(15, 23, 42, 0.18);
+    }
+    body.theme-light .globe-ctrl-btn.is-north {
+      color: #e11d48;
+    }
+    body.theme-light .globe-ctrl-btn.is-heading {
+      color: #0284c7;
+      background: rgba(2, 132, 199, 0.14);
+    }
+    .mini-card.mc-micro .globe-mode-badge {
+      display: none !important;
+    }
+
   </style>
 </head>
 <body>
@@ -5449,7 +5644,7 @@
               <div class="modal-content-layer">
                 <div class="modal-head">
                   <div>
-                    <h2 class="modal-title">⊞ Matrix Layout Studio (12×8 Grid)</h2>
+                    <h2 class="modal-title">⊞ Matrix Layout Studio (24×16 Grid)</h2>
                     <div class="modal-sub">Choose a 1-tap preset, toggle modules, or enter Live Drag &amp; Resize Mode</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:8px;">
@@ -5658,12 +5853,30 @@
 
           <!-- FLOATING LIVE LAYOUT EDIT HUD -->
           <div class="matrix-edit-hud" id="matrixEditHud" role="toolbar" aria-label="Live Layout Edit Controls">
-            <span style="font-size:11.5px;font-weight:900;color:var(--accent);padding:0 4px;" id="matrixEditHudTitle">⊞ 12×8 Grid • Drag Cards or ⤡ Resize</span>
+            <span style="font-size:11.5px;font-weight:900;color:var(--accent);padding:0 4px;" id="matrixEditHudTitle">⊞ 24×16 Grid • Drag Cards or ⤡ Resize (1×1–24×16)</span>
             <button type="button" class="hud-chip-btn" data-v375-toggle-miniedit="1" id="hudMiniEditBtn">🧩 Mini-Cards</button>
+            <button type="button" class="hud-chip-btn" data-v3910-inline-typo="auto" id="hudInlineTypoBtn">🔤 Fonts</button>
             <button type="button" class="hud-chip-btn" data-v374-toggle-panzoom="1" id="hudPanZoomBtn">🔍 Pan &amp; Zoom</button>
             <button type="button" class="hud-chip-btn" data-v373-hud-save="1">💾 Save Preset</button>
             <button type="button" class="hud-chip-btn" data-v373-hud-pack="1">↺ Fix Overlaps</button>
             <button type="button" class="hud-chip-btn primary" data-v373-hud-done="1">✓ Done</button>
+          </div>
+
+          <!-- FLOATING VISUAL INLINE TYPOGRAPHY DOCK (LIVE PREVIEW ON HOMEPAGE) -->
+          <div class="inline-typo-dock" id="inlineTypoDock" role="dialog" aria-label="Visual Card & Mini-Card Typography Editor">
+            <div class="inline-typo-head">
+              <div style="min-width:0;">
+                <div style="font-size:13px;font-weight:900;color:var(--accent);" id="inlineTypoTitle">🔤 Visual Typography</div>
+                <div style="font-size:10.5px;color:var(--text-secondary);" id="inlineTypoSub">Adjust fonts live while watching the highlighted area</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="hud-chip-btn" id="inlineTypoFlipBtn" title="Move dock to top or bottom so you can see cards clearly">⬆ Top</button>
+                <button type="button" class="hud-chip-btn" id="inlineTypoResetBtn" title="Reset fonts for this area">↺ Reset</button>
+                <button type="button" class="hud-chip-btn primary" id="inlineTypoCloseBtn">✕ Done</button>
+              </div>
+            </div>
+            <div class="inline-typo-pills" id="inlineTypoPills"></div>
+            <div class="inline-typo-body" id="inlineTypoBody"></div>
           </div>
 
           <!-- NON-INTRUSIVE TOAST -->
@@ -6242,397 +6455,397 @@
         {
           id: 'six_classic', name: '6-Module Classic Cockpit',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            weather  : { on: true , c:  5, r: 1, w:  4, h: 4 },
-            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 4 },
-            drive    : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            shortcuts: { on: true , c:  5, r: 5, w:  4, h: 4 },
-            vehicle  : { on: true , c:  9, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  8 },
+            weather  : { on: true , c:  9, r:  1, w:  8, h:  8 },
+            ethnic   : { on: true , c: 17, r:  1, w:  8, h:  8 },
+            drive    : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            shortcuts: { on: true , c:  9, r:  9, w:  8, h:  8 },
+            vehicle  : { on: true , c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'six_lhd', name: '6-Module Driver Focus (LHD)',
           layout: {
-            drive    : { on: true , c:  1, r: 1, w:  6, h: 4 },
-            clock    : { on: true , c:  7, r: 1, w:  3, h: 4 },
-            weather  : { on: true , c: 10, r: 1, w:  3, h: 4 },
-            vehicle  : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            shortcuts: { on: true , c:  5, r: 5, w:  5, h: 4 },
-            ethnic   : { on: true , c: 10, r: 5, w:  3, h: 4 }
+            drive    : { on: true , c:  1, r:  1, w: 12, h:  8 },
+            clock    : { on: true , c: 13, r:  1, w:  6, h:  8 },
+            weather  : { on: true , c: 19, r:  1, w:  6, h:  8 },
+            vehicle  : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            shortcuts: { on: true , c:  9, r:  9, w: 10, h:  8 },
+            ethnic   : { on: true , c: 19, r:  9, w:  6, h:  8 }
           }
         },
         {
           id: 'six_rhd', name: '6-Module Driver Focus (RHD MY)',
           layout: {
-            weather  : { on: true , c:  1, r: 1, w:  3, h: 4 },
-            clock    : { on: true , c:  4, r: 1, w:  3, h: 4 },
-            drive    : { on: true , c:  7, r: 1, w:  6, h: 4 },
-            ethnic   : { on: true , c:  1, r: 5, w:  3, h: 4 },
-            shortcuts: { on: true , c:  4, r: 5, w:  5, h: 4 },
-            vehicle  : { on: true , c:  9, r: 5, w:  4, h: 4 }
+            weather  : { on: true , c:  1, r:  1, w:  6, h:  8 },
+            clock    : { on: true , c:  7, r:  1, w:  6, h:  8 },
+            drive    : { on: true , c: 13, r:  1, w: 12, h:  8 },
+            ethnic   : { on: true , c:  1, r:  9, w:  6, h:  8 },
+            shortcuts: { on: true , c:  7, r:  9, w: 10, h:  8 },
+            vehicle  : { on: true , c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'six_cmd_lhd', name: '6-Module Command Deck',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
-            weather  : { on: true , c:  5, r: 1, w:  4, h: 2 },
-            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 2 },
-            drive    : { on: true , c:  1, r: 3, w:  5, h: 6 },
-            shortcuts: { on: true , c:  6, r: 3, w:  4, h: 6 },
-            vehicle  : { on: true , c: 10, r: 3, w:  3, h: 6 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  4 },
+            weather  : { on: true , c:  9, r:  1, w:  8, h:  4 },
+            ethnic   : { on: true , c: 17, r:  1, w:  8, h:  4 },
+            drive    : { on: true , c:  1, r:  5, w: 10, h: 12 },
+            shortcuts: { on: true , c: 11, r:  5, w:  8, h: 12 },
+            vehicle  : { on: true , c: 19, r:  5, w:  6, h: 12 }
           }
         },
         {
           id: 'six_cmd_rhd', name: '6-Module RHD Command Deck',
           layout: {
-            ethnic   : { on: true , c:  1, r: 1, w:  4, h: 2 },
-            weather  : { on: true , c:  5, r: 1, w:  4, h: 2 },
-            clock    : { on: true , c:  9, r: 1, w:  4, h: 2 },
-            vehicle  : { on: true , c:  1, r: 3, w:  3, h: 6 },
-            shortcuts: { on: true , c:  4, r: 3, w:  4, h: 6 },
-            drive    : { on: true , c:  8, r: 3, w:  5, h: 6 }
+            ethnic   : { on: true , c:  1, r:  1, w:  8, h:  4 },
+            weather  : { on: true , c:  9, r:  1, w:  8, h:  4 },
+            clock    : { on: true , c: 17, r:  1, w:  8, h:  4 },
+            vehicle  : { on: true , c:  1, r:  5, w:  6, h: 12 },
+            shortcuts: { on: true , c:  7, r:  5, w:  8, h: 12 },
+            drive    : { on: true , c: 15, r:  5, w: 10, h: 12 }
           }
         },
         {
           id: 'six_media', name: '6-Module Media & Reels Suite',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
-            weather  : { on: true , c:  1, r: 5, w:  5, h: 2 },
-            ethnic   : { on: true , c:  1, r: 7, w:  5, h: 2 },
-            shortcuts: { on: true , c:  6, r: 1, w:  7, h: 4 },
-            drive    : { on: true , c:  6, r: 5, w:  4, h: 4 },
-            vehicle  : { on: true , c: 10, r: 5, w:  3, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w: 10, h:  8 },
+            weather  : { on: true , c:  1, r:  9, w: 10, h:  4 },
+            ethnic   : { on: true , c:  1, r: 13, w: 10, h:  4 },
+            shortcuts: { on: true , c: 11, r:  1, w: 14, h:  8 },
+            drive    : { on: true , c: 11, r:  9, w:  8, h:  8 },
+            vehicle  : { on: true , c: 19, r:  9, w:  6, h:  8 }
           }
         },
         {
           id: 'six_gt', name: '6-Module Highway Grand Tourer',
           layout: {
-            drive    : { on: true , c:  1, r: 1, w:  8, h: 4 },
-            vehicle  : { on: true , c:  9, r: 1, w:  4, h: 4 },
-            clock    : { on: true , c:  1, r: 5, w:  3, h: 4 },
-            weather  : { on: true , c:  4, r: 5, w:  3, h: 4 },
-            ethnic   : { on: true , c:  7, r: 5, w:  3, h: 4 },
-            shortcuts: { on: true , c: 10, r: 5, w:  3, h: 4 }
+            drive    : { on: true , c:  1, r:  1, w: 16, h:  8 },
+            vehicle  : { on: true , c: 17, r:  1, w:  8, h:  8 },
+            clock    : { on: true , c:  1, r:  9, w:  6, h:  8 },
+            weather  : { on: true , c:  7, r:  9, w:  6, h:  8 },
+            ethnic   : { on: true , c: 13, r:  9, w:  6, h:  8 },
+            shortcuts: { on: true , c: 19, r:  9, w:  6, h:  8 }
           }
         },
         {
           id: 'six_sidebars', name: '6-Module Twin Sidebars',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            drive    : { on: true , c:  5, r: 1, w:  4, h: 6 },
-            vehicle  : { on: true , c:  5, r: 7, w:  4, h: 2 },
-            shortcuts: { on: true , c:  9, r: 1, w:  4, h: 4 },
-            ethnic   : { on: true , c:  9, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  8 },
+            weather  : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            drive    : { on: true , c:  9, r:  1, w:  8, h: 12 },
+            vehicle  : { on: true , c:  9, r: 13, w:  8, h:  4 },
+            shortcuts: { on: true , c: 17, r:  1, w:  8, h:  8 },
+            ethnic   : { on: true , c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'six_appdock', name: '6-Module Wide App Dock',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            drive    : { on: true , c:  5, r: 1, w:  5, h: 4 },
-            weather  : { on: true , c: 10, r: 1, w:  3, h: 4 },
-            vehicle  : { on: true , c:  1, r: 5, w:  6, h: 2 },
-            ethnic   : { on: true , c:  7, r: 5, w:  6, h: 2 },
-            shortcuts: { on: true , c:  1, r: 7, w: 12, h: 2 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  8 },
+            drive    : { on: true , c:  9, r:  1, w: 10, h:  8 },
+            weather  : { on: true , c: 19, r:  1, w:  6, h:  8 },
+            vehicle  : { on: true , c:  1, r:  9, w: 12, h:  4 },
+            ethnic   : { on: true , c: 13, r:  9, w: 12, h:  4 },
+            shortcuts: { on: true , c:  1, r: 13, w: 24, h:  4 }
           }
         },
         {
           id: 'six_heritage', name: '6-Module Heritage & Tour',
           layout: {
-            ethnic   : { on: true , c:  1, r: 1, w:  4, h: 6 },
-            weather  : { on: true , c:  1, r: 7, w:  4, h: 2 },
-            clock    : { on: true , c:  5, r: 1, w:  4, h: 4 },
-            vehicle  : { on: true , c:  5, r: 5, w:  4, h: 4 },
-            drive    : { on: true , c:  9, r: 1, w:  4, h: 4 },
-            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 }
+            ethnic   : { on: true , c:  1, r:  1, w:  8, h: 12 },
+            weather  : { on: true , c:  1, r: 13, w:  8, h:  4 },
+            clock    : { on: true , c:  9, r:  1, w:  8, h:  8 },
+            vehicle  : { on: true , c:  9, r:  9, w:  8, h:  8 },
+            drive    : { on: true , c: 17, r:  1, w:  8, h:  8 },
+            shortcuts: { on: true , c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'six_chrono', name: '6-Module Chrono Tower',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 8 },
-            drive    : { on: true , c:  5, r: 1, w:  5, h: 4 },
-            weather  : { on: true , c: 10, r: 1, w:  3, h: 4 },
-            shortcuts: { on: true , c:  5, r: 5, w:  4, h: 4 },
-            vehicle  : { on: true , c:  9, r: 5, w:  4, h: 2 },
-            ethnic   : { on: true , c:  9, r: 7, w:  4, h: 2 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h: 16 },
+            drive    : { on: true , c:  9, r:  1, w: 10, h:  8 },
+            weather  : { on: true , c: 19, r:  1, w:  6, h:  8 },
+            shortcuts: { on: true , c:  9, r:  9, w:  8, h:  8 },
+            vehicle  : { on: true , c: 17, r:  9, w:  8, h:  4 },
+            ethnic   : { on: true , c: 17, r: 13, w:  8, h:  4 }
           }
         },
         {
           id: 'balanced', name: 'Cockpit Balanced (Classic 5)',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
-            weather  : { on: true , c:  6, r: 1, w:  4, h: 4 },
-            ethnic   : { on: true , c: 10, r: 1, w:  3, h: 4 },
-            drive    : { on: true , c:  1, r: 5, w:  5, h: 4 },
-            shortcuts: { on: true , c:  6, r: 5, w:  7, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w: 10, h:  8 },
+            weather  : { on: true , c: 11, r:  1, w:  8, h:  8 },
+            ethnic   : { on: true , c: 19, r:  1, w:  6, h:  8 },
+            drive    : { on: true , c:  1, r:  9, w: 10, h:  8 },
+            shortcuts: { on: true , c: 11, r:  9, w: 14, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'driver', name: 'Driver Focus (LHD)',
           layout: {
-            drive    : { on: true , c:  1, r: 1, w:  7, h: 4 },
-            clock    : { on: true , c:  8, r: 1, w:  5, h: 4 },
-            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            ethnic   : { on: true , c:  5, r: 5, w:  4, h: 4 },
-            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            drive    : { on: true , c:  1, r:  1, w: 14, h:  8 },
+            clock    : { on: true , c: 15, r:  1, w: 10, h:  8 },
+            weather  : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            ethnic   : { on: true , c:  9, r:  9, w:  8, h:  8 },
+            shortcuts: { on: true , c: 17, r:  9, w:  8, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'rhd_driver', name: 'Driver Focus (RHD MY)',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
-            drive    : { on: true , c:  6, r: 1, w:  7, h: 4 },
-            shortcuts: { on: true , c:  1, r: 5, w:  4, h: 4 },
-            ethnic   : { on: true , c:  5, r: 5, w:  4, h: 4 },
-            weather  : { on: true , c:  9, r: 5, w:  4, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w: 10, h:  8 },
+            drive    : { on: true , c: 11, r:  1, w: 14, h:  8 },
+            shortcuts: { on: true , c:  1, r:  9, w:  8, h:  8 },
+            ethnic   : { on: true , c:  9, r:  9, w:  8, h:  8 },
+            weather  : { on: true , c: 17, r:  9, w:  8, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'driver_care_lhd', name: 'Driver + Car Care (LHD)',
           layout: {
-            drive    : { on: true , c:  1, r: 1, w:  7, h: 4 },
-            vehicle  : { on: true , c:  8, r: 1, w:  5, h: 4 },
-            clock    : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            weather  : { on: true , c:  5, r: 5, w:  4, h: 4 },
-            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 },
-            ethnic   : { on: false, c:  9, r: 1, w:  4, h: 4 }
+            drive    : { on: true , c:  1, r:  1, w: 14, h:  8 },
+            vehicle  : { on: true , c: 15, r:  1, w: 10, h:  8 },
+            clock    : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            weather  : { on: true , c:  9, r:  9, w:  8, h:  8 },
+            shortcuts: { on: true , c: 17, r:  9, w:  8, h:  8 },
+            ethnic   : { on: false, c: 17, r:  1, w:  8, h:  8 }
           }
         },
         {
           id: 'driver_care_rhd', name: 'Driver + Car Care (RHD MY)',
           layout: {
-            vehicle  : { on: true , c:  1, r: 1, w:  5, h: 4 },
-            drive    : { on: true , c:  6, r: 1, w:  7, h: 4 },
-            shortcuts: { on: true , c:  1, r: 5, w:  4, h: 4 },
-            weather  : { on: true , c:  5, r: 5, w:  4, h: 4 },
-            clock    : { on: true , c:  9, r: 5, w:  4, h: 4 },
-            ethnic   : { on: false, c:  1, r: 1, w:  4, h: 4 }
+            vehicle  : { on: true , c:  1, r:  1, w: 10, h:  8 },
+            drive    : { on: true , c: 11, r:  1, w: 14, h:  8 },
+            shortcuts: { on: true , c:  1, r:  9, w:  8, h:  8 },
+            weather  : { on: true , c:  9, r:  9, w:  8, h:  8 },
+            clock    : { on: true , c: 17, r:  9, w:  8, h:  8 },
+            ethnic   : { on: false, c:  1, r:  1, w:  8, h:  8 }
           }
         },
         {
           id: 'reels', name: 'Media & Reels Wide',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
-            weather  : { on: true , c:  1, r: 5, w:  5, h: 4 },
-            shortcuts: { on: true , c:  6, r: 1, w:  7, h: 6 },
-            ethnic   : { on: true , c:  6, r: 7, w:  4, h: 2 },
-            drive    : { on: true , c: 10, r: 7, w:  3, h: 2 },
-            vehicle  : { on: false, c: 10, r: 7, w:  3, h: 2 }
+            clock    : { on: true , c:  1, r:  1, w: 10, h:  8 },
+            weather  : { on: true , c:  1, r:  9, w: 10, h:  8 },
+            shortcuts: { on: true , c: 11, r:  1, w: 14, h: 12 },
+            ethnic   : { on: true , c: 11, r: 13, w:  8, h:  4 },
+            drive    : { on: true , c: 19, r: 13, w:  6, h:  4 },
+            vehicle  : { on: false, c: 19, r: 13, w:  6, h:  4 }
           }
         },
         {
           id: 'lefthero', name: 'Left Column + Right Hero',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            shortcuts: { on: true , c:  5, r: 1, w:  8, h: 4 },
-            drive    : { on: true , c:  5, r: 5, w:  4, h: 4 },
-            ethnic   : { on: true , c:  9, r: 5, w:  4, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  8 },
+            weather  : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            shortcuts: { on: true , c:  9, r:  1, w: 16, h:  8 },
+            drive    : { on: true , c:  9, r:  9, w:  8, h:  8 },
+            ethnic   : { on: true , c: 17, r:  9, w:  8, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'highway_ribbon', name: 'Highway Cruise Ribbon',
           layout: {
-            drive    : { on: true , c:  1, r: 1, w: 12, h: 4 },
-            clock    : { on: true , c:  1, r: 5, w:  3, h: 4 },
-            weather  : { on: true , c:  4, r: 5, w:  3, h: 4 },
-            ethnic   : { on: true , c:  7, r: 5, w:  3, h: 4 },
-            shortcuts: { on: true , c: 10, r: 5, w:  3, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            drive    : { on: true , c:  1, r:  1, w: 24, h:  8 },
+            clock    : { on: true , c:  1, r:  9, w:  6, h:  8 },
+            weather  : { on: true , c:  7, r:  9, w:  6, h:  8 },
+            ethnic   : { on: true , c: 13, r:  9, w:  6, h:  8 },
+            shortcuts: { on: true , c: 19, r:  9, w:  6, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'heritage_hub', name: 'Malaysian Heritage Hero',
           layout: {
-            ethnic   : { on: true , c:  1, r: 1, w:  5, h: 8 },
-            clock    : { on: true , c:  6, r: 1, w:  4, h: 4 },
-            weather  : { on: true , c: 10, r: 1, w:  3, h: 4 },
-            drive    : { on: true , c:  6, r: 5, w:  4, h: 4 },
-            shortcuts: { on: true , c: 10, r: 5, w:  3, h: 4 },
-            vehicle  : { on: false, c: 10, r: 5, w:  3, h: 4 }
+            ethnic   : { on: true , c:  1, r:  1, w: 10, h: 16 },
+            clock    : { on: true , c: 11, r:  1, w:  8, h:  8 },
+            weather  : { on: true , c: 19, r:  1, w:  6, h:  8 },
+            drive    : { on: true , c: 11, r:  9, w:  8, h:  8 },
+            shortcuts: { on: true , c: 19, r:  9, w:  6, h:  8 },
+            vehicle  : { on: false, c: 19, r:  9, w:  6, h:  8 }
           }
         },
         {
           id: 'weather_cmd', name: 'Weather Command Center',
           layout: {
-            weather  : { on: true , c:  1, r: 1, w:  6, h: 6 },
-            ethnic   : { on: true , c:  1, r: 7, w:  6, h: 2 },
-            clock    : { on: true , c:  7, r: 1, w:  6, h: 4 },
-            drive    : { on: true , c:  7, r: 5, w:  3, h: 4 },
-            shortcuts: { on: true , c: 10, r: 5, w:  3, h: 4 },
-            vehicle  : { on: false, c: 10, r: 5, w:  3, h: 4 }
+            weather  : { on: true , c:  1, r:  1, w: 12, h: 12 },
+            ethnic   : { on: true , c:  1, r: 13, w: 12, h:  4 },
+            clock    : { on: true , c: 13, r:  1, w: 12, h:  8 },
+            drive    : { on: true , c: 13, r:  9, w:  6, h:  8 },
+            shortcuts: { on: true , c: 19, r:  9, w:  6, h:  8 },
+            vehicle  : { on: false, c: 19, r:  9, w:  6, h:  8 }
           }
         },
         {
           id: 'passenger_lounge', name: 'Passenger Media Lounge',
           layout: {
-            shortcuts: { on: true , c:  1, r: 1, w:  6, h: 4 },
-            drive    : { on: true , c:  7, r: 1, w:  6, h: 4 },
-            clock    : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            weather  : { on: true , c:  5, r: 5, w:  4, h: 4 },
-            ethnic   : { on: true , c:  9, r: 5, w:  4, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            shortcuts: { on: true , c:  1, r:  1, w: 12, h:  8 },
+            drive    : { on: true , c: 13, r:  1, w: 12, h:  8 },
+            clock    : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            weather  : { on: true , c:  9, r:  9, w:  8, h:  8 },
+            ethnic   : { on: true , c: 17, r:  9, w:  8, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'command_center', name: 'Executive Command',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            drive    : { on: true , c:  5, r: 1, w:  4, h: 4 },
-            weather  : { on: true , c:  9, r: 1, w:  4, h: 4 },
-            shortcuts: { on: true , c:  1, r: 5, w:  8, h: 4 },
-            ethnic   : { on: true , c:  9, r: 5, w:  4, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  8 },
+            drive    : { on: true , c:  9, r:  1, w:  8, h:  8 },
+            weather  : { on: true , c: 17, r:  1, w:  8, h:  8 },
+            shortcuts: { on: true , c:  1, r:  9, w: 16, h:  8 },
+            ethnic   : { on: true , c: 17, r:  9, w:  8, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'center_drive', name: 'Center Drive Towers',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            drive    : { on: true , c:  5, r: 1, w:  4, h: 8 },
-            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 4 },
-            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  8 },
+            weather  : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            drive    : { on: true , c:  9, r:  1, w:  8, h: 16 },
+            ethnic   : { on: true , c: 17, r:  1, w:  8, h:  8 },
+            shortcuts: { on: true , c: 17, r:  9, w:  8, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'top_strip_dual', name: 'Top Info Strip + Dual Hero',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 2 },
-            weather  : { on: true , c:  5, r: 1, w:  4, h: 2 },
-            ethnic   : { on: true , c:  9, r: 1, w:  4, h: 2 },
-            drive    : { on: true , c:  1, r: 3, w:  6, h: 6 },
-            shortcuts: { on: true , c:  7, r: 3, w:  6, h: 6 },
-            vehicle  : { on: false, c:  7, r: 3, w:  6, h: 6 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  4 },
+            weather  : { on: true , c:  9, r:  1, w:  8, h:  4 },
+            ethnic   : { on: true , c: 17, r:  1, w:  8, h:  4 },
+            drive    : { on: true , c:  1, r:  5, w: 12, h: 12 },
+            shortcuts: { on: true , c: 13, r:  5, w: 12, h: 12 },
+            vehicle  : { on: false, c: 13, r:  5, w: 12, h: 12 }
           }
         },
         {
           id: 'split', name: 'Time & Weather Quad',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  6, h: 4 },
-            weather  : { on: true , c:  7, r: 1, w:  6, h: 4 },
-            drive    : { on: true , c:  1, r: 5, w:  6, h: 4 },
-            shortcuts: { on: true , c:  7, r: 5, w:  6, h: 4 },
-            ethnic   : { on: false, c:  1, r: 1, w:  4, h: 4 },
-            vehicle  : { on: false, c:  7, r: 5, w:  6, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w: 12, h:  8 },
+            weather  : { on: true , c: 13, r:  1, w: 12, h:  8 },
+            drive    : { on: true , c:  1, r:  9, w: 12, h:  8 },
+            shortcuts: { on: true , c: 13, r:  9, w: 12, h:  8 },
+            ethnic   : { on: false, c:  1, r:  1, w:  8, h:  8 },
+            vehicle  : { on: false, c: 13, r:  9, w: 12, h:  8 }
           }
         },
         {
           id: 'roadtrip_quad', name: 'Roadtrip Telemetry Quad',
           layout: {
-            drive    : { on: true , c:  1, r: 1, w:  6, h: 4 },
-            vehicle  : { on: true , c:  7, r: 1, w:  6, h: 4 },
-            clock    : { on: true , c:  1, r: 5, w:  6, h: 4 },
-            weather  : { on: true , c:  7, r: 5, w:  6, h: 4 },
-            ethnic   : { on: false, c:  1, r: 1, w:  4, h: 4 },
-            shortcuts: { on: false, c:  7, r: 5, w:  6, h: 4 }
+            drive    : { on: true , c:  1, r:  1, w: 12, h:  8 },
+            vehicle  : { on: true , c: 13, r:  1, w: 12, h:  8 },
+            clock    : { on: true , c:  1, r:  9, w: 12, h:  8 },
+            weather  : { on: true , c: 13, r:  9, w: 12, h:  8 },
+            ethnic   : { on: false, c:  1, r:  1, w:  8, h:  8 },
+            shortcuts: { on: false, c: 13, r:  9, w: 12, h:  8 }
           }
         },
         {
           id: 'topbanner', name: 'Top Banner + Bottom Row',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w: 12, h: 4 },
-            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            drive    : { on: true , c:  5, r: 5, w:  4, h: 4 },
-            shortcuts: { on: true , c:  9, r: 5, w:  4, h: 4 },
-            ethnic   : { on: false, c:  1, r: 5, w:  4, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w: 24, h:  8 },
+            weather  : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            drive    : { on: true , c:  9, r:  9, w:  8, h:  8 },
+            shortcuts: { on: true , c: 17, r:  9, w:  8, h:  8 },
+            ethnic   : { on: false, c:  1, r:  9, w:  8, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'bottom_dock', name: 'Wide App Dock Bottom',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 6 },
-            drive    : { on: true , c:  5, r: 1, w:  5, h: 6 },
-            weather  : { on: true , c: 10, r: 1, w:  3, h: 6 },
-            shortcuts: { on: true , c:  1, r: 7, w: 12, h: 2 },
-            ethnic   : { on: false, c: 10, r: 1, w:  3, h: 6 },
-            vehicle  : { on: false, c: 10, r: 1, w:  3, h: 6 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h: 12 },
+            drive    : { on: true , c:  9, r:  1, w: 10, h: 12 },
+            weather  : { on: true , c: 19, r:  1, w:  6, h: 12 },
+            shortcuts: { on: true , c:  1, r: 13, w: 24, h:  4 },
+            ethnic   : { on: false, c: 19, r:  1, w:  6, h: 12 },
+            vehicle  : { on: false, c: 19, r:  1, w:  6, h: 12 }
           }
         },
         {
           id: 'zen', name: 'Minimal Zen',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  7, h: 8 },
-            weather  : { on: true , c:  8, r: 1, w:  5, h: 4 },
-            ethnic   : { on: true , c:  8, r: 5, w:  5, h: 4 },
-            drive    : { on: false, c:  1, r: 5, w:  5, h: 4 },
-            shortcuts: { on: false, c:  6, r: 5, w:  7, h: 4 },
-            vehicle  : { on: false, c:  8, r: 5, w:  5, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w: 14, h: 16 },
+            weather  : { on: true , c: 15, r:  1, w: 10, h:  8 },
+            ethnic   : { on: true , c: 15, r:  9, w: 10, h:  8 },
+            drive    : { on: false, c:  1, r:  9, w: 10, h:  8 },
+            shortcuts: { on: false, c: 11, r:  9, w: 14, h:  8 },
+            vehicle  : { on: false, c: 15, r:  9, w: 10, h:  8 }
           }
         },
         {
           id: 'grand_tourer', name: 'Grand Tourer Telemetry',
           layout: {
-            drive    : { on: true , c:  1, r: 1, w:  7, h: 8 },
-            clock    : { on: true , c:  8, r: 1, w:  5, h: 4 },
-            vehicle  : { on: true , c:  8, r: 5, w:  5, h: 4 },
-            weather  : { on: false, c:  8, r: 5, w:  5, h: 4 },
-            ethnic   : { on: false, c:  8, r: 5, w:  5, h: 4 },
-            shortcuts: { on: false, c:  8, r: 5, w:  5, h: 4 }
+            drive    : { on: true , c:  1, r:  1, w: 14, h: 16 },
+            clock    : { on: true , c: 15, r:  1, w: 10, h:  8 },
+            vehicle  : { on: true , c: 15, r:  9, w: 10, h:  8 },
+            weather  : { on: false, c: 15, r:  9, w: 10, h:  8 },
+            ethnic   : { on: false, c: 15, r:  9, w: 10, h:  8 },
+            shortcuts: { on: false, c: 15, r:  9, w: 10, h:  8 }
           }
         },
         {
           id: 'rhd_tourer', name: 'RHD Telemetry Hero',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  5, h: 4 },
-            shortcuts: { on: true , c:  1, r: 5, w:  5, h: 4 },
-            drive    : { on: true , c:  6, r: 1, w:  7, h: 8 },
-            weather  : { on: false, c:  1, r: 5, w:  5, h: 4 },
-            ethnic   : { on: false, c:  1, r: 5, w:  5, h: 4 },
-            vehicle  : { on: false, c:  1, r: 5, w:  5, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w: 10, h:  8 },
+            shortcuts: { on: true , c:  1, r:  9, w: 10, h:  8 },
+            drive    : { on: true , c: 11, r:  1, w: 14, h: 16 },
+            weather  : { on: false, c:  1, r:  9, w: 10, h:  8 },
+            ethnic   : { on: false, c:  1, r:  9, w: 10, h:  8 },
+            vehicle  : { on: false, c:  1, r:  9, w: 10, h:  8 }
           }
         },
         {
           id: 'cinema_deck', name: 'Cinema & App Deck',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 4 },
-            weather  : { on: true , c:  1, r: 5, w:  4, h: 4 },
-            shortcuts: { on: true , c:  5, r: 1, w:  8, h: 8 },
-            drive    : { on: false, c:  1, r: 5, w:  4, h: 4 },
-            ethnic   : { on: false, c:  1, r: 5, w:  4, h: 4 },
-            vehicle  : { on: false, c:  1, r: 5, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h:  8 },
+            weather  : { on: true , c:  1, r:  9, w:  8, h:  8 },
+            shortcuts: { on: true , c:  9, r:  1, w: 16, h: 16 },
+            drive    : { on: false, c:  1, r:  9, w:  8, h:  8 },
+            ethnic   : { on: false, c:  1, r:  9, w:  8, h:  8 },
+            vehicle  : { on: false, c:  1, r:  9, w:  8, h:  8 }
           }
         },
         {
           id: 'triple_pillar', name: 'Three Tall Pillars',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  4, h: 8 },
-            drive    : { on: true , c:  5, r: 1, w:  4, h: 8 },
-            shortcuts: { on: true , c:  9, r: 1, w:  4, h: 8 },
-            weather  : { on: false, c:  1, r: 1, w:  4, h: 4 },
-            ethnic   : { on: false, c:  9, r: 1, w:  4, h: 4 },
-            vehicle  : { on: false, c:  9, r: 1, w:  4, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w:  8, h: 16 },
+            drive    : { on: true , c:  9, r:  1, w:  8, h: 16 },
+            shortcuts: { on: true , c: 17, r:  1, w:  8, h: 16 },
+            weather  : { on: false, c:  1, r:  1, w:  8, h:  8 },
+            ethnic   : { on: false, c: 17, r:  1, w:  8, h:  8 },
+            vehicle  : { on: false, c: 17, r:  1, w:  8, h:  8 }
           }
         },
         {
           id: 'night_pure', name: 'Night Drive Pure Duo',
           layout: {
-            clock    : { on: true , c:  1, r: 1, w:  6, h: 8 },
-            drive    : { on: true , c:  7, r: 1, w:  6, h: 8 },
-            weather  : { on: false, c:  1, r: 5, w:  6, h: 4 },
-            ethnic   : { on: false, c:  7, r: 5, w:  6, h: 4 },
-            shortcuts: { on: false, c:  7, r: 5, w:  6, h: 4 },
-            vehicle  : { on: false, c:  7, r: 5, w:  6, h: 4 }
+            clock    : { on: true , c:  1, r:  1, w: 12, h: 16 },
+            drive    : { on: true , c: 13, r:  1, w: 12, h: 16 },
+            weather  : { on: false, c:  1, r:  9, w: 12, h:  8 },
+            ethnic   : { on: false, c: 13, r:  9, w: 12, h:  8 },
+            shortcuts: { on: false, c: 13, r:  9, w: 12, h:  8 },
+            vehicle  : { on: false, c: 13, r:  9, w: 12, h:  8 }
           }
         },
         {
           id: 'full_telemetry', name: 'Full-Screen Drive Cluster',
           layout: {
-            drive    : { on: true , c:  1, r: 1, w: 12, h: 8 },
-            clock    : { on: false, c:  1, r: 1, w:  5, h: 4 },
-            weather  : { on: false, c:  6, r: 1, w:  4, h: 4 },
-            ethnic   : { on: false, c: 10, r: 1, w:  3, h: 4 },
-            shortcuts: { on: false, c:  6, r: 5, w:  7, h: 4 },
-            vehicle  : { on: false, c:  9, r: 5, w:  4, h: 4 }
+            drive    : { on: true , c:  1, r:  1, w: 24, h: 16 },
+            clock    : { on: false, c:  1, r:  1, w: 10, h:  8 },
+            weather  : { on: false, c: 11, r:  1, w:  8, h:  8 },
+            ethnic   : { on: false, c: 19, r:  1, w:  6, h:  8 },
+            shortcuts: { on: false, c: 11, r:  9, w: 14, h:  8 },
+            vehicle  : { on: false, c: 17, r:  9, w:  8, h:  8 }
           }
         }
       ];
@@ -6823,6 +7036,8 @@
         speedoScene: 0,   // 0..9 (10 individual Speedometer scenes)
         compassScene: 0,  // 0..9 (10 individual 3D Half-Cut Compass scenes)
         globeScene: 0,    // 0..9 (10 individual Globe scenes)
+        globeViewDim: '3d',        // '3d' | '2d'
+        globeOrientation: 'north', // 'north' | 'heading'
         gforceScene: 0,   // 0..9 (10 individual Vehicle G-Force Dial scenes)
         cardThemes: { clock: 0, weather: 0, ethnic: 0, shortcuts: 0, drive: 0, vehicle: 0 }, // 0..23 standalone per card
         customPresets: [],
@@ -6851,6 +7066,14 @@
           cruiseGBiasSec: 10.0,
           gpsFusionOn: true
         },
+        telemetry: {
+          powerProfile: 'balanced', // 'performance' | 'balanced' | 'saver'
+          tripDwellMin: 5,          // 3 | 5 | 10
+          poiMode: '3m_200m',       // 'manual' | '3m_200m' | '10m_1km'
+          weatherRefreshMin: 15,    // 15 | 30 | 60 | 0 (manual)
+          weatherActiveOnly: true,  // true = auto-refresh only active homepage zone(s); lazy-fetch Zones 3-5
+          weatherDistKm: 15         // 10 | 15 | 30 | 0 (off)
+        },
         tripHistoryCleared: false,
         scCat: 'All',
         backdropId: 'auto',
@@ -6862,6 +7085,7 @@
         topbarHidden: false,
         cockpitFullScreen: false,
         gridMigrated12x8: true,
+        gridMigrated24x16: true,
         cardTitleAutoHide: true,
         cardTitleHideSec: 10,
         cardGapPx: 6,
@@ -6927,6 +7151,7 @@
               fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {}),
               typo: (parsed.typo && typeof parsed.typo === 'object') ? Object.assign({}, parsed.typo) : {},
               autoZero: Object.assign({}, defaultState.autoZero, (parsed.autoZero && typeof parsed.autoZero === 'object') ? parsed.autoZero : {}),
+              telemetry: Object.assign({}, defaultState.telemetry, (parsed.telemetry && typeof parsed.telemetry === 'object') ? parsed.telemetry : {}),
               cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {}),
               cardViews: Object.assign({}, JSON.parse(JSON.stringify(defaultState.cardViews)), parsed.cardViews || {}),
               miniLayouts: Object.assign({}, parsed.miniLayouts || {}),
@@ -6966,6 +7191,37 @@
                 });
               }
               merged.gridMigrated12x8 = true;
+            }
+            // One-time seamless migration of 12x8 layouts, customPresets & masterPresets to 24x16 grid
+            if (!parsed.gridMigrated24x16) {
+              const upgradeLayoutTo24x16 = layObj => {
+                if (!layObj || typeof layObj !== 'object') return;
+                const vals = Object.values(layObj).filter(v => v && typeof v.c === 'number' && typeof v.r === 'number' && typeof v.w === 'number' && typeof v.h === 'number');
+                const maxCol = vals.reduce((mx, v) => Math.max(mx, v.c + v.w - 1), 0);
+                const maxRow = vals.reduce((mx, v) => Math.max(mx, v.r + v.h - 1), 0);
+                if (maxCol > 0 && maxCol <= 12 && maxRow > 0 && maxRow <= 8) {
+                  Object.keys(layObj).forEach(k => {
+                    const g = layObj[k];
+                    if (g && typeof g.c === 'number' && typeof g.r === 'number') {
+                      g.c = (g.c - 1) * 2 + 1;
+                      g.r = (g.r - 1) * 2 + 1;
+                      g.w = g.w * 2;
+                      g.h = g.h * 2;
+                    }
+                  });
+                }
+              };
+              upgradeLayoutTo24x16(merged.layout);
+              if (Array.isArray(merged.customPresets)) {
+                merged.customPresets.forEach(cp => { if (cp && cp.layout) upgradeLayoutTo24x16(cp.layout); });
+              }
+              if (Array.isArray(merged.masterPresets)) {
+                merged.masterPresets.forEach(mp => {
+                  if (mp && mp.layout) upgradeLayoutTo24x16(mp.layout);
+                  if (mp && mp.snapshot && mp.snapshot.layout) upgradeLayoutTo24x16(mp.snapshot.layout);
+                });
+              }
+              merged.gridMigrated24x16 = true;
             }
             if (!Array.isArray(merged.masterPresets)) merged.masterPresets = [];
             // One-time seamless migration of any legacy customPresets into masterPresets
@@ -7167,6 +7423,7 @@
         fbListing: null,
         pendingInspect: null,
         globeZoomMode: 'globe', // 'globe' -> 'country' -> 'state' -> 'globe'
+        mapSmoothHeading: 292,
         globeSpanLon: 0,        // continuous Mercator span when zoomed in flat map mode (0 = auto)
         globeCenterLon: null,
         globeCenterLat: null,
@@ -9476,15 +9733,71 @@
         return tilesDrawn;
       }
 
-      function drawFlatZoomMap(ctx, rectW, rectH, mode, nowMs, cacheId) {
+      let GLOBE_ROT_SCRATCH = null;
+
+      function getSmoothMapHeadingDeg() {
+        const target = ((Number(RT.heading) || 0) % 360 + 360) % 360;
+        if (typeof RT.mapSmoothHeading !== 'number' || isNaN(RT.mapSmoothHeading)) {
+          RT.mapSmoothHeading = target;
+          return target;
+        }
+        let diff = ((target - RT.mapSmoothHeading + 540) % 360) - 180;
+        if (Math.abs(diff) < 0.15) RT.mapSmoothHeading = target;
+        else RT.mapSmoothHeading = (RT.mapSmoothHeading + diff * 0.24 + 360) % 360;
+        return RT.mapSmoothHeading;
+      }
+
+      function drawMapNorthCompassHud(ctx, cx, cy, radius, headingRad, isHeadingUp) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.80)';
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isHeadingUp ? 'rgba(34, 211, 238, 0.65)' : 'rgba(244, 63, 94, 0.55)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        // Rotate needle by -headingRad in Heading-Up mode so red tip ALWAYS points to true North
+        ctx.save();
+        if (isHeadingUp) ctx.rotate(-headingRad);
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath();
+        ctx.moveTo(0, -(radius - 1.5));
+        ctx.lineTo(-2.7, -0.5);
+        ctx.lineTo(2.7, -0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.65)';
+        ctx.beginPath();
+        ctx.moveTo(0, radius - 1.8);
+        ctx.lineTo(-2.2, 0.8);
+        ctx.lineTo(2.2, 0.8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 7.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('N', 0, 0.5);
+        ctx.restore();
+      }
+
+      function drawFlatZoomMap(ctx, rectW, rectH, mode, nowMs, cacheId, is3dPersp) {
         const gSc = getGlobeScene();
         const dayMap = isMapDaytime();
         const accent = gSc.badgeCol || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
         const info = detectGpsCountryAndState(RT.lat, RT.lon);
+        const isHeadingUp = (S.globeOrientation === 'heading');
+        const smoothHdg = getSmoothMapHeadingDeg();
+        const hRad = smoothHdg * Math.PI / 180;
+        const effMode = (mode === 'globe') ? (RT.gpsLive ? 'city' : 'state') : mode;
 
         // Smart default framing across Country -> State -> City -> Street Nav levels
         let baseLon = RT.lon, baseLat = RT.lat, defaultSpan = 0.42;
-        if (mode === 'country') {
+        if (effMode === 'country') {
           if (info.isMalaysia) {
             if (RT.lon < 107) { baseLon = 102.05; baseLat = 4.05; defaultSpan = 6.8; }
             else { baseLon = 114.6; baseLat = 4.2; defaultSpan = 10.5; }
@@ -9496,7 +9809,7 @@
           } else {
             defaultSpan = 14.0;
           }
-        } else if (mode === 'state') {
+        } else if (effMode === 'state') {
           if (info.isPenang) {
             baseLon = 100.345; baseLat = 5.368; defaultSpan = 0.46;
           } else if (info.isMalaysia && MY_STATES_POLY[info.state]) {
@@ -9508,10 +9821,9 @@
           } else {
             defaultSpan = 0.52;
           }
-        } else if (mode === 'city') {
+        } else if (effMode === 'city') {
           baseLon = RT.lon; baseLat = RT.lat; defaultSpan = 0.068;
         } else {
-          // 'street' navigation level (~1.5 km wide, Zoom 15-16 detailed street map)
           baseLon = RT.lon; baseLat = RT.lat; defaultSpan = 0.014;
         }
 
@@ -9522,23 +9834,28 @@
         const pxPerDegLon = rectW / spanLon;
         const cMercY = mercY(centerLat);
         const radPerDeg = Math.PI / 180;
+
+        // Render oversized square North-Up base map so ANY 360-deg rotation or 3D tilt has zero empty corners
+        // AND turning the vehicle reuses this cached canvas at 0% tile/vector recompute cost!
+        const diag = Math.ceil(Math.hypot(rectW, rectH));
+        const baseSize = Math.max(128, Math.min(820, Math.ceil(diag * (is3dPersp ? 1.24 : 1.05))));
+        const baseSpanLon = spanLon * (baseSize / Math.max(1, rectW));
         const proj = (lo, la) => ({
-          x: rectW / 2 + (lo - centerLon) * pxPerDegLon,
-          y: rectH / 2 - ((mercY(la) - cMercY) / radPerDeg) * pxPerDegLon
+          x: baseSize / 2 + (lo - centerLon) * pxPerDegLon,
+          y: baseSize / 2 - ((mercY(la) - cMercY) / radPerDeg) * pxPerDegLon
         });
 
-        // Check static base cache so we don't re-project vector layers 24x/sec when idle
-        const cKey = `${cacheId}|${mode}|${dayMap?'D':'N'}|sc${gSc.id}|${rectW}x${rectH}|${centerLon.toFixed(4)},${centerLat.toFixed(4)}|${spanLon.toFixed(4)}|${accent}`;
+        const cKey = `${cacheId}|${effMode}|${dayMap?'D':'N'}|sc${gSc.id}|bs${baseSize}|${centerLon.toFixed(4)},${centerLat.toFixed(4)}|${spanLon.toFixed(4)}|${accent}`;
         let cached = GLOBE_BASE_CACHE.get(cKey);
         if (!cached) {
           const off = document.createElement('canvas');
           const dpr = Math.min(2, window.devicePixelRatio || 1);
-          off.width = Math.round(rectW * dpr); off.height = Math.round(rectH * dpr);
+          off.width = Math.round(baseSize * dpr); off.height = Math.round(baseSize * dpr);
           const octx = off.getContext('2d');
           octx.save(); octx.scale(dpr, dpr);
 
           // 1. Timeline-aware Ocean Backdrop (Daylight Marine vs Night Sapphire)
-          const bgGrad = octx.createRadialGradient(rectW * 0.45, rectH * 0.35, 10, rectW * 0.5, rectH * 0.5, Math.max(rectW, rectH) * 0.85);
+          const bgGrad = octx.createRadialGradient(baseSize * 0.45, baseSize * 0.35, 10, baseSize * 0.5, baseSize * 0.5, baseSize * 0.72);
           if (dayMap) {
             bgGrad.addColorStop(0, '#c7e2f4');
             bgGrad.addColorStop(0.55, '#a8d1ec');
@@ -9549,28 +9866,30 @@
             bgGrad.addColorStop(1, gSc.mapBg2);
           }
           octx.fillStyle = bgGrad;
-          octx.fillRect(0, 0, rectW, rectH);
+          octx.fillRect(0, 0, baseSize, baseSize);
 
           // 2. Subtle nautical coordinate grid
-          const step = spanLon > 12 ? 4 : (spanLon > 2 ? 1 : (spanLon > 0.35 ? 0.1 : 0.02));
+          const step = baseSpanLon > 12 ? 4 : (baseSpanLon > 2 ? 1 : (baseSpanLon > 0.35 ? 0.1 : 0.02));
           octx.strokeStyle = dayMap ? 'rgba(15, 23, 42, 0.08)' : 'rgba(125, 211, 252, 0.08)';
           octx.lineWidth = 0.7;
-          for (let lo = Math.floor((centerLon - spanLon) / step) * step; lo <= centerLon + spanLon; lo += step) {
+          for (let lo = Math.floor((centerLon - baseSpanLon) / step) * step; lo <= centerLon + baseSpanLon; lo += step) {
             const p = proj(lo, centerLat);
-            octx.beginPath(); octx.moveTo(p.x, 0); octx.lineTo(p.x, rectH); octx.stroke();
+            octx.beginPath(); octx.moveTo(p.x, 0); octx.lineTo(p.x, baseSize); octx.stroke();
           }
-          for (let la = Math.floor((centerLat - spanLon) / step) * step; la <= centerLat + spanLon; la += step) {
+          for (let la = Math.floor((centerLat - baseSpanLon) / step) * step; la <= centerLat + baseSpanLon; la += step) {
             const p = proj(centerLon, la);
-            octx.beginPath(); octx.moveTo(0, p.y); octx.lineTo(rectW, p.y); octx.stroke();
+            octx.beginPath(); octx.moveTo(0, p.y); octx.lineTo(baseSize, p.y); octx.stroke();
           }
 
           // 3. Keyless Detailed Day / Night Navigation Street Tiles (up to Zoom 17)
-          const tilesDrawn = drawOnlineTilesLayer(octx, rectW, rectH, centerLon, centerLat, spanLon, dayMap);
+          const tilesDrawn = drawOnlineTilesLayer(octx, baseSize, baseSize, centerLon, centerLat, baseSpanLon, dayMap);
           if (tilesDrawn > 0 && !dayMap && gSc.id !== 0) {
             octx.fillStyle = gSc.mapTint;
-            octx.fillRect(0, 0, rectW, rectH);
+            octx.fillRect(0, 0, baseSize, baseSize);
           }
 
+          const origMode = mode;
+          mode = effMode;
           // 4. Real Natural Earth Neighboring & Active Country Polygons (100% offline base + vector highlight)
           const minLoVis = centerLon - spanLon * 0.85, maxLoVis = centerLon + spanLon * 0.85;
           const minLaVis = centerLat - spanLon * 0.85, maxLaVis = centerLat + spanLon * 0.85;
@@ -9650,7 +9969,7 @@
             const fontSz = Math.max(7.5, Math.min(10, Math.round(rectW * 0.058)));
             myStates.forEach(st => {
               const p = proj(st.lon, st.lat);
-              if (p.x < 8 || p.x > rectW - 14 || p.y < 10 || p.y > rectH - 22) return;
+              if (p.x < 8 || p.x > baseSize - 14 || p.y < 10 || p.y > baseSize - 22) return;
               const isCur = st.id === info.stateId;
               octx.fillStyle = isCur ? '#38bdf8' : '#fde68a';
               octx.beginPath(); octx.arc(p.x, p.y, isCur ? 3.2 : 2.1, 0, Math.PI * 2); octx.fill();
@@ -9666,7 +9985,7 @@
             const fontSz = Math.max(7.5, Math.min(10, Math.round(rectW * 0.058)));
             WORLD_ATLAS_CITIES.forEach(([nm, lo, la]) => {
               const p = proj(lo, la);
-              if (p.x < 10 || p.x > rectW - 22 || p.y < 12 || p.y > rectH - 22) return;
+              if (p.x < 10 || p.x > baseSize - 22 || p.y < 12 || p.y > baseSize - 22) return;
               octx.fillStyle = '#fde68a';
               octx.beginPath(); octx.arc(p.x, p.y, 2.2, 0, Math.PI * 2); octx.fill();
               if (rectW >= 105 && !placed.some(q => Math.abs(q.x - p.x) < 48 && Math.abs(q.y - p.y) < 13)) {
@@ -9762,7 +10081,7 @@
             const fontSz = Math.max(7.5, Math.min(9.8, Math.round(rectW * 0.056)));
             PENANG_DETAIL.towns.forEach(([nm, lo, la, major]) => {
               const p = proj(lo, la);
-              if (p.x < 6 || p.x > rectW - 14 || p.y < 10 || p.y > rectH - 20) return;
+              if (p.x < 6 || p.x > baseSize - 14 || p.y < 10 || p.y > baseSize - 20) return;
               octx.fillStyle = major ? '#38bdf8' : '#93c5fd';
               octx.beginPath(); octx.arc(p.x, p.y, major ? 2.6 : 1.7, 0, Math.PI * 2); octx.fill();
               if (!tilesDrawn && rectW >= 100 && !placed.some(q => Math.abs(q.x - p.x) < 44 && Math.abs(q.y - p.y) < 12)) {
@@ -9792,46 +10111,8 @@
             });
           }
 
-          // 6. Scale Bar (bottom-right, supports 100m..1000km) & Compass North Micro-Badge (top-left)
-          const kmPerPx = (spanLon * 111.32 * Math.cos(centerLat * Math.PI / 180)) / rectW;
-          const niceKms = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
-          let chosenKm = niceKms[0];
-          for (let i = 0; i < niceKms.length; i++) {
-            if (niceKms[i] / kmPerPx <= rectW * 0.30) chosenKm = niceKms[i];
-          }
-          const barW = Math.max(18, Math.round(chosenKm / kmPerPx));
-          const bx = rectW - barW - 8, by = rectH - 9;
-          octx.fillStyle = 'rgba(6, 10, 18, 0.78)';
-          octx.fillRect(bx - 4, by - 11, barW + 8, 15);
-          octx.strokeStyle = '#94a3b8'; octx.lineWidth = 1.3;
-          octx.beginPath(); octx.moveTo(bx, by - 3); octx.lineTo(bx, by); octx.lineTo(bx + barW, by); octx.lineTo(bx + barW, by - 3); octx.stroke();
-          octx.fillStyle = '#e2e8f0'; octx.font = '700 8px sans-serif'; octx.textAlign = 'center';
-          const scaleLbl = S.driveUnit === 'imperial'
-            ? (chosenKm < 0.8 ? `${Math.round(chosenKm * 3280.84)} ft` : `${Math.max(1, Math.round(chosenKm * 0.621))} mi`)
-            : (chosenKm < 1 ? `${Math.round(chosenKm * 1000)} m` : `${chosenKm} km`);
-          octx.fillText(scaleLbl, bx + barW / 2, by - 3);
 
-          // Subtle North indicator
-          octx.fillStyle = 'rgba(6, 10, 18, 0.72)';
-          octx.beginPath(); octx.arc(13, 13, 8, 0, Math.PI * 2); octx.fill();
-          octx.fillStyle = '#f43f5e'; octx.font = '900 8.5px sans-serif'; octx.textAlign = 'center';
-          octx.fillText('N', 13, 16);
-
-          // Map Mode & Region Pill (bottom-left)
-          const areaNm = (RT.gpsPlace || info.state || '').split(',')[0];
-          const lblText = (mode === 'country' ? info.country : (mode === 'state' ? info.state : (mode === 'street' ? `${dayMap?'☀':'🌙'} ${areaNm}` : `${areaNm}`))).toUpperCase();
-          octx.font = '800 8.5px sans-serif'; octx.textAlign = 'left';
-          const tw = Math.min(rectW - barW - 24, octx.measureText(lblText).width + 12);
-          if (tw > 20) {
-            octx.fillStyle = 'rgba(6, 10, 18, 0.78)';
-            octx.fillRect(5, rectH - 19, tw, 14);
-            octx.fillStyle = accent;
-            octx.fillText(lblText, 10, rectH - 9);
-          }
-
-          // Crisp border frame
-          octx.strokeStyle = accent; octx.globalAlpha = 0.45; octx.lineWidth = 1.4;
-          octx.strokeRect(0.7, 0.7, rectW - 1.4, rectH - 1.4);
+          mode = origMode;
           octx.restore();
 
           if (GLOBE_BASE_CACHE.size > 16) GLOBE_BASE_CACHE.clear();
@@ -9839,33 +10120,217 @@
           GLOBE_BASE_CACHE.set(cKey, cached);
         }
 
-        // Blit cached crisp map base
-        ctx.drawImage(cached, 0, 0, rectW, rectH);
+        // Compute GPS offset relative to map center in North-Up pixels, then rotate if Heading-Up
+        const gpsBase = proj(RT.lon, RT.lat);
+        const dxNorth = gpsBase.x - baseSize / 2;
+        const dyNorth = gpsBase.y - baseSize / 2;
+        const cosH = isHeadingUp ? Math.cos(-hRad) : 1;
+        const sinH = isHeadingUp ? Math.sin(-hRad) : 0;
+        const dxRot = dxNorth * cosH - dyNorth * sinH;
+        const dyRot = dxNorth * sinH + dyNorth * cosH;
 
-        // Live Vehicle Heading Cone + Pulsing GPS Beacon on top (zero-lag 24 FPS)
-        const gpsP = proj(RT.lon, RT.lat);
-        if (gpsP.x > -20 && gpsP.x < rectW + 20 && gpsP.y > -20 && gpsP.y < rectH + 20) {
-          const headRad = ((RT.heading || 0) - 90) * Math.PI / 180;
+        const pulse = ((nowMs || performance.now()) % 1800) / 1800;
+
+        if (is3dPersp) {
+          // ===================================================================
+          // 3D AUTOMOTIVE BIRD'S-EYE PERSPECTIVE PROJECTION (North-Up or Heading-Up)
+          // ===================================================================
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          const rotW = Math.max(128, Math.ceil(rectW * 1.48));
+          const rotH = Math.max(128, Math.ceil(rectH * 1.48));
+          if (!GLOBE_ROT_SCRATCH) GLOBE_ROT_SCRATCH = document.createElement('canvas');
+          if (GLOBE_ROT_SCRATCH.width !== Math.round(rotW * dpr) || GLOBE_ROT_SCRATCH.height !== Math.round(rotH * dpr)) {
+            GLOBE_ROT_SCRATCH.width = Math.round(rotW * dpr);
+            GLOBE_ROT_SCRATCH.height = Math.round(rotH * dpr);
+          }
+          const rctx = GLOBE_ROT_SCRATCH.getContext('2d');
+          rctx.save();
+          rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          rctx.clearRect(0, 0, rotW, rotH);
+          // Shift map center slightly lower (60% Y) so driver sees further ahead down the road
+          rctx.translate(rotW * 0.5, rotH * 0.60);
+          if (isHeadingUp) rctx.rotate(-hRad);
+          rctx.drawImage(cached, -baseSize / 2, -baseSize / 2, baseSize, baseSize);
+          rctx.restore();
+
+          // 1. Atmospheric Horizon Sky Band at top of 3D view
+          const horizonY = Math.round(rectH * 0.13);
+          const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 14);
+          if (dayMap) {
+            skyGrad.addColorStop(0, '#3b82f6');
+            skyGrad.addColorStop(0.65, '#93c5fd');
+            skyGrad.addColorStop(1, '#dbeafe');
+          } else {
+            skyGrad.addColorStop(0, '#040814');
+            skyGrad.addColorStop(0.6, gSc.mapBg0 || '#0b1830');
+            skyGrad.addColorStop(1, gSc.mapBg1 || '#081224');
+          }
+          ctx.fillStyle = skyGrad;
+          ctx.fillRect(0, 0, rectW, horizonY + 14);
+
+          // 2. Scanline Perspective Projection from rotated scratch canvas -> viewport
+          const mapH = Math.max(16, rectH - horizonY);
+          const strips = Math.max(22, Math.min(40, Math.round(mapH / 4.2)));
+          const srcTopY = rotH * 0.06;
+          const srcBotY = rotH * 0.88;
+          const srcSpanY = srcBotY - srcTopY;
+          const scrPxW = GLOBE_ROT_SCRATCH.width;
+
+          for (let i = 0; i < strips; i++) {
+            const t0 = i / strips;
+            const t1 = (i + 1) / strips;
+            const tm = (t0 + t1) * 0.5;
+            const u0 = Math.pow(t0, 0.72);
+            const u1 = Math.pow(t1, 0.72);
+            const sy0 = (srcTopY + u0 * srcSpanY) * dpr;
+            const sy1 = (srcTopY + u1 * srcSpanY) * dpr;
+            const sh = Math.max(1, sy1 - sy0);
+            const widthFactor = 1.42 - 0.60 * tm;
+            const sw = Math.min(scrPxW, rectW * widthFactor * dpr);
+            const sx = Math.max(0, (scrPxW - sw) * 0.5);
+            const dy = horizonY + t0 * mapH;
+            const dh = (t1 - t0) * mapH + 0.85;
+            ctx.drawImage(GLOBE_ROT_SCRATCH, sx, sy0, sw, sh, 0, dy, rectW, dh);
+          }
+
+          // 3. Soft Atmospheric Horizon Mist Blending into the 3D Road Horizon
+          const mistGrad = ctx.createLinearGradient(0, horizonY - 2, 0, horizonY + mapH * 0.34);
+          if (dayMap) {
+            mistGrad.addColorStop(0, 'rgba(219, 234, 254, 0.92)');
+            mistGrad.addColorStop(0.45, 'rgba(219, 234, 254, 0.30)');
+            mistGrad.addColorStop(1, 'rgba(219, 234, 254, 0)');
+          } else {
+            mistGrad.addColorStop(0, 'rgba(8, 16, 32, 0.92)');
+            mistGrad.addColorStop(0.45, 'rgba(8, 16, 32, 0.32)');
+            mistGrad.addColorStop(1, 'rgba(8, 16, 32, 0)');
+          }
+          ctx.fillStyle = mistGrad;
+          ctx.fillRect(0, horizonY - 2, rectW, mapH * 0.36);
+
+          // 4. Project GPS marker into 3D perspective screen coordinates
+          const srcGpsX = rotW * 0.5 + dxRot;
+          const srcGpsY = rotH * 0.60 + dyRot;
+          const uGps = (srcGpsY - srcTopY) / Math.max(1, srcSpanY);
+          if (uGps > -0.05 && uGps < 1.12) {
+            const tGps = Math.pow(Math.max(0.01, Math.min(1.08, uGps)), 1 / 0.72);
+            const wFactor = 1.42 - 0.60 * Math.max(0, Math.min(1, tGps));
+            const px = rectW * 0.5 + (srcGpsX - rotW * 0.5) / Math.max(0.4, wFactor);
+            const py = horizonY + tGps * mapH;
+
+            if (px > -20 && px < rectW + 20 && py > horizonY - 10 && py < rectH + 20) {
+              const coneAngle = isHeadingUp ? (-Math.PI / 2) : ((smoothHdg - 90) * Math.PI / 180);
+              ctx.save();
+              ctx.translate(px, py);
+              ctx.save();
+              ctx.scale(1, 0.62);
+              ctx.save();
+              ctx.rotate(coneAngle);
+              const coneGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 28);
+              coneGrad.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
+              coneGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+              ctx.fillStyle = coneGrad;
+              ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 28, -0.44, 0.44); ctx.closePath(); ctx.fill();
+              ctx.restore();
+              ctx.strokeStyle = `rgba(244, 63, 94, ${(1 - pulse) * 0.85})`;
+              ctx.lineWidth = 2.0;
+              ctx.beginPath(); ctx.arc(0, 0, 4.5 + pulse * 16, 0, Math.PI * 2); ctx.stroke();
+              ctx.restore();
+
+              // Crisp 3D Navigation Chevron Arrow
+              ctx.rotate(isHeadingUp ? 0 : hRad);
+              ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+              ctx.beginPath(); ctx.moveTo(0, -8.5); ctx.lineTo(6.8, 6.5); ctx.lineTo(0, 3.6); ctx.lineTo(-6.8, 6.5); ctx.closePath(); ctx.fill();
+              ctx.fillStyle = '#38bdf8';
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 1.4;
+              ctx.beginPath(); ctx.moveTo(0, -9.5); ctx.lineTo(6.2, 5.2); ctx.lineTo(0, 2.5); ctx.lineTo(-6.2, 5.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+              ctx.restore();
+            }
+          }
+        } else {
+          // ===================================================================
+          // 2D FLAT TOP-DOWN MAP (North-Up or Heading-Up)
+          // ===================================================================
           ctx.save();
-          ctx.translate(gpsP.x, gpsP.y);
-          ctx.rotate(headRad);
-          const coneGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
-          coneGrad.addColorStop(0, 'rgba(56, 189, 248, 0.52)');
-          coneGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-          ctx.fillStyle = coneGrad;
-          ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 24, -0.42, 0.42); ctx.closePath(); ctx.fill();
+          ctx.translate(rectW / 2, rectH / 2);
+          if (isHeadingUp) ctx.rotate(-hRad);
+          ctx.drawImage(cached, -baseSize / 2, -baseSize / 2, baseSize, baseSize);
           ctx.restore();
 
-          const pulse = ((nowMs || performance.now()) % 1800) / 1800;
-          ctx.strokeStyle = `rgba(244, 63, 94, ${(1 - pulse) * 0.85})`;
-          ctx.lineWidth = 1.8;
-          ctx.beginPath(); ctx.arc(gpsP.x, gpsP.y, 3.5 + pulse * 14, 0, Math.PI * 2); ctx.stroke();
+          const px = rectW / 2 + dxRot;
+          const py = rectH / 2 + dyRot;
+          if (px > -20 && px < rectW + 20 && py > -20 && py < rectH + 20) {
+            const coneAngle = isHeadingUp ? (-Math.PI / 2) : ((smoothHdg - 90) * Math.PI / 180);
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.save();
+            ctx.rotate(coneAngle);
+            const coneGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
+            coneGrad.addColorStop(0, 'rgba(56, 189, 248, 0.54)');
+            coneGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+            ctx.fillStyle = coneGrad;
+            ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 24, -0.42, 0.42); ctx.closePath(); ctx.fill();
+            ctx.restore();
 
-          ctx.fillStyle = '#f43f5e';
-          ctx.beginPath(); ctx.arc(gpsP.x, gpsP.y, 4.4, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath(); ctx.arc(gpsP.x, gpsP.y, 1.9, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = `rgba(244, 63, 94, ${(1 - pulse) * 0.85})`;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath(); ctx.arc(0, 0, 3.5 + pulse * 14, 0, Math.PI * 2); ctx.stroke();
+
+            if (isHeadingUp) {
+              ctx.fillStyle = '#38bdf8';
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 1.3;
+              ctx.beginPath(); ctx.moveTo(0, -7.5); ctx.lineTo(5.0, 4.8); ctx.lineTo(0, 2.4); ctx.lineTo(-5.0, 4.8); ctx.closePath(); ctx.fill(); ctx.stroke();
+            } else {
+              ctx.fillStyle = '#f43f5e';
+              ctx.beginPath(); ctx.arc(0, 0, 4.4, 0, Math.PI * 2); ctx.fill();
+              ctx.fillStyle = '#ffffff';
+              ctx.beginPath(); ctx.arc(0, 0, 1.9, 0, Math.PI * 2); ctx.fill();
+            }
+            ctx.restore();
+          }
         }
+
+        // =====================================================================
+        // UPRIGHT SCREEN-SPACE MAP HUD (Scale Bar, Rotating North Compass, Area Pill)
+        // =====================================================================
+        const kmPerPx = (spanLon * 111.32 * Math.cos(centerLat * Math.PI / 180)) / Math.max(1, rectW);
+        const niceKms = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+        let chosenKm = niceKms[0];
+        for (let i = 0; i < niceKms.length; i++) {
+          if (niceKms[i] / kmPerPx <= rectW * 0.30) chosenKm = niceKms[i];
+        }
+        const barW = Math.max(18, Math.round(chosenKm / kmPerPx));
+        const bx = rectW - barW - 8, by = rectH - 9;
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.78)';
+        ctx.fillRect(bx - 4, by - 11, barW + 8, 15);
+        ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.moveTo(bx, by - 3); ctx.lineTo(bx, by); ctx.lineTo(bx + barW, by); ctx.lineTo(bx + barW, by - 3); ctx.stroke();
+        ctx.fillStyle = '#e2e8f0'; ctx.font = '700 8px sans-serif'; ctx.textAlign = 'center';
+        const scaleLbl = S.driveUnit === 'imperial'
+          ? (chosenKm < 0.8 ? `${Math.round(chosenKm * 3280.84)} ft` : `${Math.max(1, Math.round(chosenKm * 0.621))} mi`)
+          : (chosenKm < 1 ? `${Math.round(chosenKm * 1000)} m` : `${chosenKm} km`);
+        ctx.fillText(scaleLbl, bx + barW / 2, by - 3);
+
+        // Interactive Rotating North Compass Rose (top-left — tap to toggle North Up / Heading Up!)
+        drawMapNorthCompassHud(ctx, 14, 14, 9.5, hRad, isHeadingUp);
+
+        // Map Mode & Region Pill (bottom-left)
+        const areaNm = (RT.gpsPlace || info.state || '').split(',')[0];
+        const lblText = (effMode === 'country' ? info.country : (effMode === 'state' ? info.state : (effMode === 'street' ? `${dayMap?'☀':'🌙'} ${areaNm}` : `${areaNm}`))).toUpperCase();
+        ctx.font = '800 8.5px sans-serif'; ctx.textAlign = 'left';
+        const tw = Math.min(rectW - barW - 24, ctx.measureText(lblText).width + 12);
+        if (tw > 20) {
+          ctx.fillStyle = 'rgba(6, 10, 18, 0.78)';
+          ctx.fillRect(5, rectH - 19, tw, 14);
+          ctx.fillStyle = accent;
+          ctx.fillText(lblText, 10, rectH - 9);
+        }
+
+        // Crisp border frame
+        ctx.strokeStyle = accent; ctx.globalAlpha = 0.45; ctx.lineWidth = 1.4;
+        ctx.strokeRect(0.7, 0.7, rectW - 1.4, rectH - 1.4);
+        ctx.globalAlpha = 1;
       }
 
       // Project a geographic ring onto the 3D Orthographic front hemisphere with exact spherical limb clipping
@@ -9927,14 +10392,24 @@
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, rectW, rectH);
 
-        if (RT.globeZoomMode !== 'globe') {
-          drawFlatZoomMap(ctx, rectW, rectH, RT.globeZoomMode, nowMs, canvas.id || 'globe');
+        const is2dView = (S.globeViewDim === '2d');
+        if (is2dView || RT.globeZoomMode !== 'globe') {
+          drawFlatZoomMap(ctx, rectW, rectH, RT.globeZoomMode, nowMs, canvas.id || 'globe', !is2dView);
           ctx.restore();
           return;
         }
 
         const cx = rectW / 2, cy = rectH / 2;
         const R = Math.max(16, Math.min(cx, cy) - 4.5);
+        // v3.9.10: Support controlled max-2x single-axis stretch on 3D globe canvas cleanly
+        const gAspect = rectW / Math.max(1, rectH);
+        const stretchX = gAspect > 1 ? Math.min(2.0, gAspect) : 1.0;
+        const stretchY = gAspect < 1 ? Math.min(2.0, 1 / gAspect) : 1.0;
+        if (Math.abs(stretchX - 1) > 0.03 || Math.abs(stretchY - 1) > 0.03) {
+          ctx.translate(cx, cy);
+          ctx.scale(stretchX, stretchY);
+          ctx.translate(-cx, -cy);
+        }
         const gSc = getGlobeScene();
         const accent = gSc.rimStroke || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
 
@@ -10107,13 +10582,34 @@
           GLOBE_BASE_CACHE.set(gKey, cached);
         }
 
-        // Blit cached photorealistic 3D Globe
+        // Blit cached photorealistic 3D Globe (rotates smoothly with vehicle heading when Heading-Up is ON!)
+        const isHeadingUp = (S.globeOrientation === 'heading');
+        const smoothHdg = getSmoothMapHeadingDeg();
+        const hRad = smoothHdg * Math.PI / 180;
+
+        ctx.save();
+        if (isHeadingUp) {
+          ctx.translate(cx, cy);
+          ctx.rotate(-hRad);
+          ctx.translate(-cx, -cy);
+        }
         ctx.drawImage(cached, 0, 0, rectW, rectH);
 
-        // Live GPS Beacon Pin + Expanding Radar Pulse Ring on top
+        // Live GPS Beacon Pin + Directional Heading Cone + Radar Pulse Ring
         const gpsP = project(RT.lon, RT.lat);
         const pulse = ((nowMs || performance.now()) % 1800) / 1800;
         if (gpsP.z > 0) {
+          ctx.save();
+          ctx.translate(gpsP.x, gpsP.y);
+          ctx.rotate((smoothHdg - 90) * Math.PI / 180);
+          const coneR = Math.max(12, R * 0.42);
+          const coneGrad = ctx.createRadialGradient(0, 0, 1.5, 0, 0, coneR);
+          coneGrad.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
+          coneGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = coneGrad;
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, coneR, -0.42, 0.42); ctx.closePath(); ctx.fill();
+          ctx.restore();
+
           ctx.strokeStyle = `rgba(244, 63, 94, ${(1 - pulse) * 0.90})`;
           ctx.lineWidth = 1.6;
           ctx.beginPath(); ctx.arc(gpsP.x, gpsP.y, 3 + pulse * (R * 0.28), 0, Math.PI * 2); ctx.stroke();
@@ -10128,6 +10624,12 @@
           ctx.setLineDash([]);
         }
         ctx.restore();
+
+        // Upright North Compass Indicator on 3D Globe (top-left — tap to toggle North Up / Heading Up!)
+        if (rectW >= 54 && rectH >= 54) {
+          drawMapNorthCompassHud(ctx, 13, 13, 8.5, hRad, isHeadingUp);
+        }
+        ctx.restore();
       }
 
       const GLOBE_ZOOM_CYCLE = ['globe', 'country', 'state', 'city', 'street'];
@@ -10137,15 +10639,17 @@
         if (mode === 'state') return 'STATE';
         if (mode === 'city') return 'CITY';
         if (mode === 'street') return 'STREET';
-        return '3D';
+        return (S.globeViewDim === '2d') ? 'MAP' : 'GLOBE';
       }
 
       function getGlobeModeFullLabel(mode) {
-        if (mode === 'country') return 'Country Map';
-        if (mode === 'state') return 'State Map';
-        if (mode === 'city') return 'City Nav Map';
-        if (mode === 'street') return 'Street Nav Map';
-        return '3D GPS Globe';
+        const dimTag = (S.globeViewDim === '2d') ? '2D' : '3D';
+        const oriTag = (S.globeOrientation === 'heading') ? 'Heading Up' : 'North Up';
+        if (mode === 'country') return `${dimTag} Country • ${oriTag}`;
+        if (mode === 'state') return `${dimTag} State • ${oriTag}`;
+        if (mode === 'city') return `${dimTag} City • ${oriTag}`;
+        if (mode === 'street') return `${dimTag} Street • ${oriTag}`;
+        return (S.globeViewDim === '2d') ? `2D Map • ${oriTag}` : `3D Globe • ${oriTag}`;
       }
 
       function classifyGlobeModeBySpan(span) {
@@ -10156,17 +10660,70 @@
       }
 
       function updateGlobeModeBadges() {
+        const is2d = (S.globeViewDim === '2d');
+        const isHdg = (S.globeOrientation === 'heading');
         const lbl = getGlobeModeShortLabel(RT.globeZoomMode);
         const fullLbl = getGlobeModeFullLabel(RT.globeZoomMode);
         const b1 = document.getElementById('dCardGlobeModeBadge');
         if (b1) b1.textContent = lbl;
         const b2 = document.getElementById('dmGlobeModeTitle');
         if (b2) b2.textContent = fullLbl;
-        const isRect = (RT.globeZoomMode !== 'globe');
+
+        const dimBtn = document.getElementById('dCardGlobeDimBtn');
+        if (dimBtn) {
+          dimBtn.textContent = is2d ? '2D' : '3D';
+          dimBtn.classList.toggle('is-dim-2d', is2d);
+          dimBtn.classList.toggle('is-dim-3d', !is2d);
+        }
+        const oriBtn = document.getElementById('dCardGlobeOrientBtn');
+        if (oriBtn) {
+          oriBtn.textContent = isHdg ? '➤H↑' : 'N↑';
+          oriBtn.classList.toggle('is-heading', isHdg);
+          oriBtn.classList.toggle('is-north', !isHdg);
+        }
+
+        const isRect = is2d || (RT.globeZoomMode !== 'globe');
         document.querySelectorAll('[data-globe-drag]').forEach(el => el.classList.toggle('map-rect', isRect));
         document.querySelectorAll('[data-set-globe-mode]').forEach(el => {
           el.classList.toggle('active', el.dataset.setGlobeMode === RT.globeZoomMode);
         });
+        document.querySelectorAll('[data-set-globe-dim]').forEach(el => {
+          el.classList.toggle('active', el.dataset.setGlobeDim === (is2d ? '2d' : '3d'));
+        });
+        document.querySelectorAll('[data-set-globe-orient]').forEach(el => {
+          el.classList.toggle('active', el.dataset.setGlobeOrient === (isHdg ? 'heading' : 'north'));
+        });
+        const driveCard = document.querySelector('.widget-card[data-mod="drive"]');
+        if (driveCard && typeof window.applyControlledMax2xGraphicsStretch === 'function') {
+          window.applyControlledMax2xGraphicsStretch(driveCard);
+        }
+      }
+
+      function setGlobeViewDim(dim, silent) {
+        S.globeViewDim = (dim === '2d') ? '2d' : '3d';
+        saveState();
+        if (S.globeViewDim === '2d' && RT.globeZoomMode === 'globe') {
+          const cam = getGlobeDefaultFlatCamera(RT.gpsLive ? 'city' : 'state');
+          RT.globeCenterLon = cam.lon; RT.globeCenterLat = cam.lat; RT.globeSpanLon = cam.span;
+        }
+        invalidateGlobeBaseCache();
+        updateGlobeModeBadges();
+        drawAllVisibleGlobes(performance.now());
+        if (!silent) {
+          const oriTxt = S.globeOrientation === 'heading' ? 'Follow Heading' : 'North Up';
+          showToast(S.globeViewDim === '2d' ? `🗺 2D Map View (${oriTxt})` : `🌍 3D Map View (${oriTxt})`);
+        }
+      }
+
+      function setGlobeOrientation(orient, silent) {
+        S.globeOrientation = (orient === 'heading') ? 'heading' : 'north';
+        saveState();
+        updateGlobeModeBadges();
+        drawAllVisibleGlobes(performance.now());
+        if (!silent) {
+          const dimTxt = S.globeViewDim === '2d' ? '2D' : '3D';
+          showToast(S.globeOrientation === 'heading' ? `🧭 ${dimTxt} Map: Follow Vehicle Heading (H↑)` : `🧭 ${dimTxt} Map: Fixed North Up (N↑)`);
+        }
       }
 
       function getGlobeDefaultFlatCamera(mode) {
@@ -10197,7 +10754,7 @@
         if (RT.globeDragging && !forceNow) return;
         const now = Date.now();
         if (!forceNow && now < (RT.globeManualPanUntil || 0)) return;
-        if (RT.globeZoomMode === 'globe') {
+        if (RT.globeZoomMode === 'globe' && S.globeViewDim !== '2d') {
           const dLo = RT.globeDragLon || 0, dLa = RT.globeDragLat || 0;
           if (forceNow || (Math.abs(dLo) < 0.25 && Math.abs(dLa) < 0.25)) {
             RT.globeDragLon = 0; RT.globeDragLat = 0; RT.globeVelLon = 0; RT.globeVelLat = 0;
@@ -10278,7 +10835,7 @@
       function bindInteractiveGlobe(containerEl) {
         if (!containerEl || containerEl.__globeBound) return;
         containerEl.__globeBound = true;
-        containerEl.classList.toggle('map-rect', RT.globeZoomMode !== 'globe');
+        containerEl.classList.toggle('map-rect', S.globeViewDim === '2d' || RT.globeZoomMode !== 'globe');
         let downX = 0, downY = 0, lastX = 0, lastY = 0, moved = false;
         let lastTapMs = 0, pinchDist0 = 0, pinchSpan0 = 0.068;
 
@@ -10327,20 +10884,26 @@
           const dx = e.clientX - lastX;
           const dy = e.clientY - lastY;
           if (Math.abs(e.clientX - downX) > 4 || Math.abs(e.clientY - downY) > 4) moved = true;
-          if (RT.globeZoomMode === 'globe') {
-            RT.globeDragLon -= dx * 0.65;
-            RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + dy * 0.55));
-            RT.globeVelLon = -dx * 0.35;
-            RT.globeVelLat = dy * 0.25;
+          // Rotate drag vector when Heading-Up is active so panning always matches finger direction!
+          const isHdg = (S.globeOrientation === 'heading');
+          const hr = isHdg ? ((getSmoothMapHeadingDeg() || 0) * Math.PI / 180) : 0;
+          const mdx = isHdg ? (dx * Math.cos(hr) - dy * Math.sin(hr)) : dx;
+          const mdy = isHdg ? (dx * Math.sin(hr) + dy * Math.cos(hr)) : dy;
+          if (RT.globeZoomMode === 'globe' && S.globeViewDim !== '2d') {
+            RT.globeDragLon -= mdx * 0.65;
+            RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + mdy * 0.55));
+            RT.globeVelLon = -mdx * 0.35;
+            RT.globeVelLat = mdy * 0.25;
           } else {
-            const def = getGlobeDefaultFlatCamera(RT.globeZoomMode);
+            const effM = RT.globeZoomMode === 'globe' ? (RT.gpsLive ? 'city' : 'state') : RT.globeZoomMode;
+            const def = getGlobeDefaultFlatCamera(effM);
             if (RT.globeCenterLon == null) { RT.globeCenterLon = def.lon; RT.globeCenterLat = def.lat; }
             const span = (RT.globeSpanLon && RT.globeSpanLon > 0) ? RT.globeSpanLon : def.span;
             const w = containerEl.clientWidth || 160;
             const pxPerDeg = w / span;
             const radPerDeg = Math.PI / 180;
-            RT.globeCenterLon -= dx / pxPerDeg;
-            const targetMercY = mercY(RT.globeCenterLat) + (dy / pxPerDeg) * radPerDeg;
+            RT.globeCenterLon -= mdx / pxPerDeg;
+            const targetMercY = mercY(RT.globeCenterLat) + (mdy / pxPerDeg) * radPerDeg;
             RT.globeCenterLat = Math.max(-80, Math.min(80, (2 * Math.atan(Math.exp(targetMercY)) - Math.PI / 2) / radPerDeg));
           }
           lastX = e.clientX; lastY = e.clientY;
@@ -10355,6 +10918,15 @@
             RT.globeManualPanUntil = Date.now() + 8000;
             setTimeout(() => { RT.globeJustDragged = false; }, 160);
           } else {
+            // 1-tap directly on the top-left North Compass Rose toggles North Up <-> Heading Up!
+            const cRect = containerEl.getBoundingClientRect();
+            const relX = e.clientX - cRect.left;
+            const relY = e.clientY - cRect.top;
+            if (relX >= 0 && relX <= 30 && relY >= 0 && relY <= 30) {
+              lastTapMs = 0;
+              setGlobeOrientation(S.globeOrientation === 'heading' ? 'north' : 'heading', false);
+              return;
+            }
             const now = Date.now();
             if (e.pointerType === 'touch' && now - lastTapMs < 360) {
               lastTapMs = 0;
@@ -10607,8 +11179,12 @@
                   <div class="drive-geo-row">
                     <div class="globe-box" id="dCardGlobeBox" data-globe-interactive="1" data-globe-scene="1" title="2× click ON globe center: Cycle Zoom (3D → Country → State → City → Street → 3D) • 2× click OUTSIDE globe: Switch scene (10 themes)" style="background:${getGlobeScene().cardBg};border-color:${getGlobeScene().cardBorder};">
                       <div class="globe-box-top">
-                        <span class="globe-mode-badge" id="dCardGlobeModeBadge" style="color:${getGlobeScene().badgeCol};border-color:${getGlobeScene().cardBorder};">${getGlobeModeShortLabel(RT.globeZoomMode)}</span>
-                        <span class="inst-scene-badge" id="dCardGlobeScenePill">${getGlobeScene().short}</span>
+                        <div class="globe-ctrl-pill" data-globe-ctrl="1">
+                          <button type="button" class="globe-ctrl-btn ${S.globeViewDim==='2d'?'is-dim-2d':'is-dim-3d'}" id="dCardGlobeDimBtn" data-toggle-globe-dim="1" title="Switch 3D / 2D Map View">${S.globeViewDim==='2d'?'2D':'3D'}</button>
+                          <span class="globe-ctrl-sep"></span>
+                          <button type="button" class="globe-ctrl-btn ${S.globeOrientation==='heading'?'is-heading':'is-north'}" id="dCardGlobeOrientBtn" data-toggle-globe-orient="1" title="Switch North Up (N↑) / Follow Vehicle Heading (➤H↑)">${S.globeOrientation==='heading'?'➤H↑':'N↑'}</button>
+                        </div>
+                        <button type="button" class="globe-mode-badge" id="dCardGlobeModeBadge" data-cycle-globe-zoom="1" style="color:${getGlobeScene().badgeCol};border-color:${getGlobeScene().cardBorder};" title="Tap to cycle zoom: Globe → Country → State → City → Street">${getGlobeModeShortLabel(RT.globeZoomMode)}</button>
                       </div>
                       <div class="globe-canvas-wrap" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (3D → Country → State → City → Street → 3D)">
                         <canvas id="dCardGlobeCanvas"></canvas>
@@ -11242,21 +11818,45 @@
         }
       }
 
-      function refreshStaleWeather(forceBorder) {
+      function getTelemetryCfg() {
+        if (!S.telemetry || typeof S.telemetry !== 'object') {
+          S.telemetry = Object.assign({}, defaultState.telemetry);
+        }
+        return S.telemetry;
+      }
+
+      function refreshStaleWeather(forceBorder, includeAllZones) {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        const tel = getTelemetryCfg();
+        const refMin = Number(tel.weatherRefreshMin ?? 15);
+        const distKmCfg = Number(tel.weatherDistKm ?? 15);
+        const activeOnly = tel.weatherActiveOnly !== false;
+        const wModalOpen = !!includeAllZones || !!document.getElementById('weatherModal')?.classList.contains('open');
+        const refreshMs = refMin > 0 ? (refMin * 60 * 1000) : Infinity;
+
         const now = Date.now();
         const checkZone = (regId) => {
           const m = RT.weatherMeta[regId];
-          if (!m) { fetchWeather(regId, true); return; }
+          if (!m) {
+            if (refMin > 0 || wModalOpen) fetchWeather(regId, true);
+            return;
+          }
           const age = now - m.ts;
-          if (age >= WEATHER_REFRESH_MS) { fetchWeather(regId, true); return; }
+          if (refMin > 0 && age >= refreshMs) { fetchWeather(regId, true); return; }
           if (regId === 'auto') {
             const movedKm = (m.lat != null && m.lon != null) ? haversineKm(m.lat, m.lon, RT.lat, RT.lon) : 0;
             if (forceBorder && age >= WEATHER_BORDER_COOLDOWN_MS) { fetchWeather('auto', true); return; }
-            if (movedKm >= WEATHER_DIST_KM && age >= WEATHER_DIST_COOLDOWN_MS) { fetchWeather('auto', true); }
+            if (distKmCfg > 0 && movedKm >= distKmCfg && age >= WEATHER_DIST_COOLDOWN_MS) { fetchWeather('auto', true); }
           }
         };
-        const zones = Array.isArray(S.weatherZones) && S.weatherZones.length ? S.weatherZones : [S.weatherRegion1, S.weatherRegion2];
+
+        let zones;
+        if (wModalOpen || !activeOnly) {
+          zones = Array.isArray(S.weatherZones) && S.weatherZones.length ? S.weatherZones : [S.weatherRegion1, S.weatherRegion2];
+        } else {
+          // v3.9.10 Lazy 5-Zone Optimization: background only polls active Homepage zone(s); Zones 3-5 fetch when Weather Modal opens!
+          zones = S.weatherDualOn ? [S.weatherRegion1, S.weatherRegion2] : [S.weatherRegion1];
+        }
         const seen = new Set();
         zones.forEach(zId => {
           if (zId && !seen.has(zId)) { seen.add(zId); checkZone(zId); }
@@ -11266,8 +11866,9 @@
           const tzAge = now - (RT.lastGpsTzFetchMs || 0);
           const tzMoved = (RT.lastGpsTzLat != null && RT.lastGpsTzLon != null)
             ? haversineKm(RT.lastGpsTzLat, RT.lastGpsTzLon, RT.lat, RT.lon) : 999;
+          const tzDistThresh = distKmCfg > 0 ? distKmCfg : WEATHER_DIST_KM;
           if ((forceBorder && tzAge >= WEATHER_BORDER_COOLDOWN_MS) ||
-              (tzMoved >= WEATHER_DIST_KM && tzAge >= WEATHER_DIST_COOLDOWN_MS) ||
+              (tzMoved >= tzDistThresh && tzAge >= WEATHER_DIST_COOLDOWN_MS) ||
               (RT.lastGpsTzFetchMs === 0 && RT.gpsLive)) {
             resolveGpsTimeZoneOnly(RT.lat, RT.lon);
           }
@@ -13215,11 +13816,15 @@
 
       async function fetchLiveOverpassPois(lat, lon, force) {
         if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) return;
+        const poiMode = (S.telemetry && S.telemetry.poiMode) || '3m_200m';
+        if (!force && poiMode === 'manual' && RT.poiLiveByCat) return;
+        const minAgeMs = poiMode === '10m_1km' ? 600000 : 180000;
+        const minMoveKm = poiMode === '10m_1km' ? 1.0 : 0.20;
         const ageMs = Date.now() - (RT.poiLiveFetchedMs || 0);
         const movedKm = (RT.poiLiveLat != null && RT.poiLiveLon != null)
           ? haversineKm(RT.poiLiveLat, RT.poiLiveLon, lat, lon) : 999;
-        if (!force && RT.poiLiveByCat && ageMs < 180000 && movedKm < 0.20) return;
-        if (RT.poiLiveLoading && !force && movedKm < 0.20) return;
+        if (!force && RT.poiLiveByCat && ageMs < minAgeMs && movedKm < minMoveKm) return;
+        if (RT.poiLiveLoading && !force && movedKm < minMoveKm) return;
 
         const seq = ++RT.poiFetchSeq;
         RT.poiLiveLoading = true;
@@ -14321,7 +14926,15 @@
                       <span id="dmGlobeModeTitle" style="font-size:calc(10px * var(--page-fs));font-weight:800;color:${glbSc.badgeCol};text-transform:uppercase;">${globeModeLbl}</span>
                       <div style="display:flex;align-items:center;gap:4px;">
                         <div class="globe-zoom-pills">
-                          <button type="button" class="globe-z-btn ${RT.globeZoomMode==='globe'?'active':''}" data-set-globe-mode="globe">3D</button>
+                          <button type="button" class="globe-z-btn ${S.globeViewDim!=='2d'?'active':''}" data-set-globe-dim="3d">3D</button>
+                          <button type="button" class="globe-z-btn ${S.globeViewDim==='2d'?'active':''}" data-set-globe-dim="2d">2D</button>
+                        </div>
+                        <div class="globe-zoom-pills">
+                          <button type="button" class="globe-z-btn ${S.globeOrientation!=='heading'?'active':''}" data-set-globe-orient="north" title="Fixed North Up">N↑</button>
+                          <button type="button" class="globe-z-btn ${S.globeOrientation==='heading'?'active':''}" data-set-globe-orient="heading" title="Rotate with Vehicle Heading">➤H↑</button>
+                        </div>
+                        <div class="globe-zoom-pills">
+                          <button type="button" class="globe-z-btn ${RT.globeZoomMode==='globe'?'active':''}" data-set-globe-mode="globe">Globe</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='country'?'active':''}" data-set-globe-mode="country">Country</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='state'?'active':''}" data-set-globe-mode="state">State</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='city'?'active':''}" data-set-globe-mode="city">City</button>
@@ -14330,7 +14943,7 @@
                         <button type="button" class="mini-chip accent" id="dmCenterGlobeBtn" style="padding:2px 6px;font-size:calc(9.5px * var(--page-fs));">🎯</button>
                       </div>
                     </div>
-                    <div class="globe-canvas-wrap dm-globe-wrap ${RT.globeZoomMode!=='globe'?'map-rect':''}" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (3D → Country → State → City → Street → 3D)">
+                    <div class="globe-canvas-wrap dm-globe-wrap ${(S.globeViewDim==='2d'||RT.globeZoomMode!=='globe')?'map-rect':''}" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (3D → Country → State → City → Street → 3D)">
                       <canvas id="dmGlobeCanvas"></canvas>
                     </div>
                     <div class="tabular" id="dmCoords" style="font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);font-weight:700;">${RT.lat.toFixed(4)}°N, ${RT.lon.toFixed(4)}°E</div>
@@ -15589,10 +16202,13 @@
         const physOn = (typeof stepMotionPhysicsFrame === 'function') ? stepMotionPhysicsFrame(nowMs || performance.now()) : false;
         if (!wOpen && !eOpen && !bgOn && !globeOn && !physOn) return;
 
-        // Throttle ambient backdrop & 3D GPS globe canvas to ~24 fps for low thermal / GPU footprint in car
-        if ((bgOn || globeOn) && (!nowMs || nowMs - lastBgDrawMs >= 42)) {
+        // v3.9.10: Adaptive Canvas Throttling (24 fps Balanced/Performance, 12 fps Battery Saver) + Modal Canvas Throttle
+        const isSaver = S.telemetry && S.telemetry.powerProfile === 'saver';
+        const bgFrameMs = isSaver ? 84 : 42;
+        const shouldDrawBgOrModal = !nowMs || (nowMs - lastBgDrawMs >= bgFrameMs);
+        if (shouldDrawBgOrModal) {
           lastBgDrawMs = nowMs || performance.now();
-          if (bgOn) drawBackdropParticles(lastBgDrawMs);
+          if (bgOn && !isSaver) drawBackdropParticles(lastBgDrawMs);
           if (globeOn) {
             if (!RT.globeDragging) {
               if (Math.abs(RT.globeVelLon) > 0.04 || Math.abs(RT.globeVelLat) > 0.04) {
@@ -15606,7 +16222,7 @@
           }
         }
 
-        if (wOpen) {
+        if (wOpen && shouldDrawBgOrModal) {
           const cv = document.getElementById('weatherCanvas');
           const ctx = cv.getContext('2d');
           if (cv.width !== cv.clientWidth || cv.height !== cv.clientHeight) { cv.width = cv.clientWidth; cv.height = cv.clientHeight; }
@@ -15638,7 +16254,7 @@
           });
         }
 
-        if (eOpen) {
+        if (eOpen && shouldDrawBgOrModal) {
           const cv = document.getElementById('ethnicCanvas');
           const ctx = cv.getContext('2d');
           if (cv.width !== cv.clientWidth || cv.height !== cv.clientHeight) { cv.width = cv.clientWidth; cv.height = cv.clientHeight; }
@@ -15913,7 +16529,10 @@
       function openModal(id) {
         document.getElementById(id)?.classList.add('open');
         if (id === 'timeModal') renderTimeModal();
-        if (id === 'weatherModal') renderWeatherModal();
+        if (id === 'weatherModal') {
+          refreshStaleWeather(false, true);
+          renderWeatherModal();
+        }
         if (id === 'driveModal') {
           renderDriveModal();
           if (RT.driveTab === 'map') openSurroundingPoisRealtime(false);
@@ -16050,7 +16669,7 @@
         }
 
         // Open main modals from card bodies (disambiguate single-click vs double-click so 2x tap cycles 24 card themes / Drive scenes)
-        if (RT.globeJustDragged || t.closest('[data-globe-drag]')) return;
+        if (RT.globeJustDragged || t.closest('[data-globe-drag], [data-globe-ctrl], [data-cycle-globe-zoom]')) return;
         const gfHit = t.closest('#vehCardDeck, #drvCardDeck');
         if (gfHit && !RT.editMode && !RT.miniEditMode && !RT.cardAdjustMode && !t.closest('button')) {
           if (e.detail >= 2) {
@@ -16342,6 +16961,33 @@
           RT.selectedTripId = tripRowBtn.dataset.tripId;
           if (RT.tripMapCam) RT.tripMapCam.userMoved = false;
           renderDriveModal();
+          return;
+        }
+        if (t.closest('[data-toggle-globe-dim]')) {
+          e.stopPropagation();
+          setGlobeViewDim(S.globeViewDim === '2d' ? '3d' : '2d', false);
+          return;
+        }
+        if (t.closest('[data-toggle-globe-orient]')) {
+          e.stopPropagation();
+          setGlobeOrientation(S.globeOrientation === 'heading' ? 'north' : 'heading', false);
+          return;
+        }
+        if (t.closest('[data-cycle-globe-zoom]')) {
+          e.stopPropagation();
+          cycleGlobeZoomMode();
+          return;
+        }
+        const gDimBtn = t.closest('[data-set-globe-dim]');
+        if (gDimBtn) {
+          e.stopPropagation();
+          setGlobeViewDim(gDimBtn.dataset.setGlobeDim, false);
+          return;
+        }
+        const gOriBtn = t.closest('[data-set-globe-orient]');
+        if (gOriBtn) {
+          e.stopPropagation();
+          setGlobeOrientation(gOriBtn.dataset.setGlobeOrient, false);
           return;
         }
         const gmBtn = t.closest('[data-set-globe-mode]');
@@ -16981,7 +17627,8 @@
               if (!RT.nativeEngineActive && RT.tripState === 'driving') {
                 checkpointActiveTrip(false);
                 const isUrbanJam = (RT.tripJamCount >= 2) || (RT.tripSec >= 120 && (RT.tripKm / Math.max(0.03, RT.tripSec / 3600)) < 22);
-                const dwellLimitSec = isUrbanJam ? 360 : 300; // 5 min normal, 6 min in heavy urban traffic jams
+                const baseDwellSec = Math.max(60, Math.min(1800, Number((S.telemetry && S.telemetry.tripDwellMin) || 5) * 60));
+                const dwellLimitSec = isUrbanJam ? (baseDwellSec + 60) : baseDwellSec;
                 if (RT.speedKmh < 3.0) {
                   RT.tripJamDwell = true;
                   if (!RT.dwellStartMs) {
@@ -17673,8 +18320,8 @@
       }
 
       (function initPermataV374() {
-        const GRID_COLS = 12;
-        const GRID_ROWS = 8;
+        const GRID_COLS = 24;
+        const GRID_ROWS = 16;
         const MOD_COLORS = {
           clock:     { hex: '#38bdf8', fill: 'rgba(56,189,248,0.34)',  short: 'Clock',    label: 'Clock & Calendar' },
           weather:   { hex: '#f59e0b', fill: 'rgba(245,158,11,0.34)',  short: 'Weather',  label: 'Weather & Climate' },
@@ -18773,7 +19420,7 @@
           ov.className = 'mini-edit-overlay';
           const visCount = getVisibleMiniIds(modId).length;
           const canHide = visCount > 1;
-          ov.innerHTML = `<button type="button" class="mini-solo-btn" data-mini-solo="${modId}:${miniId}" title="Expand to fill 100% of Element Card (12×12)">⤢</button><span class="mini-edit-pill">✥ ${esc(cfg.label)} (${cfg.w}×${cfg.h})</span>${canHide ? `<button type="button" class="mini-hide-btn" data-mini-hide="${modId}:${miniId}" title="Hide this mini-card">✕</button>` : ''}<div class="mini-resize-handle" data-mini-resize="${modId}:${miniId}" title="Drag to resize mini-card (1×1 to 12×12)">⤡</div>`;
+          ov.innerHTML = `<button type="button" class="mini-solo-btn" data-mini-solo="${modId}:${miniId}" title="Expand to fill 100% of Element Card (12×12)">⤢</button><button type="button" class="mini-typo-btn" data-v3910-inline-typo="mini:${modId}:${miniId}" title="Edit fonts visually for this mini-card">Aa</button><span class="mini-edit-pill">✥ ${esc(cfg.label)} (${cfg.w}×${cfg.h})</span>${canHide ? `<button type="button" class="mini-hide-btn" data-mini-hide="${modId}:${miniId}" title="Hide this mini-card">✕</button>` : ''}<div class="mini-resize-handle" data-mini-resize="${modId}:${miniId}" title="Drag to resize mini-card (1×1 to 12×12)">⤡</div>`;
           el.appendChild(ov);
           return el;
         }
@@ -19290,6 +19937,9 @@
             mc.classList.toggle('mc-tall', ratio < 0.72);
             mc.classList.toggle('mc-hero', w >= 255 && h >= 195);
           });
+          if (typeof window.applyControlledMax2xGraphicsStretch === 'function') {
+            window.applyControlledMax2xGraphicsStretch(card);
+          }
         }
 
         // Non-overlapping Mini-Card Layout + Proportional Content Auto-Fit (Honors 1x1 to 12x12!)
@@ -19516,13 +20166,13 @@
             if (!ov) return;
 
             ov.ondblclick = function (e) {
-              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn')) return;
+              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn') || e.target.closest('.mini-typo-btn')) return;
               e.preventDefault(); e.stopPropagation();
               openMiniSizeModal(modId, mid);
             };
 
             ov.onpointerdown = function (e) {
-              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn')) return;
+              if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn') || e.target.closest('.mini-typo-btn')) return;
               e.preventDefault(); e.stopPropagation();
 
               const lay = getMiniLayoutForMod(modId);
@@ -19881,13 +20531,13 @@
           };
           active.forEach(id => {
             const cfg = S.layout[id];
-            cfg.w = Math.max(2, Math.min(GRID_COLS, Number(cfg.w) || 4));
-            cfg.h = Math.max(1, Math.min(GRID_ROWS, Number(cfg.h) || 4));
+            cfg.w = Math.max(1, Math.min(GRID_COLS, Number(cfg.w) || 8));
+            cfg.h = Math.max(1, Math.min(GRID_ROWS, Number(cfg.h) || 8));
             cfg.c = Math.max(1, Math.min(GRID_COLS + 1 - cfg.w, Number(cfg.c) || 1));
             cfg.r = Math.max(1, Math.min(GRID_ROWS + 1 - cfg.h, Number(cfg.r) || 1));
             if (canFit(cfg.c, cfg.r, cfg.w, cfg.h)) { mark(cfg.c, cfg.r, cfg.w, cfg.h); return; }
             let placed = false;
-            for (let tryW = cfg.w; tryW >= 2 && !placed; tryW--) {
+            for (let tryW = cfg.w; tryW >= 1 && !placed; tryW--) {
               for (let tryH = cfg.h; tryH >= 1 && !placed; tryH--) {
                 for (let r = 1; r <= GRID_ROWS + 1 - tryH && !placed; r++) {
                   for (let c = 1; c <= GRID_COLS + 1 - tryW && !placed; c++) {
@@ -19903,7 +20553,7 @@
           });
           saveState();
           renderMatrix();
-          showToast('↺ 12×8 Layout auto-packed with zero overlaps');
+          showToast('↺ 24×16 Layout auto-packed with zero overlaps');
         }
 
         function setupSmoothFreeDragAndResize() {
@@ -19920,7 +20570,7 @@
               ? '🧩 Mini-Card Mode • Drag to Move/Swap • ⤡ Resize • 2× Click to Key In Size'
               : (RT.cardAdjustMode
                 ? '🔍 Card Pan & Zoom Mode • Drag to Pan, Pinch/Scroll to Zoom'
-                : '⊞ 12×8 Grid • Drag Cards Freely or Drag ⤡ to Resize');
+                : '⊞ 24×16 Grid • Drag Cards • ⤡ Resize (1×1–24×16) • 2× Click to Key In Size');
           }
           if (hudPzBtn) {
             hudPzBtn.textContent = RT.cardAdjustMode ? '⊞ Back to Grid' : '🔍 Pan & Zoom';
@@ -19973,7 +20623,25 @@
               mcBtn.setAttribute('data-v375-mini-card', id);
               mcBtn.textContent = '🧩 Mini-Cards';
               szBar.appendChild(mcBtn);
+              const fnBtn = document.createElement('button');
+              fnBtn.type = 'button';
+              fnBtn.className = 'sz-btn';
+              fnBtn.setAttribute('data-v3910-inline-typo', 'card:' + id);
+              fnBtn.textContent = '🔤 Fonts';
+              szBar.appendChild(fnBtn);
+              const kbBtn = document.createElement('button');
+              kbBtn.type = 'button';
+              kbBtn.className = 'sz-btn';
+              kbBtn.setAttribute('data-v3910-elem-size', id);
+              kbBtn.textContent = '📐 Size';
+              szBar.appendChild(kbBtn);
             }
+
+            overlay.ondblclick = function (e) {
+              if (!RT.editMode || e.target.closest('.sz-btn') || e.target.closest('.resize-handle')) return;
+              e.preventDefault(); e.stopPropagation();
+              if (typeof window.openElementSizeModal === 'function') window.openElementSizeModal(id);
+            };
 
             overlay.onpointerdown = function (e) {
               if (!RT.editMode) return;
@@ -20083,7 +20751,7 @@
                 const onMove = function (ev) {
                   const dx = ev.clientX - startX;
                   const dy = ev.clientY - startY;
-                  newW = Math.max(2, Math.min(GRID_COLS + 1 - cfg.c, Math.round(startW + dx / cellW)));
+                  newW = Math.max(1, Math.min(GRID_COLS + 1 - cfg.c, Math.round(startW + dx / cellW)));
                   newH = Math.max(1, Math.min(GRID_ROWS + 1 - cfg.r, Math.round(startH + dy / cellH)));
                   ghost.style.gridColumn = cfg.c + ' / span ' + newW;
                   ghost.style.gridRow = cfg.r + ' / span ' + newH;
@@ -20236,6 +20904,8 @@
             compassScene: ((Number(S.compassScene) || 0) % COMPASS_SCENES.length + COMPASS_SCENES.length) % COMPASS_SCENES.length,
             altitudeScene: ((Number(S.altitudeScene) || 0) % ALTITUDE_SCENES.length + ALTITUDE_SCENES.length) % ALTITUDE_SCENES.length,
             globeScene: ((Number(S.globeScene) || 0) % GLOBE_SCENES.length + GLOBE_SCENES.length) % GLOBE_SCENES.length,
+            globeViewDim: S.globeViewDim === '2d' ? '2d' : '3d',
+            globeOrientation: S.globeOrientation === 'heading' ? 'heading' : 'north',
             gforceScene: ((Number(S.gforceScene) || 0) % GFORCE_SCENES.length + GFORCE_SCENES.length) % GFORCE_SCENES.length,
             fonts: resolvedFonts,
             typo: deepCloneJson(S.typo || {}, {}),
@@ -20266,6 +20936,7 @@
             driveUnit: S.driveUnit || 'metric',
             imuEnabled: S.imuEnabled !== false,
             autoZero: deepCloneJson(S.autoZero || defaultState.autoZero, defaultState.autoZero),
+            telemetry: deepCloneJson(S.telemetry || defaultState.telemetry, defaultState.telemetry),
             scCat: S.scCat || 'All',
             shortcuts: deepCloneJson(S.shortcuts || DEFAULT_SHORTCUTS, []),
             poiCatOrder: Array.isArray(S.poiCatOrder) ? S.poiCatOrder.slice() : []
@@ -20280,7 +20951,7 @@
             const keys = [
               'layout', 'cardViews', 'miniLayouts', 'miniVis',
               'themeId', 'cardThemes',
-              'speedoScene', 'compassScene', 'altitudeScene', 'globeScene', 'gforceScene',
+              'speedoScene', 'compassScene', 'altitudeScene', 'globeScene', 'globeViewDim', 'globeOrientation', 'gforceScene',
               'fonts', 'typo',
               'backdropId', 'backdropMotionStyle', 'backdropParticleShape',
               'backdropOpacity', 'cardGlassAlpha', 'backdropMotion',
@@ -20289,7 +20960,7 @@
               'clockMode', 'use24h', 'autoTzOn', 'dualTzOn', 'dualTz',
               'ethnic', 'jakimZone', 'holidayCountry',
               'weatherUnit', 'weatherDualOn', 'weatherZones',
-              'driveUnit', 'imuEnabled', 'autoZero', 'scCat', 'shortcuts'
+              'driveUnit', 'imuEnabled', 'autoZero', 'telemetry', 'scCat', 'shortcuts'
             ];
             for (let i = 0; i < keys.length; i++) {
               const k = keys[i];
@@ -20430,6 +21101,8 @@
           if (typeof sn.compassScene === 'number') S.compassScene = sn.compassScene;
           if (typeof sn.altitudeScene === 'number') S.altitudeScene = sn.altitudeScene;
           if (typeof sn.globeScene === 'number') S.globeScene = sn.globeScene;
+          if (sn.globeViewDim === '2d' || sn.globeViewDim === '3d') S.globeViewDim = sn.globeViewDim;
+          if (sn.globeOrientation === 'north' || sn.globeOrientation === 'heading') S.globeOrientation = sn.globeOrientation;
           if (typeof sn.gforceScene === 'number') S.gforceScene = sn.gforceScene;
 
           // 4) All Typography Scales & Per-Field Font Size/Type/Style Rules
@@ -20471,6 +21144,19 @@
           if (sn.driveUnit) S.driveUnit = sn.driveUnit;
           if (typeof sn.imuEnabled === 'boolean') S.imuEnabled = sn.imuEnabled;
           if (sn.autoZero && typeof sn.autoZero === 'object') S.autoZero = Object.assign({}, defaultState.autoZero, sn.autoZero);
+          if (sn.telemetry && typeof sn.telemetry === 'object') S.telemetry = Object.assign({}, defaultState.telemetry, sn.telemetry);
+          // Auto-scale legacy 12x8 layouts inside imported Master Presets into 24x16 cleanly
+          if (S.layout) {
+            const vals24 = Object.values(S.layout).filter(v => v && typeof v.c === 'number' && typeof v.w === 'number');
+            const mC = vals24.reduce((mx, v) => Math.max(mx, v.c + v.w - 1), 0);
+            const mR = vals24.reduce((mx, v) => Math.max(mx, v.r + v.h - 1), 0);
+            if (mC > 0 && mC <= 12 && mR > 0 && mR <= 8) {
+              Object.keys(S.layout).forEach(k => {
+                const g = S.layout[k];
+                if (g) { g.c = (g.c - 1) * 2 + 1; g.r = (g.r - 1) * 2 + 1; g.w *= 2; g.h *= 2; }
+              });
+            }
+          }
           if (sn.scCat) S.scCat = sn.scCat;
           if (Array.isArray(sn.shortcuts) && sn.shortcuts.length) S.shortcuts = sn.shortcuts;
           if (Array.isArray(sn.poiCatOrder)) S.poiCatOrder = sn.poiCatOrder;
@@ -20667,7 +21353,7 @@
           targetBodyEl.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;">
-                Element Color Key &amp; Active Layout (12×8 Grid)
+                Element Color Key &amp; Active Layout (24×16 Grid)
               </div>
               <span class="preset-status-pill ${activePre ? 'matched' : ''}">
                 ${activePre ? '✓ Active: ' + esc(activePre.name) : '✦ Custom Unsaved Layout'}
@@ -20932,6 +21618,8 @@
           S.compassScene = 0;
           S.altitudeScene = 0;
           S.globeScene = 0;
+          S.globeViewDim = '3d';
+          S.globeOrientation = 'north';
           S.gforceScene = 0;
           saveState();
           applySpacingVars();
@@ -21365,6 +22053,37 @@
                     <option value="si" ${S.weatherUnit==='si'?'selected':''}>SI (°C, m/s, hPa)</option>
                   </select>
                 </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Weather Auto-Refresh Interval</div>
+                    <div class="set-row-desc">Controls background Open-Meteo polling frequency</div>
+                  </div>
+                  <select class="inp" data-tel-sel="weatherRefreshMin" style="height:34px;">
+                    <option value="15" ${Number((S.telemetry&&S.telemetry.weatherRefreshMin)??15)===15?'selected':''}>Every 15 min (Default)</option>
+                    <option value="30" ${Number((S.telemetry&&S.telemetry.weatherRefreshMin)??15)===30?'selected':''}>Every 30 min</option>
+                    <option value="60" ${Number((S.telemetry&&S.telemetry.weatherRefreshMin)??15)===60?'selected':''}>Every 60 min</option>
+                    <option value="0" ${Number((S.telemetry&&S.telemetry.weatherRefreshMin)??15)===0?'selected':''}>Manual Only (Save Data)</option>
+                  </select>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Lazy Background Weather (Active Zone Only)</div>
+                    <div class="set-row-desc">Only polls active Homepage zone(s); Zones 3–5 fetch when Weather Modal opens</div>
+                  </div>
+                  <button type="button" class="${(!S.telemetry || S.telemetry.weatherActiveOnly!==false)?'btn-primary':'btn-ghost'}" data-tel-toggle="weatherActiveOnly" style="height:34px;">${(!S.telemetry || S.telemetry.weatherActiveOnly!==false)?'ON (Save 60–80%)':'ALL 5 ZONES'}</button>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Weather Distance Trigger (Auto GPS)</div>
+                    <div class="set-row-desc">Re-fetch weather automatically after driving this distance</div>
+                  </div>
+                  <select class="inp" data-tel-sel="weatherDistKm" style="height:34px;">
+                    <option value="10" ${Number((S.telemetry&&S.telemetry.weatherDistKm)??15)===10?'selected':''}>10 km</option>
+                    <option value="15" ${Number((S.telemetry&&S.telemetry.weatherDistKm)??15)===15?'selected':''}>15 km (Default)</option>
+                    <option value="30" ${Number((S.telemetry&&S.telemetry.weatherDistKm)??15)===30?'selected':''}>30 km</option>
+                    <option value="0" ${Number((S.telemetry&&S.telemetry.weatherDistKm)??15)===0?'selected':''}>Off</option>
+                  </select>
+                </div>
                 <div class="set-sec-title" style="margin-top:4px;">5 Atmospheric Forecast Zones</div>
                 ${[0,1,2,3,4].map(zi => {
                   const curId = (S.weatherZones && S.weatherZones[zi]) || (zi === 0 ? 'auto' : 'kl');
@@ -21404,6 +22123,48 @@
                 <div class="set-row">
                   <div><div class="set-row-lbl">Demo Drive Simulation</div><div class="set-row-desc">Preview live mechanical compass inertia, horizon pitch/roll, G-force &amp; speed</div></div>
                   <button type="button" class="${RT.demoDrive?'btn-primary':'btn-ghost'}" id="setDemoDriveToggle" style="height:34px;">🚗 Demo Drive: ${RT.demoDrive?'ON':'OFF'}</button>
+                </div>
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="set-sec-head">
+                  <div>
+                    <div class="set-sec-title">⚡ Power, Polling &amp; Telemetry Timing</div>
+                    <div class="set-sec-sub">Optimizes GPS, IMU, Bridge IPC &amp; Canvas rates for battery &amp; mobile data</div>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Power &amp; Telemetry Profile</div>
+                    <div class="set-row-desc">Balanced auto-throttles GPS (2s) &amp; IMU (4Hz) when parked; Saver cuts idle load further</div>
+                  </div>
+                  <div class="seg-toggle">
+                    <button type="button" class="seg-opt ${(S.telemetry&&S.telemetry.powerProfile)==='performance'?'active':''}" data-tel-prof="performance">⚡ Performance</button>
+                    <button type="button" class="seg-opt ${(!S.telemetry||S.telemetry.powerProfile==='balanced')?'active':''}" data-tel-prof="balanced">⚖ Balanced</button>
+                    <button type="button" class="seg-opt ${(S.telemetry&&S.telemetry.powerProfile)==='saver'?'active':''}" data-tel-prof="saver">🔋 Saver</button>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Trip Auto-End Parked Dwell</div>
+                    <div class="set-row-desc">Parked duration before auto-finalizing a trip (+1m bonus in urban traffic jams)</div>
+                  </div>
+                  <select class="inp" data-tel-sel="tripDwellMin" style="height:34px;">
+                    <option value="3" ${Number((S.telemetry&&S.telemetry.tripDwellMin)??5)===3?'selected':''}>3 minutes</option>
+                    <option value="5" ${Number((S.telemetry&&S.telemetry.tripDwellMin)??5)===5?'selected':''}>5 minutes (Default)</option>
+                    <option value="10" ${Number((S.telemetry&&S.telemetry.tripDwellMin)??5)===10?'selected':''}>10 minutes</option>
+                  </select>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">Surrounding POI Auto-Refresh</div>
+                    <div class="set-row-desc">Controls Overpass API queries while browsing the Surrounding &amp; POIs tab</div>
+                  </div>
+                  <select class="inp" data-tel-sel="poiMode" style="height:34px;">
+                    <option value="manual" ${(S.telemetry&&S.telemetry.poiMode)==='manual'?'selected':''}>Manual Only</option>
+                    <option value="3m_200m" ${(!S.telemetry||S.telemetry.poiMode==='3m_200m')?'selected':''}>3 min · 200 m (Default)</option>
+                    <option value="10m_1km" ${(S.telemetry&&S.telemetry.poiMode)==='10m_1km'?'selected':''}>10 min · 1 km (Save Data)</option>
+                  </select>
                 </div>
               </div>
 
@@ -21993,7 +22754,7 @@
             const cfg = S.layout[id];
             if (!cfg) return;
             if (axis === 'w') {
-              cfg.w = Math.max(2, Math.min(GRID_COLS, cfg.w + delta));
+              cfg.w = Math.max(1, Math.min(GRID_COLS, cfg.w + delta));
               if (cfg.c + cfg.w - 1 > GRID_COLS) cfg.c = Math.max(1, GRID_COLS + 1 - cfg.w);
             } else {
               cfg.h = Math.max(1, Math.min(GRID_ROWS, cfg.h + delta));
@@ -22708,7 +23469,7 @@
         let prevSpd = RT.speedKmh || 0;
         let prevHdg = RT.heading || 0;
         setInterval(function () {
-          if (RT.cockpitHiddenNative) return;
+          if (document.hidden || RT.cockpitHiddenNative) return;
           const nativeFastFresh = RT.nativeEngineActive && !RT.demoDrive && (Date.now() - Number(RT.sensors.lastFastMs || 0)) < 2500;
           const curSpd = Number(RT.speedKmh || 0);
           const curHdg = Number(RT.heading || 0);
@@ -23375,6 +24136,14 @@
           styleEl.textContent = rules.join('\n');
         }
         window.applyGranularTypography = applyGranularTypography;
+        window.__PERMATA_TYPO_API = {
+          TYPO_TREE,
+          TYPO_FAMILIES,
+          TYPO_STYLES,
+          getTypoEntry,
+          setTypoEntry,
+          buildTypoControlRowHtml: (...args) => buildTypoControlRowHtml(...args)
+        };
 
         if (!RT.typoTab) RT.typoTab = 'clock';
 
@@ -23534,17 +24303,17 @@
             const cur = getTypoEntry(key);
             const nextSz = stepFontSizePct(cur.size, dir);
             setTypoEntry(key, { size: nextSz });
-            const pct = document.getElementById('typoPct_' + key);
-            if (pct) pct.textContent = nextSz + '%';
-            const rng = document.querySelector(`[data-typo-size="${key}"]`);
-            if (rng) rng.value = String(fontSizeToIdx(nextSz));
+            document.querySelectorAll(`[id="typoPct_${key}"], [data-typo-pct="${key}"]`).forEach(el => { el.textContent = nextSz + '%'; });
+            document.querySelectorAll(`[data-typo-size="${key}"]`).forEach(rng => { rng.value = String(fontSizeToIdx(nextSz)); });
+            if (typeof window.syncInlineTypoPreviewBadges === 'function') window.syncInlineTypoPreviewBadges(key);
             return;
           }
           const tRst = t.closest('[data-typo-reset]')?.getAttribute('data-typo-reset');
           if (tRst) {
             e.stopPropagation();
             setTypoEntry(tRst, { size: 100, family: 'inherit', style: 'inherit' });
-            renderSettingsModal();
+            if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+            if (typeof window.refreshInlineTypoDock === 'function') window.refreshInlineTypoDock();
             return;
           }
           const tRstScope = t.closest('[data-typo-reset-scope]')?.getAttribute('data-typo-reset-scope');
@@ -23581,8 +24350,9 @@
           if (key) {
             const val = idxToFontSize(e.target.value);
             setTypoEntry(key, { size: val });
-            const pct = document.getElementById('typoPct_' + key);
-            if (pct) pct.textContent = val + '%';
+            document.querySelectorAll(`[id="typoPct_${key}"], [data-typo-pct="${key}"]`).forEach(el => { el.textContent = val + '%'; });
+            document.querySelectorAll(`[data-typo-size="${key}"]`).forEach(rng => { if (rng !== e.target) rng.value = e.target.value; });
+            if (typeof window.syncInlineTypoPreviewBadges === 'function') window.syncInlineTypoPreviewBadges(key);
           }
         });
 
@@ -23590,13 +24360,15 @@
           const famKey = e.target.getAttribute && e.target.getAttribute('data-typo-fam');
           if (famKey) {
             setTypoEntry(famKey, { family: e.target.value || 'inherit' });
-            renderSettingsModal();
+            if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+            if (typeof window.refreshInlineTypoDock === 'function') window.refreshInlineTypoDock();
             return;
           }
           const styKey = e.target.getAttribute && e.target.getAttribute('data-typo-sty');
           if (styKey) {
             setTypoEntry(styKey, { style: e.target.value || 'inherit' });
-            renderSettingsModal();
+            if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+            if (typeof window.refreshInlineTypoDock === 'function') window.refreshInlineTypoDock();
             return;
           }
         });
@@ -23836,6 +24608,531 @@
             try { b.setCockpitFullScreen(!!S.cockpitFullScreen); } catch (e) {}
           }
         })();
+
+        
+        // =====================================================================
+        // v3.9.10: TELEMETRY SETTINGS, 24x16 ELEMENT SIZE EDITOR,
+        //          VISUAL INLINE TYPOGRAPHY DOCK & MAX-2x GRAPHICS AUTO-STRETCH
+        // =====================================================================
+
+        // 1) Telemetry & Polling Settings Event Handlers
+        document.addEventListener('click', function (e) {
+          const prof = e.target.closest('[data-tel-prof]')?.getAttribute('data-tel-prof');
+          if (prof) {
+            e.stopPropagation();
+            const tel = getTelemetryCfg();
+            tel.powerProfile = prof;
+            saveState();
+            if (typeof syncCanvasLoop === 'function') syncCanvasLoop();
+            if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+            const lbl = prof === 'performance' ? '⚡ Performance (2Hz GPS / 50Hz IMU)' : (prof === 'saver' ? '🔋 Battery Saver (1Hz GPS / 15Hz IMU / 12fps)' : '⚖ Balanced (Auto-Throttles When Parked)');
+            showToast('Telemetry Profile: ' + lbl);
+            return;
+          }
+          const tTog = e.target.closest('[data-tel-toggle]')?.getAttribute('data-tel-toggle');
+          if (tTog) {
+            e.stopPropagation();
+            const tel = getTelemetryCfg();
+            tel[tTog] = !(tel[tTog] !== false);
+            saveState();
+            if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal();
+            showToast(tel[tTog] ? '✓ Lazy Background Weather ON (Active Zone Only)' : '🌐 Background Weather set to All 5 Zones');
+            return;
+          }
+        }, true);
+
+        document.addEventListener('change', function (e) {
+          const selKey = e.target && e.target.getAttribute && e.target.getAttribute('data-tel-sel');
+          if (!selKey) return;
+          const tel = getTelemetryCfg();
+          if (selKey === 'poiMode') {
+            tel.poiMode = String(e.target.value || '3m_200m');
+          } else {
+            tel[selKey] = Number(e.target.value);
+          }
+          saveState();
+          showToast('✓ Polling & timing setting saved');
+        });
+
+        // 2) Manual 24x16 Element Card Size & Position Editor (1x1 to 24x16)
+        function openElementSizeModal(modId) {
+          const modal = document.getElementById('miniSizeModal');
+          const body = document.getElementById('miniSizeModalBody');
+          const titleEl = document.getElementById('mszTitle');
+          const subEl = document.getElementById('mszSub');
+          const cfg = S.layout && S.layout[modId];
+          if (!modal || !body || !cfg) return;
+          const name = (MODULE_META[modId] && MODULE_META[modId].title) || modId;
+          if (titleEl) titleEl.textContent = `📐 Element Card Size — ${name}`;
+          if (subEl) subEl.textContent = '24×16 Cockpit Grid • Full-range 1×1 to 24×16 resize';
+
+          const renderBody = (c, r, w, h) => {
+            const nc = Math.max(1, Math.min(24, Math.round(c)));
+            const nr = Math.max(1, Math.min(16, Math.round(r)));
+            const nw = Math.max(1, Math.min(25 - nc, Math.round(w)));
+            const nh = Math.max(1, Math.min(17 - nr, Math.round(h)));
+            body.innerHTML = `
+              <div class="msz-grid">
+                <div class="msz-field">
+                  <span class="msz-lbl">Width (1–24 cols)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-esz-step="w:-1">−</button>
+                    <input type="number" class="msz-num-inp tabular" id="eszW" min="1" max="24" value="${nw}">
+                    <button type="button" class="msz-step-btn" data-esz-step="w:1">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Height (1–16 rows)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-esz-step="h:-1">−</button>
+                    <input type="number" class="msz-num-inp tabular" id="eszH" min="1" max="16" value="${nh}">
+                    <button type="button" class="msz-step-btn" data-esz-step="h:1">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Column C (1–24)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-esz-step="c:-1">−</button>
+                    <input type="number" class="msz-num-inp tabular" id="eszC" min="1" max="24" value="${nc}">
+                    <button type="button" class="msz-step-btn" data-esz-step="c:1">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Row R (1–16)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-esz-step="r:-1">−</button>
+                    <input type="number" class="msz-num-inp tabular" id="eszR" min="1" max="16" value="${nr}">
+                    <button type="button" class="msz-step-btn" data-esz-step="r:1">+</button>
+                  </div>
+                </div>
+              </div>
+              <div class="msz-presets">
+                <button type="button" class="msz-chip" data-esz-pre="1,1,24,16">24×16 Full</button>
+                <button type="button" class="msz-chip" data-esz-pre="1,1,12,16">12×16 Half-W</button>
+                <button type="button" class="msz-chip" data-esz-pre="1,1,24,8">24×8 Half-H</button>
+                <button type="button" class="msz-chip" data-esz-pre="${nc},${nr},8,8">8×8 Classic</button>
+                <button type="button" class="msz-chip" data-esz-pre="${nc},${nr},6,4">6×4 Compact</button>
+                <button type="button" class="msz-chip" data-esz-pre="${nc},${nr},1,1">1×1 Micro</button>
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+                <button type="button" class="btn-ghost" data-close="miniSizeModal" style="height:36px;">Cancel</button>
+                <button type="button" class="btn-primary" id="eszApplyBtn" style="height:36px;">✓ Apply Size</button>
+              </div>`;
+
+            const readVals = () => {
+              const cc = Math.max(1, Math.min(24, Math.round(Number(document.getElementById('eszC')?.value) || 1)));
+              const rr = Math.max(1, Math.min(16, Math.round(Number(document.getElementById('eszR')?.value) || 1)));
+              const ww = Math.max(1, Math.min(25 - cc, Math.round(Number(document.getElementById('eszW')?.value) || 1)));
+              const hh = Math.max(1, Math.min(17 - rr, Math.round(Number(document.getElementById('eszH')?.value) || 1)));
+              return { c: cc, r: rr, w: ww, h: hh };
+            };
+            body.querySelectorAll('[data-esz-step]').forEach(btn => {
+              btn.onclick = () => {
+                const [k, d] = btn.getAttribute('data-esz-step').split(':');
+                const cur = readVals();
+                cur[k] = cur[k] + Number(d);
+                if (k === 'w') cur.w = Math.max(1, Math.min(24, cur.w));
+                if (k === 'h') cur.h = Math.max(1, Math.min(16, cur.h));
+                if (k === 'c') cur.c = Math.max(1, Math.min(25 - cur.w, cur.c));
+                if (k === 'r') cur.r = Math.max(1, Math.min(17 - cur.h, cur.r));
+                if (cur.c + cur.w - 1 > 24) cur.c = Math.max(1, 25 - cur.w);
+                if (cur.r + cur.h - 1 > 16) cur.r = Math.max(1, 17 - cur.h);
+                renderBody(cur.c, cur.r, cur.w, cur.h);
+              };
+            });
+            body.querySelectorAll('[data-esz-pre]').forEach(btn => {
+              btn.onclick = () => {
+                const [pc, pr, pw, ph] = btn.getAttribute('data-esz-pre').split(',').map(Number);
+                renderBody(pc, pr, pw, ph);
+              };
+            });
+            document.getElementById('eszApplyBtn').onclick = () => {
+              const v = readVals();
+              S.layout[modId].c = v.c;
+              S.layout[modId].r = v.r;
+              S.layout[modId].w = v.w;
+              S.layout[modId].h = v.h;
+              saveState();
+              modal.classList.remove('open');
+              renderMatrix();
+              showToast(`📐 ${name} set to C${v.c} R${v.r} (${v.w}×${v.h})`);
+            };
+          };
+
+          renderBody(cfg.c, cfg.r, cfg.w, cfg.h);
+          modal.classList.add('open');
+        }
+        window.openElementSizeModal = openElementSizeModal;
+
+        // 3) Visual On-Card & Mini-Card Inline Typography Dock
+        const INLINE_TYPO = { open: false, modId: 'clock', miniId: '', dockTop: false };
+
+        function clearInlineTypoHighlights() {
+          document.querySelectorAll('.typo-live-highlight').forEach(el => el.classList.remove('typo-live-highlight'));
+        }
+
+        function applyInlineTypoHighlight() {
+          clearInlineTypoHighlights();
+          if (!INLINE_TYPO.open || !INLINE_TYPO.modId) return;
+          if (INLINE_TYPO.miniId && INLINE_TYPO.miniId !== 'ALL') {
+            if (INLINE_TYPO.miniId === 'head') {
+              const hd = document.querySelector(`.widget-card[data-mod="${INLINE_TYPO.modId}"] > .widget-head`);
+              if (hd) hd.classList.add('typo-live-highlight');
+              return;
+            }
+            const mc = document.querySelector(`.mini-card[data-mini-mod="${INLINE_TYPO.modId}"][data-mini-id="${INLINE_TYPO.miniId}"]`);
+            if (mc) { mc.classList.add('typo-live-highlight'); return; }
+          }
+          const card = document.querySelector(`.widget-card[data-mod="${INLINE_TYPO.modId}"]`);
+          if (card) card.classList.add('typo-live-highlight');
+        }
+
+        function syncInlineTypoPreviewBadges(key) {
+          const api = window.__PERMATA_TYPO_API;
+          if (!api) return;
+          const e = api.getTypoEntry(key);
+          const famObj = api.TYPO_FAMILIES.find(x => x.id === e.family);
+          const stObj = api.TYPO_STYLES.find(x => x.id === e.style);
+          document.querySelectorAll(`[data-typo-row="${key}"]`).forEach(row => {
+            const isCust = e.size !== 100 || e.family !== 'inherit' || e.style !== 'inherit';
+            row.classList.toggle('is-custom', isCust);
+            const chip = row.querySelector('.typo-preview-chip');
+            if (chip) {
+              chip.style.fontFamily = (famObj && famObj.css) ? famObj.css : '';
+              chip.style.fontWeight = (stObj && stObj.weight) ? stObj.weight : '';
+              chip.style.fontStyle = (stObj && stObj.style) ? stObj.style : '';
+              chip.style.textTransform = (stObj && stObj.transform) ? stObj.transform : '';
+            }
+          });
+        }
+        window.syncInlineTypoPreviewBadges = syncInlineTypoPreviewBadges;
+
+        function renderInlineTypoDock() {
+          const dock = document.getElementById('inlineTypoDock');
+          const titleEl = document.getElementById('inlineTypoTitle');
+          const subEl = document.getElementById('inlineTypoSub');
+          const pillsEl = document.getElementById('inlineTypoPills');
+          const bodyEl = document.getElementById('inlineTypoBody');
+          const flipBtn = document.getElementById('inlineTypoFlipBtn');
+          const api = window.__PERMATA_TYPO_API;
+          if (!dock || !bodyEl || !api) return;
+
+          dock.classList.toggle('open', INLINE_TYPO.open);
+          dock.classList.toggle('dock-top', INLINE_TYPO.dockTop);
+          if (flipBtn) flipBtn.textContent = INLINE_TYPO.dockTop ? '⬇ Bottom' : '⬆ Top';
+          if (!INLINE_TYPO.open) {
+            clearInlineTypoHighlights();
+            return;
+          }
+
+          const sec = api.TYPO_TREE[INLINE_TYPO.modId] || api.TYPO_TREE.clock;
+          const targetMiniKey = INLINE_TYPO.miniId ? (INLINE_TYPO.modId + '.' + INLINE_TYPO.miniId) : '';
+          const matchedGroup = targetMiniKey ? sec.groups.find(g => g.miniKey === targetMiniKey) : null;
+
+          if (titleEl) {
+            titleEl.textContent = matchedGroup
+              ? `🔤 ${sec.label} → ${matchedGroup.miniLabel}`
+              : `🔤 ${sec.label} — Live Visual Typography`;
+          }
+          if (subEl) {
+            subEl.textContent = matchedGroup
+              ? 'Highlighted purple area updates live as you adjust font size, type & style'
+              : 'Select the whole card or any mini-card pill below to tune exact fonts live';
+          }
+
+          // Quick jump pills: All Card + each Mini-Card group in this Element Card + switch card
+          const cardPills = ['clock', 'weather', 'ethnic', 'drive', 'shortcuts', 'vehicle']
+            .filter(m => S.layout[m] && S.layout[m].on && !(m === 'ethnic' && S.ethnic === 'none'))
+            .map(m => {
+              const sObj = api.TYPO_TREE[m];
+              const act = m === INLINE_TYPO.modId && !INLINE_TYPO.miniId;
+              return `<button type="button" class="typo-scope-btn ${act ? 'active' : ''}" style="height:26px;font-size:10.5px;padding:0 9px;" data-v3910-inline-typo="card:${m}">${sObj.icon} ${esc(sObj.label.split(' ')[0])}</button>`;
+            }).join('');
+
+          const miniPills = sec.groups.map(g => {
+            const subId = g.miniKey.split('.').slice(1).join('.');
+            const act = INLINE_TYPO.miniId === subId;
+            return `<button type="button" class="typo-scope-btn ${act ? 'active' : ''}" style="height:26px;font-size:10.5px;padding:0 9px;" data-v3910-inline-typo="mini:${INLINE_TYPO.modId}:${subId}">🧩 ${esc(g.miniLabel.replace(/^Mini-Card:\s*/i, ''))}</button>`;
+          }).join('');
+
+          if (pillsEl) {
+            pillsEl.innerHTML = cardPills + '<span style="opacity:0.3;padding:0 3px;">|</span>' + miniPills;
+          }
+
+          let htmlOut = '';
+          if (matchedGroup) {
+            htmlOut += api.buildTypoControlRowHtml('mini.' + matchedGroup.miniKey, matchedGroup.miniLabel + ' (All Text)', matchedGroup.fields[0]?.sample || 'Aa 123', true);
+            htmlOut += matchedGroup.fields.map(f => api.buildTypoControlRowHtml(f.key, '↳ ' + f.label, f.sample, false)).join('');
+          } else {
+            htmlOut += api.buildTypoControlRowHtml(sec.card.key, sec.card.label, sec.card.sample, true);
+            sec.groups.forEach(g => {
+              htmlOut += `
+                <div class="typo-group-box" style="padding:7px 9px;">
+                  <div class="set-sec-title" style="font-size:10.5px;">🧩 ${esc(g.miniLabel)}</div>
+                  ${api.buildTypoControlRowHtml('mini.' + g.miniKey, g.miniLabel + ' (All Mini-Card Text)', g.fields[0]?.sample || 'Aa 123', true)}
+                  ${g.fields.map(f => api.buildTypoControlRowHtml(f.key, '↳ ' + f.label, f.sample, false)).join('')}
+                </div>`;
+            });
+          }
+          bodyEl.innerHTML = htmlOut;
+
+          // Make pct badges work cleanly even when settings modal also exists
+          bodyEl.querySelectorAll('.font-pct-badge').forEach(b => {
+            if (b.id && b.id.startsWith('typoPct_')) {
+              b.setAttribute('data-typo-pct', b.id.slice(8));
+            }
+          });
+          applyInlineTypoHighlight();
+        }
+
+        function openInlineTypoDock(modId, miniId) {
+          const validMod = (window.__PERMATA_TYPO_API && window.__PERMATA_TYPO_API.TYPO_TREE[modId]) ? modId : 'clock';
+          INLINE_TYPO.open = true;
+          INLINE_TYPO.modId = validMod;
+          INLINE_TYPO.miniId = miniId || '';
+
+          // Auto-dock opposite to the card's vertical position so the user always sees the card live!
+          const cardEl = document.querySelector(`.widget-card[data-mod="${validMod}"]`);
+          const shellEl = document.getElementById('cockpitShell');
+          if (cardEl && shellEl) {
+            const cr = cardEl.getBoundingClientRect();
+            const sr = shellEl.getBoundingClientRect();
+            const midCardY = (cr.top + cr.bottom) * 0.5;
+            const midShellY = (sr.top + sr.bottom) * 0.5;
+            INLINE_TYPO.dockTop = midCardY > midShellY;
+          }
+          renderInlineTypoDock();
+        }
+        window.openInlineTypoDock = openInlineTypoDock;
+        window.refreshInlineTypoDock = function () { if (INLINE_TYPO.open) renderInlineTypoDock(); };
+
+        function closeInlineTypoDock() {
+          INLINE_TYPO.open = false;
+          renderInlineTypoDock();
+        }
+        window.closeInlineTypoDock = closeInlineTypoDock;
+
+        document.addEventListener('click', function (e) {
+          const esz = e.target.closest('[data-v3910-elem-size]')?.getAttribute('data-v3910-elem-size');
+          if (esz) {
+            e.preventDefault(); e.stopPropagation();
+            openElementSizeModal(esz);
+            return;
+          }
+          const itSpec = e.target.closest('[data-v3910-inline-typo]')?.getAttribute('data-v3910-inline-typo');
+          if (itSpec) {
+            e.preventDefault(); e.stopPropagation();
+            if (itSpec === 'auto') {
+              if (INLINE_TYPO.open) { closeInlineTypoDock(); return; }
+              const firstActive = ['clock','weather','ethnic','drive','shortcuts','vehicle'].find(m => S.layout[m] && S.layout[m].on) || 'clock';
+              openInlineTypoDock(firstActive, '');
+            } else if (itSpec.startsWith('card:')) {
+              openInlineTypoDock(itSpec.slice(5), '');
+            } else if (itSpec.startsWith('mini:')) {
+              const p = itSpec.split(':');
+              openInlineTypoDock(p[1], p[2] || '');
+            }
+            return;
+          }
+          if (e.target.closest('#inlineTypoCloseBtn')) {
+            e.stopPropagation();
+            closeInlineTypoDock();
+            return;
+          }
+          if (e.target.closest('#inlineTypoFlipBtn')) {
+            e.stopPropagation();
+            INLINE_TYPO.dockTop = !INLINE_TYPO.dockTop;
+            renderInlineTypoDock();
+            return;
+          }
+          if (e.target.closest('#inlineTypoResetBtn')) {
+            e.stopPropagation();
+            const api = window.__PERMATA_TYPO_API;
+            if (!api || !INLINE_TYPO.modId) return;
+            const sec = api.TYPO_TREE[INLINE_TYPO.modId];
+            if (!sec) return;
+            if (INLINE_TYPO.miniId) {
+              const g = sec.groups.find(x => x.miniKey === INLINE_TYPO.modId + '.' + INLINE_TYPO.miniId);
+              if (g && S.typo) {
+                delete S.typo['mini.' + g.miniKey];
+                g.fields.forEach(f => delete S.typo[f.key]);
+              }
+            } else if (S.typo) {
+              delete S.typo[sec.card.key];
+              sec.groups.forEach(g => {
+                delete S.typo['mini.' + g.miniKey];
+                g.fields.forEach(f => delete S.typo[f.key]);
+              });
+            }
+            saveState();
+            applyGranularTypography();
+            renderInlineTypoDock();
+            showToast('↺ Reset selected area typography');
+            return;
+          }
+          if (e.target.closest('[data-v373-hud-done]')) {
+            closeInlineTypoDock();
+          }
+        }, true);
+
+        // 4) Controlled Max-2x Single-Axis Auto-Stretch Engine for ALL Cockpit Graphics, SVGs, Canvases & Images
+        const MAX_GRAPHIC_STRETCH = 2.0;
+
+        function computeCappedStretchBox(availW, availH, natAspect) {
+          const aw = Math.max(12, availW);
+          const ah = Math.max(12, availH);
+          const a0 = Math.max(0.25, natAspect || 1.0);
+          const slotAspect = aw / ah;
+          let effAspect = slotAspect;
+          if (slotAspect > a0 * MAX_GRAPHIC_STRETCH) {
+            effAspect = a0 * MAX_GRAPHIC_STRETCH;
+          } else if (slotAspect < a0 / MAX_GRAPHIC_STRETCH) {
+            effAspect = a0 / MAX_GRAPHIC_STRETCH;
+          }
+          let outW, outH;
+          if (aw / ah > effAspect) {
+            outH = ah;
+            outW = Math.min(aw, ah * effAspect);
+          } else {
+            outW = aw;
+            outH = Math.min(ah, aw / effAspect);
+          }
+          return { w: Math.max(12, Math.floor(outW)), h: Math.max(12, Math.floor(outH)) };
+        }
+
+        function stretchGraphicBox(el, availW, availH, natAspect) {
+          if (!el || availW < 10 || availH < 10) return;
+          const sz = computeCappedStretchBox(availW, availH, natAspect);
+          el.classList.add('v3910-stretch-box');
+          el.style.setProperty('width', sz.w + 'px', 'important');
+          el.style.setProperty('height', sz.h + 'px', 'important');
+          const svg = (el.tagName && el.tagName.toLowerCase() === 'svg') ? el : el.querySelector('svg');
+          if (svg) svg.setAttribute('preserveAspectRatio', 'none');
+        }
+
+        function applyControlledMax2xGraphicsStretch(card) {
+          if (!card) return;
+          const modId = card.getAttribute('data-mod');
+          const host = card.querySelector('.mini-grid-host');
+          if (!host) return;
+
+          host.querySelectorAll(':scope > .mini-card').forEach(mc => {
+            if (mc.classList.contains('mini-auto-hidden')) return;
+            const mid = mc.getAttribute('data-mini-id');
+            const rect = mc.getBoundingClientRect();
+            const mw = rect.width || 0, mh = rect.height || 0;
+            if (mw < 14 || mh < 14) return;
+
+            if (modId === 'clock' && mid === 'hero') {
+              const box = mc.querySelector('.analog-svg-box');
+              if (box) stretchGraphicBox(box, mw - 6, mh - 6, 1.0);
+            } else if (modId === 'weather' && mid === 'hero') {
+              const box = mc.querySelector('.weather-anim-box');
+              if (box) {
+                const availW = Math.min(mw * 0.44, mh * 1.9);
+                stretchGraphicBox(box, availW, mh - 6, 1.0);
+              }
+            } else if (modId === 'weather' && mid === 'hourly') {
+              mc.querySelectorAll('.w-hr-item').forEach(item => {
+                const ir = item.getBoundingClientRect();
+                const ic = item.querySelector('.w-hr-icon');
+                if (ic && ir.width > 12 && ir.height > 18) {
+                  stretchGraphicBox(ic, ir.width - 8, Math.max(14, ir.height * 0.40), 1.0);
+                }
+              });
+            } else if (modId === 'drive' && mid === 'speedo') {
+              const wrap = mc.querySelector('.speed-dial-wrap');
+              const pill = mc.querySelector('.drive-road-pill');
+              const pillH = (pill && pill.offsetHeight && getComputedStyle(pill).display !== 'none') ? (pill.offsetHeight + 4) : 4;
+              if (wrap) stretchGraphicBox(wrap, mw - 8, Math.max(18, mh - pillH - 8), 220 / 200);
+            } else if (modId === 'drive' && mid === 'globe') {
+              const wrap = mc.querySelector('.globe-canvas-wrap');
+              const topBar = mc.querySelector('.globe-box-top');
+              const lbl = mc.querySelector('.globe-micro-lbl');
+              const usedH = ((topBar && topBar.offsetHeight) || 0) + ((lbl && lbl.offsetHeight) || 0) + 12;
+              if (wrap) {
+                if (RT.globeZoomMode === 'globe' && S.globeViewDim !== '2d') {
+                  stretchGraphicBox(wrap, mw - 10, Math.max(18, mh - usedH), 1.0);
+                } else {
+                  wrap.classList.remove('v3910-stretch-box');
+                  wrap.style.removeProperty('width');
+                  wrap.style.removeProperty('height');
+                }
+              }
+            } else if (modId === 'drive' && mid === 'altitude') {
+              const holder = mc.querySelector('.alt-svg-holder');
+              if (holder) {
+                const hr = holder.getBoundingClientRect();
+                const svg = holder.querySelector('svg');
+                if (svg && hr.width > 12 && hr.height > 12) {
+                  const sz = computeCappedStretchBox(hr.width, hr.height, 1.35);
+                  svg.classList.add('v3910-stretch-svg');
+                  svg.setAttribute('preserveAspectRatio', 'none');
+                  svg.style.setProperty('width', sz.w + 'px', 'important');
+                  svg.style.setProperty('height', sz.h + 'px', 'important');
+                }
+              }
+            } else if (modId === 'drive' && mid === 'compass') {
+              const vp = mc.querySelector('.half-compass-viewport');
+              const pill = mc.querySelector('.compass-heading-pill');
+              const turn = mc.querySelector('.vc-comp-turn');
+              const usedH = ((pill && pill.offsetHeight) || 0) + ((turn && turn.offsetHeight) || 0) + 18;
+              if (vp) stretchGraphicBox(vp, mw - 12, Math.max(18, mh - usedH), 2.25);
+            } else if ((modId === 'vehicle' && mid === 'deck') || (modId === 'drive' && mid === 'gforce')) {
+              const rBox = mc.querySelector('.veh-radar-box');
+              if (rBox) {
+                const rr = rBox.getBoundingClientRect();
+                const svg = rBox.querySelector('svg');
+                if (svg && rr.width > 14 && rr.height > 14) {
+                  const sz = computeCappedStretchBox(rr.width - 2, rr.height - 2, 1.0);
+                  svg.classList.add('v3910-stretch-svg');
+                  svg.setAttribute('preserveAspectRatio', 'none');
+                  svg.style.setProperty('width', sz.w + 'px', 'important');
+                  svg.style.setProperty('height', sz.h + 'px', 'important');
+                }
+              }
+            } else if (modId === 'shortcuts' && mid === 'grid') {
+              mc.querySelectorAll('.sc-tile').forEach(tile => {
+                const tr = tile.getBoundingClientRect();
+                const ib = tile.querySelector('.sc-icon-box');
+                if (ib && tr.width > 24 && tr.height > 28) {
+                  stretchGraphicBox(ib, Math.max(24, tr.width * 0.56), Math.max(24, tr.height * 0.52), 1.0);
+                }
+              });
+            }
+
+            // Generic catch-all for any IHU slope SVGs or custom <img>/photos inside any mini-card
+            mc.querySelectorAll('.ihu-slope-svg').forEach(svg => {
+              const cell = svg.parentElement;
+              if (!cell) return;
+              const cr = cell.getBoundingClientRect();
+              if (cr.width > 24 && cr.height > 16) {
+                const sz = computeCappedStretchBox(cr.width * 0.48, cr.height - 4, 1.42);
+                svg.classList.add('v3910-stretch-svg');
+                svg.setAttribute('preserveAspectRatio', 'none');
+                svg.style.setProperty('width', sz.w + 'px', 'important');
+                svg.style.setProperty('height', sz.h + 'px', 'important');
+              }
+            });
+            mc.querySelectorAll('img').forEach(img => {
+              const pr = img.parentElement ? img.parentElement.getBoundingClientRect() : rect;
+              const natA = (img.naturalWidth && img.naturalHeight) ? (img.naturalWidth / img.naturalHeight) : 1.0;
+              if (pr.width > 14 && pr.height > 14) {
+                const sz = computeCappedStretchBox(pr.width, pr.height, natA);
+                img.style.setProperty('width', sz.w + 'px', 'important');
+                img.style.setProperty('height', sz.h + 'px', 'important');
+                img.style.setProperty('object-fit', 'fill', 'important');
+              }
+            });
+          });
+        }
+        window.applyControlledMax2xGraphicsStretch = applyControlledMax2xGraphicsStretch;
+
+        // Re-apply controlled stretch right after initial matrix layout settles
+        setTimeout(() => {
+          document.querySelectorAll('.matrix-grid .widget-card').forEach(applyControlledMax2xGraphicsStretch);
+          if (typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
+        }, 120);
 
         applyGranularTypography();
 
