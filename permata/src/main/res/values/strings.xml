@@ -138,6 +138,8 @@
     <string name="show_pg_up_down">Show page up/down buttons</string>
     <string name="use_dpad_cursor">Use cursor for D-pad navigation</string>
     <string name="fullscreen_mode">Fullscreen mode</string>
+    <string name="cockpit_auto_start_aa">Auto-start Cockpit in full-screen</string>
+    <string name="cockpit_auto_start_aa_sub">Launch Cockpit Homepage full-screen automatically when Android Auto starts</string>
     <string name="nav_bar_size">Navigation bar size</string>
     <string name="tool_bar_size">Tool bar size</string>
     <string name="control_panel_size">Control panel size</string>
