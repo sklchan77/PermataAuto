@@ -80,6 +80,7 @@ public interface MainActivityPrefs
 			AUTO ? Pref.s("CUSTOM_THEME_ACTIVE_AA", "") : null;
 	Pref<BooleanSupplier> HIDE_BARS_AA = AUTO ? Pref.b("HIDE_BARS_AA", false) : null;
 	Pref<BooleanSupplier> FULLSCREEN_AA = AUTO ? Pref.b("FULLSCREEN_AA", false) : null;
+	Pref<BooleanSupplier> COCKPIT_AUTO_START_AA = AUTO ? Pref.b("COCKPIT_AUTO_START_AA", false) : null;
 	Pref<BooleanSupplier> SHOW_PG_UP_DOWN_AA = AUTO ? Pref.b("SHOW_PG_UP_DOWN_AA", true) : null;
 	Pref<IntSupplier> NAV_BAR_POS_AA =
 			AUTO ? Pref.i("NAV_BAR_POS_AA", NavBarView.POSITION_BOTTOM) : null;
@@ -134,6 +135,14 @@ public interface MainActivityPrefs
 	default boolean getFullscreenPref(MainActivityDelegate a) {
 		if (AUTO && a.isCarActivity()) return getBooleanPref(FULLSCREEN_AA);
 		return getBooleanPref(FULLSCREEN);
+	}
+
+	default boolean getCockpitAutoStartAaPref() {
+		return AUTO && (COCKPIT_AUTO_START_AA != null) && getBooleanPref(COCKPIT_AUTO_START_AA);
+	}
+
+	default boolean shouldAutoStartCockpitFullScreen(@Nullable MainActivityDelegate a) {
+		return AUTO && (a != null) && a.isCarActivity() && getCockpitAutoStartAaPref();
 	}
 
 	static boolean hasHideBarsPref(MainActivityDelegate a, List<Pref<?>> prefs) {
