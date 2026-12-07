@@ -116,6 +116,8 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	private final CockpitTelemetryEngine telemetryEngine;
 	private volatile boolean standbyOriginActive;
 	private volatile boolean pendingStandbyReload;
+	private volatile Boolean sessionFullScreenOverride;
+	private volatile boolean carAutoStartActive;
 	private volatile boolean cockpitVisible;
 
 	public StandbyBridge(@NonNull Context ctx,
@@ -988,10 +990,20 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		return prefs.getBoolean(KEY_COCKPIT_FULLSCREEN, false);
 	}
 
+	public void activateCarAutoStartFullScreen() {
+		this.carAutoStartActive = true;
+		this.sessionFullScreenOverride = Boolean.TRUE;
+	}
+
+	public boolean isEffectiveCockpitFullScreen() {
+		Boolean ov = this.sessionFullScreenOverride;
+		return (ov != null) ? ov : isCockpitFullScreenPref();
+	}
+
 	public void syncCockpitFullScreenToActivity(boolean cockpitInFront) {
 		PermataWebView wv = webViewRef.get();
 		if (wv == null) return;
-		final boolean target = cockpitInFront && isCockpitFullScreenPref();
+		final boolean target = cockpitInFront && isEffectiveCockpitFullScreen();
 		wv.post(() -> {
 			PermataWebView view = webViewRef.get();
 			if (view == null) return;
@@ -1003,7 +1015,10 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	@JavascriptInterface
 	public void setCockpitFullScreen(boolean enabled) {
 		if (!isTrustedOrigin()) return;
-		prefs.edit().putBoolean(KEY_COCKPIT_FULLSCREEN, enabled).apply();
+		this.sessionFullScreenOverride = Boolean.valueOf(enabled);
+		if (!this.carAutoStartActive) {
+			prefs.edit().putBoolean(KEY_COCKPIT_FULLSCREEN, enabled).apply();
+		}
 		PermataWebView wv = webViewRef.get();
 		if (wv == null) return;
 		wv.post(() -> {
@@ -1017,9 +1032,15 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	}
 
 	@JavascriptInterface
+	public boolean isCarAutoStartFullScreenActive() {
+		if (!isTrustedOrigin()) return false;
+		return carAutoStartActive && isEffectiveCockpitFullScreen();
+	}
+
+	@JavascriptInterface
 	public boolean isCockpitFullScreen() {
 		if (!isTrustedOrigin()) return false;
-		return isCockpitFullScreenPref();
+		return isEffectiveCockpitFullScreen();
 	}
 
 	// =========================================================================
