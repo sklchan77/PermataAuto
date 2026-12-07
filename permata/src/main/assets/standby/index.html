@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.11","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.11: Drive & Telemetry 3D Globe/Map Mini-Card upgraded with 4 seamless map viewing modes (3D North Up, 3D Follow Vehicle Heading, 2D North Up, 2D Follow Vehicle Heading), true 3D perspective tilted driving map & rotating 3D Globe, clutter-free [3D/2D | N↑/H↑] header capsule + clickable rotating North compass rose, heading-aware touch panning, and Master Preset persistence."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.12","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.12: Scoped Controlled Max-2x Auto-Stretch strictly to the Altitude mini-card SVG only; restored true native 1:1 / original aspect ratios for all other Cockpit Homepage Element Cards, Mini-Cards, dials, gauges, icons, 3D Globe, compass, weather icons, and shortcut tiles."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -5365,27 +5365,8 @@
     body.theme-light .inline-typo-head {
       background: rgba(255, 255, 255, 0.84);
     }
-    /* Controlled Max-2x Auto-Stretch Graphic Boxes */
-    .v3910-stretch-box {
-      aspect-ratio: auto !important;
-      max-width: 100% !important;
-      max-height: 100% !important;
-      min-width: 12px !important;
-      min-height: 12px !important;
-    }
-    .v3910-stretch-box > svg,
-    .v3910-stretch-box > canvas,
-    .v3910-stretch-box > img {
-      width: 100% !important;
-      height: 100% !important;
-      max-width: 100% !important;
-      max-height: 100% !important;
-      display: block;
-    }
-    .v3910-stretch-box > img {
-      object-fit: fill !important;
-    }
-    .mini-card .v3910-stretch-svg {
+    /* Controlled Max-2x Auto-Stretch (Altitude Mini-Card SVG Only) */
+    .mini-card[data-mini-mod="drive"][data-mini-id="altitude"] .v3910-stretch-svg {
       aspect-ratio: auto !important;
       max-width: 100% !important;
       max-height: 100% !important;
@@ -9343,6 +9324,10 @@
           const pillEl = document.getElementById('dCardAltScenePill');
           if (pillEl) pillEl.textContent = sc.short;
           updateAltitudeSvg('card', RT.altM);
+          const driveCard = document.querySelector('.widget-card[data-mod="drive"]');
+          if (driveCard && typeof window.applyControlledMax2xGraphicsStretch === 'function') {
+            window.applyControlledMax2xGraphicsStretch(driveCard);
+          }
         }
         const modalBox = document.getElementById('dmAltBox');
         if (modalBox) {
@@ -10401,15 +10386,6 @@
 
         const cx = rectW / 2, cy = rectH / 2;
         const R = Math.max(16, Math.min(cx, cy) - 4.5);
-        // v3.9.10: Support controlled max-2x single-axis stretch on 3D globe canvas cleanly
-        const gAspect = rectW / Math.max(1, rectH);
-        const stretchX = gAspect > 1 ? Math.min(2.0, gAspect) : 1.0;
-        const stretchY = gAspect < 1 ? Math.min(2.0, 1 / gAspect) : 1.0;
-        if (Math.abs(stretchX - 1) > 0.03 || Math.abs(stretchY - 1) > 0.03) {
-          ctx.translate(cx, cy);
-          ctx.scale(stretchX, stretchY);
-          ctx.translate(-cx, -cy);
-        }
         const gSc = getGlobeScene();
         const accent = gSc.rimStroke || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
 
@@ -10693,10 +10669,6 @@
         document.querySelectorAll('[data-set-globe-orient]').forEach(el => {
           el.classList.toggle('active', el.dataset.setGlobeOrient === (isHdg ? 'heading' : 'north'));
         });
-        const driveCard = document.querySelector('.widget-card[data-mod="drive"]');
-        if (driveCard && typeof window.applyControlledMax2xGraphicsStretch === 'function') {
-          window.applyControlledMax2xGraphicsStretch(driveCard);
-        }
       }
 
       function setGlobeViewDim(dim, silent) {
@@ -24975,7 +24947,7 @@
           }
         }, true);
 
-        // 4) Controlled Max-2x Single-Axis Auto-Stretch Engine for ALL Cockpit Graphics, SVGs, Canvases & Images
+        // 4) Controlled Max-2x Single-Axis Auto-Stretch Engine — Scoped STRICTLY to Altitude Mini-Card Only
         const MAX_GRAPHIC_STRETCH = 2.0;
 
         function computeCappedStretchBox(availW, availH, natAspect) {
@@ -25000,138 +24972,28 @@
           return { w: Math.max(12, Math.floor(outW)), h: Math.max(12, Math.floor(outH)) };
         }
 
-        function stretchGraphicBox(el, availW, availH, natAspect) {
-          if (!el || availW < 10 || availH < 10) return;
-          const sz = computeCappedStretchBox(availW, availH, natAspect);
-          el.classList.add('v3910-stretch-box');
-          el.style.setProperty('width', sz.w + 'px', 'important');
-          el.style.setProperty('height', sz.h + 'px', 'important');
-          const svg = (el.tagName && el.tagName.toLowerCase() === 'svg') ? el : el.querySelector('svg');
-          if (svg) svg.setAttribute('preserveAspectRatio', 'none');
-        }
-
         function applyControlledMax2xGraphicsStretch(card) {
-          if (!card) return;
-          const modId = card.getAttribute('data-mod');
-          const host = card.querySelector('.mini-grid-host');
-          if (!host) return;
-
-          host.querySelectorAll(':scope > .mini-card').forEach(mc => {
-            if (mc.classList.contains('mini-auto-hidden')) return;
-            const mid = mc.getAttribute('data-mini-id');
-            const rect = mc.getBoundingClientRect();
-            const mw = rect.width || 0, mh = rect.height || 0;
-            if (mw < 14 || mh < 14) return;
-
-            if (modId === 'clock' && mid === 'hero') {
-              const box = mc.querySelector('.analog-svg-box');
-              if (box) stretchGraphicBox(box, mw - 6, mh - 6, 1.0);
-            } else if (modId === 'weather' && mid === 'hero') {
-              const box = mc.querySelector('.weather-anim-box');
-              if (box) {
-                const availW = Math.min(mw * 0.44, mh * 1.9);
-                stretchGraphicBox(box, availW, mh - 6, 1.0);
-              }
-            } else if (modId === 'weather' && mid === 'hourly') {
-              mc.querySelectorAll('.w-hr-item').forEach(item => {
-                const ir = item.getBoundingClientRect();
-                const ic = item.querySelector('.w-hr-icon');
-                if (ic && ir.width > 12 && ir.height > 18) {
-                  stretchGraphicBox(ic, ir.width - 8, Math.max(14, ir.height * 0.40), 1.0);
-                }
-              });
-            } else if (modId === 'drive' && mid === 'speedo') {
-              const wrap = mc.querySelector('.speed-dial-wrap');
-              const pill = mc.querySelector('.drive-road-pill');
-              const pillH = (pill && pill.offsetHeight && getComputedStyle(pill).display !== 'none') ? (pill.offsetHeight + 4) : 4;
-              if (wrap) stretchGraphicBox(wrap, mw - 8, Math.max(18, mh - pillH - 8), 220 / 200);
-            } else if (modId === 'drive' && mid === 'globe') {
-              const wrap = mc.querySelector('.globe-canvas-wrap');
-              const topBar = mc.querySelector('.globe-box-top');
-              const lbl = mc.querySelector('.globe-micro-lbl');
-              const usedH = ((topBar && topBar.offsetHeight) || 0) + ((lbl && lbl.offsetHeight) || 0) + 12;
-              if (wrap) {
-                if (RT.globeZoomMode === 'globe' && S.globeViewDim !== '2d') {
-                  stretchGraphicBox(wrap, mw - 10, Math.max(18, mh - usedH), 1.0);
-                } else {
-                  wrap.classList.remove('v3910-stretch-box');
-                  wrap.style.removeProperty('width');
-                  wrap.style.removeProperty('height');
-                }
-              }
-            } else if (modId === 'drive' && mid === 'altitude') {
-              const holder = mc.querySelector('.alt-svg-holder');
-              if (holder) {
-                const hr = holder.getBoundingClientRect();
-                const svg = holder.querySelector('svg');
-                if (svg && hr.width > 12 && hr.height > 12) {
-                  const sz = computeCappedStretchBox(hr.width, hr.height, 1.35);
-                  svg.classList.add('v3910-stretch-svg');
-                  svg.setAttribute('preserveAspectRatio', 'none');
-                  svg.style.setProperty('width', sz.w + 'px', 'important');
-                  svg.style.setProperty('height', sz.h + 'px', 'important');
-                }
-              }
-            } else if (modId === 'drive' && mid === 'compass') {
-              const vp = mc.querySelector('.half-compass-viewport');
-              const pill = mc.querySelector('.compass-heading-pill');
-              const turn = mc.querySelector('.vc-comp-turn');
-              const usedH = ((pill && pill.offsetHeight) || 0) + ((turn && turn.offsetHeight) || 0) + 18;
-              if (vp) stretchGraphicBox(vp, mw - 12, Math.max(18, mh - usedH), 2.25);
-            } else if ((modId === 'vehicle' && mid === 'deck') || (modId === 'drive' && mid === 'gforce')) {
-              const rBox = mc.querySelector('.veh-radar-box');
-              if (rBox) {
-                const rr = rBox.getBoundingClientRect();
-                const svg = rBox.querySelector('svg');
-                if (svg && rr.width > 14 && rr.height > 14) {
-                  const sz = computeCappedStretchBox(rr.width - 2, rr.height - 2, 1.0);
-                  svg.classList.add('v3910-stretch-svg');
-                  svg.setAttribute('preserveAspectRatio', 'none');
-                  svg.style.setProperty('width', sz.w + 'px', 'important');
-                  svg.style.setProperty('height', sz.h + 'px', 'important');
-                }
-              }
-            } else if (modId === 'shortcuts' && mid === 'grid') {
-              mc.querySelectorAll('.sc-tile').forEach(tile => {
-                const tr = tile.getBoundingClientRect();
-                const ib = tile.querySelector('.sc-icon-box');
-                if (ib && tr.width > 24 && tr.height > 28) {
-                  stretchGraphicBox(ib, Math.max(24, tr.width * 0.56), Math.max(24, tr.height * 0.52), 1.0);
-                }
-              });
-            }
-
-            // Generic catch-all for any IHU slope SVGs or custom <img>/photos inside any mini-card
-            mc.querySelectorAll('.ihu-slope-svg').forEach(svg => {
-              const cell = svg.parentElement;
-              if (!cell) return;
-              const cr = cell.getBoundingClientRect();
-              if (cr.width > 24 && cr.height > 16) {
-                const sz = computeCappedStretchBox(cr.width * 0.48, cr.height - 4, 1.42);
-                svg.classList.add('v3910-stretch-svg');
-                svg.setAttribute('preserveAspectRatio', 'none');
-                svg.style.setProperty('width', sz.w + 'px', 'important');
-                svg.style.setProperty('height', sz.h + 'px', 'important');
-              }
-            });
-            mc.querySelectorAll('img').forEach(img => {
-              const pr = img.parentElement ? img.parentElement.getBoundingClientRect() : rect;
-              const natA = (img.naturalWidth && img.naturalHeight) ? (img.naturalWidth / img.naturalHeight) : 1.0;
-              if (pr.width > 14 && pr.height > 14) {
-                const sz = computeCappedStretchBox(pr.width, pr.height, natA);
-                img.style.setProperty('width', sz.w + 'px', 'important');
-                img.style.setProperty('height', sz.h + 'px', 'important');
-                img.style.setProperty('object-fit', 'fill', 'important');
-              }
-            });
-          });
+          if (!card || card.getAttribute('data-mod') !== 'drive') return;
+          const altMc = card.querySelector('.mini-grid-host > .mini-card[data-mini-id="altitude"]');
+          if (!altMc || altMc.classList.contains('mini-auto-hidden')) return;
+          const holder = altMc.querySelector('.alt-svg-holder');
+          if (!holder) return;
+          const hr = holder.getBoundingClientRect();
+          const svg = holder.querySelector('svg');
+          if (svg && hr.width > 12 && hr.height > 12) {
+            const sz = computeCappedStretchBox(hr.width, hr.height, 1.35);
+            svg.classList.add('v3910-stretch-svg');
+            svg.setAttribute('preserveAspectRatio', 'none');
+            svg.style.setProperty('width', sz.w + 'px', 'important');
+            svg.style.setProperty('height', sz.h + 'px', 'important');
+          }
         }
         window.applyControlledMax2xGraphicsStretch = applyControlledMax2xGraphicsStretch;
 
-        // Re-apply controlled stretch right after initial matrix layout settles
+        // Re-apply Altitude controlled stretch right after initial matrix layout settles
         setTimeout(() => {
-          document.querySelectorAll('.matrix-grid .widget-card').forEach(applyControlledMax2xGraphicsStretch);
-          if (typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
+          const driveCard = document.querySelector('.matrix-grid .widget-card[data-mod="drive"]');
+          if (driveCard) applyControlledMax2xGraphicsStretch(driveCard);
         }, 120);
 
         applyGranularTypography();
