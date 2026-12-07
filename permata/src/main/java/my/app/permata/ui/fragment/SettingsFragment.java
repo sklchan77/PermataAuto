@@ -803,6 +803,14 @@ public class SettingsFragment extends MainActivityFragment
 			o.pref = fullScreen;
 			o.title = R.string.fullscreen_mode;
 		});
+		if (isAutoPrefs && MainActivityPrefs.COCKPIT_AUTO_START_AA != null) {
+			ps.addBooleanPref(o -> {
+				o.store = a.getPrefs();
+				o.pref = MainActivityPrefs.COCKPIT_AUTO_START_AA;
+				o.title = R.string.cockpit_auto_start_aa;
+				o.subtitle = R.string.cockpit_auto_start_aa_sub;
+			});
+		}
 		ps.addBooleanPref(o -> {
 			o.store = a.getPrefs();
 			o.pref = pgUpDown;
