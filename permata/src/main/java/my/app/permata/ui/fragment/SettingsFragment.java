@@ -15,12 +15,14 @@ import static my.app.permata.ui.activity.MainActivityPrefs.VOICE_CONTROL_LANG;
 import static my.app.permata.ui.activity.MainActivityPrefs.VOICE_CONTROL_SUBST;
 import static my.app.permata.ui.activity.MainActivityPrefs.VOICE_CONTROl_ENABLED;
 import static my.app.permata.ui.activity.MainActivityPrefs.VOICE_CONTROl_FB;
+import static my.app.utils.async.Completed.completedVoid;
 import static my.app.utils.ui.UiUtils.ID_NULL;
 import static my.app.utils.ui.UiUtils.showAlert;
 
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -75,6 +77,7 @@ import my.app.permata.ui.theme.CuratedThemeCatalog;
 import my.app.permata.ui.theme.CustomThemeManager;
 import my.app.permata.util.Utils;
 import my.app.utils.app.App;
+import my.app.utils.async.FutureSupplier;
 import my.app.utils.collection.CollectionUtils;
 import my.app.utils.function.BooleanSupplier;
 import my.app.utils.function.Consumer;
@@ -157,6 +160,7 @@ public class SettingsFragment extends MainActivityFragment
 	private PreferenceViewAdapter adapter;
 	private RecyclerView listView;
 	private CustomThemeManager.SwatchItemDecoration swatchDecoration;
+	private boolean reseedingDefaultM3u;
 
 	@Override
 	public int getFragmentId() {
@@ -243,6 +247,10 @@ public class SettingsFragment extends MainActivityFragment
 			if (MainActivityPrefs.hasTextIconSizePref(a, prefs)) adapter.setSize(a.getTextIconSize());
 			if (MainActivityPrefs.hasThemePref(a, prefs) && listView != null) {
 				listView.invalidateItemDecorations();
+			}
+			if (prefs.contains(MainActivityPrefs.RESEED_DEFAULT_M3U)
+					&& store.getBooleanPref(MainActivityPrefs.RESEED_DEFAULT_M3U)) {
+				reseedDefaultM3u(a);
 			}
 		});
 	}
@@ -710,6 +718,12 @@ public class SettingsFragment extends MainActivityFragment
 		addAddons(set);
 
 		sub1 = set.subSet(o -> o.title = R.string.other);
+		sub1.addBooleanPref(o -> {
+			o.store = a.getPrefs();
+			o.pref = MainActivityPrefs.RESEED_DEFAULT_M3U;
+			o.title = R.string.reseed_default_m3u;
+			o.subtitle = R.string.reseed_default_m3u_sub;
+		});
 		if (!a.isCarActivityNotMirror()) {
 			sub1.addButton(o -> {
 				o.title = R.string.export_prefs;
@@ -1594,6 +1608,44 @@ public class SettingsFragment extends MainActivityFragment
 			App.get().getHandler().postDelayed(() -> System.exit(0), 1000);
 			if (ctx instanceof Activity) ((Activity) ctx).finishAffinity();
 			else System.exit(0);
+		});
+	}
+
+	private void reseedDefaultM3u(MainActivityDelegate a) {
+		if (reseedingDefaultM3u) return;
+		reseedingDefaultM3u = true;
+
+		Context ctx = a.getContext();
+		SharedPreferences sp = ctx.getSharedPreferences("permata_default_m3u_seed", Context.MODE_PRIVATE);
+		sp.edit()
+				.putBoolean("reseed_tv_requested", true)
+				.putBoolean("reseed_radio_requested", true)
+				.apply();
+
+		MediaLib lib = a.getMediaServiceBinder().getLib();
+		FutureSupplier<Void> radioReseed = lib.getPlaylists().refresh()
+				.ifFail(err -> {
+					Log.e(err, "Failed to reseed default radio playlist");
+					return null;
+				});
+
+		FutureSupplier<? extends MediaLib.Item> tvItemFuture = lib.getItem("TV");
+		FutureSupplier<Void> tvReseed = (tvItemFuture == null) ? completedVoid() : tvItemFuture
+				.then(item -> {
+					if (item instanceof MediaLib.BrowsableItem) {
+						return ((MediaLib.BrowsableItem) item).refresh();
+					}
+					return completedVoid();
+				})
+				.ifFail(err -> {
+					Log.e(err, "Failed to reseed default TV source");
+					return null;
+				});
+
+		radioReseed.then(v -> tvReseed).main().onCompletion((v, err) -> {
+			reseedingDefaultM3u = false;
+			a.getPrefs().applyBooleanPref(MainActivityPrefs.RESEED_DEFAULT_M3U, false);
+			UiUtils.showInfo(ctx, ctx.getString(R.string.reseed_default_m3u_ok));
 		});
 	}
 
