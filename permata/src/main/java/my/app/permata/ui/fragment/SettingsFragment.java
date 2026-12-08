@@ -1635,16 +1635,23 @@ public class SettingsFragment extends MainActivityFragment
 
 		MediaLib lib = a.getMediaServiceBinder().getLib();
 		FutureSupplier<Void> radioReseed = lib.getPlaylists().refresh()
+				.then(v -> lib.getPlaylists().getUnsortedChildren())
+				.map(children -> (Void) null)
 				.ifFail(err -> {
 					Log.e(err, "Failed to reseed default radio playlist");
 					return null;
 				});
 
+		final boolean[] tvAddonPresent = new boolean[1];
 		FutureSupplier<? extends MediaLib.Item> tvItemFuture = lib.getItem("TV");
 		FutureSupplier<Void> tvReseed = (tvItemFuture == null) ? completedVoid() : tvItemFuture
 				.then(item -> {
 					if (item instanceof MediaLib.BrowsableItem) {
-						return ((MediaLib.BrowsableItem) item).refresh();
+						tvAddonPresent[0] = true;
+						MediaLib.BrowsableItem tvRoot = (MediaLib.BrowsableItem) item;
+						return tvRoot.refresh()
+								.then(v -> tvRoot.getUnsortedChildren())
+								.map(children -> (Void) null);
 					}
 					return completedVoid();
 				})
@@ -1656,7 +1663,23 @@ public class SettingsFragment extends MainActivityFragment
 		radioReseed.then(v -> tvReseed).main().onCompletion((v, err) -> {
 			reseedingDefaultM3u = false;
 			a.getPrefs().applyBooleanPref(MainActivityPrefs.RESEED_DEFAULT_M3U, false);
-			UiUtils.showInfo(ctx, ctx.getString(R.string.reseed_default_m3u_ok));
+
+			MediaLibFragment plFrag = a.getMediaLibFragment(R.id.playlists_fragment);
+			if (plFrag != null) plFrag.reload();
+			MediaLibFragment tvFrag = a.getMediaLibFragment(R.id.tv_fragment);
+			if (tvFrag != null) tvFrag.reload();
+
+			boolean radioOk = sp.getBoolean("default_radio_seeded_v1", false)
+					&& !sp.getBoolean("reseed_radio_requested", false);
+			boolean tvOk = !tvAddonPresent[0]
+					|| (sp.getBoolean("default_tv_seeded_v1", false)
+					&& !sp.getBoolean("reseed_tv_requested", false));
+
+			if (radioOk && tvOk) {
+				UiUtils.showInfo(ctx, ctx.getString(R.string.reseed_default_m3u_ok));
+			} else {
+				UiUtils.showAlert(ctx, "Reseed failed — check Permata.log for details.");
+			}
 		});
 	}
 
