@@ -141,7 +141,14 @@ public abstract class PlayableItemBase extends ItemBase implements PlayableItem,
 	protected FutureSupplier<String> buildSubtitle() {
 		return getMediaData().map(md -> {
 			try (SharedTextBuilder tb = SharedTextBuilder.get()) {
-				return buildSubtitle(md, tb);
+				String base = buildSubtitle(md, tb);
+				String streamUrl = StandaloneStreamItem.getStreamUrl(this);
+				String badge = (streamUrl != null)
+						? StreamHealthChecker.getInstance().getDisplayBadge(streamUrl)
+						: null;
+				if ((badge == null) || badge.isEmpty()) return base;
+				if ((base == null) || base.isEmpty()) return badge;
+				return base + "  •  " + badge;
 			}
 		});
 	}
