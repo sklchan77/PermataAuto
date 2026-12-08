@@ -107,11 +107,11 @@ class DefaultPlaylists extends ItemContainer<Playlist> implements Playlists, Pla
 			}
 
 			List<String> trackIds;
-			try (InputStream in = ctx.getAssets().open(DEFAULT_RADIO_ASSET)) {
+			try (InputStream in = DefaultM3uCatalog.openDefaultRadioStream(ctx)) {
 				StandaloneStreamIo.ParsedM3u parsed = StandaloneStreamIo.parseM3uStream(in, false);
 				trackIds = parsed.standaloneIds;
 			} catch (Exception ex) {
-				Log.w(ex, "Default Radio M3U asset not bundled or unreadable: ", DEFAULT_RADIO_ASSET);
+				Log.w(ex, "Failed to read Default Radio M3U: ", DEFAULT_RADIO_ASSET);
 				sp.edit().putBoolean(KEY_RESEED_RADIO_REQUESTED, false).apply();
 				return;
 			}
