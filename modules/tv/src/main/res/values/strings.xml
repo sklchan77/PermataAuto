@@ -23,5 +23,8 @@
     <string name="catchup_days">Number of days</string>
     <string name="connection_settings">Connection settings</string>
 
+    <string name="tv_export_group_m3u">Export group (.m3u)</string>
+    <string name="tv_export_selected_m3u">Export selected (.m3u)</string>
+
     <string name="err_failed_to_add_tv_source">Failed to add source: %1$s</string>
 </resources>
