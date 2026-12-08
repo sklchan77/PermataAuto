@@ -129,7 +129,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         if (cre != null) {
             // Omit RFC 9113-forbidden HTTP/2 'Connection: keep-alive' header
             cronetDsFactory = new CronetDataSource.Factory(cre, asyncIoExecutor)
-                    .setConnectTimeoutMs(10_000)
+                    .setConnectionTimeoutMs(10_000)
                     .setReadTimeoutMs(15_000)
                     .setDefaultRequestProperties(defaultHeaders);
         } else {
