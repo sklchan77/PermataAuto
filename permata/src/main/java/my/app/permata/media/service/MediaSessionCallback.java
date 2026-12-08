@@ -83,6 +83,7 @@ import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.support.v4.media.MediaDescriptionCompat;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
@@ -203,6 +204,15 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private MediaEngine startupPrepareEngine;
 	private boolean startupPrepareAborted = false;
 	private MediaMetadataCompat metadata;
+	private static final int MAX_STREAM_RETRIES = 2;
+	private static final long STREAM_RETRY_DELAY_MS = 1500L;
+	private static final long STREAM_STABLE_RESET_MS = 15_000L;
+	@Nullable
+	private String lastRetriedStreamId;
+	private int streamRetryCount;
+	private long streamPlayStartMs;
+	@Nullable
+	private Runnable pendingStreamRetry;
 
 	public MediaSessionCallback(PermataMediaService service, MediaSessionCompat session,
 															MediaLib lib,
@@ -321,7 +331,36 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		startupPrepareTask.cancel();
 	}
 
+	private void cancelPendingStreamRetry() {
+		if (pendingStreamRetry != null) {
+			handler.removeCallbacks(pendingStreamRetry);
+			pendingStreamRetry = null;
+		}
+	}
+
+	private void resetStreamRetryState() {
+		cancelPendingStreamRetry();
+		lastRetriedStreamId = null;
+		streamRetryCount = 0;
+		streamPlayStartMs = 0L;
+	}
+
+	private void scheduleStreamRetry(@NonNull PlayableItem item) {
+		cancelPendingStreamRetry();
+		Runnable task = new Runnable() {
+			@Override
+			public void run() {
+				if (pendingStreamRetry != this) return;
+				pendingStreamRetry = null;
+				playItemInternal(item, 0, true);
+			}
+		};
+		pendingStreamRetry = task;
+		handler.postDelayed(task, STREAM_RETRY_DELAY_MS);
+	}
+
 	void stopImmediate() {
+		resetStreamRetryState();
 		cancelPendingPrepare();
 		playerTask.cancel();
 		playOnAudioFocus = false;
@@ -336,6 +375,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	 * STATE_STOPPED flap to Android Auto / BT AVRCP.
 	 */
 	void stopEngineForAnchorTransfer() {
+		resetStreamRetryState();
 		cancelPendingPrepare();
 		playerTask.cancel();
 		playOnAudioFocus = false;
@@ -433,6 +473,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		if (this.engine == engine) return;
 
 		MediaEngine prev = this.engine;
+		resetStreamRetryState();
 		cancelPendingPrepare();
 		playerTask.cancel();
 		playOnAudioFocus = false;
@@ -587,6 +628,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void close() {
+		resetStreamRetryState();
 		cancelPendingPrepare();
 		playerTask.cancel();
 		playOnAudioFocus = false;
@@ -670,6 +712,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onPlay() {
+		resetStreamRetryState();
 		cancelPendingPrepare();
 		playOnAudioFocus = false;
 		playerTask.cancel();
@@ -748,6 +791,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onPlayFromMediaId(String mediaId, Bundle extras) {
+		resetStreamRetryState();
 		cancelPendingPrepare();
 		playOnAudioFocus = false;
 		playerTask.cancel();
@@ -830,6 +874,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onStop() {
+		resetStreamRetryState();
 		playOnAudioFocus = false;
 		isMuted = false;
 		onStop(true);
@@ -908,12 +953,14 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onSkipToPrevious() {
+		resetStreamRetryState();
 		playOnAudioFocus = false;
 		playerTask.cancel();
 		playerTask = skipTo(false, false);
 	}
 
 	public void onSkipToPreviousFolder() {
+		resetStreamRetryState();
 		playOnAudioFocus = false;
 		playerTask.cancel();
 		playerTask = skipTo(false, true);
@@ -921,12 +968,14 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onSkipToNext() {
+		resetStreamRetryState();
 		playOnAudioFocus = false;
 		playerTask.cancel();
 		playerTask = skipTo(true, false);
 	}
 
 	public void onSkipToNextFolder() {
+		resetStreamRetryState();
 		playOnAudioFocus = false;
 		playerTask.cancel();
 		playerTask = skipTo(true, true);
@@ -1103,6 +1152,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		PlayableItem pi = getCurrentItem();
 		if (pi == null) return;
 
+		resetStreamRetryState();
 		playOnAudioFocus = false;
 		playerTask.cancel();
 		playerTask = skipToQueueItem(pi, queueId);
@@ -1165,6 +1215,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onEngineBuffering(MediaEngine engine, int percent) {
+		if (this.engine != engine) return;
 		if (isPlaying()) return;
 		if ((engine == startupPrepareEngine) && !playOnPrepared &&
 				(startupPrepareAborted || isSessionActiveSafe())) {
@@ -1173,6 +1224,16 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		PlaybackStateCompat state = new PlaybackStateCompat.Builder().setActions(SUPPORTED_ACTIONS)
 				.setState(STATE_BUFFERING, 0, 1.0f).build();
 		setPlaybackState(state);
+	}
+
+	@Override
+	public void onEngineBufferingCompleted(MediaEngine engine) {
+		if (this.engine != engine) return;
+		int st = currentState.getState();
+		if ((st == STATE_BUFFERING) || (st == STATE_CONNECTING)) {
+			engine.getPosition().and(engine.getSpeed()).main()
+					.onSuccess(h -> setPlayingState(engine, true, h.value1, h.value2));
+		}
 	}
 
 	@Override
@@ -1185,6 +1246,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 				return;
 			}
 		}
+		if (this.engine != engine) return;
 
 		playerTask.cancel();
 		PlayableItem i = engine.getSource();
@@ -1223,6 +1285,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onEngineStarted(MediaEngine engine) {
+		if (this.engine != engine) return;
+		streamPlayStartMs = SystemClock.elapsedRealtime();
 		engine.getPosition().and(engine.getSpeed()).main()
 				.onSuccess(h -> setPlayingState(engine, true, h.value1, h.value2));
 	}
@@ -1336,9 +1400,30 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 		if (i != null) {
 			if (i instanceof StreamItem) {
-				Log.w("Failed to play stream? Retrying ", i);
-				playItem(i, 0);
-				return playerTask;
+				String sid = i.getId();
+				long uptimeMs = (streamPlayStartMs > 0L)
+						? (SystemClock.elapsedRealtime() - streamPlayStartMs) : 0L;
+				if (sid.equals(lastRetriedStreamId) && (uptimeMs < STREAM_STABLE_RESET_MS)) {
+					streamRetryCount++;
+				} else {
+					lastRetriedStreamId = sid;
+					streamRetryCount = 1;
+				}
+				if (streamRetryCount <= MAX_STREAM_RETRIES) {
+					Log.w("Stream ended unexpectedly (attempt ", streamRetryCount, "/", MAX_STREAM_RETRIES,
+							"). Retrying in ", STREAM_RETRY_DELAY_MS, "ms: ", i);
+					scheduleStreamRetry(i);
+					return completedVoid();
+				}
+				Log.w("Stream failed after ", MAX_STREAM_RETRIES, " retries; stopping: ", i);
+				resetStreamRetryState();
+				String msg = lib.getContext().getResources().getString(R.string.err_failed_to_play, i);
+				PlaybackStateCompat errState = new PlaybackStateCompat.Builder().setActions(SUPPORTED_ACTIONS)
+						.setState(STATE_ERROR, 0, 1.0f)
+						.setErrorMessage(PlaybackStateCompat.ERROR_CODE_UNKNOWN_ERROR, msg).build();
+				setPlaybackState(errState);
+				onStop(false);
+				return completedVoid();
 			}
 
 			if (i.isVideo()) i.getPrefs().setWatchedPref(true);
@@ -1366,12 +1451,14 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onVideoSizeChanged(MediaEngine engine, int width, int height) {
+		if (this.engine != engine) return;
 		VideoView v = getVideoView();
 		if (v != null) v.setSurfaceSize(engine);
 	}
 
 	@Override
 	public void onSubtitleStreamChanged(MediaEngine engine, @Nullable SubtitleStreamInfo info) {
+		if (this.engine != engine) return;
 		fireBroadcastEvent(l -> l.onSubtitleStreamChanged(this, info));
 	}
 
@@ -1386,6 +1473,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 				return;
 			}
 		}
+		if (this.engine != engine) return;
 
 		String msg;
 		PlayableItem i = engine.getSource();
@@ -1506,6 +1594,12 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	public void playItem(PlayableItem i, long pos) {
+		playItemInternal(i, pos, false);
+	}
+
+	private void playItemInternal(PlayableItem i, long pos, boolean isAutoRetry) {
+		if (!isAutoRetry) resetStreamRetryState();
+		else cancelPendingStreamRetry();
 		cancelPendingPrepare();
 		playOnAudioFocus = false;
 		playerTask.cancel();
