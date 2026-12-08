@@ -76,6 +76,8 @@ import my.app.permata.media.sub.SubGrid;
 import my.app.permata.media.sub.Subtitles;
 import my.app.permata.ui.view.VideoView;
 import my.app.utils.async.FutureSupplier;
+import my.app.utils.function.Supplier;
+import my.app.utils.net.http.HttpFileDownloader;
 import my.app.utils.log.Log;
 import my.app.utils.text.SharedTextBuilder;
 
@@ -87,12 +89,21 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     }
 
     private static final long SUB_DRAIN_COALESCE_MS = 100L;
+    private static final String FALLBACK_HTTP_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
     private static final DataSource.Factory httpDsFactory;
     private static final ExecutorService asyncIoExecutor = Executors.newFixedThreadPool(2);
 
+    private static String resolveDefaultUserAgent() {
+        Supplier<String> def = HttpFileDownloader.AGENT.getDefaultValue();
+        String ua = (def != null) ? def.get() : null;
+        return (ua != null && !(ua = ua.trim()).isEmpty()) ? ua : FALLBACK_HTTP_USER_AGENT;
+    }
+
     static {
-        // VLC Spoofing User-Agent to bypass strict IPTV anti-scraping firewalls
-        String standardUserAgent = "VLC/3.0.16 LibVLC/3.0.16 PermataAuto/" + BuildConfig.VERSION_NAME;
+        // Avoid VLC/LibVLC UA (blocked by CloudFront/RTM WAFs with 403) and omit
+        // RFC 9113-forbidden HTTP/2 'Connection: keep-alive' header (causes ERR_HTTP2_PROTOCOL_ERROR).
+        String standardUserAgent = resolveDefaultUserAgent();
         CronetEngine cre = null;
         try {
             cre = CronetUtil.buildCronetEngine(PermataApplication.get(), standardUserAgent, true);
@@ -104,7 +115,6 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             java.util.Map<String, String> defaultHeaders = new java.util.HashMap<>();
             defaultHeaders.put("User-Agent", standardUserAgent);
             defaultHeaders.put("Accept", "*/*");
-            defaultHeaders.put("Connection", "keep-alive");
 
             httpDsFactory = new CronetDataSource.Factory(cre, asyncIoExecutor)
                     .setDefaultRequestProperties(defaultHeaders);
@@ -170,6 +180,15 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     if (scheme != null && ("p2p".equalsIgnoreCase(scheme) || "p3p".equalsIgnoreCase(scheme))) {
                         Uri localProxyUri = Uri.parse("http://127.0.0.1:8080/stream?url=" + Uri.encode(dataSpec.uri.toString()));
                         return dataSpec.withUri(localProxyUri);
+                    }
+                    if (scheme != null && scheme.toLowerCase(java.util.Locale.ROOT).startsWith("http")) {
+                        PlayableItem cur = this.source;
+                        String agent = (cur != null) ? cur.getUserAgent() : null;
+                        if (agent != null && !(agent = agent.trim()).isEmpty()) {
+                            java.util.Map<String, String> headers = new java.util.HashMap<>(dataSpec.httpRequestHeaders);
+                            headers.put("User-Agent", agent);
+                            return dataSpec.buildUpon().setHttpRequestHeaders(headers).build();
+                        }
                     }
                     return dataSpec;
                 }
