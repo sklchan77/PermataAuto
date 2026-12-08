@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.17","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.17: Car IHU opt-in Auto-Start Full-Screen sync — respects native Car Auto-Start Full-Screen session without clobbering phone preferences, auto-hides the Cockpit top bar on Car full-screen boot for pure edge-to-edge dashboard coverage, and cleanly restores bars on Back or Exit Full."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.18","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.18: Native Android Phone File System Save/Load (.json) for Master Cockpit Homepage Presets — adds an in-app Preset File Manager modal with direct Save to Download/PermataCockpitPresets & App Presets, folder browser, 1-tap Load/Import, single-preset export, and desktop browser fallback."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -4683,6 +4683,7 @@
     .msz-status.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.52); color: #fde68a; }
     /* v3.9.5: Master Cockpit Homepage Presets */
     #masterPresetRenameModal { z-index: 496; }
+    #masterPresetFileModal { z-index: 497; }
     .mp-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
@@ -5935,6 +5936,24 @@
                     <button type="button" class="btn-primary" id="mpRenameSaveBtn" style="height:36px;">✓ Save Name</button>
                   </div>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===============================================================
+               MODAL 12B: MASTER COCKPIT PRESETS PHONE FILE MANAGER (.JSON)
+               =============================================================== -->
+          <div class="modal-backdrop" id="masterPresetFileModal" role="dialog" aria-modal="true">
+            <div class="modal-box medium">
+              <div class="modal-content-layer">
+                <div class="modal-head">
+                  <div>
+                    <h2 class="modal-title">📁 Master Presets — Phone File Storage (.json)</h2>
+                    <div class="modal-sub">Save or load Master Cockpit Homepage Presets directly to/from your phone file system</div>
+                  </div>
+                  <button type="button" class="close-btn" data-close="masterPresetFileModal">✕</button>
+                </div>
+                <div class="modal-body" id="masterPresetFileModalBody"></div>
               </div>
             </div>
           </div>
@@ -21389,36 +21408,231 @@
           if (modal) modal.classList.remove('open');
         }
 
-        function exportMasterPresetsJson() {
-          const list = Array.isArray(S.masterPresets) ? S.masterPresets : [];
-          if (!list.length) {
-            showToast('⚠ Save at least 1 Master Cockpit Preset first before exporting');
+        const MP_FILE_RT = {
+          info: null,
+          dirPath: '',
+          listing: null,
+          targetPresetId: '', // '' = all saved presets, or specific preset id
+          lastSavedMsg: '',
+          lastSavedPath: '',
+          fileName: ''
+        };
+
+        function hasNativePresetFileBridge() {
+          const b = window.PermataStandbyBridge;
+          return !!(b && typeof b.saveMasterPresetFile === 'function' && typeof b.listPresetDirectory === 'function' && typeof b.readMasterPresetFile === 'function');
+        }
+
+        function defaultPresetFileName(singlePreset) {
+          const d = new Date();
+          const stamp = d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '_' + pad2(d.getHours()) + pad2(d.getMinutes());
+          if (singlePreset && singlePreset.name) {
+            const slug = String(singlePreset.name).trim().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || 'preset';
+            return 'permata_preset_' + slug + '_' + stamp + '.json';
+          }
+          return 'permata_master_presets_' + stamp + '.json';
+        }
+
+        function buildMasterPresetExportPayload(singlePresetId) {
+          const all = Array.isArray(S.masterPresets) ? S.masterPresets : [];
+          const list = singlePresetId ? all.filter(x => x.id === singlePresetId) : all;
+          if (!list.length) return null;
+          return {
+            count: list.length,
+            single: singlePresetId ? list[0] : null,
+            json: JSON.stringify({
+              app: 'permata_cockpit_master_presets',
+              version: 1,
+              exportedAt: new Date().toISOString(),
+              masterPresets: list
+            }, null, 2)
+          };
+        }
+
+        function refreshPresetFileBrowser(dirPath) {
+          if (!hasNativePresetFileBridge()) return;
+          const b = window.PermataStandbyBridge;
+          try {
+            const infoRaw = b.getPresetStorageInfoJson();
+            MP_FILE_RT.info = infoRaw ? JSON.parse(infoRaw) : {};
+          } catch (e) { MP_FILE_RT.info = {}; }
+          const targetDir = (dirPath != null && dirPath !== '') ? dirPath : (MP_FILE_RT.dirPath || (MP_FILE_RT.info && MP_FILE_RT.info.defaultPath) || '');
+          try {
+            const listRaw = b.listPresetDirectory(targetDir);
+            MP_FILE_RT.listing = listRaw ? JSON.parse(listRaw) : { ok: false, error: 'Unable to read storage', items: [] };
+            if (MP_FILE_RT.listing && MP_FILE_RT.listing.path) {
+              MP_FILE_RT.dirPath = MP_FILE_RT.listing.path;
+            }
+          } catch (e) {
+            MP_FILE_RT.listing = { ok: false, error: 'Unable to list folder', items: [] };
+          }
+        }
+
+        function renderMasterPresetFileModal() {
+          const body = document.getElementById('masterPresetFileModalBody');
+          if (!body) return;
+          const nativeOk = hasNativePresetFileBridge();
+          const inAndroidWebView = !!window.PermataStandbyBridge;
+          const allPresets = Array.isArray(S.masterPresets) ? S.masterPresets : [];
+          const singleObj = MP_FILE_RT.targetPresetId ? allPresets.find(x => x.id === MP_FILE_RT.targetPresetId) : null;
+          if (!MP_FILE_RT.fileName) {
+            MP_FILE_RT.fileName = defaultPresetFileName(singleObj);
+          }
+          const info = MP_FILE_RT.info || {};
+          const list = MP_FILE_RT.listing;
+          const items = (list && Array.isArray(list.items)) ? list.items : [];
+          const scopeLabel = singleObj
+            ? `Single Preset: "${singleObj.name}"`
+            : `All Saved Master Presets (${allPresets.length})`;
+
+          body.innerHTML = `
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;border-color:var(--accent-border);">
+              <div class="set-sec-head">
+                <div>
+                  <div class="set-sec-title">📤 Save Master Preset to Phone File (.json)</div>
+                  <div class="set-sec-sub">Scope: <strong>${esc(scopeLabel)}</strong>${singleObj ? ' · <button type="button" class="mini-chip" data-mpf-scope="all" style="padding:2px 7px;">Switch to All</button>' : ''}</div>
+                </div>
+              </div>
+              ${allPresets.length ? `
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <input type="text" class="inp" id="mpfFileNameInp" value="${esc(MP_FILE_RT.fileName)}" maxlength="68" placeholder="permata_master_presets.json" style="flex:1;min-width:190px;height:36px;">
+                  <button type="button" class="btn-primary" data-mpf-save-now="1" style="height:36px;">💾 Save to Phone (.json)</button>
+                </div>
+                ${nativeOk ? `<div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Saves directly to your currently open folder (or <code>Download/PermataCockpitPresets/</code> + app backup copy).</div>` : ''}
+                ${MP_FILE_RT.lastSavedMsg ? `
+                  <div class="upd-alert-box ok" style="padding:9px 11px;">
+                    <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:#6ee7b7;">${esc(MP_FILE_RT.lastSavedMsg)}</div>
+                    ${MP_FILE_RT.lastSavedPath ? `<div style="font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">${esc(MP_FILE_RT.lastSavedPath)}</div>` : ''}
+                  </div>
+                ` : ''}
+              ` : `
+                <div style="font-size:calc(12px * var(--page-fs));color:var(--warning);font-weight:700;">No Master Cockpit Presets saved yet. Save at least 1 preset in ⊞ Matrix Layout Studio first, or load a .json file below.</div>
+              `}
+            </div>
+
+            <div class="glass-panel" style="display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div>
+                  <div class="set-sec-title">📥 Load Master Preset from Phone File (.json)</div>
+                  <div class="set-sec-sub">Tap any <code>.json</code> file below to import its Master Preset(s) into Permata Auto</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${nativeOk ? `<button type="button" class="btn-ghost" data-mpf-refresh="1" style="height:30px;padding:0 10px;">↻ Refresh</button>` : ''}
+                  ${!inAndroidWebView ? `<button type="button" class="btn-primary" data-mpf-browser-pick="1" style="height:30px;padding:0 10px;">📁 Pick .json File</button>` : ''}
+                </div>
+              </div>
+
+              ${nativeOk ? `
+                <div class="fb-quick-bar">
+                  ${(info.quickPaths || []).map(qp => `<button type="button" class="sc-cat-btn ${MP_FILE_RT.dirPath===qp.path?'active':''}" data-mpf-dir="${esc(qp.path)}">${esc(qp.label)}</button>`).join('')}
+                </div>
+                <div class="fb-path-bar">
+                  <button type="button" class="btn-ghost" data-mpf-up="1" style="height:30px;padding:0 10px;" ${list && list.parentPath ? '' : 'disabled'}>⬆ Up</button>
+                  <div class="fb-path-text" title="${esc(MP_FILE_RT.dirPath)}">${esc(MP_FILE_RT.dirPath || '/')}</div>
+                </div>
+                ${list && !list.ok ? `
+                  <div class="upd-alert-box err" style="padding:10px 12px;">
+                    <div style="font-size:calc(12px * var(--page-fs));font-weight:700;color:#fda4af;">${esc(list.error || 'Cannot read directory')}</div>
+                    ${info.appPresetsPath ? `<div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);">Tap <strong>📂 App Presets</strong> above to browse saved presets without extra Android permissions.</div>` : ''}
+                  </div>
+                ` : `
+                  <div class="fb-list">
+                    ${items.length ? items.map(it => it.isDir ? `
+                      <button type="button" class="fb-row" data-mpf-dir="${esc(it.path)}">
+                        <div class="fb-row-left"><span style="font-size:calc(16px * var(--page-fs));">📁</span><span class="fb-row-name">${esc(it.name)}</span></div>
+                        <span class="fb-row-meta tabular">Folder ›</span>
+                      </button>
+                    ` : `
+                      <div class="fb-row is-html" style="padding-right:8px;">
+                        <button type="button" style="flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;" data-mpf-load-file="${esc(it.path)}">
+                          <div class="fb-row-left"><span style="font-size:calc(16px * var(--page-fs));">📄</span><span class="fb-row-name">${esc(it.name)}</span></div>
+                          <span class="fb-row-meta tabular">${fmtBytes(it.size)} · ${esc(it.modified)}</span>
+                        </button>
+                        <button type="button" class="trip-del-btn" data-mpf-del-file="${esc(it.path)}" title="Delete this .json file">✕</button>
+                      </div>
+                    `).join('') : `<div style="padding:16px;text-align:center;font-size:calc(12px * var(--page-fs));color:var(--text-secondary);">No subfolders or <code>.json</code> preset files found here yet.</div>`}
+                  </div>
+                `}
+              ` : (inAndroidWebView ? `
+                <div class="upd-alert-box err" style="padding:11px 12px;">
+                  <div style="font-size:calc(12px * var(--page-fs));font-weight:800;color:#fda4af;">APK Update Required for Direct Phone File Save/Load</div>
+                  <div style="font-size:calc(11.5px * var(--page-fs));color:var(--text-secondary);line-height:1.45;">Install the updated <strong>Permata Auto APK (v3.9.18)</strong> with the new <code>StandbyBridge.java</code> so Cockpit Presets can write and read physical <code>.json</code> files directly on your phone file system.</div>
+                </div>
+              ` : `
+                <div style="font-size:calc(12px * var(--page-fs));color:var(--text-secondary);line-height:1.5;">Running in desktop browser preview. Use <strong>💾 Save to Phone (.json)</strong> above to download a <code>.json</code> file, or <strong>📁 Pick .json File</strong> to load one from your computer.</div>
+              `)}
+            </div>
+          `;
+        }
+
+        function openMasterPresetFileModal(singlePresetId) {
+          MP_FILE_RT.targetPresetId = singlePresetId || '';
+          MP_FILE_RT.lastSavedMsg = '';
+          MP_FILE_RT.lastSavedPath = '';
+          const all = Array.isArray(S.masterPresets) ? S.masterPresets : [];
+          const singleObj = singlePresetId ? all.find(x => x.id === singlePresetId) : null;
+          MP_FILE_RT.fileName = defaultPresetFileName(singleObj);
+          if (hasNativePresetFileBridge()) {
+            refreshPresetFileBrowser(MP_FILE_RT.dirPath);
+          }
+          renderMasterPresetFileModal();
+          const modal = document.getElementById('masterPresetFileModal');
+          if (modal) modal.classList.add('open');
+        }
+
+        function executeSaveMasterPresetFile() {
+          const inp = document.getElementById('mpfFileNameInp');
+          const rawFileName = (inp ? inp.value : MP_FILE_RT.fileName) || '';
+          MP_FILE_RT.fileName = rawFileName.trim() || defaultPresetFileName(null);
+          const built = buildMasterPresetExportPayload(MP_FILE_RT.targetPresetId);
+          if (!built) {
+            showToast('⚠ Save at least 1 Master Cockpit Preset first before saving to file');
             return;
           }
-          const payload = JSON.stringify({
-            app: 'permata_cockpit_master_presets',
-            version: 1,
-            exportedAt: new Date().toISOString(),
-            masterPresets: list
-          }, null, 2);
+          if (hasNativePresetFileBridge()) {
+            try {
+              const rawRes = window.PermataStandbyBridge.saveMasterPresetFile(MP_FILE_RT.dirPath || '', MP_FILE_RT.fileName, built.json);
+              const res = rawRes ? JSON.parse(rawRes) : { ok: false, error: 'Bridge returned empty response' };
+              if (res.ok) {
+                MP_FILE_RT.lastSavedMsg = `✓ Saved ${built.count} Master Preset${built.count > 1 ? 's' : ''} (${fmtBytes(res.sizeBytes)})`;
+                MP_FILE_RT.lastSavedPath = res.publicPath || res.savedPath || '';
+                if (res.appMirrorPath && res.appMirrorPath !== MP_FILE_RT.lastSavedPath) {
+                  MP_FILE_RT.lastSavedPath += '  |  App copy: ' + res.appMirrorPath;
+                }
+                refreshPresetFileBrowser(MP_FILE_RT.dirPath);
+                renderMasterPresetFileModal();
+                showToast(`💾 Saved ${res.fileName} to phone storage`);
+              } else {
+                showToast('⚠ ' + (res.error || 'Could not save preset file'));
+              }
+            } catch (e) {
+              showToast('⚠ Failed saving preset file');
+            }
+            return;
+          }
+          // Desktop browser preview fallback
           try {
-            const blob = new Blob([payload], { type: 'application/json' });
+            const fname = MP_FILE_RT.fileName.toLowerCase().endsWith('.json') ? MP_FILE_RT.fileName : (MP_FILE_RT.fileName + '.json');
+            const blob = new Blob([built.json], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'permata_master_presets.json';
+            a.download = fname;
             document.body.appendChild(a);
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 1500);
-            showToast(`📤 Exported ${list.length} Master Preset${list.length > 1 ? 's' : ''} (.json)`);
+            MP_FILE_RT.lastSavedMsg = `✓ Downloaded ${fname} (${built.count} preset${built.count > 1 ? 's' : ''})`;
+            MP_FILE_RT.lastSavedPath = 'Browser Downloads folder';
+            renderMasterPresetFileModal();
+            showToast(`📤 Downloaded ${fname}`);
           } catch (e) {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(payload).then(() => showToast('📋 Copied Master Presets JSON to clipboard'));
-            } else {
-              showToast('⚠ Export unavailable in this browser');
-            }
+            showToast('⚠ Export unavailable in this browser');
           }
+        }
+
+        function exportMasterPresetsJson() {
+          openMasterPresetFileModal('');
         }
 
         function importMasterPresetsJson(rawText) {
@@ -21884,6 +22098,7 @@
                     <div class="mp-card-actions">
                       <button type="button" class="mp-act-btn load" data-mp-load="${esc(mp.id)}" title="Load this complete Master Cockpit Homepage Preset">▶ Load All</button>
                       <button type="button" class="mp-act-btn" data-mp-update="${esc(mp.id)}" title="Overwrite with your current Cockpit Homepage settings">↻</button>
+                      <button type="button" class="mp-act-btn" data-mp-export-one="${esc(mp.id)}" title="Save this preset to a .json file on phone storage">💾</button>
                       <button type="button" class="mp-act-btn" data-mp-rename="${esc(mp.id)}" title="Rename this Master Preset">✎</button>
                       <button type="button" class="mp-act-btn del" data-mp-del="${esc(mp.id)}" title="Delete this Master Preset">✕</button>
                     </div>
@@ -21913,8 +22128,8 @@
               <div class="custom-save-bar">
                 <input type="text" class="inp" id="masterPresetNameInp" maxlength="40" placeholder="Name Master Preset (e.g. Night Highway, Daily Penang)..." style="flex:1;min-width:170px;height:36px;">
                 <button type="button" class="btn-primary" data-mp-save="1" style="height:36px;">💾 Save Master Preset</button>
-                <button type="button" class="btn-ghost" data-mp-export="1" style="height:36px;padding:0 10px;" title="Export all Master Presets to JSON">📤 Export</button>
-                <button type="button" class="btn-ghost" data-mp-import="1" style="height:36px;padding:0 10px;" title="Import Master Presets from JSON">📥 Import</button>
+                <button type="button" class="btn-ghost" data-mp-export="1" style="height:36px;padding:0 10px;" title="Save Master Presets to a physical .json file on phone storage">📤 Save File</button>
+                <button type="button" class="btn-ghost" data-mp-import="1" style="height:36px;padding:0 10px;" title="Load Master Presets from a physical .json file on phone storage">📥 Load File</button>
               </div>
               <div class="mp-grid">${masterCardsHtml}</div>
             </div>
@@ -22414,8 +22629,8 @@
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   <button type="button" class="btn-primary" data-set-open-modal="matrixModal" style="height:36px;">★ Manage Master Presets</button>
-                  <button type="button" class="btn-ghost" data-mp-export="1" style="height:36px;">📤 Export Presets (.json)</button>
-                  <button type="button" class="btn-ghost" data-mp-import="1" style="height:36px;">📥 Import Presets (.json)</button>
+                  <button type="button" class="btn-ghost" data-mp-export="1" style="height:36px;">📤 Save to Phone (.json)</button>
+                  <button type="button" class="btn-ghost" data-mp-import="1" style="height:36px;">📥 Load from Phone (.json)</button>
                 </div>
               </div>
 
@@ -22801,12 +23016,98 @@
             showToast('🗑 Deleted Master Preset' + (found ? ': ' + found.name : ''));
             return;
           }
+          const mpExpOne = e.target.closest('[data-mp-export-one]');
+          if (mpExpOne) {
+            e.preventDefault(); e.stopPropagation();
+            openMasterPresetFileModal(mpExpOne.getAttribute('data-mp-export-one') || '');
+            return;
+          }
           if (e.target.closest('[data-mp-export]')) {
             e.preventDefault(); e.stopPropagation();
-            exportMasterPresetsJson();
+            openMasterPresetFileModal('');
             return;
           }
           if (e.target.closest('[data-mp-import]')) {
+            e.preventDefault(); e.stopPropagation();
+            openMasterPresetFileModal('');
+            return;
+          }
+          if (e.target.closest('[data-mpf-save-now]')) {
+            e.preventDefault(); e.stopPropagation();
+            executeSaveMasterPresetFile();
+            return;
+          }
+          if (e.target.closest('[data-mpf-scope]')) {
+            e.preventDefault(); e.stopPropagation();
+            MP_FILE_RT.targetPresetId = '';
+            MP_FILE_RT.fileName = defaultPresetFileName(null);
+            renderMasterPresetFileModal();
+            return;
+          }
+          if (e.target.closest('[data-mpf-refresh]')) {
+            e.preventDefault(); e.stopPropagation();
+            refreshPresetFileBrowser(MP_FILE_RT.dirPath);
+            renderMasterPresetFileModal();
+            return;
+          }
+          if (e.target.closest('[data-mpf-up]')) {
+            e.preventDefault(); e.stopPropagation();
+            if (MP_FILE_RT.listing && MP_FILE_RT.listing.parentPath) {
+              refreshPresetFileBrowser(MP_FILE_RT.listing.parentPath);
+              renderMasterPresetFileModal();
+            }
+            return;
+          }
+          const mpfDirBtn = e.target.closest('[data-mpf-dir]');
+          if (mpfDirBtn) {
+            e.preventDefault(); e.stopPropagation();
+            refreshPresetFileBrowser(mpfDirBtn.getAttribute('data-mpf-dir') || '');
+            renderMasterPresetFileModal();
+            return;
+          }
+          const mpfLoadBtn = e.target.closest('[data-mpf-load-file]');
+          if (mpfLoadBtn) {
+            e.preventDefault(); e.stopPropagation();
+            const fPath = mpfLoadBtn.getAttribute('data-mpf-load-file') || '';
+            if (hasNativePresetFileBridge() && fPath) {
+              try {
+                const rawRes = window.PermataStandbyBridge.readMasterPresetFile(fPath);
+                const res = rawRes ? JSON.parse(rawRes) : { ok: false, error: 'Empty response' };
+                if (res.ok && res.content) {
+                  importMasterPresetsJson(res.content);
+                  const modal = document.getElementById('masterPresetFileModal');
+                  if (modal) modal.classList.remove('open');
+                } else {
+                  showToast('⚠ ' + (res.error || 'Could not load preset file'));
+                }
+              } catch (err) {
+                showToast('⚠ Failed reading preset file');
+              }
+            }
+            return;
+          }
+          const mpfDelBtn = e.target.closest('[data-mpf-del-file]');
+          if (mpfDelBtn) {
+            e.preventDefault(); e.stopPropagation();
+            const fPath = mpfDelBtn.getAttribute('data-mpf-del-file') || '';
+            if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.deleteMasterPresetFile === 'function' && fPath) {
+              try {
+                const rawRes = window.PermataStandbyBridge.deleteMasterPresetFile(fPath);
+                const res = rawRes ? JSON.parse(rawRes) : { ok: false };
+                if (res.ok) {
+                  showToast('🗑 Deleted ' + (res.fileName || 'preset file'));
+                  refreshPresetFileBrowser(MP_FILE_RT.dirPath);
+                  renderMasterPresetFileModal();
+                } else {
+                  showToast('⚠ ' + (res.error || 'Could not delete file'));
+                }
+              } catch (err) {
+                showToast('⚠ Delete failed');
+              }
+            }
+            return;
+          }
+          if (e.target.closest('[data-mpf-browser-pick]')) {
             e.preventDefault(); e.stopPropagation();
             const fInp = document.getElementById('masterPresetImportInput');
             if (fInp) { fInp.value = ''; fInp.click(); }
