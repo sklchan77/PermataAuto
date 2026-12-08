@@ -98,9 +98,12 @@ public class VlcEngine extends MediaEngineBase
 	private static final long VLC_STALL_TIMEOUT_MS = 12_000L;
 	private boolean swDecodeFallbackTried = false;
 	private boolean headerNegotiationTried = false;
+	private boolean mirrorFallbackTried = false;
+	private boolean usingLearnedMirror = false;
 	private boolean renderedCurrentSource = false;
 	private boolean voutReady = false;
 	private int currentProfileIndex = IptvStreamProfile.PROFILE_BROWSER_CHROME;
+	@NonNull private List<String> activeSiblingMirrors = emptyList();
 	@Nullable private Runnable stallWatchdog;
 
 	public VlcEngine(@NonNull VlcEngineProvider provider, @NonNull Listener listener) {
@@ -189,18 +192,36 @@ public class VlcEngine extends MediaEngineBase
 	@Override
 	public void prepare(@NonNull PlayableItem sourceItem) {
 		IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(sourceItem.getLocation());
-		Map<String, String> headers = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
-		IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(parsed.cleanUri);
-		int prof = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
+		List<String> siblings = IptvStreamProfile.collectSiblingMirrors(sourceItem);
+		IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
+		final Uri targetUri;
+		final Map<String, String> headers;
+		final int prof;
+		final boolean usedMirror;
+		if (learned != null) {
+			targetUri = learned.mirrorUri;
+			headers = learned.headers;
+			prof = learned.profileIndex;
+			usedMirror = true;
+		} else {
+			targetUri = parsed.cleanUri;
+			headers = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
+			IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(parsed.cleanUri);
+			prof = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
+			usedMirror = false;
+		}
 		synchronized (engineLock) {
 			cancelStallWatchdogLocked();
 			swDecodeFallbackTried = false;
 			headerNegotiationTried = false;
+			mirrorFallbackTried = false;
+			usingLearnedMirror = usedMirror;
 			renderedCurrentSource = false;
 			voutReady = false;
 			currentProfileIndex = prof;
+			activeSiblingMirrors = siblings;
 		}
-		prepareInternal(sourceItem, parsed.cleanUri, headers, false);
+		prepareInternal(sourceItem, targetUri, headers, false);
 	}
 
 	private void prepareInternal(@NonNull PlayableItem sourceItem, @NonNull Uri uri,
@@ -888,18 +909,33 @@ public class VlcEngine extends MediaEngineBase
 		final long gen;
 		final boolean trySw;
 		final boolean tryHeader;
+		final boolean tryMirror;
 		final int failedProfile;
+		final List<String> siblings;
 
 		synchronized (engineLock) {
 			if (closed || source == Source.NULL) return false;
 			item = source.getItem();
 			if (item == null) return false;
 			gen = prepareGeneration;
+			siblings = activeSiblingMirrors;
 			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
+			if (usingLearnedMirror) {
+				usingLearnedMirror = false;
+				IptvStreamProfile.invalidateLearnedMirror(parsed.cleanUrl);
+			}
 			if (!headerNegotiationTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)
 					&& IptvStreamProfile.getHostPolicy(parsed.cleanUri) == null) {
 				headerNegotiationTried = true;
 				tryHeader = true;
+				tryMirror = !mirrorFallbackTried;
+				if (tryMirror) mirrorFallbackTried = true;
+				trySw = false;
+				failedProfile = currentProfileIndex;
+			} else if (!mirrorFallbackTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)) {
+				mirrorFallbackTried = true;
+				tryHeader = false;
+				tryMirror = true;
 				trySw = false;
 				failedProfile = currentProfileIndex;
 			} else if (!swDecodeFallbackTried && !renderedCurrentSource && item.isVideo()
@@ -907,6 +943,7 @@ public class VlcEngine extends MediaEngineBase
 				swDecodeFallbackTried = true;
 				trySw = true;
 				tryHeader = false;
+				tryMirror = false;
 				failedProfile = currentProfileIndex;
 			} else {
 				return false;
@@ -916,30 +953,39 @@ public class VlcEngine extends MediaEngineBase
 		if (trySw) {
 			Log.i("VlcEngine: Retrying with FFmpeg software decoder after HW error: ", item.getLocation());
 			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
-			Map<String, String> headers = IptvStreamProfile.resolveInitialHeaders(parsed, item.getUserAgent());
+			IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
+			final Uri targetUri = (learned != null) ? learned.mirrorUri : parsed.cleanUri;
+			final Map<String, String> headers = (learned != null)
+					? learned.headers : IptvStreamProfile.resolveInitialHeaders(parsed, item.getUserAgent());
 			MAIN_HANDLER.post(() -> {
 				synchronized (engineLock) {
 					if (closed || gen != prepareGeneration) return;
 				}
-				prepareInternal(item, parsed.cleanUri, headers, true);
+				prepareInternal(item, targetUri, headers, true);
 			});
 			return true;
 		}
 
-		if (tryHeader) {
+		if (tryHeader || tryMirror) {
 			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
 			VLC_PROBE_EXECUTOR.execute(() -> {
-				IptvStreamProfile.NegotiationResult res =
-						IptvStreamProfile.negotiate(parsed, item.getUserAgent(), failedProfile);
+				IptvStreamProfile.NegotiationResult res = null;
+				if (tryHeader) {
+					res = IptvStreamProfile.negotiate(parsed, item.getUserAgent(), failedProfile);
+				}
+				if ((res == null || !res.success) && tryMirror) {
+					res = IptvStreamProfile.negotiateMirrors(parsed, item.getUserAgent(), siblings);
+				}
+				final IptvStreamProfile.NegotiationResult finalRes = res;
 				MAIN_HANDLER.post(() -> {
 					synchronized (engineLock) {
 						if (closed || gen != prepareGeneration) return;
-						if (res.success) {
-							currentProfileIndex = res.profileIndex;
+						if (finalRes != null && finalRes.success) {
+							currentProfileIndex = finalRes.profileIndex;
 						}
 					}
-					if (res.success) {
-						prepareInternal(item, res.resolvedUri, res.headers, false);
+					if (finalRes != null && finalRes.success) {
+						prepareInternal(item, finalRes.resolvedUri, finalRes.headers, false);
 					} else {
 						Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException(reason)));
 					}
