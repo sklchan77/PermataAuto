@@ -58,6 +58,16 @@ public class M3uFileSystem implements VirtualFileSystem {
 		return rid.getHost();
 	}
 
+	@NonNull
+	public M3uFile createLocalFile(@NonNull String name, @NonNull String localPath, boolean video) {
+		M3uFile f = newFile();
+		f.setName(name);
+		f.setUrl(localPath);
+		f.setVideo(video);
+		f.setMaxAge(M3uFile.M3U_FILE_AGE);
+		return f;
+	}
+
 	protected synchronized M3uFile newFile() {
 		String name = getScheme();
 		SharedPreferences prefs = App.get().getSharedPreferences(name, Context.MODE_PRIVATE);
