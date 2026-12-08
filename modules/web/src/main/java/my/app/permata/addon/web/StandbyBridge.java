@@ -1,6 +1,8 @@
 package my.app.permata.addon.web;
 
 import android.Manifest;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -9,6 +11,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -30,6 +33,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -64,7 +68,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	 * index.html files depend on. Hot-updates declaring bridgeApi > BRIDGE_API_VERSION
 	 * are automatically blocked with an APK-upgrade notice.
 	 */
-	public static final int BRIDGE_API_VERSION = 5;
+	public static final int BRIDGE_API_VERSION = 6;
 
 	private static final String ASSET_PREFIX = "standby/";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
@@ -79,8 +83,11 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	private static final String OVERRIDE_DIR_NAME = "standby_override";
 	private static final String OVERRIDE_FILE_NAME = "index.html";
 	private static final String APP_UPDATES_SUBDIR = "standby_updates";
+	private static final String APP_PRESETS_SUBDIR = "cockpit_presets";
+	private static final String PUBLIC_PRESETS_SUBDIR = "PermataCockpitPresets";
 
 	private static final int MAX_STATE_BYTES = 256 * 1024;
+	private static final int MAX_PRESET_JSON_BYTES = 512 * 1024; // 512 KB cap
 	private static final int MAX_HTML_BYTES = 2 * 1024 * 1024; // 2 MB cap
 
 
@@ -1313,6 +1320,405 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		} catch (Exception ex) {
 			Log.w(ex, "StandbyBridge: restoreBundledStandby failed");
 			return "{\"restored\":false}";
+		}
+	}
+
+	// =========================================================================
+	// JavaScript Bridge: Physical File Save / Load for Master Cockpit Presets (.json)
+	// =========================================================================
+
+	@Nullable
+	private static File getAppPresetsDir(@NonNull Context ctx) {
+		Context app = ctx.getApplicationContext();
+		File dir = app.getExternalFilesDir(APP_PRESETS_SUBDIR);
+		if (dir != null && !dir.exists()) {
+			//noinspection ResultOfMethodCallIgnored
+			dir.mkdirs();
+		}
+		return dir;
+	}
+
+	@Nullable
+	private static File getPublicPresetsDir() {
+		try {
+			File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+			if (dl != null) return new File(dl, PUBLIC_PRESETS_SUBDIR);
+		} catch (Exception ignored) {
+		}
+		return null;
+	}
+
+	@NonNull
+	private static String sanitizePresetFileName(@Nullable String rawName) {
+		String base = (rawName == null) ? "" : rawName.trim();
+		if (base.isEmpty()) {
+			SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US);
+			base = "permata_master_presets_" + sdf.format(new Date());
+		}
+		base = base.replaceAll("[/\\\\:*?\"<>|]+", "_").replaceAll("\\s+", "_");
+		while (base.startsWith(".")) base = base.substring(1);
+		if (base.isEmpty()) base = "permata_master_presets";
+		if (base.length() > 64) base = base.substring(0, 64);
+		if (!base.toLowerCase(Locale.US).endsWith(".json")) {
+			base = base + ".json";
+		}
+		return base;
+	}
+
+	private static boolean writeUtf8FileAtomically(@NonNull File target, @NonNull byte[] bytes) {
+		File parent = target.getParentFile();
+		if (parent != null && !parent.exists() && !parent.mkdirs()) {
+			return false;
+		}
+		File tmp = new File(parent, target.getName() + ".tmp");
+		try (FileOutputStream fos = new FileOutputStream(tmp)) {
+			fos.write(bytes);
+			fos.getFD().sync();
+		} catch (Exception ex) {
+			//noinspection ResultOfMethodCallIgnored
+			tmp.delete();
+			return false;
+		}
+		if (target.exists()) {
+			//noinspection ResultOfMethodCallIgnored
+			target.delete();
+		}
+		if (!tmp.renameTo(target)) {
+			try (FileOutputStream fos = new FileOutputStream(target)) {
+				fos.write(bytes);
+				fos.getFD().sync();
+			} catch (Exception ex2) {
+				//noinspection ResultOfMethodCallIgnored
+				tmp.delete();
+				return false;
+			}
+			//noinspection ResultOfMethodCallIgnored
+			tmp.delete();
+		}
+		return target.isFile() && target.length() > 0;
+	}
+
+	@Nullable
+	private String savePresetViaMediaStoreDownloads(@NonNull String fileName, @NonNull byte[] bytes) {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null;
+		try {
+			ContentResolver resolver = appCtx.getContentResolver();
+			ContentValues values = new ContentValues();
+			values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+			values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+			values.put(MediaStore.Downloads.RELATIVE_PATH,
+					Environment.DIRECTORY_DOWNLOADS + "/" + PUBLIC_PRESETS_SUBDIR + "/");
+			values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+			Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+			if (uri == null) return null;
+			try (OutputStream os = resolver.openOutputStream(uri, "w")) {
+				if (os == null) {
+					resolver.delete(uri, null, null);
+					return null;
+				}
+				os.write(bytes);
+				os.flush();
+			}
+			ContentValues done = new ContentValues();
+			done.put(MediaStore.Downloads.IS_PENDING, 0);
+			resolver.update(uri, done, null, null);
+			return "Download/" + PUBLIC_PRESETS_SUBDIR + "/" + fileName;
+		} catch (Exception ex) {
+			Log.w(ex, "StandbyBridge: MediaStore Downloads preset save failed");
+			return null;
+		}
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String getPresetStorageInfoJson() {
+		if (!isTrustedOrigin()) return "";
+		try {
+			File pubDir = getPublicPresetsDir();
+			if (pubDir != null && !pubDir.exists()) {
+				//noinspection ResultOfMethodCallIgnored
+				pubDir.mkdirs();
+			}
+			File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+			File docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+			File extRoot = Environment.getExternalStorageDirectory();
+			File appPresets = getAppPresetsDir(appCtx);
+
+			boolean pubReadable = (pubDir != null && pubDir.isDirectory() && pubDir.listFiles() != null);
+			boolean dlReadable = (dl != null && dl.isDirectory() && dl.listFiles() != null);
+
+			JSONObject o = new JSONObject();
+			o.put("bridgeApi", BRIDGE_API_VERSION);
+			o.put("hasAllFilesAccess", hasAllFilesAccess());
+			o.put("publicDirPath", pubDir != null ? pubDir.getAbsolutePath() : "");
+			o.put("publicReadable", pubReadable);
+			o.put("appPresetsPath", appPresets != null ? appPresets.getAbsolutePath() : "");
+
+			JSONArray quickPaths = new JSONArray();
+			if (pubDir != null) addQuickPath(quickPaths, "★ Presets Folder", pubDir.getAbsolutePath());
+			if (dl != null) addQuickPath(quickPaths, "📥 Download", dl.getAbsolutePath());
+			if (appPresets != null) addQuickPath(quickPaths, "📂 App Presets", appPresets.getAbsolutePath());
+			if (docs != null) addQuickPath(quickPaths, "📄 Documents", docs.getAbsolutePath());
+			if (extRoot != null) addQuickPath(quickPaths, "📱 Internal Storage", extRoot.getAbsolutePath());
+			o.put("quickPaths", quickPaths);
+
+			String defPath;
+			if (pubReadable) {
+				defPath = pubDir.getAbsolutePath();
+			} else if (dlReadable) {
+				defPath = dl.getAbsolutePath();
+			} else if (appPresets != null) {
+				defPath = appPresets.getAbsolutePath();
+			} else {
+				defPath = "";
+			}
+			o.put("defaultPath", defPath);
+			return o.toString();
+		} catch (Exception ex) {
+			Log.w(ex, "StandbyBridge: getPresetStorageInfoJson failed");
+			return "";
+		}
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String listPresetDirectory(@Nullable String dirPath) {
+		if (!isTrustedOrigin()) return "";
+		try {
+			File dir;
+			if (dirPath == null || dirPath.trim().isEmpty()) {
+				File pubDir = getPublicPresetsDir();
+				File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+				if (pubDir != null && pubDir.isDirectory() && pubDir.listFiles() != null) {
+					dir = pubDir;
+				} else if (dl != null && dl.isDirectory() && dl.listFiles() != null) {
+					dir = dl;
+				} else {
+					dir = getAppPresetsDir(appCtx);
+				}
+			} else {
+				dir = new File(dirPath.trim());
+			}
+			JSONObject res = new JSONObject();
+			if (dir == null || !isAllowedLocalFile(dir)) {
+				res.put("ok", false);
+				res.put("error", "Path is outside allowed local storage folders.");
+				res.put("items", new JSONArray());
+				return res.toString();
+			}
+
+			File canonDir = dir.getCanonicalFile();
+			res.put("path", canonDir.getAbsolutePath());
+			File parent = canonDir.getParentFile();
+			res.put("parentPath", (parent != null && isAllowedLocalFile(parent)) ? parent.getAbsolutePath() : "");
+			res.put("hasAllFilesAccess", hasAllFilesAccess());
+
+			if (!canonDir.exists() || !canonDir.isDirectory()) {
+				res.put("ok", false);
+				res.put("error", "Folder does not exist yet: " + canonDir.getAbsolutePath());
+				res.put("items", new JSONArray());
+				return res.toString();
+			}
+
+			File[] children = canonDir.listFiles();
+			if (children == null) {
+				res.put("ok", false);
+				res.put("error", "Cannot read folder (Android storage permission restricted). Use '📂 App Presets' or grant All Files Access.");
+				res.put("items", new JSONArray());
+				return res.toString();
+			}
+
+			Arrays.sort(children, (a, b) -> {
+				if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+				if (!a.isDirectory()) {
+					int cmpTime = Long.compare(b.lastModified(), a.lastModified());
+					if (cmpTime != 0) return cmpTime;
+				}
+				return a.getName().compareToIgnoreCase(b.getName());
+			});
+
+			SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+			JSONArray items = new JSONArray();
+			for (File f : children) {
+				String name = f.getName();
+				if (name.startsWith(".")) continue;
+				if (f.isDirectory()) {
+					JSONObject it = new JSONObject();
+					it.put("name", name);
+					it.put("path", f.getAbsolutePath());
+					it.put("isDir", true);
+					it.put("size", 0);
+					it.put("modified", sdf.format(new Date(f.lastModified())));
+					items.put(it);
+				} else if (name.toLowerCase(Locale.US).endsWith(".json")) {
+					JSONObject it = new JSONObject();
+					it.put("name", name);
+					it.put("path", f.getAbsolutePath());
+					it.put("isDir", false);
+					it.put("size", f.length());
+					it.put("modified", sdf.format(new Date(f.lastModified())));
+					items.put(it);
+				}
+			}
+
+			res.put("ok", true);
+			res.put("items", items);
+			return res.toString();
+		} catch (Exception ex) {
+			Log.w(ex, "StandbyBridge: listPresetDirectory failed");
+			return "{\"ok\":false,\"error\":\"Unable to browse directory.\",\"items\":[]}";
+		}
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String saveMasterPresetFile(@Nullable String dirPath,
+									   @Nullable String fileName,
+									   @Nullable String jsonContent) {
+		if (!isTrustedOrigin()) return "";
+		try {
+			if (jsonContent == null || jsonContent.trim().isEmpty()) {
+				return "{\"ok\":false,\"error\":\"Preset JSON content is empty.\"}";
+			}
+			byte[] bytes = jsonContent.getBytes(StandardCharsets.UTF_8);
+			if (bytes.length > MAX_PRESET_JSON_BYTES) {
+				return "{\"ok\":false,\"error\":\"Preset file exceeds the 512 KB limit.\"}";
+			}
+			new JSONObject(jsonContent);
+
+			String safeName = sanitizePresetFileName(fileName);
+			String primarySavedPath = "";
+			String publicDisplayPath = "";
+			String appMirrorPath = "";
+			boolean usedMediaStore = false;
+
+			File targetDir = null;
+			if (dirPath != null && !dirPath.trim().isEmpty()) {
+				File req = new File(dirPath.trim());
+				if (isAllowedLocalFile(req)) targetDir = req;
+			}
+			if (targetDir == null) {
+				targetDir = getPublicPresetsDir();
+			}
+			if (targetDir != null) {
+				File directFile = new File(targetDir, safeName);
+				if (isAllowedLocalFile(directFile) && writeUtf8FileAtomically(directFile, bytes)) {
+					primarySavedPath = directFile.getCanonicalPath();
+					publicDisplayPath = primarySavedPath;
+				}
+			}
+
+			if (primarySavedPath.isEmpty()) {
+				String msPath = savePresetViaMediaStoreDownloads(safeName, bytes);
+				if (msPath != null) {
+					usedMediaStore = true;
+					publicDisplayPath = msPath;
+					primarySavedPath = msPath;
+				}
+			}
+
+			File appDir = getAppPresetsDir(appCtx);
+			boolean needAppCopy = primarySavedPath.isEmpty() || usedMediaStore;
+			if (appDir != null && needAppCopy) {
+				File appFile = new File(appDir, safeName);
+				if (writeUtf8FileAtomically(appFile, bytes)) {
+					appMirrorPath = appFile.getCanonicalPath();
+					if (primarySavedPath.isEmpty()) {
+						primarySavedPath = appMirrorPath;
+					}
+				}
+			}
+
+			if (primarySavedPath.isEmpty()) {
+				return "{\"ok\":false,\"error\":\"Could not write preset file to phone storage.\"}";
+			}
+
+			JSONObject res = new JSONObject();
+			res.put("ok", true);
+			res.put("fileName", safeName);
+			res.put("savedPath", primarySavedPath);
+			res.put("publicPath", publicDisplayPath);
+			res.put("appMirrorPath", appMirrorPath);
+			res.put("sizeBytes", bytes.length);
+			res.put("usedMediaStore", usedMediaStore);
+			Log.i("StandbyBridge: saved Master Cockpit Preset JSON -> " + primarySavedPath + " (" + bytes.length + " bytes)");
+			return res.toString();
+		} catch (Exception ex) {
+			Log.e(ex, "StandbyBridge: saveMasterPresetFile failed");
+			return "{\"ok\":false,\"error\":\"Failed to save preset file: " +
+					String.valueOf(ex.getMessage()).replace("\"", "'") + "\"}";
+		}
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String readMasterPresetFile(@Nullable String filePath) {
+		if (!isTrustedOrigin()) return "";
+		try {
+			if (filePath == null || filePath.trim().isEmpty()) {
+				return "{\"ok\":false,\"error\":\"No file selected.\"}";
+			}
+			File file = new File(filePath.trim());
+			if (!isAllowedLocalFile(file)) {
+				return "{\"ok\":false,\"error\":\"File path is outside allowed storage folders.\"}";
+			}
+			File canon = file.getCanonicalFile();
+			if (!canon.isFile() || !canon.canRead()) {
+				return "{\"ok\":false,\"error\":\"File cannot be read.\"}";
+			}
+			if (!canon.getName().toLowerCase(Locale.US).endsWith(".json")) {
+				return "{\"ok\":false,\"error\":\"Only .json preset files can be loaded.\"}";
+			}
+			long len = canon.length();
+			if (len <= 0 || len > MAX_PRESET_JSON_BYTES) {
+				return "{\"ok\":false,\"error\":\"Preset file is empty or exceeds the 512 KB limit.\"}";
+			}
+			String content;
+			try (InputStream in = new FileInputStream(canon)) {
+				content = readStreamUtf8(in, MAX_PRESET_JSON_BYTES);
+			}
+			if (content == null || content.trim().isEmpty()) {
+				return "{\"ok\":false,\"error\":\"Failed reading preset file.\"}";
+			}
+			JSONObject res = new JSONObject();
+			res.put("ok", true);
+			res.put("fileName", canon.getName());
+			res.put("path", canon.getAbsolutePath());
+			res.put("sizeBytes", len);
+			res.put("content", content);
+			return res.toString();
+		} catch (Exception ex) {
+			Log.w(ex, "StandbyBridge: readMasterPresetFile failed");
+			return "{\"ok\":false,\"error\":\"Failed to load preset file.\"}";
+		}
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String deleteMasterPresetFile(@Nullable String filePath) {
+		if (!isTrustedOrigin()) return "";
+		try {
+			if (filePath == null || filePath.trim().isEmpty()) {
+				return "{\"ok\":false,\"error\":\"No file specified.\"}";
+			}
+			File file = new File(filePath.trim());
+			if (!isAllowedLocalFile(file)) {
+				return "{\"ok\":false,\"error\":\"File path is outside allowed storage folders.\"}";
+			}
+			File canon = file.getCanonicalFile();
+			if (!canon.isFile() || !canon.getName().toLowerCase(Locale.US).endsWith(".json")) {
+				return "{\"ok\":false,\"error\":\"Only .json preset files can be deleted here.\"}";
+			}
+			boolean deleted = canon.delete();
+			JSONObject res = new JSONObject();
+			res.put("ok", deleted);
+			res.put("fileName", canon.getName());
+			if (!deleted) res.put("error", "Android denied deleting this file.");
+			return res.toString();
+		} catch (Exception ex) {
+			Log.w(ex, "StandbyBridge: deleteMasterPresetFile failed");
+			return "{\"ok\":false,\"error\":\"Failed to delete preset file.\"}";
 		}
 	}
 }
