@@ -26,12 +26,13 @@ import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.vfs.m3u.M3uFile;
 import my.app.permata.vfs.m3u.M3uFileSystemProvider;
 import my.app.utils.async.FutureSupplier;
+import my.app.utils.function.IntSupplier;
 import my.app.utils.log.Log;
-import my.app.utils.net.http.HttpFileDownloader;
 import my.app.utils.pref.BasicPreferenceStore;
 import my.app.utils.pref.PrefCondition;
 import my.app.utils.pref.PreferenceSet;
 import my.app.utils.pref.PreferenceStore;
+import my.app.utils.pref.PreferenceStore.Pref;
 import my.app.utils.text.TextUtils;
 import my.app.utils.ui.fragment.FilePickerFragment;
 import my.app.utils.vfs.VirtualFileSystem;
@@ -40,11 +41,13 @@ import my.app.utils.vfs.VirtualFileSystem;
  * @author sklchan77
  */
 public class TvM3uFileSystemProvider extends M3uFileSystemProvider {
+	private static final Pref<IntSupplier> FREE_TV_PRESET = Pref.i("FREE_TV_PRESET", 0);
 
 	@Override
 	public FutureSupplier<TvM3uFile> select(MainActivityDelegate a, List<? extends VirtualFileSystem> fs) {
 		PreferenceStore ps = PrefsHolder.instance;
-		return requestPrefs(a, ps).thenRun(ps::removeBroadcastListeners).then(ok -> {
+		ps.applyIntPref(FREE_TV_PRESET, 0);
+		return requestPrefs(a, ps, true).thenRun(ps::removeBroadcastListeners).then(ok -> {
 			if (!ok) return completedNull();
 			return load(ps, TvM3uFileSystem.getInstance()).cast();
 		});
@@ -70,7 +73,7 @@ public class TvM3uFileSystemProvider extends M3uFileSystemProvider {
 			e.setIntPref(RESP_TIMEOUT, f.getResponseTimeout());
 		}
 
-		return requestPrefs(a, ps).thenRun(ps::removeBroadcastListeners).map(ok -> {
+		return requestPrefs(a, ps, false).thenRun(ps::removeBroadcastListeners).map(ok -> {
 			if (!ok) return false;
 			setPrefs(ps, f);
 
@@ -85,9 +88,42 @@ public class TvM3uFileSystemProvider extends M3uFileSystemProvider {
 		});
 	}
 
-	private FutureSupplier<Boolean> requestPrefs(MainActivityDelegate a, PreferenceStore ps) {
+	private FutureSupplier<Boolean> requestPrefs(MainActivityDelegate a, PreferenceStore ps, boolean showPresets) {
 		PreferenceSet prefs = new PreferenceSet();
 		PreferenceSet sub;
+
+		if (showPresets) {
+			prefs.addListPref(o -> {
+				o.store = ps;
+				o.pref = FREE_TV_PRESET;
+				o.ctitle = "Quick Pick: Ready-Made Free TV";
+				o.subtitle = my.app.permata.R.string.string_format;
+				o.formatSubtitle = true;
+				o.removeDefault = false;
+				o.stringValues = KnownProviders.getPresetPickerLabels();
+			});
+
+			ps.addBroadcastListener((store, changed) -> {
+				if (!changed.contains(FREE_TV_PRESET)) return;
+				int idx = store.getIntPref(FREE_TV_PRESET);
+				KnownProviders.Preset p = KnownProviders.getPreset(idx);
+
+				if (p != null) {
+					try (PreferenceStore.Edit e = store.editPreferenceStore()) {
+						e.setStringPref(NAME, p.displayName);
+						e.setStringPref(URL, p.url);
+						if (p.epgUrl != null) e.setStringPref(EPG_URL, p.epgUrl);
+						else e.removePref(EPG_URL);
+					}
+				} else if (KnownProviders.isPresetUrl(store.getStringPref(URL))) {
+					try (PreferenceStore.Edit e = store.editPreferenceStore()) {
+						e.removePref(NAME);
+						e.removePref(URL);
+						e.removePref(EPG_URL);
+					}
+				}
+			});
+		}
 
 		prefs.addStringPref(o -> {
 			o.store = ps;
