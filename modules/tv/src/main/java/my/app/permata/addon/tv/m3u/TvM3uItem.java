@@ -50,7 +50,8 @@ public class TvM3uItem extends M3uItem implements TvItem {
 
 	protected TvM3uItem(String id, BrowsableItem parent, TvM3uFile m3uFile) {
 		super(id, parent, m3uFile);
-		xmlTv.get();
+		// Defer XMLTV loading until getXmlTv() is actually requested by a track,
+		// preventing eager parsing of huge M3U playlists and EPG databases at startup.
 	}
 
 	public static TvM3uItem create(TvRootItem root, TvM3uFile m3u, int srcId) {
