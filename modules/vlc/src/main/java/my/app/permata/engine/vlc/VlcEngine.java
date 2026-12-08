@@ -95,10 +95,13 @@ public class VlcEngine extends MediaEngineBase
 	@Nullable private VideoView videoView;
 	private boolean closed = false;
 	private long prepareGeneration = 0;
+	private static final long VLC_STALL_TIMEOUT_MS = 12_000L;
 	private boolean swDecodeFallbackTried = false;
 	private boolean headerNegotiationTried = false;
 	private boolean renderedCurrentSource = false;
+	private boolean voutReady = false;
 	private int currentProfileIndex = IptvStreamProfile.PROFILE_BROWSER_CHROME;
+	@Nullable private Runnable stallWatchdog;
 
 	public VlcEngine(@NonNull VlcEngineProvider provider, @NonNull Listener listener) {
 		super(listener);
@@ -190,9 +193,11 @@ public class VlcEngine extends MediaEngineBase
 		IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(parsed.cleanUri);
 		int prof = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
 		synchronized (engineLock) {
+			cancelStallWatchdogLocked();
 			swDecodeFallbackTried = false;
 			headerNegotiationTried = false;
 			renderedCurrentSource = false;
+			voutReady = false;
 			currentProfileIndex = prof;
 		}
 		prepareInternal(sourceItem, parsed.cleanUri, headers, false);
@@ -235,20 +240,17 @@ public class VlcEngine extends MediaEngineBase
 				if (referer != null && !referer.trim().isEmpty()) {
 					media.addOption(":http-referrer=" + referer.trim());
 				}
+				// Avoid :http-continuous (causes silent infinite reconnect loops on HTTP 403/404)
 				media.addOption(":http-reconnect");
-				media.addOption(":http-continuous");
 			} else if (scheme != null && ("rtsp".equalsIgnoreCase(scheme) || "rtsps".equalsIgnoreCase(scheme))) {
 				media.addOption(":rtsp-tcp");
 			}
 
 			if (isNetwork || sourceItem.isStream()) {
-				media.addOption(":network-caching=1800");
-				media.addOption(":live-caching=1200");
-				media.addOption(":clock-jitter=0");
-				media.addOption(":clock-synchro=0");
-				media.addOption(":avcodec-fast");
+				// Clean, stable IPTV buffering without disabling clock sync or dropping keyframes
+				media.addOption(":network-caching=2000");
+				media.addOption(":live-caching=1500");
 				media.addOption(":drop-late-frames");
-				media.addOption(":skip-frames");
 			}
 
 			media.addOption(":input-fast-seek");
@@ -344,11 +346,45 @@ public class VlcEngine extends MediaEngineBase
 		Optional.ofNullable(listener).ifPresent(l -> l.onEnginePrepared(this));
 	}
 
+	private void cancelStallWatchdogLocked() {
+		if (stallWatchdog != null) {
+			MAIN_HANDLER.removeCallbacks(stallWatchdog);
+			stallWatchdog = null;
+		}
+	}
+
+	private void scheduleStallWatchdogLocked() {
+		cancelStallWatchdogLocked();
+		PlayableItem item = source.getItem();
+		if (item == null || !item.isStream()) return;
+		final long gen = prepareGeneration;
+		Runnable r = () -> {
+			boolean stalled;
+			synchronized (engineLock) {
+				if (closed || gen != prepareGeneration || source == Source.NULL) return;
+				PlayableItem cur = source.getItem();
+				boolean needsVideo = (cur != null) && cur.isVideo() && (videoView != null);
+				stalled = !renderedCurrentSource || (needsVideo && !voutReady);
+			}
+			if (stalled) {
+				Log.w("[VLC_TELEMETRY] Stream stalled >" + VLC_STALL_TIMEOUT_MS + "ms (rendered="
+						+ renderedCurrentSource + ", vout=" + voutReady + "); attempting recovery.");
+				if (!tryVlcSelfRecovery("VLC stream stalled without video/audio output")) {
+					Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
+							this, new MediaEngineException("VLC stream stalled without output")));
+				}
+			}
+		};
+		stallWatchdog = r;
+		MAIN_HANDLER.postDelayed(r, VLC_STALL_TIMEOUT_MS);
+	}
+
 	@Override
 	public void start() {
 		synchronized (engineLock) {
 			if (player != null) {
 				player.play();
+				scheduleStallWatchdogLocked();
 			}
 		}
 	}
@@ -358,6 +394,7 @@ public class VlcEngine extends MediaEngineBase
 		final MediaPlayer retiredPlayer;
 		final Source retiredSource;
 		synchronized (engineLock) {
+			cancelStallWatchdogLocked();
 			stopped(false);
 			pendingPosition = -1;
 			retiredPlayer = this.player;
@@ -727,6 +764,7 @@ public class VlcEngine extends MediaEngineBase
 		final Source retiredSource;
 		synchronized (engineLock) {
 			closed = true;
+			cancelStallWatchdogLocked();
 			stopped(false);
 			pendingPosition = -1;
 			this.videoView = null;
@@ -915,6 +953,10 @@ public class VlcEngine extends MediaEngineBase
 	@Override
 	public void onNewVideoLayout(IVLCVout vlcVout, int width, int height, int visibleWidth, int visibleHeight, int sarNum, int sarDen) {
 		synchronized (engineLock) {
+			if (width > 0 && height > 0) {
+				voutReady = true;
+				cancelStallWatchdogLocked();
+			}
 			if (player == null || videoView == null || !(source instanceof VideoSource src)) return;
 			src.videoWidth = width;
 			src.videoHeight = height;
