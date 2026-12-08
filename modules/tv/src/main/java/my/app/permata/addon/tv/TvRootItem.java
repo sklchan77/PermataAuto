@@ -22,6 +22,7 @@ import my.app.permata.addon.tv.m3u.TvM3uFileSystemProvider;
 import my.app.permata.addon.tv.m3u.TvM3uGroupItem;
 import my.app.permata.addon.tv.m3u.TvM3uItem;
 import my.app.permata.addon.tv.m3u.TvM3uTrackItem;
+import my.app.permata.media.lib.DefaultM3uCatalog;
 import my.app.permata.media.lib.DefaultMediaLib;
 import my.app.permata.media.lib.ItemContainer;
 import my.app.permata.media.lib.MediaLib;
@@ -143,7 +144,7 @@ public class TvRootItem extends ItemContainer<TvM3uItem> implements TvItem {
 			}
 			File target = new File(dir, "permata_default_tv.m3u");
 
-			try (InputStream in = ctx.getAssets().open(DEFAULT_TV_ASSET);
+			try (InputStream in = DefaultM3uCatalog.openDefaultTvStream(ctx);
 				 OutputStream out = new FileOutputStream(target)) {
 				byte[] buf = new byte[8192];
 				int n;
@@ -152,7 +153,7 @@ public class TvRootItem extends ItemContainer<TvM3uItem> implements TvItem {
 				}
 				out.flush();
 			} catch (Exception ex) {
-				Log.w(ex, "Default TV M3U asset not bundled or unreadable: ", DEFAULT_TV_ASSET);
+				Log.w(ex, "Failed to write Default TV M3U: ", DEFAULT_TV_ASSET);
 				sp.edit().putBoolean(KEY_RESEED_TV_REQUESTED, false).apply();
 				return;
 			}
