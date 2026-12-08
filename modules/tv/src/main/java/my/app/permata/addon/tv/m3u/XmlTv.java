@@ -129,6 +129,7 @@ public class XmlTv implements Closeable {
 
 		if (sql.isClosed()) {
 			Log.d("Database is closed: ", sql);
+			return completedVoid();
 		}
 
 		return sql.execute(db -> {
@@ -155,8 +156,14 @@ public class XmlTv implements Closeable {
 				nameSel = Q_SEL_NAME;
 				nameArgs = new String[]{name};
 			} else {
-				nameSel = Q_SEL_NAME_OR;
-				nameArgs = new String[]{normalizeName(tvgName), name};
+				String normTvg = normalizeName(tvgName);
+				if (normTvg.equals(name)) {
+					nameSel = Q_SEL_NAME;
+					nameArgs = new String[]{name};
+				} else {
+					nameSel = Q_SEL_NAME_OR;
+					nameArgs = new String[]{normTvg, name};
+				}
 			}
 
 			if (tvgId != null) {
@@ -320,10 +327,15 @@ public class XmlTv implements Closeable {
 				TvM3uTrackItem track = (TvM3uTrackItem) c;
 				String id = track.getTvgId();
 				if (id != null) computeIfAbsent(idToTrack, id, k -> new ArrayList<>(1)).add(track);
-				id = track.getTvgName();
-				if (id != null)
-					computeIfAbsent(nameToTrack, normalizeName(id), k -> new ArrayList<>(1)).add(track);
-				computeIfAbsent(nameToTrack, normalizeName(track.getName()), k -> new ArrayList<>(1)).add(track);
+				String normName = normalizeName(track.getName());
+				computeIfAbsent(nameToTrack, normName, k -> new ArrayList<>(1)).add(track);
+				String tvgName = track.getTvgName();
+				if (tvgName != null) {
+					String normTvg = normalizeName(tvgName);
+					if (!normTvg.equals(normName)) {
+						computeIfAbsent(nameToTrack, normTvg, k -> new ArrayList<>(1)).add(track);
+					}
+				}
 				return completedVoid();
 			} else {
 				return loadChannels((BrowsableItem) c, idToTrack, nameToTrack);
@@ -350,14 +362,19 @@ public class XmlTv implements Closeable {
 		long time = System.currentTimeMillis();
 		SAXParserFactory factory = SAXParserFactory.newInstance();
 		SAXParser parser = factory.newSAXParser();
+		XmlHandler handler = null;
 
 		try (InputStream in = status.getFileStream(true)) {
 			createTables(db);
 			db.beginTransaction();
-			parser.parse(in, new XmlHandler(db, idToTrack, nameToTrack, item.getResource().getEpgShift()));
+			handler = new XmlHandler(db, idToTrack, nameToTrack, item.getResource().getEpgShift());
+			parser.parse(in, handler);
 			db.setTransactionSuccessful();
 		} finally {
-			db.endTransaction();
+			if (handler != null) handler.close();
+			if (db.inTransaction()) db.endTransaction();
+			idToTrack.clear();
+			nameToTrack.clear();
 		}
 
 		Log.i("XMLTV has been successfully loaded in ", (System.currentTimeMillis() - time),
@@ -409,7 +426,7 @@ public class XmlTv implements Closeable {
 		}
 	}
 
-	private static final class XmlHandler extends DefaultHandler {
+	private static final class XmlHandler extends DefaultHandler implements Closeable {
 		private final SimpleDateFormat TIME = new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.getDefault());
 		private final long time = System.currentTimeMillis();
 		private final SQLiteDatabase db;
@@ -449,6 +466,26 @@ public class XmlTv implements Closeable {
 			int capacity = idToTrack.size() + nameToTrack.size();
 			channels = new HashMap<>(capacity);
 			channelNames = new HashMap<>(capacity);
+		}
+
+		@Override
+		public void close() {
+			closeQuietly(chStmt);
+			closeQuietly(progStmt);
+			closeQuietly(nameToIdStmt);
+			closeQuietly(nameToIconStmt);
+			channels.clear();
+			channelNames.clear();
+			names.clear();
+		}
+
+		private static void closeQuietly(SQLiteStatement stmt) {
+			if (stmt != null) {
+				try {
+					stmt.close();
+				} catch (Exception ignored) {
+				}
+			}
 		}
 
 		@Override
@@ -524,6 +561,7 @@ public class XmlTv implements Closeable {
 
 			tag = Tag.IGNORE;
 			sb.setLength(0);
+			if (sb.capacity() > 8192) sb.trimToSize();
 		}
 
 		@Override
