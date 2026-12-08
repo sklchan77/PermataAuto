@@ -33,83 +33,139 @@ class KnownProviders {
 		}
 	}
 
-	private static final String CUSTOM_PICKER_LABEL = "Custom — Type my own TV link or pick a file";
+	private static final String CUSTOM_PICKER_LABEL = "Custom — Enter my own TV link or pick a file";
 
 	private static final Preset[] FREE_TV_PRESETS = new Preset[]{
-			// By Country (lightweight regional free-to-air lists)
+			// 1. Recommended Curated HD Free-to-Air (Free-TV project — strict quality check, fewer dead links)
 			new Preset(
-					"Malaysia — Free Local TV Channels",
+					"★ Recommended: World HD Free TV (Curated, Most Reliable)",
+					"World HD Free TV",
+					"https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
+					null),
+
+			// 2. Major Free Streaming TV Networks (FAST Channels)
+			new Preset(
+					"Samsung TV Plus — Free Live Channels (Movies, News & More)",
+					"Samsung TV Plus",
+					"https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/samsungtvplus_all.m3u",
+					null),
+			new Preset(
+					"Plex Live TV — Free Global Streaming Channels",
+					"Plex Live TV",
+					"https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plexs_all.m3u",
+					null),
+			new Preset(
+					"Pluto TV — Free Movies, News & Entertainment (Some Region-Locked)",
+					"Pluto TV",
+					"https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/plutotv_all.m3u",
+					null),
+			new Preset(
+					"The Roku Channel — Free Live TV (Some Region-Locked)",
+					"The Roku Channel",
+					"https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/roku_all.m3u",
+					null),
+			new Preset(
+					"Tubi Live TV — Free News & Movies (Some Region-Locked)",
+					"Tubi Live TV",
+					"https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/tubi_all.m3u",
+					null),
+
+			// 3. By Country (Lightweight Regional Lists)
+			new Preset(
+					"Country: Malaysia — Free Local TV Channels",
 					"Malaysia Free TV",
 					"https://iptv-org.github.io/iptv/countries/my.m3u",
 					null),
 			new Preset(
-					"Singapore — Free Local TV Channels",
+					"Country: Singapore — Free Local TV Channels",
 					"Singapore Free TV",
 					"https://iptv-org.github.io/iptv/countries/sg.m3u",
 					null),
 			new Preset(
-					"Hong Kong — Free Local TV Channels",
+					"Country: Hong Kong — Free Local TV Channels",
 					"Hong Kong Free TV",
 					"https://iptv-org.github.io/iptv/countries/hk.m3u",
 					null),
 			new Preset(
-					"Indonesia — Free Local TV Channels",
+					"Country: Indonesia — Free Local TV Channels",
 					"Indonesia Free TV",
 					"https://iptv-org.github.io/iptv/countries/id.m3u",
 					null),
 			new Preset(
-					"Japan — Free Local TV Channels",
+					"Country: China — Free Local HD TV Channels",
+					"China Free TV",
+					"https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_china.m3u8",
+					null),
+			new Preset(
+					"Country: Japan — Free Local HD TV Channels",
 					"Japan Free TV",
-					"https://iptv-org.github.io/iptv/countries/jp.m3u",
+					"https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_japan.m3u8",
+					null),
+			new Preset(
+					"Country: United Kingdom — Free Local HD TV Channels",
+					"UK Free TV",
+					"https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_uk.m3u8",
+					null),
+			new Preset(
+					"Country: United States — Free Local HD TV Channels",
+					"USA Free TV",
+					"https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_usa.m3u8",
 					null),
 
-			// By Language
+			// 4. By Language
 			new Preset(
-					"Malay Language — Free TV Channels",
+					"Language: Malay — Free TV Channels",
 					"Malay Language TV",
 					"https://iptv-org.github.io/iptv/languages/msa.m3u",
 					null),
 			new Preset(
-					"Chinese Language — Free TV Channels",
+					"Language: Chinese — Free TV Channels",
 					"Chinese Language TV",
 					"https://iptv-org.github.io/iptv/languages/zho.m3u",
 					null),
 			new Preset(
-					"Tamil Language — Free TV Channels",
+					"Language: Tamil — Free TV Channels",
 					"Tamil Language TV",
 					"https://iptv-org.github.io/iptv/languages/tam.m3u",
 					null),
 			new Preset(
-					"English Language — Free TV Channels",
+					"Language: English — Free TV Channels",
 					"English Language TV",
 					"https://iptv-org.github.io/iptv/languages/eng.m3u",
 					null),
 
-			// By Topic
+			// 5. By Topic
 			new Preset(
-					"World News — Live 24/7 News Channels",
+					"Topic: World News — Live 24/7 News Channels",
 					"World News TV",
 					"https://iptv-org.github.io/iptv/categories/news.m3u",
 					null),
 			new Preset(
-					"Documentaries — Science & Nature TV",
+					"Topic: Documentaries — Science, History & Nature",
 					"Documentaries TV",
 					"https://iptv-org.github.io/iptv/categories/documentary.m3u",
 					null),
 			new Preset(
-					"Music TV — Live Music Video Channels",
+					"Topic: Music TV — Live Music Video Channels",
 					"Music TV Channels",
 					"https://iptv-org.github.io/iptv/categories/music.m3u",
 					null),
 			new Preset(
-					"Sports — Free Live Sports Channels",
+					"Topic: Sports — Free Live Sports Channels",
 					"Free Sports TV",
 					"https://iptv-org.github.io/iptv/categories/sports.m3u",
 					null),
 			new Preset(
-					"Movies — Free Live Movie Channels",
+					"Topic: Movies — Free Live Movie Channels",
 					"Free Movies TV",
 					"https://iptv-org.github.io/iptv/categories/movies.m3u",
+					null),
+
+			// 6. Complete Global Directory (Optional for Power Users)
+			new Preset(
+					"All World Channels — Complete Library (10,000+ Channels, Slower to Load)",
+					"World All Free TV (IPTV-ORG)",
+					"https://iptv-org.github.io/iptv/index.category.m3u",
 					null)
 	};
 
