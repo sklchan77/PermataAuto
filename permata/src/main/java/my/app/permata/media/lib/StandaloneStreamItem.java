@@ -24,6 +24,7 @@ import my.app.permata.media.lib.MediaLib.Item;
 import my.app.permata.media.lib.MediaLib.PlayableItem;
 import my.app.utils.async.FutureSupplier;
 import my.app.utils.log.Log;
+import my.app.utils.text.SharedTextBuilder;
 import my.app.utils.vfs.VirtualResource;
 
 /**
@@ -395,6 +396,11 @@ public class StandaloneStreamItem extends PlayableItemBase {
 		meta.putString(MediaMetadataCompat.METADATA_KEY_TITLE, name);
 		if (logo != null) meta.setImageUri(logo);
 		return super.buildMeta(meta);
+	}
+
+	@Override
+	protected String buildSubtitle(MediaMetadataCompat md, SharedTextBuilder tb) {
+		return "";
 	}
 
 	@Override
