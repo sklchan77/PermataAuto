@@ -463,4 +463,16 @@
     <string name="reseed_default_m3u">Reseed Default M3U</string>
     <string name="reseed_default_m3u_sub">Re-install Permata Default TV &amp; Radio M3U without modifying your existing sources or playlists</string>
     <string name="reseed_default_m3u_ok">Default TV &amp; Radio M3U re-installed</string>
+    <string name="favorites_export_m3u">Export favorites (.m3u)</string>
+    <string name="favorites_import_m3u">Import favorites (.m3u)</string>
+    <string name="playlist_export_m3u">Export playlist (.m3u)</string>
+    <string name="playlist_import_m3u">Import playlist (.m3u)</string>
+    <string name="playlist_import_items_m3u">Import channels (.m3u)</string>
+    <string name="export_m3u_ok">Exported %1$d items to %2$s</string>
+    <string name="export_m3u_empty">Nothing to export</string>
+    <string name="export_m3u_failed">Failed to export M3U: %1$s</string>
+    <string name="import_m3u_ok">Imported %1$d channels</string>
+    <string name="import_m3u_playlist_ok">Imported playlist "%1$s" (%2$d channels)</string>
+    <string name="import_m3u_empty">No playable channels found in M3U file</string>
+    <string name="import_m3u_failed">Failed to import M3U: %1$s</string>
 </resources>
