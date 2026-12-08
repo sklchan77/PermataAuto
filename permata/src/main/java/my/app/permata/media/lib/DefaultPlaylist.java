@@ -41,6 +41,11 @@ class DefaultPlaylist extends ItemContainer<PlayableItem> implements Playlist, P
 		playlistPrefStore = SharedPreferenceStore.create(prefs, getLib().getPrefs());
 	}
 
+	@Override
+	protected boolean useStandaloneStreams() {
+		return true;
+	}
+
 	public static DefaultPlaylist create(String id, BrowsableItem parent, int playlistId, DefaultMediaLib lib) {
 		synchronized (lib.cacheLock()) {
 			Item i = lib.getFromCache(id);
