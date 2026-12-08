@@ -1,10 +1,18 @@
 package my.app.permata.addon.tv;
 
+import android.content.Context;
+import android.content.SharedPreferences;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.MalformedURLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import my.app.permata.addon.tv.m3u.TvM3uEpgItem;
@@ -35,9 +43,16 @@ import static my.app.utils.collection.CollectionUtils.contains;
  */
 public class TvRootItem extends ItemContainer<TvM3uItem> implements TvItem {
 	public static final String ID = "TV";
+	private static final String SEED_PREFS = "permata_default_m3u_seed";
+	private static final String KEY_DEFAULT_TV_SEEDED = "default_tv_seeded_v1";
+	private static final String KEY_RESEED_TV_REQUESTED = "reseed_tv_requested";
+	private static final String KEY_DEFAULT_TV_SRC_ID = "default_tv_src_id";
+	private static final String DEFAULT_TV_ASSET = "default_m3u/permata_default_tv.m3u";
+	private static final String DEFAULT_TV_NAME = "Permata Default TV";
 	private static final Pref<IntSupplier> SOURCE_COUNTER = Pref.i("SOURCE_COUNTER", 0).withInheritance(false);
 	private static final Pref<Supplier<int[]>> SOURCE_IDS = Pref.ia("SOURCE_IDS", () -> new int[0]).withInheritance(false);
 	private final DefaultMediaLib lib;
+	private volatile boolean defaultTvChecked;
 
 	public TvRootItem(DefaultMediaLib lib) {
 		super(ID, null, null);
@@ -106,8 +121,109 @@ public class TvRootItem extends ItemContainer<TvM3uItem> implements TvItem {
 		return false;
 	}
 
+	private void ensureDefaultTvSourceSeeded() {
+		Context ctx = getLib().getContext();
+		SharedPreferences sp = ctx.getSharedPreferences(SEED_PREFS, Context.MODE_PRIVATE);
+		boolean reseedRequested = sp.getBoolean(KEY_RESEED_TV_REQUESTED, false);
+		if (defaultTvChecked && !reseedRequested) return;
+
+		synchronized (this) {
+			reseedRequested = sp.getBoolean(KEY_RESEED_TV_REQUESTED, false);
+			if (defaultTvChecked && !reseedRequested) return;
+			if (!reseedRequested && sp.getBoolean(KEY_DEFAULT_TV_SEEDED, false)) {
+				defaultTvChecked = true;
+				return;
+			}
+
+			File dir = new File(ctx.getFilesDir(), "default_m3u");
+			if (!dir.exists() && !dir.mkdirs()) {
+				Log.w("Failed to create default_m3u directory for TV source");
+				sp.edit().putBoolean(KEY_RESEED_TV_REQUESTED, false).apply();
+				return;
+			}
+			File target = new File(dir, "permata_default_tv.m3u");
+
+			try (InputStream in = ctx.getAssets().open(DEFAULT_TV_ASSET);
+				 OutputStream out = new FileOutputStream(target)) {
+				byte[] buf = new byte[8192];
+				int n;
+				while ((n = in.read(buf)) != -1) {
+					out.write(buf, 0, n);
+				}
+				out.flush();
+			} catch (Exception ex) {
+				Log.w(ex, "Default TV M3U asset not bundled or unreadable: ", DEFAULT_TV_ASSET);
+				sp.edit().putBoolean(KEY_RESEED_TV_REQUESTED, false).apply();
+				return;
+			}
+
+			if (!target.isFile() || target.length() == 0) {
+				sp.edit().putBoolean(KEY_RESEED_TV_REQUESTED, false).apply();
+				return;
+			}
+
+			int[] oldIds = getIntArrayPref(SOURCE_IDS);
+			int existingSrcId = sp.getInt(KEY_DEFAULT_TV_SRC_ID, -1);
+			if (existingSrcId <= 0 || !contains(oldIds, existingSrcId)) {
+				existingSrcId = -1;
+				for (int sid : oldIds) {
+					String m3uHostId = getStringPref(Pref.s("M3UID#" + sid));
+					if (m3uHostId != null) {
+						TvM3uFile f = new TvM3uFile(TvM3uFileSystem.getInstance().toRid(m3uHostId));
+						String url = f.getUrl();
+						if (DEFAULT_TV_NAME.equals(f.getName())
+								|| (url != null && url.endsWith("/default_m3u/permata_default_tv.m3u"))) {
+							existingSrcId = sid;
+							break;
+						}
+					}
+				}
+			}
+
+			if (existingSrcId > 0) {
+				String existingM3uId = getStringPref(Pref.s("M3UID#" + existingSrcId));
+				if (existingM3uId != null) {
+					TvM3uFile existingFile = new TvM3uFile(TvM3uFileSystem.getInstance().toRid(existingM3uId));
+					existingFile.setUrl(target.getAbsolutePath());
+					TvM3uItem.create(this, existingSrcId, existingM3uId).onSuccess(it -> {
+						if (it != null) it.refresh();
+					});
+				}
+				sp.edit()
+						.putBoolean(KEY_DEFAULT_TV_SEEDED, true)
+						.putBoolean(KEY_RESEED_TV_REQUESTED, false)
+						.putInt(KEY_DEFAULT_TV_SRC_ID, existingSrcId)
+						.apply();
+				defaultTvChecked = true;
+				Log.i("Refreshed existing default TV source in-place (srcId=", existingSrcId, ")");
+				return;
+			}
+
+			TvM3uFile m3u = TvM3uFileSystem.getInstance().createLocalFile(
+					DEFAULT_TV_NAME, target.getAbsolutePath(), true);
+			int counter = getIntPref(SOURCE_COUNTER) + 1;
+			Pref<Supplier<String>> idPref = Pref.s("M3UID#" + counter);
+			int[] newIds = Arrays.copyOf(oldIds, oldIds.length + 1);
+			newIds[oldIds.length] = counter;
+
+			try (PreferenceStore.Edit e = editPreferenceStore()) {
+				e.setIntPref(SOURCE_COUNTER, counter);
+				e.setStringPref(idPref, TvM3uFileSystem.getInstance().toId(m3u.getRid()));
+			}
+			applyIntArrayPref(SOURCE_IDS, newIds);
+			sp.edit()
+					.putBoolean(KEY_DEFAULT_TV_SEEDED, true)
+					.putBoolean(KEY_RESEED_TV_REQUESTED, false)
+					.putInt(KEY_DEFAULT_TV_SRC_ID, counter)
+					.apply();
+			defaultTvChecked = true;
+			Log.i("Seeded default TV source: ", DEFAULT_TV_NAME, " (srcId=", counter, ")");
+		}
+	}
+
 	@Override
 	protected FutureSupplier<List<Item>> listChildren() {
+		ensureDefaultTvSourceSeeded();
 		int[] ids = getIntArrayPref(SOURCE_IDS);
 		List<Integer> idList = new ArrayList<>(ids.length);
 		for (int i : ids) idList.add(i);
