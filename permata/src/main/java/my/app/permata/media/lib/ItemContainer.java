@@ -3,6 +3,7 @@ package my.app.permata.media.lib;
 import static my.app.utils.async.Async.forEach;
 import static my.app.utils.async.Completed.completed;
 import static my.app.utils.async.Completed.completedEmptyList;
+import static my.app.utils.async.Completed.completedVoid;
 
 import androidx.annotation.CallSuper;
 import androidx.annotation.NonNull;
@@ -72,7 +73,7 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 		return forEach(oldId -> {
 			if (oldId == null || oldId.isEmpty()) {
 				update.set(true);
-				return completed(null);
+				return completedVoid();
 			}
 			return lib.getItem(oldId)
 					.ifFail(err -> {
@@ -81,13 +82,16 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 					})
 					.then(c -> {
 						if ((c == null) && standalone) {
-							return StandaloneStreamItem.createFallbackFromLegacyId(lib, oldId)
+							FutureSupplier<Item> fallback = StandaloneStreamItem
+									.createFallbackFromLegacyId(lib, oldId)
+									.map(s -> (Item) s)
 									.ifFail(err -> {
 										Log.e(err, "Fallback recovery failed for legacy item: ", oldId);
 										return null;
 									});
+							return fallback;
 						}
-						return completed(c);
+						return completed((Item) c);
 					})
 					.map(c -> {
 						if (c == null) {
