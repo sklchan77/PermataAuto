@@ -64,13 +64,22 @@ public class M3uItem extends BrowsableItemBase {
 		super(id, parent, m3uFile);
 	}
 
+	private static String dedup(Map<String, String> pool, String s) {
+		if (s == null) return null;
+		String existing = pool.get(s);
+		if (existing != null) return existing;
+		pool.put(s, s);
+		return s;
+	}
+
 	private Data parse() {
 		String id = getId();
 		VirtualFile m3uFile = (VirtualFile) getResource();
 		VirtualFolder dir = m3uFile.getParent().peek();
 		Map<String, M3uGroupItem> groups = new LinkedHashMap<>();
-		List<M3uTrackItem> tracks = new ArrayList<>();
+		ArrayList<M3uTrackItem> tracks = new ArrayList<>();
 		Map<String, List<M3uTrackItem>> uriToTrack = new HashMap<>();
+		Map<String, String> stringPool = new HashMap<>(256);
 		String idPath = id.substring(getScheme().length());
 		VfsManager vfs = getLib().getVfsManager();
 
@@ -126,7 +135,7 @@ public class M3uItem extends BrowsableItemBase {
 						switch (key) {
 							case "logo-url":
 							case "url-logo":
-								logoUrlBase = trim(l.substring(off, i));
+								logoUrlBase = dedup(stringPool, trim(l.substring(off, i)));
 								break;
 							case "url-epg":
 							case "url-tvg":
@@ -135,13 +144,13 @@ public class M3uItem extends BrowsableItemBase {
 								setTvgUrl(trim(l.substring(off, i)));
 								break;
 							case "catchup":
-								catchup = trackCatchup = trim(l.substring(off, i));
+								catchup = trackCatchup = dedup(stringPool, trim(l.substring(off, i)));
 								break;
 							case "catchup-days":
-								catchupDays = trackCatchupDays = trim(l.substring(off, i));
+								catchupDays = trackCatchupDays = dedup(stringPool, trim(l.substring(off, i)));
 								break;
 							case "catchup-source":
-								catchupSource = trackCatchupSource = trim(l.substring(off, i));
+								catchupSource = trackCatchupSource = dedup(stringPool, trim(l.substring(off, i)));
 								break;
 						}
 
@@ -182,50 +191,50 @@ public class M3uItem extends BrowsableItemBase {
 						switch (key) {
 							case "logo":
 							case "tvg-logo":
-								logo = trim(l.substring(start, i));
+								logo = dedup(stringPool, trim(l.substring(start, i)));
 								break;
 							case "tvg-id":
-								tvgId = trim(l.substring(start, i));
+								tvgId = dedup(stringPool, trim(l.substring(start, i)));
 								break;
 							case "tvg-name":
 								tvgName = trim(l.substring(start, i));
 								break;
 							case "group-title":
-								group = trim(l.substring(start, i));
+								group = dedup(stringPool, trim(l.substring(start, i)));
 								break;
 							case "catchup":
-								trackCatchup = trim(l.substring(start, i));
+								trackCatchup = dedup(stringPool, trim(l.substring(start, i)));
 								break;
 							case "tvg-rec":
 							case "catchup-days":
-								trackCatchupDays = trim(l.substring(start, i));
+								trackCatchupDays = dedup(stringPool, trim(l.substring(start, i)));
 								break;
 							case "catchup-source":
-								trackCatchupSource = trim(l.substring(start, i));
+								trackCatchupSource = dedup(stringPool, trim(l.substring(start, i)));
 								break;
 						}
 					}
 				} else if (l.startsWith("#EXTGRP:")) {
-					group = trim(l.substring(8));
+					group = dedup(stringPool, trim(l.substring(8)));
 					continue;
 				} else if (l.startsWith("#PLAYLIST:")) {
 					m3uName = trim(l.substring(10));
 					continue;
 				} else if (l.startsWith("#EXTALB:")) {
-					if (first) m3uAlbum = trim(l.substring(8));
-					else album = trim(l.substring(8));
+					if (first) m3uAlbum = dedup(stringPool, trim(l.substring(8)));
+					else album = dedup(stringPool, trim(l.substring(8)));
 					continue;
 				} else if (l.startsWith("#EXTART:")) {
-					if (first) m3uArtist = trim(l.substring(8));
-					else artist = trim(l.substring(8));
+					if (first) m3uArtist = dedup(stringPool, trim(l.substring(8)));
+					else artist = dedup(stringPool, trim(l.substring(8)));
 					continue;
 				} else if (l.startsWith("#EXTGENRE:")) {
-					if (first) m3uGenre = trim(l.substring(8));
-					else genre = trim(l.substring(8));
+					if (first) m3uGenre = dedup(stringPool, trim(l.substring(8)));
+					else genre = dedup(stringPool, trim(l.substring(8)));
 					continue;
 				} else if (l.startsWith("#EXTIMG:")) {
-					if (first) cover = trim(l.substring(8));
-					else logo = trim(l.substring(8));
+					if (first) cover = dedup(stringPool, trim(l.substring(8)));
+					else logo = dedup(stringPool, trim(l.substring(8)));
 					continue;
 				} else if (l.startsWith("#EXT-X-MEDIA:")) {
 					byte t = 0;
@@ -252,7 +261,9 @@ public class M3uItem extends BrowsableItemBase {
 					if (genre == null) genre = m3uGenre;
 					if (type == 0) type = m3uType;
 					if (logo == null) logo = cover;
-					else if ((logoUrlBase != null) && !logo.contains("://")) logo = logoUrlBase + '/' + logo;
+					else if ((logoUrlBase != null) && !logo.contains("://")) logo = dedup(stringPool, logoUrlBase + '/' + logo);
+					// Avoid storing duplicate tvgName when it is identical to the channel name
+					if ((tvgName != null) && tvgName.equals(name)) tvgName = null;
 
 					if (group == null) {
 						track = createTrack(this, -1, tracks.size(), idPath, file, name, album, artist,
@@ -273,7 +284,9 @@ public class M3uItem extends BrowsableItemBase {
 						g.tracks.add(track);
 					}
 
-					CollectionUtils.compute(uriToTrack, track.getResource().getRid().toString(), (u, t) -> {
+					String ridStr = track.getResource().getRid().toString();
+					if (ridStr.equals(l)) ridStr = l;
+					CollectionUtils.compute(uriToTrack, ridStr, (u, t) -> {
 						if (t == null) return Collections.singletonList(track);
 						List<M3uTrackItem> values = new ArrayList<>(t.size() + 1);
 						values.addAll(t);
@@ -291,14 +304,20 @@ public class M3uItem extends BrowsableItemBase {
 			}
 		} catch (Exception ex) {
 			Log.e(ex, "Failed to parse m3u file: ", m3uFile);
+		} finally {
+			stringPool.clear();
 		}
 
+		tracks.trimToSize();
 		int ngroups = groups.size();
 		int ntracks = tracks.size();
 		List<Item> children = new ArrayList<>(ngroups + ntracks);
 
 		if (ngroups > 0) {
 			for (M3uGroupItem g : groups.values()) {
+				if (g.tracks instanceof ArrayList) {
+					((ArrayList<?>) g.tracks).trimToSize();
+				}
 				g.init();
 				children.add(g);
 			}
