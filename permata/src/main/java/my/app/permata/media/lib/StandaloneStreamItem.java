@@ -23,7 +23,9 @@ import my.app.permata.media.lib.MediaLib.BrowsableItem;
 import my.app.permata.media.lib.MediaLib.Item;
 import my.app.permata.media.lib.MediaLib.PlayableItem;
 import my.app.utils.async.FutureSupplier;
+import my.app.utils.function.Supplier;
 import my.app.utils.log.Log;
+import my.app.utils.net.http.HttpFileDownloader;
 import my.app.utils.text.SharedTextBuilder;
 import my.app.utils.vfs.VirtualResource;
 
@@ -377,6 +379,20 @@ public class StandaloneStreamItem extends PlayableItemBase {
 	@Override
 	public boolean isStream() {
 		return true;
+	}
+
+	@Override
+	public boolean isSeekable() {
+		return false;
+	}
+
+	@Nullable
+	@Override
+	public String getUserAgent() {
+		Supplier<String> def = HttpFileDownloader.AGENT.getDefaultValue();
+		String ua = (def != null) ? def.get() : null;
+		if ((ua != null) && !(ua = ua.trim()).isEmpty()) return ua;
+		return "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 	}
 
 	@Override
