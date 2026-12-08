@@ -475,4 +475,17 @@
     <string name="import_m3u_playlist_ok">Imported playlist "%1$s" (%2$d channels)</string>
     <string name="import_m3u_empty">No playable channels found in M3U file</string>
     <string name="import_m3u_failed">Failed to import M3U: %1$s</string>
+    <string name="stream_health_auto_check">Auto-check stream health</string>
+    <string name="stream_health_auto_check_sub">Automatically check visible IPTV &amp; Radio channels in Favorites, Playlists, and TV for live status</string>
+    <string name="stream_health_check_now">Check stream health</string>
+    <string name="stream_health_select_dead">Select confirmed dead</string>
+    <string name="stream_health_checking_all">Checking %1$d streams…</string>
+    <string name="stream_health_summary">%1$d Live • %2$d Slow/Congested • %3$d Geo-Blocked • %4$d Confirmed Dead</string>
+    <string name="stream_health_offline">Device offline or unstable network — stream check paused</string>
+    <string name="stream_health_no_streams">No network streams to check</string>
+    <string name="stream_health_no_dead">No confirmed dead streams found</string>
+    <string name="stream_health_selected_dead">Selected %1$d confirmed dead streams. Review them, then open Menu to remove.</string>
+    <string name="stream_health_select_live">Select live channels</string>
+    <string name="stream_health_no_live">No live channels detected yet. Tap "Check stream health" first.</string>
+    <string name="stream_health_selected_live">Selected %1$d live channels. Open Menu to add to Favorites, Playlist, or export.</string>
 </resources>
