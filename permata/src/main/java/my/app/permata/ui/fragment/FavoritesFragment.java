@@ -7,8 +7,11 @@ import static my.app.utils.collection.CollectionUtils.filterMap;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.view.View;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.documentfile.provider.DocumentFile;
 
 import java.io.File;
@@ -32,6 +35,8 @@ import my.app.permata.media.lib.StandaloneStreamIo;
 import my.app.permata.media.pref.FavoritesPrefs;
 import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.ui.activity.MainActivityDelegate;
+import my.app.permata.ui.activity.MainActivityPrefs;
+import my.app.permata.ui.view.MediaItemListView;
 import my.app.permata.ui.view.MediaItemWrapper;
 import my.app.permata.util.Utils;
 import my.app.utils.log.Log;
@@ -48,6 +53,10 @@ import my.app.utils.vfs.local.LocalFileSystem;
 public class FavoritesFragment extends MediaLibFragment {
 	private static final int ID_EXPORT_FAVORITES_M3U = View.generateViewId();
 	private static final int ID_IMPORT_FAVORITES_M3U = View.generateViewId();
+	private static final int ID_CHECK_STREAM_HEALTH = View.generateViewId();
+	private static final int ID_SELECT_CONFIRMED_DEAD = View.generateViewId();
+
+	private final StreamHealthUiHelper healthHelper = new StreamHealthUiHelper(this);
 
 	@Override
 	protected ListAdapter createAdapter(PermataServiceUiBinder b) {
@@ -65,6 +74,29 @@ public class FavoritesFragment extends MediaLibFragment {
 	}
 
 	@Override
+	public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+		super.onViewCreated(view, savedInstanceState);
+		getMainActivityDelegate().onSuccess(a -> {
+			View v = getView();
+			if (v instanceof MediaItemListView) {
+				healthHelper.attach((MediaItemListView) v);
+			}
+		});
+	}
+
+	@Override
+	public void onHiddenChanged(boolean hidden) {
+		super.onHiddenChanged(hidden);
+		healthHelper.onHiddenChanged(hidden);
+	}
+
+	@Override
+	public void onDestroyView() {
+		healthHelper.detach();
+		super.onDestroyView();
+	}
+
+	@Override
 	public void contributeToNavBarMenu(OverlayMenu.Builder builder) {
 		super.contributeToNavBarMenu(builder);
 		FavoritesAdapter a = getAdapter();
@@ -73,10 +105,16 @@ public class FavoritesFragment extends MediaLibFragment {
 			OverlayMenu.Builder b = builder.withSelectionHandler(this::navBarMenuItemSelected);
 			b.addItem(R.id.favorites_remove, R.drawable.favorite_filled, R.string.favorites_remove);
 			getMainActivity().addPlaylistMenu(b, completed(a.getSelectedItems()));
-		} else if (!getMainActivity().isCarActivityNotMirror()) {
+		} else {
 			OverlayMenu.Builder b = builder.withSelectionHandler(this::navBarMenuItemSelected);
-			b.addItem(ID_EXPORT_FAVORITES_M3U, R.drawable.m3u, R.string.favorites_export_m3u);
-			b.addItem(ID_IMPORT_FAVORITES_M3U, R.drawable.m3u, R.string.favorites_import_m3u);
+			if (a.hasSelectable()) {
+				b.addItem(ID_CHECK_STREAM_HEALTH, R.drawable.refresh, R.string.stream_health_check_now);
+				b.addItem(ID_SELECT_CONFIRMED_DEAD, my.app.utils.R.drawable.check_box, R.string.stream_health_select_dead);
+			}
+			if (!getMainActivity().isCarActivityNotMirror()) {
+				b.addItem(ID_EXPORT_FAVORITES_M3U, R.drawable.m3u, R.string.favorites_export_m3u);
+				b.addItem(ID_IMPORT_FAVORITES_M3U, R.drawable.m3u, R.string.favorites_import_m3u);
+			}
 		}
 	}
 
@@ -88,6 +126,12 @@ public class FavoritesFragment extends MediaLibFragment {
 					ArrayList::new));
 			discardSelection();
 			getAdapter().setParent(getAdapter().getParent());
+			return true;
+		} else if (itemId == ID_CHECK_STREAM_HEALTH) {
+			healthHelper.checkAllNow();
+			return true;
+		} else if (itemId == ID_SELECT_CONFIRMED_DEAD) {
+			healthHelper.selectConfirmedDead();
 			return true;
 		} else if (itemId == ID_EXPORT_FAVORITES_M3U) {
 			exportFavoritesM3u(getMainActivity());
@@ -252,6 +296,10 @@ public class FavoritesFragment extends MediaLibFragment {
 
 	@Override
 	public void onPreferenceChanged(PreferenceStore store, List<PreferenceStore.Pref<?>> prefs) {
+		if (prefs.contains(MainActivityPrefs.STREAM_HEALTH_AUTO_CHECK)) {
+			healthHelper.onAutoCheckPrefChanged(store.getBooleanPref(MainActivityPrefs.STREAM_HEALTH_AUTO_CHECK));
+			return;
+		}
 		FavoritesAdapter a = getAdapter();
 		if (!a.isCallbackCall() && prefs.contains(FavoritesPrefs.FAVORITES)) a.reload();
 		else super.onPreferenceChanged(store, prefs);
@@ -261,6 +309,12 @@ public class FavoritesFragment extends MediaLibFragment {
 
 		FavoritesAdapter(MainActivityDelegate activity, BrowsableItem parent) {
 			super(activity, parent);
+		}
+
+		@Override
+		protected void setChildren(List<? extends Item> children) {
+			super.setChildren(children);
+			healthHelper.onListUpdated();
 		}
 
 		@Override
