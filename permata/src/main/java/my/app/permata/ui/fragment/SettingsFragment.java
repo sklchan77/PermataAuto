@@ -66,6 +66,7 @@ import my.app.permata.addon.AddonManager;
 import my.app.permata.addon.PermataAddon;
 import my.app.permata.addon.SubGenAddon;
 import my.app.permata.media.lib.MediaLib;
+import my.app.permata.media.lib.StreamHealthChecker;
 import my.app.permata.media.pref.BrowsableItemPrefs;
 import my.app.permata.media.pref.MediaLibPrefs;
 import my.app.permata.media.pref.MediaPrefs;
@@ -251,6 +252,10 @@ public class SettingsFragment extends MainActivityFragment
 			if (prefs.contains(MainActivityPrefs.RESEED_DEFAULT_M3U)
 					&& store.getBooleanPref(MainActivityPrefs.RESEED_DEFAULT_M3U)) {
 				reseedDefaultM3u(a);
+			}
+			if (prefs.contains(MainActivityPrefs.STREAM_HEALTH_AUTO_CHECK)
+					&& !store.getBooleanPref(MainActivityPrefs.STREAM_HEALTH_AUTO_CHECK)) {
+				StreamHealthChecker.getInstance().cancelAll();
 			}
 		});
 	}
@@ -718,6 +723,12 @@ public class SettingsFragment extends MainActivityFragment
 		addAddons(set);
 
 		sub1 = set.subSet(o -> o.title = R.string.other);
+		sub1.addBooleanPref(o -> {
+			o.store = a.getPrefs();
+			o.pref = MainActivityPrefs.STREAM_HEALTH_AUTO_CHECK;
+			o.title = R.string.stream_health_auto_check;
+			o.subtitle = R.string.stream_health_auto_check_sub;
+		});
 		sub1.addBooleanPref(o -> {
 			o.store = a.getPrefs();
 			o.pref = MainActivityPrefs.RESEED_DEFAULT_M3U;
