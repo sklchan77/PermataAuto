@@ -127,6 +127,7 @@ public class DefaultMediaLib extends BasicEventBroadcaster<PreferenceStore.Liste
 				case M3uItem.SCHEME -> M3uItem.create(this, id);
 				case M3uGroupItem.SCHEME -> M3uGroupItem.create(this, id);
 				case M3uTrackItem.SCHEME -> M3uTrackItem.create(this, id);
+				case StandaloneStreamItem.SCHEME -> StandaloneStreamItem.create(this, id);
 				case DefaultFavorites.SCHEME -> getFavorites().getItem(id);
 				case DefaultPlaylists.SCHEME -> getPlaylists().getItem(id);
 				default -> ifNull(AddonManager.get().getItem(this, scheme, id), completedNull());
