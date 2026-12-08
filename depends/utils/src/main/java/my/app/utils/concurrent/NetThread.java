@@ -16,6 +16,8 @@ import static my.app.utils.misc.Assert.assertSame;
  * @author sklchan77
  */
 public class NetThread extends PooledThread {
+	private static final int MIN_BUFFER_SIZE = 4 * 1024;
+	private static final int MAX_BUFFER_SIZE = 64 * 1024;
 	public static final int READ_BUFFER_SIZE;
 	public static final int WRITE_BUFFER_SIZE;
 	public static final int SSL_READ_BUFFER_SIZE;
@@ -26,10 +28,10 @@ public class NetThread extends PooledThread {
 	private ByteBuffer sslWriteBuffer;
 
 	static {
-		int r = 4096;
-		int w = 4096;
-		int sr = 16921;
-		int sw = 16921;
+		int r = 16 * 1024;
+		int w = 16 * 1024;
+		int sr = 33842;
+		int sw = 33842;
 
 		try (Socket s = new Socket()) {
 			r = s.getReceiveBufferSize();
@@ -38,10 +40,19 @@ public class NetThread extends PooledThread {
 			Log.e(ex, "Failed to get socket buffer size");
 		}
 
+		// Modern Android kernels (Android 12+) often report 4-6 MB default TCP autotuning
+		// socket buffers. Clamping to 64 KB prevents allocating ~16 MB of non-movable direct
+		// ByteBuffers per NetThread (which rapidly exhausts the ART heap under concurrent HTTPS).
+		r = Math.max(MIN_BUFFER_SIZE, Math.min(r, MAX_BUFFER_SIZE));
+		w = Math.max(MIN_BUFFER_SIZE, Math.min(w, MAX_BUFFER_SIZE));
+
 		try {
 			int s = SecurityUtils.createClientSslEngine("localhost", 80).getSession().getPacketBufferSize();
-			sr = Math.max(s, (r / s) * s);
-			sw = Math.max(s, (w / s) * s);
+			// Ensure at least 2 full TLS records fit so SslChannelImpl retains incomplete packets safely,
+			// while staying bounded around ~50-66 KB instead of multi-megabyte allocations.
+			int minSsl = s * 2;
+			sr = Math.max(minSsl, (r / s) * s);
+			sw = Math.max(minSsl, (w / s) * s);
 		} catch (Throwable ex) {
 			Log.e(ex, "Failed to get SSL buffer size");
 		}
