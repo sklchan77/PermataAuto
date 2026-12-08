@@ -6,13 +6,13 @@ import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -24,30 +24,29 @@ import my.app.utils.log.Log;
 import my.app.utils.net.http.HttpFileDownloader;
 
 /**
- * World-class adaptive IPTV protocol, header, redirect, and payload negotiator
- * shared across {@code ExoPlayerEngine} and {@code VlcEngine}.
+ * Adaptive IPTV protocol, header, redirect, deep-HLS verification, and engine-routing
+ * negotiator shared across {@code ExoPlayerEngine} and {@code VlcEngine}.
  *
- * Capabilities:
- * - Parses Kodi/VLC inline pipe headers ({@code url|User-Agent=...&Referer=...&Origin=...&Cookie=...})
- *   and explicit per-URL {@code #EXTVLCOPT} / {@code #KODIPROP} headers.
- * - Routes non-ExoPlayer protocols (RTMP/RTMPS/UDP/RTP/MMS/MMSH/SMB/FTP) cleanly to LibVLC.
- * - Detects plain-HTTP custom-port IPTV relays that benefit from HTTP/1.1 + Cookie persistence.
- * - On HTTP 401/403/406/451 or HTTP/2 protocol failures, negotiates off-main-thread across
- *   6 battle-tested IPTV client profiles (Browser Chrome, VLC+Referer, Lavf/FFmpeg+SelfRef,
- *   ExoMedia/Android STB+Origin, IPTVSmarters Minimal, Dalvik Android) with cross-protocol
- *   redirect tracking, Set-Cookie capture, HTML false-200 rejection, and container sniffing.
- * - Caches the winning profile, HTTP/1.1 preference, tolerant-HLS flag, and cookies per
- *   {@code host:port} so subsequent channels on the same server start on try #1.
+ * Key guarantees:
+ * - Separates clean User-Agent-only profiles from Referer/Origin profiles so servers that
+ *   reject synthetic Referers succeed cleanly.
+ * - Deeply verifies HLS manifests (master playlist -> child media playlist -> first media
+ *   segment) before crowning a winning profile, preventing false-200 wins when segments 403.
+ * - Preserves fresh redirect tokens by returning the original URL when a redirect URL carries
+ *   single-use token parameters.
+ * - Caches per-host winning profile, HTTP/1.1 preference, tolerant-HLS flag, and {@code preferVlc}
+ *   codec-incompatibility routing so subsequent channel switches start instantaneously.
  */
 public final class IptvStreamProfile {
 
 	public static final int PROFILE_BROWSER_CHROME = 0;
-	public static final int PROFILE_VLC_REFERER = 1;
-	public static final int PROFILE_LAVF_SELF_REFERER = 2;
-	public static final int PROFILE_EXOMEDIA_STB = 3;
-	public static final int PROFILE_IPTV_SMARTERS = 4;
-	public static final int PROFILE_DALVIK_ANDROID = 5;
-	public static final int PROFILE_COUNT = 6;
+	public static final int PROFILE_VLC_CLEAN = 1;
+	public static final int PROFILE_LAVF_CLEAN = 2;
+	public static final int PROFILE_VLC_REFERER = 3;
+	public static final int PROFILE_EXOMEDIA_STB = 4;
+	public static final int PROFILE_IPTV_SMARTERS = 5;
+	public static final int PROFILE_DALVIK_ANDROID = 6;
+	public static final int PROFILE_BROWSER_REFERER = 7;
 
 	public static final String MIME_HLS = "application/x-mpegURL";
 	public static final String MIME_DASH = "application/dash+xml";
@@ -68,6 +67,7 @@ public final class IptvStreamProfile {
 	private static final int PROBE_CONNECT_TIMEOUT_MS = 2500;
 	private static final int PROBE_READ_TIMEOUT_MS = 3500;
 	private static final int MAX_REDIRECTS = 6;
+	private static final int MAX_PLAYLIST_SNIFF_BYTES = 8192;
 
 	private static final ConcurrentHashMap<String, HostPolicy> HOST_CACHE = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, Map<String, String>> EXPLICIT_URL_HEADERS = new ConcurrentHashMap<>();
@@ -92,14 +92,16 @@ public final class IptvStreamProfile {
 		public final int profileIndex;
 		public final boolean preferHttp11;
 		public final boolean needsTolerantHls;
+		public final boolean preferVlc;
 		@Nullable public final String cookie;
 		public final long updatedAtMs;
 
 		HostPolicy(int profileIndex, boolean preferHttp11, boolean needsTolerantHls,
-				   @Nullable String cookie, long updatedAtMs) {
+				   boolean preferVlc, @Nullable String cookie, long updatedAtMs) {
 			this.profileIndex = profileIndex;
 			this.preferHttp11 = preferHttp11;
 			this.needsTolerantHls = needsTolerantHls;
+			this.preferVlc = preferVlc;
 			this.cookie = cookie;
 			this.updatedAtMs = updatedAtMs;
 		}
@@ -136,20 +138,12 @@ public final class IptvStreamProfile {
 		return (ua != null && !(ua = ua.trim()).isEmpty()) ? ua : FALLBACK_BROWSER_UA;
 	}
 
-	/**
-	 * Strips any Kodi/VLC {@code |Header=Value&...} suffix so the returned URL is RFC-valid
-	 * for {@code URI}/{@code Rid} storage and VFS resolution.
-	 */
 	@NonNull
 	public static String stripPipeHeaders(@NonNull String rawUrl) {
 		int pipe = rawUrl.indexOf('|');
 		return (pipe > 0) ? rawUrl.substring(0, pipe).trim() : rawUrl.trim();
 	}
 
-	/**
-	 * Registers explicit headers (e.g., from {@code #EXTVLCOPT}, {@code #KODIPROP}, or pipe syntax)
-	 * for a stream URL so both ExoPlayer and LibVLC automatically apply them during playback.
-	 */
 	public static void registerExplicitHeaders(@NonNull String rawOrCleanUrl,
 											   @Nullable Map<String, String> headers) {
 		if (headers == null || headers.isEmpty()) return;
@@ -219,9 +213,6 @@ public final class IptvStreamProfile {
 		}
 	}
 
-	/**
-	 * Returns true for protocols that LibVLC handles natively and ExoPlayer does not.
-	 */
 	public static boolean isVlcPreferredProtocol(@Nullable Uri uri) {
 		if (uri == null) return false;
 		String s = uri.getScheme();
@@ -247,11 +238,6 @@ public final class IptvStreamProfile {
 		return s != null && ("http".equalsIgnoreCase(s) || "https".equalsIgnoreCase(s));
 	}
 
-	/**
-	 * Plain-HTTP custom-port relays (e.g. :8000, :8080, :25461, :8880, :98) frequently rely on
-	 * HTTP/1.1 connection semantics, session cookies, and cross-protocol redirects where
-	 * DefaultHttpDataSource + CookieManager is far more compatible than Cronet.
-	 */
 	public static boolean shouldPreferHttp11(@Nullable Uri uri) {
 		if (uri == null) return false;
 		HostPolicy policy = getHostPolicy(uri);
@@ -267,6 +253,11 @@ public final class IptvStreamProfile {
 	public static boolean hostNeedsTolerantHls(@Nullable Uri uri) {
 		HostPolicy policy = getHostPolicy(uri);
 		return policy != null && policy.needsTolerantHls;
+	}
+
+	public static boolean hostPrefersVlc(@Nullable Uri uri) {
+		HostPolicy policy = getHostPolicy(uri);
+		return policy != null && policy.preferVlc;
 	}
 
 	@Nullable
@@ -288,8 +279,9 @@ public final class IptvStreamProfile {
 		HostPolicy old = getHostPolicy(uri);
 		int prof = (old != null) ? old.profileIndex : PROFILE_BROWSER_CHROME;
 		boolean tolHls = (old != null) && old.needsTolerantHls;
+		boolean prefVlc = (old != null) && old.preferVlc;
 		String cookie = (old != null) ? old.cookie : null;
-		putHostPolicy(key, new HostPolicy(prof, true, tolHls, cookie, SystemClock.elapsedRealtime()));
+		putHostPolicy(key, new HostPolicy(prof, true, tolHls, prefVlc, cookie, SystemClock.elapsedRealtime()));
 	}
 
 	public static void markHostNeedsTolerantHls(@Nullable Uri uri) {
@@ -298,8 +290,21 @@ public final class IptvStreamProfile {
 		HostPolicy old = getHostPolicy(uri);
 		int prof = (old != null) ? old.profileIndex : PROFILE_BROWSER_CHROME;
 		boolean http11 = (old != null) && old.preferHttp11;
+		boolean prefVlc = (old != null) && old.preferVlc;
 		String cookie = (old != null) ? old.cookie : null;
-		putHostPolicy(key, new HostPolicy(prof, http11, true, cookie, SystemClock.elapsedRealtime()));
+		putHostPolicy(key, new HostPolicy(prof, http11, true, prefVlc, cookie, SystemClock.elapsedRealtime()));
+	}
+
+	public static void markHostPrefersVlc(@Nullable Uri uri) {
+		String key = hostKey(uri);
+		if (key == null) return;
+		HostPolicy old = getHostPolicy(uri);
+		int prof = (old != null) ? old.profileIndex : PROFILE_BROWSER_CHROME;
+		boolean http11 = (old != null) && old.preferHttp11;
+		boolean tolHls = (old != null) && old.needsTolerantHls;
+		String cookie = (old != null) ? old.cookie : null;
+		putHostPolicy(key, new HostPolicy(prof, http11, tolHls, true, cookie, SystemClock.elapsedRealtime()));
+		Log.i("[IPTV_PROBE] Cached preferVlc=true for host: ", key);
 	}
 
 	public static void cacheWinningProfile(@Nullable Uri uri, int profileIndex,
@@ -308,9 +313,10 @@ public final class IptvStreamProfile {
 		if (key == null) return;
 		HostPolicy old = getHostPolicy(uri);
 		boolean tolHls = (old != null) && old.needsTolerantHls;
+		boolean prefVlc = (old != null) && old.preferVlc;
 		String mergedCookie = (cookie != null && !cookie.isEmpty())
 				? cookie : ((old != null) ? old.cookie : null);
-		putHostPolicy(key, new HostPolicy(profileIndex, preferHttp11, tolHls,
+		putHostPolicy(key, new HostPolicy(profileIndex, preferHttp11, tolHls, prefVlc,
 				mergedCookie, SystemClock.elapsedRealtime()));
 	}
 
@@ -332,16 +338,18 @@ public final class IptvStreamProfile {
 		String origin = extractOrigin(cleanUrl);
 
 		switch (profileIndex) {
+			case PROFILE_VLC_CLEAN:
+				h.put("User-Agent", UA_VLC);
+				h.put("Accept", "*/*");
+				break;
+			case PROFILE_LAVF_CLEAN:
+				h.put("User-Agent", UA_LAVF);
+				h.put("Accept", "*/*");
+				break;
 			case PROFILE_VLC_REFERER:
 				h.put("User-Agent", UA_VLC);
 				h.put("Accept", "*/*");
 				if (origin != null) h.put("Referer", origin + "/");
-				break;
-			case PROFILE_LAVF_SELF_REFERER:
-				h.put("User-Agent", UA_LAVF);
-				h.put("Accept", "*/*");
-				h.put("Referer", cleanUrl);
-				if (origin != null) h.put("Origin", origin);
 				break;
 			case PROFILE_EXOMEDIA_STB:
 				h.put("User-Agent", UA_EXOMEDIA);
@@ -358,6 +366,15 @@ public final class IptvStreamProfile {
 			case PROFILE_DALVIK_ANDROID:
 				h.put("User-Agent", UA_DALVIK);
 				h.put("Accept", "*/*");
+				break;
+			case PROFILE_BROWSER_REFERER:
+				h.put("User-Agent", FALLBACK_BROWSER_UA);
+				h.put("Accept", "*/*");
+				h.put("Accept-Language", "en-US,en;q=0.9");
+				if (origin != null) {
+					h.put("Referer", origin + "/");
+					h.put("Origin", origin);
+				}
 				break;
 			case PROFILE_BROWSER_CHROME:
 			default:
@@ -378,7 +395,6 @@ public final class IptvStreamProfile {
 				String k = canonicalHeaderName(e.getKey());
 				String v = (e.getValue() != null) ? e.getValue().trim() : "";
 				if (!k.isEmpty() && !v.isEmpty()) {
-					// Explicit M3U headers override defaults on Profile 0, and non-UA headers always apply
 					if (profileIndex == PROFILE_BROWSER_CHROME || !"User-Agent".equalsIgnoreCase(k)) {
 						h.put(k, v);
 					}
@@ -389,9 +405,6 @@ public final class IptvStreamProfile {
 		return h;
 	}
 
-	/**
-	 * Builds the initial header set for a stream using any learned host policy + explicit M3U headers.
-	 */
 	@NonNull
 	public static Map<String, String> resolveInitialHeaders(
 			@NonNull ParsedRequest req,
@@ -403,9 +416,8 @@ public final class IptvStreamProfile {
 	}
 
 	/**
-	 * Runs off-main-thread adaptive HTTP/1.1 negotiation across all IPTV client profiles.
-	 * Follows cross-protocol redirects, captures Set-Cookie session tokens, rejects HTML error
-	 * pages, and sniffs the true stream container/playlist format.
+	 * Runs off-main-thread adaptive HTTP/1.1 negotiation across 8 IPTV profiles with
+	 * deep HLS child-playlist & segment verification.
 	 */
 	@NonNull
 	public static NegotiationResult negotiate(
@@ -417,11 +429,13 @@ public final class IptvStreamProfile {
 		boolean firstStatus = true;
 
 		int[] order = new int[]{
+				PROFILE_VLC_CLEAN,
+				PROFILE_LAVF_CLEAN,
 				PROFILE_VLC_REFERER,
 				PROFILE_EXOMEDIA_STB,
-				PROFILE_LAVF_SELF_REFERER,
 				PROFILE_IPTV_SMARTERS,
 				PROFILE_DALVIK_ANDROID,
+				PROFILE_BROWSER_REFERER,
 				PROFILE_BROWSER_CHROME
 		};
 
@@ -429,7 +443,7 @@ public final class IptvStreamProfile {
 			if (prof == failedProfileIndex) continue;
 			Map<String, String> headers = buildHeadersForProfile(
 					prof, req.cleanUrl, itemUserAgent, req.explicitHeaders, null);
-			ProbeOutcome out = probeSingleProfile(req.cleanUrl, headers);
+			ProbeOutcome out = probeSingleProfileDeep(req.cleanUrl, headers);
 
 			if (!firstStatus) summary.append(", ");
 			firstStatus = false;
@@ -440,16 +454,16 @@ public final class IptvStreamProfile {
 					headers = new LinkedHashMap<>(headers);
 					headers.put("Cookie", out.capturedCookie);
 				}
-				Uri resolvedUri = Uri.parse(out.finalUrl);
+				Uri finalUri = Uri.parse(out.finalUrl);
+				// Avoid passing single-use tokenized redirect URLs that were already touched by the probe
+				Uri playUri = looksLikeTokenizedRedirect(req.cleanUrl, out.finalUrl) ? req.cleanUri : finalUri;
 				cacheWinningProfile(req.cleanUri, prof, true, out.capturedCookie);
-				cacheWinningProfile(resolvedUri, prof, true, out.capturedCookie);
-				if (MIME_HLS.equals(out.detectedMime)) {
-					markHostNeedsTolerantHls(resolvedUri);
-				}
+				cacheWinningProfile(finalUri, prof, true, out.capturedCookie);
 				summary.append("] -> WIN=P").append(prof)
+						.append(", ua=").append(headers.get("User-Agent"))
 						.append(", mime=").append(out.detectedMime != null ? out.detectedMime : "auto");
 				Log.i("[IPTV_PROBE] Negotiated ", req.cleanUrl, " | ", summary.toString());
-				return new NegotiationResult(true, prof, resolvedUri, out.detectedMime,
+				return new NegotiationResult(true, prof, playUri, out.detectedMime,
 						headers, true, out.preferVlc, summary.toString());
 			}
 		}
@@ -460,10 +474,6 @@ public final class IptvStreamProfile {
 				Collections.emptyMap(), true, false, summary.toString());
 	}
 
-	/**
-	 * Lightweight single-request payload sniffer for extensionless streams (e.g. Xtream/shorteners)
-	 * when ExoPlayer throws {@code UnrecognizedInputFormatException}.
-	 */
 	@NonNull
 	public static NegotiationResult sniffFormat(
 			@NonNull ParsedRequest req,
@@ -473,18 +483,47 @@ public final class IptvStreamProfile {
 		String cookie = (policy != null) ? policy.cookie : null;
 		Map<String, String> headers = buildHeadersForProfile(
 				prof, req.cleanUrl, itemUserAgent, req.explicitHeaders, cookie);
-		ProbeOutcome out = probeSingleProfile(req.cleanUrl, headers);
+		ProbeOutcome out = probeSingleProfileDeep(req.cleanUrl, headers);
 		if (out.accepted) {
 			if (out.capturedCookie != null && !out.capturedCookie.isEmpty()) {
 				headers = new LinkedHashMap<>(headers);
 				headers.put("Cookie", out.capturedCookie);
 			}
-			Uri resolvedUri = Uri.parse(out.finalUrl);
-			return new NegotiationResult(true, prof, resolvedUri, out.detectedMime,
+			Uri finalUri = Uri.parse(out.finalUrl);
+			Uri playUri = looksLikeTokenizedRedirect(req.cleanUrl, out.finalUrl) ? req.cleanUri : finalUri;
+			return new NegotiationResult(true, prof, playUri, out.detectedMime,
 					headers, true, out.preferVlc, "sniff=" + out.statusLabel + ",mime=" + out.detectedMime);
 		}
 		return new NegotiationResult(false, prof, req.cleanUri, null,
 				headers, true, false, "sniff_fail=" + out.statusLabel);
+	}
+
+	private static boolean looksLikeTokenizedRedirect(@NonNull String originalUrl, @NonNull String finalUrl) {
+		if (originalUrl.equals(finalUrl)) return false;
+		String low = finalUrl.toLowerCase(Locale.ROOT);
+		return low.contains("token=") || low.contains("sig=") || low.contains("auth=")
+				|| low.contains("exp=") || low.contains("expires=") || low.contains("key=")
+				|| low.contains("hash=") || low.contains("hdnts=") || low.contains("session=")
+				|| low.contains("md5=") || low.contains("st=");
+	}
+
+	private static final class FetchResult {
+		final int statusCode;
+		@NonNull final String statusLabel;
+		@NonNull final String finalUrl;
+		@Nullable final String contentType;
+		@NonNull final byte[] body;
+		final int bodyLen;
+
+		FetchResult(int statusCode, @NonNull String statusLabel, @NonNull String finalUrl,
+					@Nullable String contentType, @NonNull byte[] body, int bodyLen) {
+			this.statusCode = statusCode;
+			this.statusLabel = statusLabel;
+			this.finalUrl = finalUrl;
+			this.contentType = contentType;
+			this.body = body;
+			this.bodyLen = bodyLen;
+		}
 	}
 
 	private static final class ProbeOutcome {
@@ -507,15 +546,83 @@ public final class IptvStreamProfile {
 	}
 
 	@NonNull
-	private static ProbeOutcome probeSingleProfile(@NonNull String startUrl,
-												   @NonNull Map<String, String> headers) {
-		String currentUrl = startUrl;
+	private static ProbeOutcome probeSingleProfileDeep(@NonNull String startUrl,
+													   @NonNull Map<String, String> headers) {
 		Map<String, String> cookies = new LinkedHashMap<>();
 		String existingCookie = headers.get("Cookie");
 		if (existingCookie != null && !existingCookie.isEmpty()) {
 			mergeCookieString(existingCookie, cookies);
 		}
 
+		FetchResult top = fetchHead(startUrl, headers, cookies, MAX_PLAYLIST_SNIFF_BYTES);
+		if (top.statusCode < 200 || top.statusCode >= 300) {
+			return new ProbeOutcome(false, top.statusLabel, top.finalUrl, null, null, false);
+		}
+
+		String headText = (top.bodyLen > 0) ? new String(top.body, 0, top.bodyLen, StandardCharsets.UTF_8) : "";
+		if (isHtmlErrorBody(headText)) {
+			return new ProbeOutcome(false, top.statusCode + "(html)", top.finalUrl, null, null, false);
+		}
+
+		String sniffedMime = sniffMimeType(top.finalUrl, top.contentType, top.body, top.bodyLen, headText);
+		boolean preferVlc = isFlvPayload(top.contentType, top.body, top.bodyLen);
+
+		// Deep HLS verification: ensure child media playlist AND first segment do not 403/404
+		if (MIME_HLS.equals(sniffedMime) && headText.trim().startsWith("#EXTM3U")) {
+			String label = String.valueOf(top.statusCode);
+			String playlistText = headText;
+			String playlistBaseUrl = top.finalUrl;
+
+			// Step 1: If master playlist (#EXT-X-STREAM-INF), verify first child playlist
+			if (playlistText.contains("#EXT-X-STREAM-INF")) {
+				String childRel = extractFirstPlaylistUri(playlistText);
+				if (childRel != null) {
+					String childUrl = resolveRelativeUrl(playlistBaseUrl, childRel);
+					if (childUrl != null) {
+						FetchResult child = fetchHead(childUrl, headers, cookies, MAX_PLAYLIST_SNIFF_BYTES);
+						label += "->child:" + child.statusLabel;
+						if (child.statusCode < 200 || child.statusCode >= 300) {
+							return new ProbeOutcome(false, label, top.finalUrl, sniffedMime, null, false);
+						}
+						String childText = (child.bodyLen > 0)
+								? new String(child.body, 0, child.bodyLen, StandardCharsets.UTF_8) : "";
+						if (isHtmlErrorBody(childText)) {
+							return new ProbeOutcome(false, label + "(html)", top.finalUrl, sniffedMime, null, false);
+						}
+						playlistText = childText;
+						playlistBaseUrl = child.finalUrl;
+					}
+				}
+			}
+
+			// Step 2: Verify first media segment inside media playlist returns 200/206
+			String segRel = extractFirstPlaylistUri(playlistText);
+			if (segRel != null) {
+				String segUrl = resolveRelativeUrl(playlistBaseUrl, segRel);
+				if (segUrl != null) {
+					FetchResult seg = fetchHead(segUrl, headers, cookies, 64);
+					label += "->seg:" + seg.statusLabel;
+					if (seg.statusCode < 200 || seg.statusCode >= 300) {
+						return new ProbeOutcome(false, label, top.finalUrl, sniffedMime, null, false);
+					}
+				}
+			}
+
+			String cookieStr = cookies.isEmpty() ? null : buildCookieHeader(cookies);
+			return new ProbeOutcome(true, label, top.finalUrl, sniffedMime, cookieStr, preferVlc);
+		}
+
+		String cookieStr = cookies.isEmpty() ? null : buildCookieHeader(cookies);
+		return new ProbeOutcome(true, String.valueOf(top.statusCode), top.finalUrl,
+				sniffedMime, cookieStr, preferVlc);
+	}
+
+	@NonNull
+	private static FetchResult fetchHead(@NonNull String startUrl,
+										 @NonNull Map<String, String> headers,
+										 @NonNull Map<String, String> cookies,
+										 int maxBytes) {
+		String currentUrl = startUrl;
 		for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
 			HttpURLConnection conn = null;
 			try {
@@ -543,7 +650,7 @@ public final class IptvStreamProfile {
 					String loc = conn.getHeaderField("Location");
 					conn.disconnect();
 					if (loc == null || loc.trim().isEmpty()) {
-						return new ProbeOutcome(false, code + "(no-loc)", currentUrl, null, null, false);
+						return new FetchResult(code, code + "(no-loc)", currentUrl, null, new byte[0], 0);
 					}
 					currentUrl = new URL(url, loc.trim()).toString();
 					continue;
@@ -551,46 +658,80 @@ public final class IptvStreamProfile {
 
 				if (code >= 200 && code < 300) {
 					String contentType = conn.getContentType();
-					byte[] buf = new byte[512];
-					int read = 0;
+					boolean likelyBinary = isLikelyBinaryMedia(currentUrl, contentType);
+					int targetRead = likelyBinary ? Math.min(maxBytes, 188) : maxBytes;
+					ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(targetRead, 2048));
+					byte[] tmp = new byte[Math.min(targetRead, 1024)];
 					try (InputStream in = conn.getInputStream()) {
-						int n;
-						while (read < buf.length && (n = in.read(buf, read, buf.length - read)) > 0) {
-							read += n;
-							// Stop immediately once we have enough to classify live pipe
-							if (read >= 188) break;
+						int total = 0;
+						while (total < targetRead) {
+							int want = Math.min(tmp.length, targetRead - total);
+							int n = in.read(tmp, 0, want);
+							if (n <= 0) break;
+							baos.write(tmp, 0, n);
+							total += n;
+							// If binary MPEG-TS / audio pipe, stop as soon as we have initial bytes
+							if (total >= 16 && (tmp[0] == 0x47 || likelyBinary)) {
+								break;
+							}
 						}
 					} catch (Exception ignored) {
 					} finally {
 						conn.disconnect();
 					}
-
-					String headText = (read > 0) ? new String(buf, 0, read, StandardCharsets.UTF_8) : "";
-					String headLower = headText.trim().toLowerCase(Locale.ROOT);
-					if (headLower.startsWith("<!doctype html") || headLower.startsWith("<html")
-							|| headLower.startsWith("<head") || headLower.contains("<title>403")
-							|| headLower.contains("<title>404") || headLower.contains("access denied")) {
-						return new ProbeOutcome(false, code + "(html)", currentUrl, null, null, false);
-					}
-
-					String sniffedMime = sniffMimeType(currentUrl, contentType, buf, read, headText);
-					boolean preferVlc = isFlvPayload(contentType, buf, read);
-					String cookieStr = cookies.isEmpty() ? null : buildCookieHeader(cookies);
-					return new ProbeOutcome(true, String.valueOf(code), currentUrl,
-							sniffedMime, cookieStr, preferVlc);
+					byte[] data = baos.toByteArray();
+					return new FetchResult(code, String.valueOf(code), currentUrl, contentType, data, data.length);
 				}
 
 				conn.disconnect();
-				return new ProbeOutcome(false, String.valueOf(code), currentUrl, null, null, false);
+				return new FetchResult(code, String.valueOf(code), currentUrl, null, new byte[0], 0);
 			} catch (Exception ex) {
 				if (conn != null) {
 					try { conn.disconnect(); } catch (Exception ignored) {}
 				}
-				return new ProbeOutcome(false, ex.getClass().getSimpleName(), currentUrl, null, null, false);
+				return new FetchResult(-1, ex.getClass().getSimpleName(), currentUrl, null, new byte[0], 0);
 			}
 		}
+		return new FetchResult(-1, "redirect-loop", currentUrl, null, new byte[0], 0);
+	}
 
-		return new ProbeOutcome(false, "redirect-loop", currentUrl, null, null, false);
+	private static boolean isLikelyBinaryMedia(@NonNull String url, @Nullable String contentType) {
+		String ct = (contentType != null) ? contentType.toLowerCase(Locale.ROOT) : "";
+		if (ct.startsWith("video/") || ct.startsWith("audio/") || ct.contains("octet-stream")) {
+			return !ct.contains("mpegurl");
+		}
+		String low = url.toLowerCase(Locale.ROOT);
+		int q = low.indexOf('?');
+		String path = (q > 0) ? low.substring(0, q) : low;
+		return path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4")
+				|| path.endsWith(".aac") || path.endsWith(".mp3") || path.endsWith(".flv");
+	}
+
+	private static boolean isHtmlErrorBody(@NonNull String headText) {
+		String headLower = headText.trim().toLowerCase(Locale.ROOT);
+		return headLower.startsWith("<!doctype html") || headLower.startsWith("<html")
+				|| headLower.startsWith("<head") || headLower.contains("<title>403")
+				|| headLower.contains("<title>404") || headLower.contains("access denied");
+	}
+
+	@Nullable
+	private static String extractFirstPlaylistUri(@NonNull String m3u8Text) {
+		String[] lines = m3u8Text.split("\\r?\\n");
+		for (String raw : lines) {
+			String line = raw.trim();
+			if (line.isEmpty() || line.startsWith("#")) continue;
+			return line;
+		}
+		return null;
+	}
+
+	@Nullable
+	private static String resolveRelativeUrl(@NonNull String baseUrl, @NonNull String rel) {
+		try {
+			return new URL(new URL(baseUrl), rel).toString();
+		} catch (Exception ex) {
+			return null;
+		}
 	}
 
 	@Nullable
