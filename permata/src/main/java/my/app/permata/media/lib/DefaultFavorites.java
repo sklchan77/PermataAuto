@@ -18,7 +18,6 @@ import my.app.permata.media.lib.MediaLib.Item;
 import my.app.permata.media.lib.MediaLib.PlayableItem;
 import my.app.permata.media.pref.FavoritesPrefs;
 import my.app.utils.async.FutureSupplier;
-import my.app.utils.collection.CollectionUtils;
 import my.app.utils.pref.PreferenceStore;
 import my.app.utils.pref.SharedPreferenceStore;
 
@@ -37,6 +36,11 @@ class DefaultFavorites extends ItemContainer<PlayableItem> implements Favorites,
 		this.lib = lib;
 		SharedPreferences prefs = lib.getContext().getSharedPreferences("favorites", Context.MODE_PRIVATE);
 		favoritesPrefStore = SharedPreferenceStore.create(prefs, getLib().getPrefs());
+	}
+
+	@Override
+	protected boolean useStandaloneStreams() {
+		return true;
 	}
 
 	@NonNull
@@ -96,9 +100,17 @@ class DefaultFavorites extends ItemContainer<PlayableItem> implements Favorites,
 
 	@Override
 	public boolean isFavoriteItem(PlayableItem i) {
-		String id = toChildItemId(i.getOrigId());
 		List<Item> list = getUnsortedChildren().peek();
-		return (list != null) && CollectionUtils.contains(list, c -> id.equals(c.getId()));
+		if ((list == null) || list.isEmpty()) return false;
+		String id = toChildItemId(i.getOrigId());
+		String streamUrl = StandaloneStreamItem.getStreamUrl(i);
+		for (Item c : list) {
+			if (id.equals(c.getId())) return true;
+			if ((streamUrl != null) && streamUrl.equals(StandaloneStreamItem.getStreamUrl(c))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override
