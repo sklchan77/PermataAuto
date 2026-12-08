@@ -437,9 +437,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         Uri uri = parsed.cleanUri;
         this.activeRequest = parsed;
 
-        String scheme = uri.getScheme();
-        if (scheme == null) scheme = "http";
-        scheme = scheme.toLowerCase(java.util.Locale.ROOT).trim();
+        String rawScheme = uri.getScheme();
+        final String scheme = (rawScheme == null)
+                ? "http" : rawScheme.toLowerCase(java.util.Locale.ROOT).trim();
 
         Log.d("ExoPlayerEngine", "Routing stream: [" + uri.toString() + "]");
 
