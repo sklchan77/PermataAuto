@@ -36,6 +36,7 @@ import org.videolan.libvlc.interfaces.IVLCVout;
 import java.io.Closeable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,6 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import my.app.permata.BuildConfig;
 import my.app.permata.media.engine.AudioEffects;
+import my.app.permata.media.engine.IptvStreamProfile;
 import my.app.permata.media.engine.AudioStreamInfo;
 import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.engine.MediaEngineBase;
@@ -55,10 +57,8 @@ import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.view.VideoView;
 import my.app.utils.async.FutureSupplier;
 import my.app.utils.collection.CollectionUtils;
-import my.app.utils.function.Supplier;
 import my.app.utils.io.IoUtils;
 import my.app.utils.log.Log;
-import my.app.utils.net.http.HttpFileDownloader;
 
 /**
  * Enterprise-Grade Robust LibVLC Execution Engine for Permata Auto.
@@ -71,8 +71,11 @@ import my.app.utils.net.http.HttpFileDownloader;
 public class VlcEngine extends MediaEngineBase
 		implements MediaPlayer.EventListener, IVLCVout.OnNewVideoLayoutListener {
 
-	private static final String FALLBACK_HTTP_USER_AGENT =
-			"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+	private static final ExecutorService VLC_PROBE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "Permata-VlcProbe");
+		t.setDaemon(true);
+		return t;
+	});
 
 	private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 	private static final ExecutorService VLC_RELEASE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -91,6 +94,11 @@ public class VlcEngine extends MediaEngineBase
 	private long pendingPosition = -1;
 	@Nullable private VideoView videoView;
 	private boolean closed = false;
+	private long prepareGeneration = 0;
+	private boolean swDecodeFallbackTried = false;
+	private boolean headerNegotiationTried = false;
+	private boolean renderedCurrentSource = false;
+	private int currentProfileIndex = IptvStreamProfile.PROFILE_BROWSER_CHROME;
 
 	public VlcEngine(@NonNull VlcEngineProvider provider, @NonNull Listener listener) {
 		super(listener);
@@ -177,9 +185,25 @@ public class VlcEngine extends MediaEngineBase
 
 	@Override
 	public void prepare(@NonNull PlayableItem sourceItem) {
+		IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(sourceItem.getLocation());
+		Map<String, String> headers = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
+		IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(parsed.cleanUri);
+		int prof = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
+		synchronized (engineLock) {
+			swDecodeFallbackTried = false;
+			headerNegotiationTried = false;
+			renderedCurrentSource = false;
+			currentProfileIndex = prof;
+		}
+		prepareInternal(sourceItem, parsed.cleanUri, headers, false);
+	}
+
+	private void prepareInternal(@NonNull PlayableItem sourceItem, @NonNull Uri uri,
+								 @NonNull Map<String, String> headers, boolean forceSoftwareDecode) {
 		final Source prevSource;
 		synchronized (engineLock) {
 			if (closed) return;
+			prepareGeneration++;
 			stopped(false);
 			prevSource = this.source;
 			this.source = Source.NULL;
@@ -189,7 +213,6 @@ public class VlcEngine extends MediaEngineBase
 
 		Media media = null;
 		ParcelFileDescriptor fd = null;
-		Uri uri = sourceItem.getLocation();
 		String scheme = uri.getScheme();
 
 		try {
@@ -201,28 +224,47 @@ public class VlcEngine extends MediaEngineBase
 				media = new Media(vlc, uri);
 			}
 
-			if (scheme != null && scheme.startsWith("http")) {
-				String agent = sourceItem.getUserAgent();
+			boolean isNetwork = (scheme != null) && !"file".equalsIgnoreCase(scheme) && !"content".equalsIgnoreCase(scheme);
+			if (scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+				String agent = headers.get("User-Agent");
 				if (agent == null || agent.trim().isEmpty()) {
-					Supplier<String> def = HttpFileDownloader.AGENT.getDefaultValue();
-					agent = (def != null) ? def.get() : null;
-				}
-				if (agent == null || agent.trim().isEmpty()) {
-					agent = FALLBACK_HTTP_USER_AGENT;
+					agent = IptvStreamProfile.resolveBrowserUserAgent();
 				}
 				media.addOption(":http-user-agent=" + agent.trim());
+				String referer = headers.get("Referer");
+				if (referer != null && !referer.trim().isEmpty()) {
+					media.addOption(":http-referrer=" + referer.trim());
+				}
+				media.addOption(":http-reconnect");
+				media.addOption(":http-continuous");
+			} else if (scheme != null && ("rtsp".equalsIgnoreCase(scheme) || "rtsps".equalsIgnoreCase(scheme))) {
+				media.addOption(":rtsp-tcp");
+			}
+
+			if (isNetwork || sourceItem.isStream()) {
+				media.addOption(":network-caching=1800");
+				media.addOption(":live-caching=1200");
+				media.addOption(":clock-jitter=0");
+				media.addOption(":clock-synchro=0");
+				media.addOption(":avcodec-fast");
+				media.addOption(":drop-late-frames");
+				media.addOption(":skip-frames");
 			}
 
 			media.addOption(":input-fast-seek");
 
-			switch (sourceItem.getPrefs().getHwAccelPref()) {
-				case HW_ACCEL_DECODING -> {
-					media.setHWDecoderEnabled(true, true);
-					media.addOption(":no-mediacodec-dr");
-					media.addOption(":no-omxil-dr");
+			if (forceSoftwareDecode) {
+				media.setHWDecoderEnabled(false, false);
+			} else {
+				switch (sourceItem.getPrefs().getHwAccelPref()) {
+					case HW_ACCEL_DECODING -> {
+						media.setHWDecoderEnabled(true, true);
+						media.addOption(":no-mediacodec-dr");
+						media.addOption(":no-omxil-dr");
+					}
+					case HW_ACCEL_FULL -> media.setHWDecoderEnabled(true, true);
+					case HW_ACCEL_DISABLED -> media.setHWDecoderEnabled(false, false);
 				}
-				case HW_ACCEL_FULL -> media.setHWDecoderEnabled(true, true);
-				case HW_ACCEL_DISABLED -> media.setHWDecoderEnabled(false, false);
 			}
 
 			final PendingSource pending = new PendingSource(sourceItem, media, fd);
@@ -754,6 +796,7 @@ public class VlcEngine extends MediaEngineBase
 					if (!isPaused()) {
 						this.player.setSpuTrack(-1);
 					}
+					renderedCurrentSource = true;
 					started();
 				}
 				Optional.ofNullable(listener).ifPresent(l -> l.onEngineStarted(this));
@@ -786,15 +829,87 @@ public class VlcEngine extends MediaEngineBase
 					float dur = mp.getLength() * 0.9F;
 					if ((dur > 0 && pos < dur) || (dur <= 0 && pos <= 1000)) {
 						Log.d("Stream ended prematurely: pos=", pos, ", dur=", dur);
-						Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException("Failed to read stream")));
+						if (!tryVlcSelfRecovery("Failed to read stream")) {
+							Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException("Failed to read stream")));
+						}
 						break;
 					}
 				}
 				Optional.ofNullable(listener).ifPresent(l -> l.onEngineEnded(this));
 			}
-			case MediaPlayer.Event.EncounteredError ->
-				Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException("VLC Engine Intercepted Critical Playback Exception")));
+			case MediaPlayer.Event.EncounteredError -> {
+				if (!tryVlcSelfRecovery("VLC Engine Intercepted Critical Playback Exception")) {
+					Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException("VLC Engine Intercepted Critical Playback Exception")));
+				}
+			}
 		}
+	}
+
+	private boolean tryVlcSelfRecovery(@NonNull String reason) {
+		final PlayableItem item;
+		final long gen;
+		final boolean trySw;
+		final boolean tryHeader;
+		final int failedProfile;
+
+		synchronized (engineLock) {
+			if (closed || source == Source.NULL) return false;
+			item = source.getItem();
+			if (item == null) return false;
+			gen = prepareGeneration;
+			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
+			if (!headerNegotiationTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)
+					&& IptvStreamProfile.getHostPolicy(parsed.cleanUri) == null) {
+				headerNegotiationTried = true;
+				tryHeader = true;
+				trySw = false;
+				failedProfile = currentProfileIndex;
+			} else if (!swDecodeFallbackTried && !renderedCurrentSource && item.isVideo()
+					&& item.getPrefs().getHwAccelPref() != HW_ACCEL_DISABLED) {
+				swDecodeFallbackTried = true;
+				trySw = true;
+				tryHeader = false;
+				failedProfile = currentProfileIndex;
+			} else {
+				return false;
+			}
+		}
+
+		if (trySw) {
+			Log.i("VlcEngine: Retrying with FFmpeg software decoder after HW error: ", item.getLocation());
+			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
+			Map<String, String> headers = IptvStreamProfile.resolveInitialHeaders(parsed, item.getUserAgent());
+			MAIN_HANDLER.post(() -> {
+				synchronized (engineLock) {
+					if (closed || gen != prepareGeneration) return;
+				}
+				prepareInternal(item, parsed.cleanUri, headers, true);
+			});
+			return true;
+		}
+
+		if (tryHeader) {
+			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
+			VLC_PROBE_EXECUTOR.execute(() -> {
+				IptvStreamProfile.NegotiationResult res =
+						IptvStreamProfile.negotiate(parsed, item.getUserAgent(), failedProfile);
+				MAIN_HANDLER.post(() -> {
+					synchronized (engineLock) {
+						if (closed || gen != prepareGeneration) return;
+						if (res.success) {
+							currentProfileIndex = res.profileIndex;
+						}
+					}
+					if (res.success) {
+						prepareInternal(item, res.resolvedUri, res.headers, false);
+					} else {
+						Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException(reason)));
+					}
+				});
+			});
+			return true;
+		}
+		return false;
 	}
 
 	@Override
