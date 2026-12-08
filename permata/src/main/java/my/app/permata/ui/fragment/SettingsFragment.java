@@ -881,7 +881,6 @@ public class SettingsFragment extends MainActivityFragment
 
 		Runnable rebuild = () -> customSet.configure(s -> buildCustomThemeItems(a, s, isAutoPrefs, themePref));
 		onEnterRefresh.put(customSet, rebuild);
-		rebuild.run();
 	}
 
 	private void buildCustomThemeItems(MainActivityDelegate a,
@@ -904,7 +903,6 @@ public class SettingsFragment extends MainActivityFragment
 		});
 		Runnable rebuildLoad = () -> loadSet.configure(sub -> buildLoadPresetItems(a, sub, isAutoPrefs, themePref));
 		onEnterRefresh.put(loadSet, rebuildLoad);
-		rebuildLoad.run();
 		rowIdx++;
 
 		// 2. Save Current Custom Palette as Named Preset
@@ -925,7 +923,6 @@ public class SettingsFragment extends MainActivityFragment
 			Runnable rebuildDelete = () -> deleteSet.configure(
 					sub -> buildDeletePresetItems(a, sub, s, isAutoPrefs, themePref));
 			onEnterRefresh.put(deleteSet, rebuildDelete);
-			rebuildDelete.run();
 			rowIdx++;
 		}
 
@@ -1042,7 +1039,6 @@ public class SettingsFragment extends MainActivityFragment
 			Runnable rebuildBuiltIn = () -> builtInSet.configure(
 					sub -> buildBuiltInLoadItems(a, sub, isAutoPrefs, themePref));
 			onEnterRefresh.put(builtInSet, rebuildBuiltIn);
-			rebuildBuiltIn.run();
 		}
 	}
 
@@ -1080,7 +1076,6 @@ public class SettingsFragment extends MainActivityFragment
 		Runnable rebuildCat = () -> catSet.configure(
 				sub -> buildCategoryPresetItems(a, sub, categoryTitleRes, isAutoPrefs, themePref));
 		onEnterRefresh.put(catSet, rebuildCat);
-		rebuildCat.run();
 	}
 
 	private void buildCategoryPresetItems(MainActivityDelegate a,
@@ -1235,7 +1230,6 @@ public class SettingsFragment extends MainActivityFragment
 		Runnable rebuildDelCat = () -> catSet.configure(
 				sub -> buildDeleteCategoryItems(a, sub, deleteRootSet, customRootSet, categoryTitleRes, isAutoPrefs, themePref));
 		onEnterRefresh.put(catSet, rebuildDelCat);
-		rebuildDelCat.run();
 	}
 
 	private void buildDeleteCategoryItems(MainActivityDelegate a,
@@ -1318,7 +1312,6 @@ public class SettingsFragment extends MainActivityFragment
 		Runnable rebuildZone = () -> zoneSet.configure(
 				sub -> buildZoneSlotItems(a, sub, isAutoPrefs, themePref, slotIds, slotTitleRes));
 		onEnterRefresh.put(zoneSet, rebuildZone);
-		rebuildZone.run();
 	}
 
 	private void buildZoneSlotItems(MainActivityDelegate a,
