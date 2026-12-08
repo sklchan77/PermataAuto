@@ -784,8 +784,8 @@ public class VlcEngine extends MediaEngineBase
 				if (isStreamUrl) {
 					float pos = mp.getTime();
 					float dur = mp.getLength() * 0.9F;
-					if (dur > 0 && pos < dur) {
-						Log.d("Position=", pos, "< duration=", dur);
+					if ((dur > 0 && pos < dur) || (dur <= 0 && pos <= 1000)) {
+						Log.d("Stream ended prematurely: pos=", pos, ", dur=", dur);
 						Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException("Failed to read stream")));
 						break;
 					}
