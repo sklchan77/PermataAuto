@@ -10,6 +10,8 @@ import static my.app.utils.misc.Assert.assertMainThread;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
@@ -94,7 +96,10 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     }
 
     private static final long SUB_DRAIN_COALESCE_MS = 100L;
+    private static final long TRACK_AUDIT_DELAY_MS = 1200L;
+    private static final long FIRST_FRAME_WATCHDOG_MS = 4500L;
     private static final int MAX_BEHIND_LIVE_RECOVERIES = 3;
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     @Nullable private static final DataSource.Factory cronetDsFactory;
     private static final DataSource.Factory http11DsFactory;
     private static final ExecutorService asyncIoExecutor = Executors.newFixedThreadPool(3);
@@ -108,16 +113,15 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         } catch (Exception ignored) {}
 
         String standardUserAgent = IptvStreamProfile.resolveBrowserUserAgent();
-        java.util.Map<String, String> defaultHeaders = new java.util.HashMap<>();
-        defaultHeaders.put("User-Agent", standardUserAgent);
-        defaultHeaders.put("Accept", "*/*");
 
+        // CRITICAL: Leave userAgent=null and defaultRequestProperties empty on DefaultHttpDataSource!
+        // Media3 DefaultHttpDataSource.makeConnection() applies non-null userAgent AFTER
+        // dataSpec.httpRequestHeaders, which would clobber per-stream/negotiated User-Agent.
         http11DsFactory = new DefaultHttpDataSource.Factory()
-                .setUserAgent(standardUserAgent)
+                .setUserAgent(null)
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(15_000)
-                .setDefaultRequestProperties(defaultHeaders);
+                .setReadTimeoutMs(15_000);
 
         CronetEngine cre = null;
         try {
@@ -130,8 +134,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             // Omit RFC 9113-forbidden HTTP/2 'Connection: keep-alive' header
             cronetDsFactory = new CronetDataSource.Factory(cre, asyncIoExecutor)
                     .setConnectionTimeoutMs(10_000)
-                    .setReadTimeoutMs(15_000)
-                    .setDefaultRequestProperties(defaultHeaders);
+                    .setReadTimeoutMs(15_000);
         } else {
             cronetDsFactory = null;
         }
@@ -164,10 +167,15 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private volatile boolean buffering;
     private volatile boolean isHls;
     private volatile boolean hasSuccessfullyRendered;
+    private volatile boolean firstFrameRendered;
+    private volatile boolean avGuardScheduled;
+    private volatile boolean avFailoverTriggered;
     private volatile boolean hasVideoView;
     private volatile boolean detachRecovered;
     private volatile boolean subSyncNeeded;
     private volatile Runnable drainBuffer;
+    @Nullable private Runnable trackAuditRunnable;
+    @Nullable private Runnable firstFrameWatchdogRunnable;
 
     private final AtomicLong activeStreamId = new AtomicLong(0);
 
@@ -205,12 +213,18 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                         return dataSpec.withUri(localProxyUri);
                     }
                     if (scheme != null && scheme.toLowerCase(java.util.Locale.ROOT).startsWith("http")) {
+                        java.util.Map<String, String> headers = new java.util.HashMap<>(dataSpec.httpRequestHeaders);
                         java.util.Map<String, String> curHeaders = this.activeHeaders;
                         if (curHeaders != null && !curHeaders.isEmpty()) {
-                            java.util.Map<String, String> headers = new java.util.HashMap<>(dataSpec.httpRequestHeaders);
                             headers.putAll(curHeaders);
-                            return dataSpec.buildUpon().setHttpRequestHeaders(headers).build();
                         }
+                        if (!headers.containsKey("User-Agent")) {
+                            headers.put("User-Agent", IptvStreamProfile.resolveBrowserUserAgent());
+                        }
+                        if (!headers.containsKey("Accept")) {
+                            headers.put("Accept", "*/*");
+                        }
+                        return dataSpec.buildUpon().setHttpRequestHeaders(headers).build();
                     }
                     return dataSpec;
                 }
@@ -443,16 +457,20 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         Log.d("ExoPlayerEngine", "Routing stream: [" + uri.toString() + "]");
 
-        // Fast handoff for LibVLC-native protocols (RTMP/UDP/RTP/MMS/SMB/FTP)
-        if (IptvStreamProfile.isVlcPreferredProtocol(uri)) {
-            Log.i("ExoPlayerEngine", "Fast handoff to VlcEngine for protocol: " + scheme);
+        // Fast handoff for LibVLC-native protocols (RTMP/UDP/RTP/MMS/SMB/FTP) OR hosts learned
+        // to carry non-MediaCodec video/audio codecs (e.g. broken HLS video/avc, AC-3, MP2, LATM).
+        if (IptvStreamProfile.isVlcPreferredProtocol(uri) || IptvStreamProfile.hostPrefersVlc(uri)) {
+            final String reason = IptvStreamProfile.isVlcPreferredProtocol(uri)
+                    ? ("Protocol requires VLC: " + scheme)
+                    : ("Host requires FFmpeg/VLC decoder: " + IptvStreamProfile.hostKey(uri));
+            Log.i("ExoPlayerEngine", "Fast handoff to VlcEngine | " + reason);
             my.app.utils.app.App.get().run(() -> {
                 synchronized (engineLock) {
                     if (generation != activeStreamId.get() || this.source != sourceItem) return;
                     this.preparing = false;
                     this.buffering = false;
                     Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
-                            this, new UnsupportedOperationException("Protocol requires VLC: " + scheme)));
+                            this, new UnsupportedOperationException(reason)));
                 }
             });
             return;
@@ -489,7 +507,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(uri);
         this.activeProfileIndex = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
         this.activeHeaders = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
-        this.activeUseHttp11 = IptvStreamProfile.shouldPreferHttp11(uri)
+        this.activeUseHttp11 = (this.activeProfileIndex != IptvStreamProfile.PROFILE_BROWSER_CHROME)
+                || IptvStreamProfile.shouldPreferHttp11(uri)
+                || !parsed.explicitHeaders.isEmpty()
                 || this.activeHeaders.containsKey("Cookie")
                 || this.activeHeaders.containsKey("Referer")
                 || this.activeHeaders.containsKey("Origin");
@@ -522,9 +542,13 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             }
             this.source = source;
             accessor.sourceChanged(source);
+            cancelAvGuards();
             this.preparing = true;
             this.buffering = false;
             this.hasSuccessfullyRendered = false;
+            this.firstFrameRendered = false;
+            this.avGuardScheduled = false;
+            this.avFailoverTriggered = false;
             this.detachRecovered = false;
             this.headerNegotiationAttempted = false;
             this.tolerantHlsAttempted = false;
@@ -558,6 +582,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     public void stop() {
         synchronized (engineLock) {
             activeStreamId.incrementAndGet();
+            cancelAvGuards();
             stopped(false);
             if (player != null) {
                 player.setPlayWhenReady(false);
@@ -935,6 +960,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                         );
                     }
                 }
+                scheduleAvGuardsLocked(activeStreamId.get());
             } else if (playbackState == Player.STATE_ENDED) {
                 final long endedGen = activeStreamId.get();
                 stopped(false);
@@ -948,6 +974,123 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 }
                 Optional.ofNullable(listener).ifPresent(l -> l.onEngineEnded(this));
             }
+        }
+    }
+
+    @Override
+    public void onRenderedFirstFrame() {
+        this.firstFrameRendered = true;
+        Runnable w = this.firstFrameWatchdogRunnable;
+        if (w != null) {
+            MAIN_HANDLER.removeCallbacks(w);
+            this.firstFrameWatchdogRunnable = null;
+        }
+    }
+
+    private void cancelAvGuards() {
+        Runnable r1 = this.trackAuditRunnable;
+        if (r1 != null) {
+            MAIN_HANDLER.removeCallbacks(r1);
+            this.trackAuditRunnable = null;
+        }
+        Runnable r2 = this.firstFrameWatchdogRunnable;
+        if (r2 != null) {
+            MAIN_HANDLER.removeCallbacks(r2);
+            this.firstFrameWatchdogRunnable = null;
+        }
+        this.avGuardScheduled = false;
+    }
+
+    private void scheduleAvGuardsLocked(final long gen) {
+        if (avGuardScheduled || avFailoverTriggered || source == null || !source.isVideo()) return;
+        avGuardScheduled = true;
+
+        Runnable audit = () -> auditTracksForAvIntegrity(gen);
+        this.trackAuditRunnable = audit;
+        MAIN_HANDLER.postDelayed(audit, TRACK_AUDIT_DELAY_MS);
+
+        if (!firstFrameRendered) {
+            Runnable watchdog = () -> checkFirstFrameRendered(gen);
+            this.firstFrameWatchdogRunnable = watchdog;
+            MAIN_HANDLER.postDelayed(watchdog, FIRST_FRAME_WATCHDOG_MS);
+        }
+    }
+
+    private void auditTracksForAvIntegrity(final long gen) {
+        final String failReason;
+        final Uri failUri;
+        synchronized (engineLock) {
+            if (gen != activeStreamId.get() || player == null || source == null || avFailoverTriggered) return;
+            if (!source.isVideo() || player.getPlaybackState() != Player.STATE_READY) return;
+
+            var groups = player.getCurrentTracks().getGroups();
+            int videoTotal = 0, videoSelected = 0, audioTotal = 0, audioSelected = 0;
+            StringBuilder diag = new StringBuilder();
+            for (int i = 0; i < groups.size(); i++) {
+                var g = groups.get(i);
+                int type = g.getType();
+                boolean sel = g.isSelected();
+                boolean sup = g.isSupported();
+                Format fmt = (g.length > 0) ? g.getTrackFormat(0) : null;
+                String mime = (fmt != null && fmt.sampleMimeType != null) ? fmt.sampleMimeType : "?";
+                if (diag.length() > 0) diag.append(", ");
+                diag.append(type == C.TRACK_TYPE_VIDEO ? "V:" : (type == C.TRACK_TYPE_AUDIO ? "A:" : "O:"))
+                    .append(mime).append("(sel=").append(sel).append(",sup=").append(sup).append(')');
+                if (type == C.TRACK_TYPE_VIDEO) {
+                    videoTotal++;
+                    if (sel) videoSelected++;
+                } else if (type == C.TRACK_TYPE_AUDIO) {
+                    audioTotal++;
+                    if (sel) audioSelected++;
+                }
+            }
+
+            if (videoSelected == 0) {
+                failReason = "No playable video track selected on ExoPlayer [" + diag + "]";
+                failUri = (activeRequest != null) ? activeRequest.cleanUri : source.getLocation();
+                avFailoverTriggered = true;
+            } else if (audioTotal > 0 && audioSelected == 0) {
+                failReason = "Audio track unsupported/unselected on ExoPlayer [" + diag + "]";
+                failUri = (activeRequest != null) ? activeRequest.cleanUri : source.getLocation();
+                avFailoverTriggered = true;
+            } else {
+                return;
+            }
+        }
+        triggerAvFailoverToVlc(gen, failUri, failReason);
+    }
+
+    private void checkFirstFrameRendered(final long gen) {
+        final String failReason;
+        final Uri failUri;
+        synchronized (engineLock) {
+            if (gen != activeStreamId.get() || player == null || source == null || avFailoverTriggered) return;
+            if (!source.isVideo() || !hasVideoView || !player.getPlayWhenReady()) return;
+            if (player.getPlaybackState() != Player.STATE_READY) return;
+            if (firstFrameRendered) return;
+            Format vf = player.getVideoFormat();
+            String vdesc = (vf != null) ? (vf.sampleMimeType + " " + vf.width + "x" + vf.height) : "none";
+            failReason = "Black screen: 0 video frames rendered in " + FIRST_FRAME_WATCHDOG_MS + "ms (videoFmt=" + vdesc + ")";
+            failUri = (activeRequest != null) ? activeRequest.cleanUri : source.getLocation();
+            avFailoverTriggered = true;
+        }
+        triggerAvFailoverToVlc(gen, failUri, failReason);
+    }
+
+    private void triggerAvFailoverToVlc(final long gen, @NonNull Uri uri, @NonNull String reason) {
+        Log.w("[EXO_AV_GUARD] ", reason, " -> failing over to VlcEngine for ", uri);
+        IptvStreamProfile.markHostPrefersVlc(uri);
+        synchronized (engineLock) {
+            if (gen != activeStreamId.get()) return;
+            cancelAvGuards();
+            this.preparing = false;
+            this.buffering = false;
+            if (player != null) {
+                player.setPlayWhenReady(false);
+                player.stop();
+            }
+            Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
+                    this, new IllegalStateException(reason)));
         }
     }
 
@@ -983,6 +1126,17 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             }
         }
         return -1;
+    }
+
+    @Nullable
+    private static String extractHttpFailedUrl(@Nullable Throwable err) {
+        Throwable c = err;
+        for (int d = 0; c != null && d < 10; d++, c = c.getCause()) {
+            if (c instanceof HttpDataSource.HttpDataSourceException hde && hde.dataSpec != null) {
+                return String.valueOf(hde.dataSpec.uri);
+            }
+        }
+        return null;
     }
 
     private static boolean isHttp2ProtocolError(@Nullable Throwable err) {
@@ -1125,9 +1279,12 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             }
         }
 
-        // 5. HTTP 401/403/406/451 WAF/anti-leech -> negotiate across 6 IPTV profiles off-main-thread
+        // 5. HTTP 401/403/406/451 WAF/anti-leech -> negotiate across 8 IPTV profiles off-main-thread
         int httpCode = extractHttpStatusCode(error);
         if (httpCode == 401 || httpCode == 403 || httpCode == 406 || httpCode == 451) {
+            String failedUrl = extractHttpFailedUrl(error);
+            Log.w("[EXO_HTTP] HTTP ", httpCode, " on profile P", activeProfileIndex,
+                    " (http11=", activeUseHttp11, ") url=", failedUrl);
             final PlayableItem curSrc;
             final IptvStreamProfile.ParsedRequest req;
             final int failedProfile;
@@ -1151,16 +1308,15 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                             IptvStreamProfile.negotiate(req, curSrc.getUserAgent(), failedProfile);
                     if (currentGeneration != activeStreamId.get()) return;
                     if (res.success && !res.preferVlc) {
-                        boolean useTolHls = IptvStreamProfile.MIME_HLS.equals(res.detectedMimeType);
+                        boolean isHlsMime = IptvStreamProfile.MIME_HLS.equals(res.detectedMimeType);
                         synchronized (engineLock) {
                             if (currentGeneration != activeStreamId.get() || this.source != curSrc) return;
                             this.activeProfileIndex = res.profileIndex;
                             this.activeHeaders = res.headers;
                             this.activeUseHttp11 = res.useHttp11;
-                            this.isHls = useTolHls || (Util.inferContentType(res.resolvedUri) == C.CONTENT_TYPE_HLS);
-                            if (useTolHls) this.tolerantHlsAttempted = true;
+                            this.isHls = isHlsMime || (Util.inferContentType(res.resolvedUri) == C.CONTENT_TYPE_HLS);
                         }
-                        applyMediaSource(curSrc, res.resolvedUri, res.detectedMimeType, useTolHls, currentGeneration);
+                        applyMediaSource(curSrc, res.resolvedUri, res.detectedMimeType, false, currentGeneration);
                         return;
                     }
                     reportTerminalError(error, currentGeneration);
