@@ -55,8 +55,10 @@ import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.view.VideoView;
 import my.app.utils.async.FutureSupplier;
 import my.app.utils.collection.CollectionUtils;
+import my.app.utils.function.Supplier;
 import my.app.utils.io.IoUtils;
 import my.app.utils.log.Log;
+import my.app.utils.net.http.HttpFileDownloader;
 
 /**
  * Enterprise-Grade Robust LibVLC Execution Engine for Permata Auto.
@@ -68,6 +70,9 @@ import my.app.utils.log.Log;
  */
 public class VlcEngine extends MediaEngineBase
 		implements MediaPlayer.EventListener, IVLCVout.OnNewVideoLayoutListener {
+
+	private static final String FALLBACK_HTTP_USER_AGENT =
+			"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 
 	private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 	private static final ExecutorService VLC_RELEASE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -198,9 +203,14 @@ public class VlcEngine extends MediaEngineBase
 
 			if (scheme != null && scheme.startsWith("http")) {
 				String agent = sourceItem.getUserAgent();
-				if (agent != null) {
-					media.addOption(":http-user-agent=" + agent);
+				if (agent == null || agent.trim().isEmpty()) {
+					Supplier<String> def = HttpFileDownloader.AGENT.getDefaultValue();
+					agent = (def != null) ? def.get() : null;
 				}
+				if (agent == null || agent.trim().isEmpty()) {
+					agent = FALLBACK_HTTP_USER_AGENT;
+				}
+				media.addOption(":http-user-agent=" + agent.trim());
 			}
 
 			media.addOption(":input-fast-seek");
