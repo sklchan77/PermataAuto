@@ -156,10 +156,13 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
     private volatile PlayableItem source;
     @Nullable private volatile IptvStreamProfile.ParsedRequest activeRequest;
+    @NonNull private volatile List<String> activeSiblingMirrors = emptyList();
     @NonNull private volatile java.util.Map<String, String> activeHeaders = java.util.Collections.emptyMap();
     private volatile int activeProfileIndex = IptvStreamProfile.PROFILE_BROWSER_CHROME;
     private volatile boolean activeUseHttp11;
+    private volatile boolean usingLearnedMirror;
     private volatile boolean headerNegotiationAttempted;
+    private volatile boolean mirrorFallbackAttempted;
     private volatile boolean tolerantHlsAttempted;
     private volatile boolean formatSniffAttempted;
     private volatile int behindLiveRecoveryCount;
@@ -503,28 +506,46 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             return;
         }
 
-        // HTTP/HTTPS: apply learned host policy + explicit M3U headers
-        IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(uri);
-        this.activeProfileIndex = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
-        this.activeHeaders = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
-        this.activeUseHttp11 = (this.activeProfileIndex != IptvStreamProfile.PROFILE_BROWSER_CHROME)
-                || IptvStreamProfile.shouldPreferHttp11(uri)
-                || !parsed.explicitHeaders.isEmpty()
-                || this.activeHeaders.containsKey("Cookie")
-                || this.activeHeaders.containsKey("Referer")
-                || this.activeHeaders.containsKey("Origin");
+        // HTTP/HTTPS: check learned working mirror first, otherwise apply learned host policy
+        IptvStreamProfile.MirrorResolution learnedMirror = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
+        final Uri playUri;
+        final String initialMime;
+        if (learnedMirror != null && !learnedMirror.preferVlc) {
+            playUri = learnedMirror.mirrorUri;
+            initialMime = learnedMirror.detectedMimeType;
+            this.usingLearnedMirror = true;
+            this.activeProfileIndex = learnedMirror.profileIndex;
+            this.activeHeaders = learnedMirror.headers;
+            this.activeUseHttp11 = true;
+            this.isHls = IptvStreamProfile.MIME_HLS.equals(initialMime)
+                    || (Util.inferContentType(playUri) == C.CONTENT_TYPE_HLS);
+            Log.i("[IPTV_MIRROR] Reusing cached mirror for ", parsed.cleanUrl, " -> ", playUri);
+        } else {
+            playUri = uri;
+            this.usingLearnedMirror = false;
+            IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(uri);
+            this.activeProfileIndex = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
+            this.activeHeaders = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
+            this.activeUseHttp11 = (this.activeProfileIndex != IptvStreamProfile.PROFILE_BROWSER_CHROME)
+                    || IptvStreamProfile.shouldPreferHttp11(uri)
+                    || !parsed.explicitHeaders.isEmpty()
+                    || this.activeHeaders.containsKey("Cookie")
+                    || this.activeHeaders.containsKey("Referer")
+                    || this.activeHeaders.containsKey("Origin");
+            initialMime = null;
+        }
 
-        boolean useTolerantHls = IptvStreamProfile.hostNeedsTolerantHls(uri)
-                && (Util.inferContentType(uri) == C.CONTENT_TYPE_HLS);
+        final boolean useTolerantHls = IptvStreamProfile.hostNeedsTolerantHls(playUri)
+                && (Util.inferContentType(playUri) == C.CONTENT_TYPE_HLS);
         if (useTolerantHls) {
             this.tolerantHlsAttempted = true;
         }
+        final String resolvedMime = useTolerantHls
+                ? androidx.media3.common.MimeTypes.APPLICATION_M3U8 : initialMime;
 
         my.app.utils.app.App.get().run(() -> {
             if (generation == activeStreamId.get()) {
-                applyMediaSource(sourceItem, uri,
-                        useTolerantHls ? androidx.media3.common.MimeTypes.APPLICATION_M3U8 : null,
-                        useTolerantHls, generation);
+                applyMediaSource(sourceItem, playUri, resolvedMime, useTolerantHls, generation);
             }
         });
     }
@@ -550,9 +571,12 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             this.avGuardScheduled = false;
             this.avFailoverTriggered = false;
             this.detachRecovered = false;
+            this.usingLearnedMirror = false;
             this.headerNegotiationAttempted = false;
+            this.mirrorFallbackAttempted = false;
             this.tolerantHlsAttempted = false;
             this.formatSniffAttempted = false;
+            this.activeSiblingMirrors = IptvStreamProfile.collectSiblingMirrors(source);
             this.behindLiveRecoveryCount = 0;
             this.subSyncNeeded = source.getPrefs().getBooleanPref(SubGenAddon.ENABLED);
 
@@ -1279,7 +1303,8 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             }
         }
 
-        // 5. HTTP 401/403/406/451 WAF/anti-leech -> negotiate across 8 IPTV profiles off-main-thread
+        // 5. HTTP 401/403/406/451 WAF/anti-leech -> negotiate 8 profiles on original URL,
+        //    then seamlessly rotate multi-ISP / multi-mirror candidates if all profiles fail
         int httpCode = extractHttpStatusCode(error);
         if (httpCode == 401 || httpCode == 403 || httpCode == 406 || httpCode == 451) {
             String failedUrl = extractHttpFailedUrl(error);
@@ -1287,25 +1312,101 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     " (http11=", activeUseHttp11, ") url=", failedUrl);
             final PlayableItem curSrc;
             final IptvStreamProfile.ParsedRequest req;
+            final List<String> siblings;
             final int failedProfile;
+            final boolean tryHeaderFirst;
+            final boolean tryMirrorsAfter;
             synchronized (engineLock) {
-                if (!headerNegotiationAttempted && (source != null) && (activeRequest != null)
+                if ((source != null) && (activeRequest != null)
                         && IptvStreamProfile.isHttpScheme(activeRequest.cleanUri)) {
-                    headerNegotiationAttempted = true;
+                    if (usingLearnedMirror) {
+                        usingLearnedMirror = false;
+                        IptvStreamProfile.invalidateLearnedMirror(activeRequest.cleanUrl);
+                    }
+                    if (!headerNegotiationAttempted) {
+                        headerNegotiationAttempted = true;
+                        tryHeaderFirst = true;
+                        tryMirrorsAfter = !mirrorFallbackAttempted;
+                        if (tryMirrorsAfter) mirrorFallbackAttempted = true;
+                        curSrc = source;
+                        req = activeRequest;
+                        siblings = activeSiblingMirrors;
+                        failedProfile = activeProfileIndex;
+                    } else if (!mirrorFallbackAttempted) {
+                        mirrorFallbackAttempted = true;
+                        tryHeaderFirst = false;
+                        tryMirrorsAfter = true;
+                        curSrc = source;
+                        req = activeRequest;
+                        siblings = activeSiblingMirrors;
+                        failedProfile = activeProfileIndex;
+                    } else {
+                        curSrc = null; req = null; siblings = emptyList();
+                        failedProfile = -1; tryHeaderFirst = false; tryMirrorsAfter = false;
+                    }
+                } else {
+                    curSrc = null; req = null; siblings = emptyList();
+                    failedProfile = -1; tryHeaderFirst = false; tryMirrorsAfter = false;
+                }
+            }
+            if (curSrc != null && req != null) {
+                asyncIoExecutor.execute(() -> {
+                    if (currentGeneration != activeStreamId.get()) return;
+                    IptvStreamProfile.NegotiationResult res = null;
+                    if (tryHeaderFirst) {
+                        res = IptvStreamProfile.negotiate(req, curSrc.getUserAgent(), failedProfile);
+                        if (currentGeneration != activeStreamId.get()) return;
+                    }
+                    if ((res == null || !res.success) && tryMirrorsAfter) {
+                        res = IptvStreamProfile.negotiateMirrors(req, curSrc.getUserAgent(), siblings);
+                        if (currentGeneration != activeStreamId.get()) return;
+                    }
+                    if (res != null && res.success && !res.preferVlc) {
+                        boolean isHlsMime = IptvStreamProfile.MIME_HLS.equals(res.detectedMimeType);
+                        synchronized (engineLock) {
+                            if (currentGeneration != activeStreamId.get() || this.source != curSrc) return;
+                            this.activeProfileIndex = res.profileIndex;
+                            this.activeHeaders = res.headers;
+                            this.activeUseHttp11 = res.useHttp11;
+                            this.isHls = isHlsMime || (Util.inferContentType(res.resolvedUri) == C.CONTENT_TYPE_HLS);
+                        }
+                        applyMediaSource(curSrc, res.resolvedUri, res.detectedMimeType, false, currentGeneration);
+                        return;
+                    }
+                    reportTerminalError(error, currentGeneration);
+                });
+                return;
+            }
+        }
+
+        // 5b. Dead/timed-out/5xx/404/malformed node -> rotate multi-ISP / multi-mirror candidates
+        if ((httpCode == 404 || httpCode == 410 || httpCode >= 500
+                || hasCause(error, HttpDataSource.HttpDataSourceException.class)
+                || hasCause(error, ParserException.class))
+                && !hasCause(error, UnrecognizedInputFormatException.class)) {
+            final PlayableItem curSrc;
+            final IptvStreamProfile.ParsedRequest req;
+            final List<String> siblings;
+            synchronized (engineLock) {
+                if (!mirrorFallbackAttempted && (source != null) && (activeRequest != null)
+                        && IptvStreamProfile.isHttpScheme(activeRequest.cleanUri)) {
+                    if (usingLearnedMirror) {
+                        usingLearnedMirror = false;
+                        IptvStreamProfile.invalidateLearnedMirror(activeRequest.cleanUrl);
+                    }
+                    mirrorFallbackAttempted = true;
                     curSrc = source;
                     req = activeRequest;
-                    failedProfile = activeProfileIndex;
+                    siblings = activeSiblingMirrors;
                 } else {
-                    curSrc = null;
-                    req = null;
-                    failedProfile = -1;
+                    curSrc = null; req = null; siblings = emptyList();
                 }
             }
             if (curSrc != null && req != null) {
                 asyncIoExecutor.execute(() -> {
                     if (currentGeneration != activeStreamId.get()) return;
                     IptvStreamProfile.NegotiationResult res =
-                            IptvStreamProfile.negotiate(req, curSrc.getUserAgent(), failedProfile);
+                            IptvStreamProfile.negotiateMirrors(req, curSrc.getUserAgent(), siblings);
                     if (currentGeneration != activeStreamId.get()) return;
                     if (res.success && !res.preferVlc) {
                         boolean isHlsMime = IptvStreamProfile.MIME_HLS.equals(res.detectedMimeType);
