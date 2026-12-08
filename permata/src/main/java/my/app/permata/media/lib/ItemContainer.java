@@ -1,6 +1,7 @@
 package my.app.permata.media.lib;
 
 import static my.app.utils.async.Async.forEach;
+import static my.app.utils.async.Completed.completed;
 import static my.app.utils.async.Completed.completedEmptyList;
 
 import androidx.annotation.CallSuper;
@@ -8,9 +9,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import my.app.permata.media.lib.MediaLib.BrowsableItem;
 import my.app.permata.media.lib.MediaLib.Item;
@@ -37,6 +39,10 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 
 	protected abstract void saveChildren(List<C> children);
 
+	protected boolean useStandaloneStreams() {
+		return false;
+	}
+
 	@NonNull
 	@Override
 	public DefaultMediaLib getLib() {
@@ -55,33 +61,68 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 	FutureSupplier<List<Item>> listChildren(PreferenceStore prefs, Pref<Supplier<String[]>> idsPref) {
 		String[] ids = prefs.getStringArrayPref(idsPref);
 		if ((ids == null) || (ids.length == 0)) return completedEmptyList();
-		MediaLib lib = getLib();
+		DefaultMediaLib lib = getLib();
+		boolean standalone = useStandaloneStreams();
 		List<Item> children = new ArrayList<>(ids.length);
+		List<String> updatedIds = new ArrayList<>(ids.length);
+		Set<String> seenChildIds = new HashSet<>(ids.length);
+		Set<String> seenStreamUrls = standalone ? new HashSet<>(ids.length) : null;
 		AtomicBoolean update = new AtomicBoolean();
-		AtomicInteger counter = new AtomicInteger();
-		return forEach(id -> lib.getItem(id)
-				.ifFail(err -> {
-					Log.e(err, "Failed to get item: ", id);
-					counter.incrementAndGet();
-					return null;
-				}).map(c -> {
-					if (c == null) {
-						Log.w("Item not found: ", ids[counter.get()]);
-					} else {
-						children.add(toChildItem(c));
-						String newId = c.getId();
-						String oldId = ids[counter.get()];
+
+		return forEach(oldId -> {
+			if (oldId == null || oldId.isEmpty()) {
+				update.set(true);
+				return completed(null);
+			}
+			return lib.getItem(oldId)
+					.ifFail(err -> {
+						Log.e(err, "Failed to get item: ", oldId);
+						return null;
+					})
+					.then(c -> {
+						if ((c == null) && standalone) {
+							return StandaloneStreamItem.createFallbackFromLegacyId(lib, oldId)
+									.ifFail(err -> {
+										Log.e(err, "Fallback recovery failed for legacy item: ", oldId);
+										return null;
+									});
+						}
+						return completed(c);
+					})
+					.map(c -> {
+						if (c == null) {
+							Log.w("Item not found: ", oldId);
+							updatedIds.add(oldId);
+							return null;
+						}
+
+						C child = toChildItem(c);
+						String childId = child.getId();
+						String streamUrl = standalone ? StandaloneStreamItem.getStreamUrl(child) : null;
+
+						if (!seenChildIds.add(childId)
+								|| ((streamUrl != null) && !seenStreamUrls.add(streamUrl))) {
+							Log.i("Removing duplicate entry from container: ", oldId);
+							update.set(true);
+							return null;
+						}
+
+						children.add(child);
+						String newId = (child instanceof PlayableItem)
+								? ((PlayableItem) child).getOrigId()
+								: c.getId();
+						updatedIds.add(newId);
+
 						if (!newId.equals(oldId)) {
-							Log.i("Item id has been changed. Updating ", oldId, " -> ", newId);
-							ids[counter.get()] = newId;
+							Log.i("Item id has been migrated/updated: ", oldId, " -> ", newId);
 							update.set(true);
 						}
-					}
-
-					counter.incrementAndGet();
-					return null;
-				}), ids).main().map(v -> {
-			if (update.get()) prefs.applyStringArrayPref(idsPref, ids);
+						return null;
+					});
+		}, ids).main().map(v -> {
+			if (update.get()) {
+				prefs.applyStringArrayPref(idsPref, updatedIds.toArray(new String[0]));
+			}
 			return children;
 		});
 	}
@@ -89,7 +130,7 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 	public FutureSupplier<Void> addItem(C item) {
 		return list().map(children -> {
 			C i = toChildItem(item);
-			if (children.contains(i)) return null;
+			if (containsEquivalent(children, i)) return null;
 
 			List<C> newChildren = new ArrayList<>(children.size() + 1);
 			newChildren.addAll(children);
@@ -109,7 +150,7 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 
 			for (C i : items) {
 				i = toChildItem(i);
-				if (list.contains(i)) continue;
+				if (containsEquivalent(newChildren, i)) continue;
 				newChildren.add(i);
 				itemAdded(i);
 				added = true;
@@ -137,12 +178,12 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 	public FutureSupplier<Void> removeItem(C item) {
 		return list().map(list -> {
 			List<C> newChildren = new ArrayList<>(list);
-			C i = toChildItem(item);
-			if (!newChildren.remove(i)) return null;
+			C removed = removeEquivalent(newChildren, toChildItem(item));
+			if (removed == null) return null;
 
 			setNewChildren(newChildren);
 			saveChildren(newChildren);
-			itemRemoved(i);
+			itemRemoved(removed);
 			return null;
 		});
 	}
@@ -153,7 +194,8 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 			List<C> removed = new ArrayList<>(items.size());
 
 			for (C i : items) {
-				if (newChildren.remove(i = toChildItem(i))) removed.add(i);
+				C rem = removeEquivalent(newChildren, toChildItem(i));
+				if (rem != null) removed.add(rem);
 			}
 
 			if (removed.isEmpty()) return null;
@@ -202,6 +244,32 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 		super.setChildren((List) c);
 	}
 
+	private boolean containsEquivalent(List<C> list, C candidate) {
+		if (list.contains(candidate)) return true;
+		if (!useStandaloneStreams()) return false;
+		String url = StandaloneStreamItem.getStreamUrl(candidate);
+		if (url == null) return false;
+		for (C existing : list) {
+			if (url.equals(StandaloneStreamItem.getStreamUrl(existing))) return true;
+		}
+		return false;
+	}
+
+	@Nullable
+	private C removeEquivalent(List<C> list, C candidate) {
+		if (list.remove(candidate)) return candidate;
+		if (!useStandaloneStreams()) return null;
+		String url = StandaloneStreamItem.getStreamUrl(candidate);
+		if (url == null) return null;
+		for (int i = 0, s = list.size(); i < s; i++) {
+			C existing = list.get(i);
+			if (url.equals(StandaloneStreamItem.getStreamUrl(existing))) {
+				return list.remove(i);
+			}
+		}
+		return null;
+	}
+
 	@SuppressWarnings("unchecked")
 	private C toChildItem(Item i) {
 		String id = i.getId();
@@ -209,6 +277,9 @@ public abstract class ItemContainer<C extends Item> extends BrowsableItemBase {
 		if (!(i instanceof PlayableItem)) throw new IllegalArgumentException("Unsupported child: " + i);
 
 		PlayableItem pi = (PlayableItem) i;
+		if (useStandaloneStreams()) {
+			pi = StandaloneStreamItem.fromPlayable(getLib(), pi);
+		}
 		return (C) pi.export(toChildItemId(pi.getOrigId()), this);
 	}
 
