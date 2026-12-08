@@ -14,11 +14,14 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import my.app.permata.media.engine.IptvStreamProfile;
 import my.app.permata.media.lib.MediaLib.Item;
 import my.app.permata.media.lib.MediaLib.PlayableItem;
 import my.app.permata.media.lib.MediaLib.Playlist;
@@ -122,6 +125,7 @@ public final class StandaloneStreamIo {
 		String group = null;
 		String logo = null;
 		Boolean trackVideo = null;
+		Map<String, String> vlcHeaders = null;
 
 		Set<String> seenUrls = new LinkedHashSet<>();
 		List<String> ids = new ArrayList<>();
@@ -202,6 +206,25 @@ public final class StandaloneStreamIo {
 					if (first) cover = trimOrNull(l.substring(8));
 					else logo = trimOrNull(l.substring(8));
 					continue;
+				} else if (l.startsWith("#EXTVLCOPT:")) {
+					String opt = l.substring(11).trim();
+					int eq = opt.indexOf('=');
+					if (eq > 0) {
+						String ok = opt.substring(0, eq).trim();
+						String ov = opt.substring(eq + 1).trim();
+						if (!ov.isEmpty()) {
+							if (vlcHeaders == null) vlcHeaders = new LinkedHashMap<>();
+							vlcHeaders.put(ok, ov);
+						}
+					}
+					continue;
+				} else if (l.startsWith("#KODIPROP:")) {
+					String opt = l.substring(10).trim();
+					if (opt.startsWith("inputstream.adaptive.stream_headers=")) {
+						if (vlcHeaders == null) vlcHeaders = new LinkedHashMap<>();
+						IptvStreamProfile.parseHeaderQueryString(opt.substring(36).trim(), vlcHeaders);
+					}
+					continue;
 				} else if (l.startsWith("#EXT-X-MEDIA:")) {
 					Boolean t = null;
 					if (l.contains("TYPE=AUDIO")) t = Boolean.FALSE;
@@ -215,7 +238,16 @@ public final class StandaloneStreamIo {
 					continue;
 				}
 
-				if (StandaloneStreamItem.isStandaloneUrl(l) && seenUrls.add(l)) {
+				IptvStreamProfile.ParsedRequest parsedReq = IptvStreamProfile.parse(l);
+				String cleanUrl = parsedReq.cleanUrl;
+				if (!parsedReq.explicitHeaders.isEmpty()) {
+					if (vlcHeaders == null) vlcHeaders = new LinkedHashMap<>();
+					vlcHeaders.putAll(parsedReq.explicitHeaders);
+				}
+				if (StandaloneStreamItem.isStandaloneUrl(cleanUrl) && seenUrls.add(cleanUrl)) {
+					if (vlcHeaders != null && !vlcHeaders.isEmpty()) {
+						IptvStreamProfile.registerExplicitHeaders(cleanUrl, vlcHeaders);
+					}
 					String effLogo = (logo != null) ? logo : cover;
 					if ((effLogo != null) && (logoUrlBase != null) && !effLogo.contains("://")) {
 						effLogo = logoUrlBase + '/' + effLogo;
@@ -228,14 +260,15 @@ public final class StandaloneStreamIo {
 					} else {
 						boolean hintAudio = (group != null && group.toLowerCase(Locale.ROOT).contains("radio"))
 								|| (playlistTitle != null && playlistTitle.toLowerCase(Locale.ROOT).contains("radio"));
-						effVideo = StandaloneStreamItem.guessIsVideo(l, !hintAudio && defaultVideo);
+						effVideo = StandaloneStreamItem.guessIsVideo(cleanUrl, !hintAudio && defaultVideo);
 					}
-					String sid = StandaloneStreamItem.encodeId(effVideo, name, effLogo, l);
+					String sid = StandaloneStreamItem.encodeId(effVideo, name, effLogo, cleanUrl);
 					ids.add(sid);
 				}
 
 				name = group = logo = null;
 				trackVideo = null;
+				vlcHeaders = null;
 			}
 		}
 
