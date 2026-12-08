@@ -28,6 +28,14 @@ public class TvM3uFileSystem extends M3uFileSystem {
 		return super.getResource(rid).cast();
 	}
 
+	@NonNull
+	@Override
+	public TvM3uFile createLocalFile(@NonNull String name, @NonNull String localPath, boolean video) {
+		TvM3uFile f = (TvM3uFile) super.createLocalFile(name, localPath, video);
+		f.setEpgMaxAge(TvM3uFile.EPG_FILE_AGE);
+		return f;
+	}
+
 	protected TvM3uFile createM3uFile(Rid rid) {
 		return new TvM3uFile(rid);
 	}
