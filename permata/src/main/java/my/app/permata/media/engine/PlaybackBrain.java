@@ -40,9 +40,12 @@ public final class PlaybackBrain {
 	 * and LibVLC (FFmpeg), with and without {@link LocalStreamHealerProxy}.
 	 */
 	public enum Strategy {
-		EXO_DIRECT(EngineKind.EXO, false, false, false, false, 100),
-		EXO_PROXY_SANITIZED(EngineKind.EXO, true, true, false, false, 85),
-		EXO_PROXY_TOLERANT(EngineKind.EXO, true, true, true, false, 70),
+		// Phoenix v7 Proxy-First: EXO_PROXY_SANITIZED leads on HTTP/HTTPS from byte 0 (<2ms loopback
+		// overhead) so manifest sanitization, Keep-Alive pooling, RAM prefetching, DASH healing,
+		// DoH bypass, and next-channel pre-warming work immediately with zero cold-start failures.
+		EXO_PROXY_SANITIZED(EngineKind.EXO, true, true, false, false, 105),
+		EXO_DIRECT(EngineKind.EXO, false, false, false, false, 90),
+		EXO_PROXY_TOLERANT(EngineKind.EXO, true, true, true, false, 75),
 		EXO_PROXY_SW_CODEC(EngineKind.EXO, true, true, true, true, 55),
 		VLC_PROXY_HW_FULL(EngineKind.VLC, true, true, false, false, 40),
 		VLC_PROXY_HW_NODR(EngineKind.VLC, true, true, false, false, 30),
@@ -79,8 +82,8 @@ public final class PlaybackBrain {
 		BUFFER_STALL_JITTER   // Repeated mid-stream pauses -> proxy prefetch / VLC proxy
 	}
 
-	// Bumped to v3 for shared-CDN path-scoped keys & clean rollback memory
-	private static final String PREFS_NAME = "phoenix_playback_brain_v3";
+	// Bumped to v4 for Phoenix v7 Predictive Proxy-First priority & clean host memory
+	private static final String PREFS_NAME = "phoenix_playback_brain_v4";
 	private static final String[] SHARED_CDN_SUFFIXES = new String[]{
 			"cloudfront.net", "akamaized.net", "akamaihd.net", "fastly.net",
 			"amagi.tv", "wurl.tv", "jmp2.uk", "youtube.com", "youtu.be",
@@ -250,10 +253,10 @@ public final class PlaybackBrain {
 		}
 		String key = scopeKey(uri);
 		if (key == null) {
-			return (engine == EngineKind.EXO) ? Strategy.EXO_DIRECT : Strategy.VLC_PROXY_HW_FULL;
+			return (engine == EngineKind.EXO) ? Strategy.EXO_PROXY_SANITIZED : Strategy.VLC_PROXY_HW_FULL;
 		}
 		HostMemory hm = getOrCreateMemory(key);
-		Strategy best = (engine == EngineKind.EXO) ? Strategy.EXO_DIRECT : Strategy.VLC_PROXY_HW_FULL;
+		Strategy best = (engine == EngineKind.EXO) ? Strategy.EXO_PROXY_SANITIZED : Strategy.VLC_PROXY_HW_FULL;
 		int bestScore = Integer.MIN_VALUE;
 		synchronized (hm) {
 			for (Strategy s : Strategy.values()) {
@@ -379,6 +382,7 @@ public final class PlaybackBrain {
 				case BUFFER_STALL_JITTER:
 					out.add(Strategy.EXO_PROXY_SANITIZED);
 					out.add(Strategy.EXO_PROXY_TOLERANT);
+					out.add(Strategy.EXO_DIRECT);
 					break;
 				case MANIFEST_OR_DEMUXER:
 					out.add(Strategy.EXO_PROXY_SANITIZED);
