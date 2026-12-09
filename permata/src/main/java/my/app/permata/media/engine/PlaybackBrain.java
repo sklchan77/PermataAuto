@@ -40,33 +40,36 @@ public final class PlaybackBrain {
 	 * and LibVLC (FFmpeg), with and without {@link LocalStreamHealerProxy}.
 	 */
 	public enum Strategy {
-		// Phoenix v7.2 Proxy-First Clean: Rung #1 uses LocalStreamHealerProxy from byte 0 WITH
-		// valid CODECS= preserved (sanitizeManifest=false) so Media3 cleanly binds video + audio
-		// renditions and separates audio-only variants. Lying CODECS= are stripped ONLY on
-		// EXO_PROXY_TOLERANT / EXO_PROXY_SW_CODEC when a stream actually triggers demuxer errors.
-		EXO_PROXY_SANITIZED(EngineKind.EXO, true, false, false, false, 105),
-		EXO_DIRECT(EngineKind.EXO, false, false, false, false, 90),
-		EXO_PROXY_TOLERANT(EngineKind.EXO, true, true, true, false, 75),
-		EXO_PROXY_SW_CODEC(EngineKind.EXO, true, true, true, true, 55),
-		VLC_PROXY_HW_FULL(EngineKind.VLC, true, false, false, false, 40),
-		VLC_PROXY_HW_NODR(EngineKind.VLC, true, true, false, false, 30),
-		VLC_PROXY_SW_FFMPEG(EngineKind.VLC, true, true, false, true, 20),
-		VLC_DIRECT_RAW(EngineKind.VLC, false, false, false, false, 10);
+		// Phoenix v7.3 10-Rung Predictive Ladder:
+		// Adds Broadcast Continuous MPEG-TS Stitcher rungs (EXO_PROXY_TS_STITCH & VLC_PROXY_TS_STITCH)
+		// that convert choppy/lying Wowza/OSMF HLS into an unbroken CC+PCR+PTS-healed video/mp2t stream.
+		EXO_PROXY_SANITIZED(EngineKind.EXO, true, false, false, false, false, 105),
+		EXO_DIRECT(EngineKind.EXO, false, false, false, false, false, 90),
+		EXO_PROXY_TOLERANT(EngineKind.EXO, true, true, true, false, false, 78),
+		EXO_PROXY_TS_STITCH(EngineKind.EXO, true, true, false, false, true, 68),
+		EXO_PROXY_SW_CODEC(EngineKind.EXO, true, true, true, true, false, 55),
+		VLC_PROXY_TS_STITCH(EngineKind.VLC, true, true, false, false, true, 45),
+		VLC_PROXY_HW_FULL(EngineKind.VLC, true, false, false, false, false, 38),
+		VLC_PROXY_HW_NODR(EngineKind.VLC, true, true, false, false, false, 28),
+		VLC_PROXY_SW_FFMPEG(EngineKind.VLC, true, true, false, true, false, 18),
+		VLC_DIRECT_RAW(EngineKind.VLC, false, false, false, false, false, 10);
 
 		public final EngineKind engine;
 		public final boolean useProxy;
 		public final boolean sanitizeManifest;
 		public final boolean tolerantHls;
 		public final boolean preferSoftwareDecode;
+		public final boolean tsStitch;
 		public final int basePriority;
 
 		Strategy(EngineKind engine, boolean useProxy, boolean sanitizeManifest,
-				 boolean tolerantHls, boolean preferSoftwareDecode, int basePriority) {
+				 boolean tolerantHls, boolean preferSoftwareDecode, boolean tsStitch, int basePriority) {
 			this.engine = engine;
 			this.useProxy = useProxy;
 			this.sanitizeManifest = sanitizeManifest;
 			this.tolerantHls = tolerantHls;
 			this.preferSoftwareDecode = preferSoftwareDecode;
+			this.tsStitch = tsStitch;
 			this.basePriority = basePriority;
 		}
 	}
@@ -83,8 +86,8 @@ public final class PlaybackBrain {
 		BUFFER_STALL_JITTER   // Repeated mid-stream pauses -> proxy prefetch / VLC proxy
 	}
 
-	// Bumped to v6 after preserving CODECS= on Rung #1 & fixing audioTotal==0 audit
-	private static final String PREFS_NAME = "phoenix_playback_brain_v6";
+	// Bumped to v7 for 10-rung Continuous TS Stitcher + Binary A/V Variant Inspector
+	private static final String PREFS_NAME = "phoenix_playback_brain_v7";
 	private static final String[] SHARED_CDN_SUFFIXES = new String[]{
 			"cloudfront.net", "akamaized.net", "akamaihd.net", "fastly.net",
 			"amagi.tv", "wurl.tv", "jmp2.uk", "youtube.com", "youtu.be",
@@ -380,17 +383,24 @@ public final class PlaybackBrain {
 			if (!isHttp) return out;
 			switch (cause) {
 				case NETWORK_OR_WAF:
-				case BUFFER_STALL_JITTER:
 					out.add(Strategy.EXO_PROXY_SANITIZED);
 					out.add(Strategy.EXO_PROXY_TOLERANT);
+					out.add(Strategy.EXO_PROXY_TS_STITCH);
 					out.add(Strategy.EXO_DIRECT);
 					break;
-				case MANIFEST_OR_DEMUXER:
+				case BUFFER_STALL_JITTER:
+					out.add(Strategy.EXO_PROXY_TS_STITCH);
 					out.add(Strategy.EXO_PROXY_SANITIZED);
 					out.add(Strategy.EXO_PROXY_TOLERANT);
+					break;
+				case MANIFEST_OR_DEMUXER:
+					out.add(Strategy.EXO_PROXY_TOLERANT);
+					out.add(Strategy.EXO_PROXY_TS_STITCH);
+					out.add(Strategy.EXO_PROXY_SANITIZED);
 					break;
 				case VIDEO_DECODE_OR_BLACK:
 					out.add(Strategy.EXO_PROXY_SW_CODEC);
+					out.add(Strategy.EXO_PROXY_TS_STITCH);
 					out.add(Strategy.EXO_PROXY_TOLERANT);
 					break;
 				default:
@@ -405,9 +415,11 @@ public final class PlaybackBrain {
 				case VIDEO_DECODE_OR_BLACK:
 					out.add(Strategy.VLC_PROXY_HW_NODR);
 					out.add(Strategy.VLC_PROXY_SW_FFMPEG);
+					out.add(Strategy.VLC_PROXY_TS_STITCH);
 					out.add(Strategy.VLC_DIRECT_RAW);
 					break;
 				case BUFFER_STALL_JITTER:
+					out.add(Strategy.VLC_PROXY_TS_STITCH);
 					out.add(Strategy.VLC_PROXY_HW_FULL);
 					out.add(Strategy.VLC_PROXY_HW_NODR);
 					out.add(Strategy.VLC_PROXY_SW_FFMPEG);
@@ -415,6 +427,7 @@ public final class PlaybackBrain {
 				case NETWORK_OR_WAF:
 				case MANIFEST_OR_DEMUXER:
 				default:
+					out.add(Strategy.VLC_PROXY_TS_STITCH);
 					out.add(Strategy.VLC_PROXY_HW_FULL);
 					out.add(Strategy.VLC_PROXY_HW_NODR);
 					out.add(Strategy.VLC_PROXY_SW_FFMPEG);
