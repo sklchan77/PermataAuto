@@ -1507,7 +1507,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         // 3c. AudioTrack / AudioSink unsupported format or init failure -> instant handoff to LibVLC
         if ((error.errorCode >= PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
-                && error.errorCode <= PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED)
+                && error.errorCode < PlaybackException.ERROR_CODE_DRM_UNSPECIFIED)
                 || hasCause(error, AudioSink.InitializationException.class)
                 || hasCause(error, AudioSink.WriteException.class)) {
             escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.AUDIO_UNSUPPORTED,
