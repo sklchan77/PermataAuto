@@ -79,8 +79,13 @@ public final class PlaybackBrain {
 		BUFFER_STALL_JITTER   // Repeated mid-stream pauses -> proxy prefetch / VLC proxy
 	}
 
-	// Bumped to v2 to clear any poisoned proxy scores from the Android IPv6 loopback bug
-	private static final String PREFS_NAME = "phoenix_playback_brain_v2";
+	// Bumped to v3 for shared-CDN path-scoped keys & clean rollback memory
+	private static final String PREFS_NAME = "phoenix_playback_brain_v3";
+	private static final String[] SHARED_CDN_SUFFIXES = new String[]{
+			"cloudfront.net", "akamaized.net", "akamaihd.net", "fastly.net",
+			"amagi.tv", "wurl.tv", "jmp2.uk", "youtube.com", "youtu.be",
+			"twitch.tv", "github.io", "pluto.tv", "samsung.wurl.tv"
+	};
 	private static final long MEMORY_TTL_MS = 7L * 24L * 60L * 60L * 1000L; // 7 days
 	private static final int MAX_HOSTS = 256;
 
@@ -171,14 +176,54 @@ public final class PlaybackBrain {
 	 * Allows ExoPlayerEngine to perform an instant 0ms handoff to VlcEngine for learned
 	 * VLC-required hosts (e.g. non-MediaCodec audio/video or broken TS origins).
 	 */
+	/**
+	 * Computes the learning key for a URI. For multi-tenant shared CDNs (CloudFront, Akamai,
+	 * Amagi, jmp2.uk, etc.), scopes learning to {@code host/firstPathSegment} so one channel's
+	 * codec quirk never poisons unrelated channels on the same CDN.
+	 */
+	@Nullable
+	public static String scopeKey(@Nullable Uri uri) {
+		String host = IptvStreamProfile.hostKey(uri);
+		if (host == null || uri == null) return null;
+		for (String suffix : SHARED_CDN_SUFFIXES) {
+			if (host.equals(suffix) || host.endsWith("." + suffix)) {
+				String path = uri.getPath();
+				if (path != null && path.length() > 1) {
+					int start = (path.charAt(0) == '/') ? 1 : 0;
+					int slash = path.indexOf('/', start);
+					String seg = (slash > start) ? path.substring(start, slash) : path.substring(start);
+					if (!seg.isEmpty() && seg.length() <= 64) {
+						return host + "/" + seg.toLowerCase(java.util.Locale.ROOT);
+					}
+				}
+				break;
+			}
+		}
+		return host;
+	}
+
+	/**
+	 * Resets a host's learned strategy scores back to neutral if the locked engine fails all rungs,
+	 * preventing any channel from ever getting permanently trapped in a broken engine.
+	 */
+	public static void resetKeyToNeutral(@Nullable Uri uri) {
+		String key = scopeKey(uri);
+		if (key == null) return;
+		ensureLoaded();
+		HostMemory fresh = new HostMemory(System.currentTimeMillis());
+		MEMORY.put(key, fresh);
+		persistHost(key, fresh);
+		Log.i("[PHOENIX] Reset trapped strategy memory to neutral for ", key);
+	}
+
 	public static boolean prefersVlcForHost(@Nullable Uri uri) {
 		if (uri == null) return false;
 		if (IptvStreamProfile.isVlcPreferredProtocol(uri)) return true;
-		String key = IptvStreamProfile.hostKey(uri);
+		String key = scopeKey(uri);
 		if (key == null) return false;
 		ensureLoaded();
 		HostMemory hm = MEMORY.get(key);
-		if (hm == null) return IptvStreamProfile.hostPrefersVlc(uri);
+		if (hm == null) return false;
 
 		int bestExo = Integer.MIN_VALUE;
 		int bestVlc = Integer.MIN_VALUE;
@@ -203,7 +248,7 @@ public final class PlaybackBrain {
 		if (uri == null || !IptvStreamProfile.isHttpScheme(uri)) {
 			return (engine == EngineKind.EXO) ? Strategy.EXO_DIRECT : Strategy.VLC_DIRECT_RAW;
 		}
-		String key = IptvStreamProfile.hostKey(uri);
+		String key = scopeKey(uri);
 		if (key == null) {
 			return (engine == EngineKind.EXO) ? Strategy.EXO_DIRECT : Strategy.VLC_PROXY_HW_FULL;
 		}
@@ -249,7 +294,7 @@ public final class PlaybackBrain {
 			return null;
 		}
 
-		String key = IptvStreamProfile.hostKey(uri);
+		String key = scopeKey(uri);
 		if (key != null && IptvStreamProfile.isHttpScheme(uri)) {
 			HostMemory hm = getOrCreateMemory(key);
 			int delta = (cause == FailureCause.BUFFER_STALL_JITTER) ? PENALTY_JITTER : PENALTY_FAILURE;
@@ -294,7 +339,7 @@ public final class PlaybackBrain {
 	 * Rewards a strategy after verified healthy playback (real video frames + audio + >=10s smooth).
 	 */
 	public static void recordStableSuccess(@Nullable Uri uri, @NonNull Strategy strategy) {
-		String key = IptvStreamProfile.hostKey(uri);
+		String key = scopeKey(uri);
 		if (key == null || !IptvStreamProfile.isHttpScheme(uri)) return;
 		HostMemory hm = getOrCreateMemory(key);
 		synchronized (hm) {
@@ -373,7 +418,7 @@ public final class PlaybackBrain {
 			}
 		}
 		// Sort tie-breakers gently by persisted score when host memory exists
-		String key = IptvStreamProfile.hostKey(uri);
+		String key = scopeKey(uri);
 		HostMemory hm = (key != null) ? MEMORY.get(key) : null;
 		if (hm != null && cause != FailureCause.VIDEO_DECODE_OR_BLACK) {
 			synchronized (hm) {
