@@ -82,8 +82,8 @@ public final class PlaybackBrain {
 		BUFFER_STALL_JITTER   // Repeated mid-stream pauses -> proxy prefetch / VLC proxy
 	}
 
-	// Bumped to v4 for Phoenix v7 Predictive Proxy-First priority & clean host memory
-	private static final String PREFS_NAME = "phoenix_playback_brain_v4";
+	// Bumped to v5 after eliminating audio-only variant trap so GOOD TV re-evaluates natively on ExoPlayer
+	private static final String PREFS_NAME = "phoenix_playback_brain_v5";
 	private static final String[] SHARED_CDN_SUFFIXES = new String[]{
 			"cloudfront.net", "akamaized.net", "akamaihd.net", "fastly.net",
 			"amagi.tv", "wurl.tv", "jmp2.uk", "youtube.com", "youtu.be",
