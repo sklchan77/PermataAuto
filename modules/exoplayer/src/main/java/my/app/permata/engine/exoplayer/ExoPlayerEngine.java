@@ -103,6 +103,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
     private static final long SUB_DRAIN_COALESCE_MS = 100L;
     private static final long TRACK_AUDIT_DELAY_MS = 1200L;
+    private static final long AUDIO_RECHECK_DELAY_MS = 1800L;
     private static final long FIRST_FRAME_WATCHDOG_MS = 4500L;
     private static final long STABILITY_REWARD_DELAY_MS = 10_000L;
     private static final long REBUFFER_WINDOW_MS = 45_000L;
@@ -203,6 +204,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private long rebufferWindowStartMs = 0L;
     private int rebufferCountInWindow = 0;
     @Nullable private Runnable trackAuditRunnable;
+    @Nullable private Runnable audioRecheckRunnable;
     @Nullable private Runnable firstFrameWatchdogRunnable;
     @Nullable private Runnable stabilityRewardRunnable;
 
@@ -674,6 +676,11 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 player.setPlayWhenReady(false);
                 player.stop();
                 player.setVolume(1f);
+                // Clear any per-channel audio track override from the previous item so a new
+                // channel never inherits a stale/incompatible TrackSelectionOverride!
+                player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .build());
             }
             this.source = source;
             accessor.sourceChanged(source);
@@ -1199,6 +1206,11 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             MAIN_HANDLER.removeCallbacks(r1);
             this.trackAuditRunnable = null;
         }
+        Runnable r1b = this.audioRecheckRunnable;
+        if (r1b != null) {
+            MAIN_HANDLER.removeCallbacks(r1b);
+            this.audioRecheckRunnable = null;
+        }
         Runnable r2 = this.firstFrameWatchdogRunnable;
         if (r2 != null) {
             MAIN_HANDLER.removeCallbacks(r2);
@@ -1217,7 +1229,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         avGuardScheduled = true;
 
         if (source.isVideo()) {
-            Runnable audit = () -> auditTracksForAvIntegrity(gen);
+            Runnable audit = () -> auditTracksForAvIntegrity(gen, false);
             this.trackAuditRunnable = audit;
             MAIN_HANDLER.postDelayed(audit, TRACK_AUDIT_DELAY_MS);
 
@@ -1246,7 +1258,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         MAIN_HANDLER.postDelayed(reward, STABILITY_REWARD_DELAY_MS);
     }
 
-    private void auditTracksForAvIntegrity(final long gen) {
+    private void auditTracksForAvIntegrity(final long gen, final boolean isAudioRecheck) {
         final String failReason;
         final PlaybackBrain.FailureCause cause;
         synchronized (engineLock) {
@@ -1280,7 +1292,20 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             } else if (audioTotal > 0 && audioSelected == 0) {
                 failReason = "Audio track unsupported/unselected on ExoPlayer [" + diag + "]";
                 cause = PlaybackBrain.FailureCause.AUDIO_UNSUPPORTED;
+            } else if (audioTotal == 0 && source.isStream()) {
+                // Catch muted live TV streams where chunkless prep or missing CODECS= hid the audio PID!
+                if (!isAudioRecheck) {
+                    Log.w("[PHOENIX_EXO] Video ready with 0 audio tracks on ", activeStrategy,
+                            " [", diag, "]; re-auditing in ", AUDIO_RECHECK_DELAY_MS, "ms...");
+                    Runnable recheck = () -> auditTracksForAvIntegrity(gen, true);
+                    this.audioRecheckRunnable = recheck;
+                    MAIN_HANDLER.postDelayed(recheck, AUDIO_RECHECK_DELAY_MS);
+                    return;
+                }
+                failReason = "No audio track detected on live video stream [" + diag + "]";
+                cause = PlaybackBrain.FailureCause.MANIFEST_OR_DEMUXER;
             } else {
+                Log.i("[PHOENIX_EXO] A/V tracks verified OK on ", activeStrategy, " [", diag, "]");
                 return;
             }
         }
