@@ -93,6 +93,7 @@ public class VlcEngine extends MediaEngineBase
 	private boolean closed = false;
 	private long prepareGeneration = 0;
 	private static final long VLC_STALL_TIMEOUT_MS = 16_000L;
+	private static final long VLC_PARSE_TIMEOUT_MS = 3_500L;
 	private static final long STABILITY_REWARD_DELAY_MS = 10_000L;
 	private static final long REBUFFER_WINDOW_MS = 60_000L;
 	private static final long REBUFFER_GRACE_AFTER_START_MS = 4_000L;
@@ -118,6 +119,7 @@ public class VlcEngine extends MediaEngineBase
 	@Nullable private Uri activePlayUri;
 	@NonNull private Map<String, String> activeHeaders = java.util.Collections.emptyMap();
 	@NonNull private List<String> activeSiblingMirrors = emptyList();
+	@Nullable private Runnable parseWatchdog;
 	@Nullable private Runnable stallWatchdog;
 	@Nullable private Runnable stabilityRewardRunnable;
 
@@ -215,20 +217,23 @@ public class VlcEngine extends MediaEngineBase
 	@Override
 	public void prepare(@NonNull PlayableItem sourceItem) {
 		IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(sourceItem.getLocation());
-		// If ExoPlayer's Phoenix Healer Proxy just confirmed this host + DoH + global mirrors are
-		// unreachable within the last 12s, skip duplicating another 16s TCP timeout in VLC.
+		// If ExoPlayer's Phoenix Healer Proxy just confirmed this host/URL + DoH + all global mirrors
+		// are unreachable or dead within the last few seconds, skip duplicating a 16s timeout in VLC.
+		boolean hostDown = IptvStreamProfile.isHostRecentlyUnreachable(parsed.cleanUri);
+		boolean urlExhausted = IptvStreamProfile.isRecentlyExhausted(parsed.cleanUrl);
 		if (IptvStreamProfile.isHttpScheme(parsed.cleanUri)
-				&& IptvStreamProfile.isHostRecentlyUnreachable(parsed.cleanUri)
+				&& (hostDown || urlExhausted)
 				&& IptvStreamProfile.getLearnedMirror(parsed.cleanUrl) == null) {
-			Log.w("[PHOENIX_VLC] Skipping duplicate dead-origin connect for unreachable host: ",
-					IptvStreamProfile.hostKey(parsed.cleanUri));
+			String why = hostDown ? "Stream server unreachable (connection timed out)"
+					: "All stream profiles and mirrors failed";
+			Log.w("[PHOENIX_VLC] Skipping duplicate dead-origin connect (", why, ") for ", parsed.cleanUrl);
 			synchronized (engineLock) {
 				cancelWatchdogsLocked();
 				closeActiveProxySessionLocked();
 				this.source = new Source(sourceItem, null);
 			}
 			MAIN_HANDLER.post(() -> Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
-					this, new MediaEngineException("Stream server unreachable (connection timed out)"))));
+					this, new MediaEngineException(why))));
 			return;
 		}
 		List<String> siblings = IptvStreamProfile.collectSiblingMirrors(sourceItem);
@@ -252,16 +257,19 @@ public class VlcEngine extends MediaEngineBase
 								   @NonNull PlaybackBrain.Strategy strategy) {
 		IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
 		final Uri upstreamUri;
+		final String learnedMime;
 		final Map<String, String> headers;
 		final int prof;
 		final boolean usedMirror;
 		if (learned != null) {
 			upstreamUri = learned.mirrorUri;
+			learnedMime = learned.detectedMimeType;
 			headers = learned.headers;
 			prof = learned.profileIndex;
 			usedMirror = true;
 		} else {
 			upstreamUri = parsed.cleanUri;
+			learnedMime = null;
 			headers = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
 			IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(parsed.cleanUri);
 			prof = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
@@ -272,7 +280,9 @@ public class VlcEngine extends MediaEngineBase
 		Uri playUri = upstreamUri;
 		if (strategy.useProxy && IptvStreamProfile.isHttpScheme(upstreamUri)) {
 			newSession = LocalStreamHealerProxy.getInstance().createSession(
+					parsed.cleanUrl,
 					upstreamUri.toString(),
+					learnedMime,
 					sourceItem.getName(),
 					sourceItem.getUserAgent(),
 					headers,
@@ -350,11 +360,11 @@ public class VlcEngine extends MediaEngineBase
 			}
 
 			if (isNetwork || sourceItem.isStream()) {
-				// Generous 4.5s/4.0s international HLS jitter cushion (6.5s/6.0s on jitter boost)
-				// paired with LocalStreamHealerProxy's 4-segment RAM prefetcher eliminates micro-pauses
-				// on overseas Wowza/OSMF broadcasts like Taiwan GOOD TV.
-				int netCacheMs = deepBufferBoost ? 6500 : ((newSession != null) ? 4500 : 5000);
-				int liveCacheMs = deepBufferBoost ? 6000 : ((newSession != null) ? 4000 : 4500);
+				// 5.5s/5.0s live HLS cushion (7.5s/7.0s on jitter boost) paired with
+				// LocalStreamHealerProxy's active background playlist poller + 4-segment RAM cache
+				// delivers segments in <2ms and eliminates overseas micro-pauses.
+				int netCacheMs = deepBufferBoost ? 7500 : ((newSession != null) ? 5500 : 5500);
+				int liveCacheMs = deepBufferBoost ? 7000 : ((newSession != null) ? 5000 : 5000);
 				media.addOption(":network-caching=" + netCacheMs);
 				media.addOption(":live-caching=" + liveCacheMs);
 				media.addOption(":file-caching=2000");
@@ -395,12 +405,30 @@ public class VlcEngine extends MediaEngineBase
 				this.source = pending;
 			}
 
-			if (media.isParsed()) {
+			if (media.isParsed() || sourceItem.isStream()) {
+				// Live network streams do not need blocking pre-parse; bind & play immediately so
+				// MediaPlayer + stallWatchdog own the full lifecycle with zero parseAsync() hangs!
 				prepared(pending);
 			} else {
 				final Media finalMedia = media;
+				final long parseGen;
+				synchronized (engineLock) {
+					parseGen = prepareGeneration;
+					Runnable pw = () -> {
+						boolean stillPending;
+						synchronized (engineLock) {
+							stillPending = !closed && parseGen == prepareGeneration && this.source == pending;
+						}
+						if (stillPending) {
+							finalMedia.setEventListener(null);
+							prepared(pending);
+						}
+					};
+					parseWatchdog = pw;
+					MAIN_HANDLER.postDelayed(pw, VLC_PARSE_TIMEOUT_MS);
+				}
 				finalMedia.setEventListener(e -> {
-					if (finalMedia.isParsed()) {
+					if (e.type == IMedia.Event.ParsedChanged || finalMedia.isParsed()) {
 						finalMedia.setEventListener(null);
 						prepared(pending);
 					}
@@ -441,6 +469,10 @@ public class VlcEngine extends MediaEngineBase
 				retireAsync(null, pendingSource);
 				return;
 			}
+			if (parseWatchdog != null) {
+				MAIN_HANDLER.removeCallbacks(parseWatchdog);
+				parseWatchdog = null;
+			}
 			this.source = pendingSource.prepare();
 			this.pendingPosition = -1;
 		}
@@ -464,6 +496,10 @@ public class VlcEngine extends MediaEngineBase
 	}
 
 	private void cancelWatchdogsLocked() {
+		if (parseWatchdog != null) {
+			MAIN_HANDLER.removeCallbacks(parseWatchdog);
+			parseWatchdog = null;
+		}
 		if (stallWatchdog != null) {
 			MAIN_HANDLER.removeCallbacks(stallWatchdog);
 			stallWatchdog = null;
@@ -764,7 +800,11 @@ public class VlcEngine extends MediaEngineBase
 	public void setCurrentAudioStream(@Nullable AudioStreamInfo info) {
 		synchronized (engineLock) {
 			if (player == null) return;
-			player.setAudioTrack(info != null ? (int) info.getId() : -1);
+			int targetId = (info != null) ? (int) info.getId() : -1;
+			// Avoid redundant setAudioTrack() calls on already-active tracks (prevents ES pipeline flush)
+			if (player.getAudioTrack() != targetId) {
+				player.setAudioTrack(targetId);
+			}
 
 			// --- Audio Stream Track Switch Presets Migration Loop ---
 			if (info != null && effects != null && source != Source.NULL) {
@@ -1079,14 +1119,18 @@ public class VlcEngine extends MediaEngineBase
 					isStreamUrl = streamFlag;
 
 					// CRITICAL LIVE-TV FIX: A live IPTV/radio stream (rawDur <= 0) NEVER naturally
-					// finishes like an MP3 file! If EndReached fires after 50s+ of playback due to
-					// a brief HLS server glitch, auto-reconnect on the same winning strategy instead
-					// of firing onEngineEnded() and jumping to the next Favorite channel!
-					if (isStreamUrl && rawDur <= 0 && wasPlaying && endedItem != null) {
-						long now = SystemClock.elapsedRealtime();
+					// finishes like an MP3 file! Auto-reconnect on EndReached ONLY when the stream
+					// genuinely played real media (pos > 3s OR video rendered for > 4s) AND the
+					// proxy did not confirm upstream is dead (prevents 5x reconnect loops on 403 at pos=0ms).
+					long nowMono = SystemClock.elapsedRealtime();
+					boolean proxyDead = (activeProxySession != null && activeProxySession.isUpstreamDead());
+					boolean playedRealMedia = (pos > 3000F)
+							|| (voutReady && firstPlayingUptimeMs > 0L && (nowMono - firstPlayingUptimeMs) > 4000L)
+							|| (!endedItem.isVideo() && wasPlaying && firstPlayingUptimeMs > 0L && (nowMono - firstPlayingUptimeMs) > 4000L);
+					if (isStreamUrl && rawDur <= 0 && wasPlaying && playedRealMedia && !proxyDead && endedItem != null) {
 						if (liveReconnectWindowStartMs == 0L
-								|| (now - liveReconnectWindowStartMs) > LIVE_RECONNECT_WINDOW_MS) {
-							liveReconnectWindowStartMs = now;
+								|| (nowMono - liveReconnectWindowStartMs) > LIVE_RECONNECT_WINDOW_MS) {
+							liveReconnectWindowStartMs = nowMono;
 							liveReconnectCountInWindow = 1;
 						} else {
 							liveReconnectCountInWindow++;
@@ -1144,6 +1188,7 @@ public class VlcEngine extends MediaEngineBase
 		final long gen;
 		final PlaybackBrain.Strategy nextStrategy;
 		final String finalErrorMsg;
+		MediaPlayer retiredWedgedPlayer = null;
 		synchronized (engineLock) {
 			if (closed || source == Source.NULL) return;
 			item = source.getItem();
@@ -1167,7 +1212,19 @@ public class VlcEngine extends MediaEngineBase
 				nextStrategy = PlaybackBrain.recordFailureAndSelectNext(
 						origUri, activeStrategy, cause, attemptedStrategies);
 				finalErrorMsg = reason;
+				if (nextStrategy == null) {
+					// All VLC rungs exhausted on a non-dead stream -> reset host memory to neutral
+					// so this channel is never permanently trapped in VLC on future launches.
+					PlaybackBrain.resetKeyToNeutral(origUri);
+				} else if (cause == PlaybackBrain.FailureCause.VIDEO_DECODE_OR_BLACK && this.player != null) {
+					// Retire potentially wedged native MediaCodec/VLC decoder cleanly before relaunching
+					retiredWedgedPlayer = this.player;
+					this.player = null;
+				}
 			}
+		}
+		if (retiredWedgedPlayer != null) {
+			retireAsync(retiredWedgedPlayer, null);
 		}
 
 		if (nextStrategy != null) {
