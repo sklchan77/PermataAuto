@@ -211,6 +211,9 @@ public final class LocalStreamHealerProxy {
 		final ConcurrentHashMap<String, String> baseIdToUrl = new ConcurrentHashMap<>();
 		final ConcurrentHashMap<String, String> baseUrlToId = new ConcurrentHashMap<>();
 		final java.util.Set<String> aesKeyUrls = Collections.synchronizedSet(new java.util.HashSet<>());
+		final java.util.Set<String> hlsSegmentUrls = Collections.synchronizedSet(new java.util.HashSet<>());
+		final Map<Integer, byte[]> knownPmtEsEntries = Collections.synchronizedMap(new LinkedHashMap<>());
+		volatile boolean loggedPmtHeal;
 
 		ProxySession(@NonNull String id, @NonNull Uri proxyUri, @NonNull Uri stitchUri, @NonNull String originalUrl,
 					 @NonNull String initialUpstreamUrl,
@@ -966,6 +969,30 @@ public final class LocalStreamHealerProxy {
 					// Continuous binary media (live MPEG-TS, radio MP3/AAC, FLV, MP4) or HLS segment stream-through
 					long contentLen = conn.getContentLengthLong();
 					String respCt = (ct != null && !ct.isEmpty()) ? ct : "video/mp2t";
+
+					// Discrete HLS MPEG-TS segment fast-heal path: inspect & heal split/partial PMTs
+					// (e.g. Adobe Media Server / OSMF video-only or audio-only first PMT) before ExoPlayer sees it!
+					boolean isDiscreteHlsSeg = !isMaster && !headOnly && code == 200 && rangeHeader == null
+							&& session.hlsSegmentUrls.contains(upstreamUrl)
+							&& (contentLen <= MAX_PREFETCH_SEGMENT_BYTES);
+					if (isDiscreteHlsSeg) {
+						byte[] segData = readBoundedBytes(bin, MAX_PREFETCH_SEGMENT_BYTES + 1);
+						conn.disconnect();
+						conn = null;
+						if (segData.length <= MAX_PREFETCH_SEGMENT_BYTES) {
+							byte[] healed = healPartialMpegTsPmt(session, segData);
+							if (session.enablePrefetch && healed.length > 0
+									&& (contentLen < 0 || segData.length == contentLen)) {
+								putCachedSegment(upstreamUrl, healed, respCt);
+							}
+							writeBufferedResponse(out, healed, respCt, null, false);
+							return;
+						}
+						// Unusually large segment (>4MB) — write what was read without PMT rewrite
+						writeBufferedResponse(out, segData, respCt, null, false);
+						return;
+					}
+
 					StringBuilder hdr = new StringBuilder(256);
 					hdr.append("HTTP/1.1 ").append(code == 206 ? "206 Partial Content" : "200 OK").append("\r\n");
 					hdr.append("Content-Type: ").append(respCt).append("\r\n");
@@ -982,7 +1009,6 @@ public final class LocalStreamHealerProxy {
 					out.flush();
 
 					if (!headOnly) {
-						// Cache discrete HLS segments (both known Content-Length AND Transfer-Encoding: chunked)
 						boolean shouldCache = !isMaster && session.enablePrefetch
 								&& code == 200 && rangeHeader == null
 								&& (contentLen <= MAX_PREFETCH_SEGMENT_BYTES);
@@ -1005,7 +1031,7 @@ public final class LocalStreamHealerProxy {
 						}
 						if (cacheBuf != null && cacheBuf.size() > 0
 								&& (contentLen < 0 || cacheBuf.size() == contentLen)) {
-							putCachedSegment(upstreamUrl, cacheBuf.toByteArray(), respCt);
+							putCachedSegment(upstreamUrl, healPartialMpegTsPmt(session, cacheBuf.toByteArray()), respCt);
 						}
 					} else {
 						try { bin.close(); } catch (Throwable ignored) {}
@@ -1158,7 +1184,7 @@ public final class LocalStreamHealerProxy {
 				try { targetSec = Math.max(2L, Math.min(12L, Long.parseLong(m.group(1)))); }
 				catch (NumberFormatException ignored) {}
 			}
-			// Poll at ~half target duration (2.0s���3.5s) independently per rendition (video + audio)
+			// Poll at ~half target duration (2.0s–3.5s) independently per rendition (video + audio)
 			long periodMs = Math.max(2000L, Math.min(3500L, (targetSec * 1000L) / 2L));
 			track.pollerFuture = pollerScheduler.scheduleWithFixedDelay(
 					() -> pollLiveMediaPlaylistOnce(session, track, myGen),
@@ -1197,7 +1223,7 @@ public final class LocalStreamHealerProxy {
 					track.consecutiveCushions = 0;
 				}
 			} else if ((code == 401 || code == 403 || code == 410) && !session.closed && myGen == track.pollerGen.get()) {
-				// Proactive mid-stream expired-token renewal (e.g. 15���30 min Akamai/Tonton/Pluto tokens)
+				// Proactive mid-stream expired-token renewal (e.g. 15–30 min Akamai/Tonton/Pluto tokens)
 				conn.disconnect();
 				conn = null;
 				Log.i("[PHOENIX_PROXY] Mid-stream playlist HTTP ", code, "; proactively renewing token/edge...");
@@ -1413,6 +1439,8 @@ public final class LocalStreamHealerProxy {
 
 		MasterVariant best = selectBestAvVariantBinary(session, baseUrl, variants);
 		if (best == null) return null;
+		verifiedAvChildCache.put(session.originalUrl,
+				new VerifiedChildEntry(best.resolvedUrl, SystemClock.elapsedRealtime()));
 
 		StringBuilder sb = new StringBuilder(256);
 		sb.append("#EXTM3U\n#EXT-X-VERSION:3\n");
@@ -1595,6 +1623,239 @@ public final class LocalStreamHealerProxy {
 		return new TsAvSummary(true, hasV, hasA, desc);
 	}
 
+	// =========================================================================
+	// Phoenix v7.5: ISO/IEC 13818-1 Inline MPEG-TS Split/Partial PMT Healer
+	// Fixes Adobe Media Server / OSMF / Wowza streams where the first PMT in a
+	// .ts segment declares ONLY Video OR ONLY Audio (google/ExoPlayer#4167),
+	// causing Media3 TsExtractor to lock out the missing track permanently!
+	// =========================================================================
+
+	private static int computeMpeg2Crc32(@NonNull byte[] data, int off, int len) {
+		int crc = 0xFFFFFFFF;
+		for (int i = off; i < off + len; i++) {
+			crc ^= (data[i] & 0xFF) << 24;
+			for (int b = 0; b < 8; b++) {
+				if ((crc & 0x80000000) != 0) {
+					crc = (crc << 1) ^ 0x04C11DB7;
+				} else {
+					crc <<= 1;
+				}
+			}
+		}
+		return crc;
+	}
+
+	@NonNull
+	private static byte[] healPartialMpegTsPmt(@NonNull ProxySession session, @NonNull byte[] rawSeg) {
+		int len = rawSeg.length;
+		int start = findMpegTsSyncOffset(rawSeg, len);
+		if (start < 0) return rawSeg; // Non-TS (fMP4 / raw AAC / MP3) -> zero-copy passthrough
+
+		java.util.Set<Integer> pmtPids = new java.util.HashSet<>();
+		List<Integer> pmtOffsets = new ArrayList<>(8);
+		java.util.Set<Integer> firstPmtEsPids = null;
+		LinkedHashMap<Integer, byte[]> mergedEs = new LinkedHashMap<>();
+		LinkedHashMap<Integer, Integer> inferredPesTypes = new LinkedHashMap<>();
+
+		int progNum = 1;
+		int pcrPid = 0x1FFF;
+		byte versionByte = (byte) 0xC1;
+		byte[] progInfoBytes = new byte[0];
+
+		for (int off = start; off + 188 <= len; off += 188) {
+			if (rawSeg[off] != 0x47) continue;
+			boolean pusi = (rawSeg[off + 1] & 0x40) != 0;
+			int pid = ((rawSeg[off + 1] & 0x1F) << 8) | (rawSeg[off + 2] & 0xFF);
+			if (pid == 0x1FFF) continue;
+			int afc = (rawSeg[off + 3] & 0x30) >>> 4;
+			if (afc != 1 && afc != 3) continue;
+			int pOff = off + 4;
+			if (afc == 3) pOff += 1 + (rawSeg[off + 4] & 0xFF);
+			if (pOff >= off + 188) continue;
+
+			if (pid == 0x0000 && pusi) {
+				int ptr = rawSeg[pOff] & 0xFF;
+				int sec = pOff + 1 + ptr;
+				if (sec + 8 < off + 188 && (rawSeg[sec] & 0xFF) == 0x00) {
+					int secLen = ((rawSeg[sec + 1] & 0x0F) << 8) | (rawSeg[sec + 2] & 0xFF);
+					int end = Math.min(off + 188, sec + 3 + secLen - 4);
+					for (int pos = sec + 8; pos + 4 <= end; pos += 4) {
+						int pn = ((rawSeg[pos] & 0xFF) << 8) | (rawSeg[pos + 1] & 0xFF);
+						int pPid = ((rawSeg[pos + 2] & 0x1F) << 8) | (rawSeg[pos + 3] & 0xFF);
+						if (pn != 0) pmtPids.add(pPid);
+					}
+				}
+				continue;
+			}
+
+			if (pmtPids.contains(pid) && pusi) {
+				int ptr = rawSeg[pOff] & 0xFF;
+				int sec = pOff + 1 + ptr;
+				if (sec + 12 < off + 188 && (rawSeg[sec] & 0xFF) == 0x02) {
+					int secLen = ((rawSeg[sec + 1] & 0x0F) << 8) | (rawSeg[sec + 2] & 0xFF);
+					if (sec + 3 + secLen <= off + 188 && secLen >= 13) {
+						pmtOffsets.add(off);
+						int curPn = ((rawSeg[sec + 3] & 0xFF) << 8) | (rawSeg[sec + 4] & 0xFF);
+						int curPcr = ((rawSeg[sec + 8] & 0x1F) << 8) | (rawSeg[sec + 9] & 0xFF);
+						int progInfoLen = ((rawSeg[sec + 10] & 0x0F) << 8) | (rawSeg[sec + 11] & 0xFF);
+						if (curPn != 0) progNum = curPn;
+						if (curPcr != 0x1FFF) pcrPid = curPcr;
+						versionByte = (byte) (rawSeg[sec + 5] | 0xC1);
+						int end = sec + 3 + secLen - 4;
+						if (progInfoBytes.length == 0 && progInfoLen > 0 && sec + 12 + progInfoLen <= end) {
+							progInfoBytes = new byte[progInfoLen];
+							System.arraycopy(rawSeg, sec + 12, progInfoBytes, 0, progInfoLen);
+						}
+						int pos = sec + 12 + progInfoLen;
+						java.util.Set<Integer> thisPmtPids = new java.util.LinkedHashSet<>();
+						while (pos + 5 <= end) {
+							int esPid = ((rawSeg[pos + 1] & 0x1F) << 8) | (rawSeg[pos + 2] & 0xFF);
+							int esInfoLen = ((rawSeg[pos + 3] & 0x0F) << 8) | (rawSeg[pos + 4] & 0xFF);
+							int entryLen = 5 + esInfoLen;
+							if (pos + entryLen > end) break;
+							byte[] entry = new byte[entryLen];
+							System.arraycopy(rawSeg, pos, entry, 0, entryLen);
+							thisPmtPids.add(esPid);
+							if (!mergedEs.containsKey(esPid) || entryLen > mergedEs.get(esPid).length) {
+								mergedEs.put(esPid, entry);
+							}
+							pos += entryLen;
+						}
+						if (firstPmtEsPids == null) {
+							firstPmtEsPids = thisPmtPids;
+						}
+					}
+				}
+				continue;
+			}
+
+			// Also detect unannounced Video/Audio PES PIDs (e.g. audio or video present before its PMT arrives)
+			if (pusi && !inferredPesTypes.containsKey(pid) && pOff + 9 <= off + 188
+					&& rawSeg[pOff] == 0x00 && rawSeg[pOff + 1] == 0x00 && rawSeg[pOff + 2] == 0x01) {
+				int sid = rawSeg[pOff + 3] & 0xFF;
+				if (sid >= 0xE0 && sid <= 0xEF) {
+					inferredPesTypes.put(pid, 0x1B); // H.264 AVC default
+				} else if (sid >= 0xC0 && sid <= 0xDF) {
+					int pesHdrLen = ((rawSeg[pOff + 6] & 0xC0) == 0x80) ? (9 + (rawSeg[pOff + 8] & 0xFF)) : 9;
+					int esStart = pOff + pesHdrLen;
+					int audioType = 0x0F; // AAC-ADTS default
+					if (esStart + 2 <= off + 188 && (rawSeg[esStart] & 0xFF) == 0xFF) {
+						int b1 = rawSeg[esStart + 1] & 0xFF;
+						if ((b1 & 0xF6) == 0xF0) audioType = 0x0F; // ADTS sync 1111 1111 1111 x00x
+						else if ((b1 & 0xE0) == 0xE0) audioType = 0x03; // MPEG-1/2 Layer 1/2/3 audio
+					}
+					inferredPesTypes.put(pid, audioType);
+				}
+			}
+		}
+
+		if (pmtOffsets.isEmpty() || firstPmtEsPids == null) return rawSeg;
+
+		// Merge any PES PIDs observed in this segment that were omitted from the PMT(s)
+		for (Map.Entry<Integer, Integer> inf : inferredPesTypes.entrySet()) {
+			int esPid = inf.getKey();
+			if (esPid == 0 || pmtPids.contains(esPid)) continue;
+			if (!mergedEs.containsKey(esPid)) {
+				int st = inf.getValue();
+				mergedEs.put(esPid, new byte[]{
+						(byte) st,
+						(byte) (0xE0 | ((esPid >>> 8) & 0x1F)),
+						(byte) (esPid & 0xFF),
+						(byte) 0xF0,
+						(byte) 0x00
+				});
+			}
+		}
+
+		// Merge with previously observed complete A/V ES entries in this session (cross-segment continuity)
+		synchronized (session.knownPmtEsEntries) {
+			for (Map.Entry<Integer, byte[]> e : mergedEs.entrySet()) {
+				session.knownPmtEsEntries.putIfAbsent(e.getKey(), e.getValue());
+			}
+			for (Map.Entry<Integer, byte[]> e : session.knownPmtEsEntries.entrySet()) {
+				mergedEs.putIfAbsent(e.getKey(), e.getValue());
+			}
+		}
+
+		// Fast zero-copy path: if the very first PMT already declares EVERY ES PID, touch nothing!
+		if (firstPmtEsPids.containsAll(mergedEs.keySet())) {
+			return rawSeg;
+		}
+
+		// Build complete merged single-packet PMT section
+		int esTotalBytes = 0;
+		for (byte[] entry : mergedEs.values()) esTotalBytes += entry.length;
+		// section_length = 9 (header after length) + progInfoLen + esTotalBytes + 4 (CRC32)
+		int sectionLen = 9 + progInfoBytes.length + esTotalBytes + 4;
+		int fullSecLen = 3 + sectionLen;
+		if (fullSecLen > 183) return rawSeg; // Multi-packet PMT (rare); leave untouched
+
+		// If PCR PID was 0x1FFF, point it to the first video/audio ES PID
+		if (pcrPid == 0x1FFF && !mergedEs.isEmpty()) {
+			pcrPid = mergedEs.keySet().iterator().next();
+		}
+
+		byte[] sec = new byte[fullSecLen];
+		sec[0] = 0x02; // table_id = PMT
+		sec[1] = (byte) (0xB0 | ((sectionLen >>> 8) & 0x0F));
+		sec[2] = (byte) (sectionLen & 0xFF);
+		sec[3] = (byte) ((progNum >>> 8) & 0xFF);
+		sec[4] = (byte) (progNum & 0xFF);
+		sec[5] = versionByte;
+		sec[6] = 0x00;
+		sec[7] = 0x00;
+		sec[8] = (byte) (0xE0 | ((pcrPid >>> 8) & 0x1F));
+		sec[9] = (byte) (pcrPid & 0xFF);
+		sec[10] = (byte) (0xF0 | ((progInfoBytes.length >>> 8) & 0x0F));
+		sec[11] = (byte) (progInfoBytes.length & 0xFF);
+		int wPos = 12;
+		if (progInfoBytes.length > 0) {
+			System.arraycopy(progInfoBytes, 0, sec, wPos, progInfoBytes.length);
+			wPos += progInfoBytes.length;
+		}
+		for (byte[] entry : mergedEs.values()) {
+			System.arraycopy(entry, 0, sec, wPos, entry.length);
+			wPos += entry.length;
+		}
+		int crc = computeMpeg2Crc32(sec, 0, wPos);
+		sec[wPos]     = (byte) ((crc >>> 24) & 0xFF);
+		sec[wPos + 1] = (byte) ((crc >>> 16) & 0xFF);
+		sec[wPos + 2] = (byte) ((crc >>> 8) & 0xFF);
+		sec[wPos + 3] = (byte) (crc & 0xFF);
+
+		byte[] healed = rawSeg.clone();
+		boolean replacedAny = false;
+		for (int pmtOff : pmtOffsets) {
+			int afc = (healed[pmtOff + 3] & 0x30) >>> 4;
+			// Never clobber an adaptation field carrying a PCR
+			if (afc == 3 && (healed[pmtOff + 4] & 0xFF) >= 7 && (healed[pmtOff + 5] & 0x10) != 0) {
+				continue;
+			}
+			int cc = healed[pmtOff + 3] & 0x0F;
+			healed[pmtOff + 1] = (byte) (healed[pmtOff + 1] | 0x40); // PUSI = 1
+			healed[pmtOff + 3] = (byte) (0x10 | cc);                 // payload only, preserve CC
+			healed[pmtOff + 4] = 0x00;                               // pointer_field = 0
+			System.arraycopy(sec, 0, healed, pmtOff + 5, fullSecLen);
+			for (int k = pmtOff + 5 + fullSecLen; k < pmtOff + 188; k++) {
+				healed[k] = (byte) 0xFF;
+			}
+			replacedAny = true;
+		}
+
+		if (replacedAny && !session.loggedPmtHeal) {
+			session.loggedPmtHeal = true;
+			StringBuilder esDesc = new StringBuilder();
+			for (Map.Entry<Integer, byte[]> e : mergedEs.entrySet()) {
+				if (esDesc.length() > 0) esDesc.append(", ");
+				esDesc.append("pid=0x").append(Integer.toHexString(e.getKey()))
+						.append("(type=0x").append(Integer.toHexString(e.getValue()[0] & 0xFF)).append(')');
+			}
+			Log.i("[PHOENIX_PMT_HEAL] Healed split/partial PMT for ", session.originalUrl,
+					" | firstPmtPids=", firstPmtEsPids, " -> complete=[", esDesc, "]");
+		}
+		return replacedAny ? healed : rawSeg;
+	}
+
 	/**
 	 * Broadcast-grade inline MPEG-TS packet stitcher.
 	 * Rewrites per-PID Continuity Counters monotonically across HLS segment boundaries, clears
@@ -1617,9 +1878,11 @@ public final class LocalStreamHealerProxy {
 		private int segmentsStitched = 0;
 		private int timestampRebases = 0;
 
-		boolean writeSegment(@NonNull byte[] rawSeg, @NonNull OutputStream out) throws IOException {
-			int start = findMpegTsSyncOffset(rawSeg, rawSeg.length);
+		boolean writeSegment(@NonNull ProxySession session, @NonNull byte[] rawSeg, @NonNull OutputStream out) throws IOException {
+			byte[] seg = healPartialMpegTsPmt(session, rawSeg);
+			int start = findMpegTsSyncOffset(seg, seg.length);
 			if (start < 0) return false;
+			rawSeg = seg;
 
 			// Pre-scan this segment's first raw A/V PES PTS so a true upstream encoder reset
 			// (< -5s or > +30s) is rebased uniformly across ALL Video/Audio PTS/DTS & PCR packets.
@@ -1729,6 +1992,16 @@ public final class LocalStreamHealerProxy {
 
 				out.write(pkt, 0, 188);
 				emitted++;
+				// Gently pace segments after the initial startup burst (every ~96 KB) so LibVLC's
+				// PCR clock never experiences a 4 MB/1 ms burst shock on 8-second HLS chunks!
+				if (segmentsStitched >= 2 && (emitted % 512) == 0) {
+					out.flush();
+					if (session.closed) break;
+					try { Thread.sleep(15L); } catch (InterruptedException ie) {
+						Thread.currentThread().interrupt();
+						break;
+					}
+				}
 			}
 			out.flush();
 			if (emitted > 0) segmentsStitched++;
@@ -1870,7 +2143,7 @@ public final class LocalStreamHealerProxy {
 		for (int i = startIdx + 1; i < snap.segments.size(); i++) {
 			schedulePrefetch(session, snap.segments.get(i));
 		}
-		if (stitcher.writeSegment(firstSegBytes, out)) {
+		if (stitcher.writeSegment(session, firstSegBytes, out)) {
 			emitted.put(segmentIdentityKey(firstSegUrl), Boolean.TRUE);
 			if (snap.mediaSequence >= 0L) highestEmittedSeq = Math.max(highestEmittedSeq, snap.mediaSequence + startIdx);
 			session.lastAccessMs = SystemClock.elapsedRealtime();
@@ -1881,7 +2154,7 @@ public final class LocalStreamHealerProxy {
 			String segKey = segmentIdentityKey(segUrl);
 			if (emitted.containsKey(segKey)) continue;
 			byte[] segBytes = fetchOrWaitSegmentBytes(session, segUrl);
-			if (segBytes != null && stitcher.writeSegment(segBytes, out)) {
+			if (segBytes != null && stitcher.writeSegment(session, segBytes, out)) {
 				emitted.put(segKey, Boolean.TRUE);
 				if (snap.mediaSequence >= 0L) highestEmittedSeq = Math.max(highestEmittedSeq, snap.mediaSequence + i);
 				session.lastAccessMs = SystemClock.elapsedRealtime();
@@ -1956,7 +2229,7 @@ public final class LocalStreamHealerProxy {
 				if (session.closed) break;
 				String segUrl = nextSnap.segments.get(idx);
 				byte[] segBytes = fetchOrWaitSegmentBytes(session, segUrl);
-				if (segBytes != null && stitcher.writeSegment(segBytes, out)) {
+				if (segBytes != null && stitcher.writeSegment(session, segBytes, out)) {
 					emitted.put(segmentIdentityKey(segUrl), Boolean.TRUE);
 					if (nextSnap.mediaSequence >= 0L) {
 						highestEmittedSeq = Math.max(highestEmittedSeq, nextSnap.mediaSequence + idx);
@@ -2118,9 +2391,10 @@ public final class LocalStreamHealerProxy {
 			if (open.statusCode >= 200 && open.statusCode < 300) {
 				byte[] data = readBoundedBytes(conn.getInputStream(), MAX_PREFETCH_SEGMENT_BYTES);
 				if (data.length > 0) {
+					byte[] healed = healPartialMpegTsPmt(session, data);
 					String ct = (open.contentType != null) ? open.contentType : "video/mp2t";
-					putCachedSegment(segUrl, data, ct);
-					return data;
+					putCachedSegment(segUrl, healed, ct);
+					return healed;
 				}
 			}
 		} catch (Throwable ignored) {
@@ -2196,6 +2470,8 @@ public final class LocalStreamHealerProxy {
 				sb.append("/s/").append(session.id).append("/r/").append(uid).append(ext).append('\n');
 				if (segmentUpstreamUrls != null) {
 					segmentUpstreamUrls.add(absUrl);
+					if (session.hlsSegmentUrls.size() > 256) session.hlsSegmentUrls.clear();
+					session.hlsSegmentUrls.add(absUrl);
 				}
 			}
 		}
@@ -2251,9 +2527,10 @@ public final class LocalStreamHealerProxy {
 					}
 					byte[] data = readBoundedBytes(conn.getInputStream(), MAX_PREFETCH_SEGMENT_BYTES);
 					if (data.length > 0 && !session.closed) {
+						byte[] healed = healPartialMpegTsPmt(session, data);
 						String ct = (open.contentType != null) ? open.contentType : "video/mp2t";
-						CachedPayload payload = new CachedPayload(data, ct, SystemClock.elapsedRealtime());
-						putCachedSegment(segUrl, data, ct);
+						CachedPayload payload = new CachedPayload(healed, ct, SystemClock.elapsedRealtime());
+						putCachedSegment(segUrl, healed, ct);
 						future.complete(payload);
 						return;
 					}
