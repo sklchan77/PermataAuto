@@ -1325,7 +1325,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     }
                     if (!headerNegotiationAttempted) {
                         headerNegotiationAttempted = true;
-                        tryHeaderFirst = true;
+                        // If this host already has a verified winning profile, skip brute-forcing
+                        // 7 User-Agents and jump straight to the learned/sibling mirror!
+                        tryHeaderFirst = !IptvStreamProfile.hasVerifiedHostProfile(activeRequest.cleanUri);
                         tryMirrorsAfter = !mirrorFallbackAttempted;
                         if (tryMirrorsAfter) mirrorFallbackAttempted = true;
                         curSrc = source;
