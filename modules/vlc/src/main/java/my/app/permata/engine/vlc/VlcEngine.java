@@ -1124,10 +1124,10 @@ public class VlcEngine extends MediaEngineBase
 					// proxy did not confirm upstream is dead (prevents 5x reconnect loops on 403 at pos=0ms).
 					long nowMono = SystemClock.elapsedRealtime();
 					boolean proxyDead = (activeProxySession != null && activeProxySession.isUpstreamDead());
-					boolean playedRealMedia = (pos > 3000F)
+					boolean playedRealMedia = (endedItem != null) && ((pos > 3000F)
 							|| (voutReady && firstPlayingUptimeMs > 0L && (nowMono - firstPlayingUptimeMs) > 4000L)
-							|| (!endedItem.isVideo() && wasPlaying && firstPlayingUptimeMs > 0L && (nowMono - firstPlayingUptimeMs) > 4000L);
-					if (isStreamUrl && rawDur <= 0 && wasPlaying && playedRealMedia && !proxyDead && endedItem != null) {
+							|| (!endedItem.isVideo() && wasPlaying && firstPlayingUptimeMs > 0L && (nowMono - firstPlayingUptimeMs) > 4000L));
+					if (isStreamUrl && rawDur <= 0 && wasPlaying && playedRealMedia && !proxyDead) {
 						if (liveReconnectWindowStartMs == 0L
 								|| (nowMono - liveReconnectWindowStartMs) > LIVE_RECONNECT_WINDOW_MS) {
 							liveReconnectWindowStartMs = nowMono;
