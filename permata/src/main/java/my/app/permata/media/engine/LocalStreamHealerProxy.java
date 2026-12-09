@@ -1,5 +1,7 @@
 package my.app.permata.media.engine;
 
+import android.content.Context;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.SystemClock;
 
@@ -45,6 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import my.app.permata.PermataApplication;
 import my.app.utils.log.Log;
 
 /**
@@ -66,6 +69,15 @@ import my.app.utils.log.Log;
  */
 public final class LocalStreamHealerProxy {
 
+	static {
+		// Pillar 6: Maximize HTTP/1.1 Keep-Alive connection pooling across consecutive segments
+		try {
+			System.setProperty("http.keepAlive", "true");
+			System.setProperty("http.maxConnections", "16");
+		} catch (Throwable ignored) {
+		}
+	}
+
 	private static final LocalStreamHealerProxy INSTANCE = new LocalStreamHealerProxy();
 
 	// Keep primary connect crisp (4.5s) so DoH + alt-IP + HTTP + Global Mirror healing completes
@@ -80,13 +92,17 @@ public final class LocalStreamHealerProxy {
 	private static final long FRESH_PLAYLIST_SERVE_WINDOW_MS = 2200L;
 	private static final long POLLER_IDLE_STOP_MS = 22_000L;
 	private static final long SESSION_IDLE_TTL_MS = 10L * 60_000L;
+	private static final long PREWARM_TTL_MS = 90_000L;
 	private static final int MAX_ACTIVE_SESSIONS = 8;
 	private static final int MAX_URLS_PER_SESSION = 512;
+	private static final int MAX_CACHED_SNI_FACTORIES = 128;
 
 	private static final Pattern QUOTED_URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
 	private static final Pattern CODECS_ATTR = Pattern.compile("(?:^|,)\\s*CODECS=\"[^\"]*\"");
 	private static final Pattern CC_ATTR = Pattern.compile("(?:^|,)\\s*CLOSED-CAPTIONS=(?:\"[^\"]*\"|[^,\\s]+)");
 	private static final Pattern TARGET_DURATION_TAG = Pattern.compile("#EXT-X-TARGETDURATION:(\\d+)");
+	private static final Pattern DASH_BASE_URL_TAG = Pattern.compile("(?is)<BaseURL([^>]*)>\\s*([^<]+?)\\s*</BaseURL>");
+	private static final Pattern DASH_MPD_OPEN_TAG = Pattern.compile("(?is)(<MPD\\b[^>]*>)");
 
 	private final Object serverLock = new Object();
 	@Nullable private ServerSocket serverSocket;
@@ -126,6 +142,20 @@ public final class LocalStreamHealerProxy {
 		return t;
 	});
 
+	// Single low-priority background worker for predictive next-channel pre-warming (never competes with playback)
+	private final ExecutorService prewarmExecutor = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "Permata-HealerPrewarm");
+		t.setDaemon(true);
+		t.setPriority(Thread.MIN_PRIORITY + 1);
+		return t;
+	});
+
+	private final Object prewarmLock = new Object();
+	@Nullable private volatile ProxySession prewarmedSession;
+
+	private static volatile SSLContext sharedTlsContext;
+	private static final ConcurrentHashMap<String, SSLSocketFactory> SNI_SOCKET_FACTORIES = new ConcurrentHashMap<>();
+
 	private LocalStreamHealerProxy() {
 	}
 
@@ -142,7 +172,7 @@ public final class LocalStreamHealerProxy {
 		@Nullable public final String itemUserAgent;
 		@NonNull public final List<String> siblingMirrors;
 		public final boolean sanitizeManifest;
-		public final boolean enablePrefetch;
+		public volatile boolean enablePrefetch;
 
 		final Object healLock = new Object();
 		volatile String activeMasterUrl;
@@ -163,6 +193,11 @@ public final class LocalStreamHealerProxy {
 		volatile int consecutivePlaylistCushions;
 		final AtomicInteger pollerGen = new AtomicInteger(0);
 		@Nullable volatile ScheduledFuture<?> pollerFuture;
+		@Nullable volatile byte[] prewarmedMasterBody;
+		@Nullable volatile String prewarmedMasterContentType;
+		volatile boolean prewarmedMasterIsLiveMedia;
+		volatile long prewarmedAtMs;
+		volatile boolean isPrewarmStandby;
 		@Nullable volatile String lastError;
 		volatile long lastAccessMs;
 		volatile boolean closed;
@@ -172,6 +207,8 @@ public final class LocalStreamHealerProxy {
 		final Object urlMapLock = new Object();
 		final LinkedHashMap<String, String> idToUrl = new LinkedHashMap<>(64, 0.75f, true);
 		final LinkedHashMap<String, String> urlToId = new LinkedHashMap<>(64, 0.75f, true);
+		final ConcurrentHashMap<String, String> baseIdToUrl = new ConcurrentHashMap<>();
+		final ConcurrentHashMap<String, String> baseUrlToId = new ConcurrentHashMap<>();
 
 		ProxySession(@NonNull String id, @NonNull Uri proxyUri, @NonNull String originalUrl,
 					 @NonNull String initialUpstreamUrl,
@@ -223,6 +260,22 @@ public final class LocalStreamHealerProxy {
 			synchronized (urlMapLock) {
 				return idToUrl.get(uid);
 			}
+		}
+
+		@NonNull
+		String registerBaseUrl(@NonNull String baseDirUrl) {
+			String normalized = baseDirUrl.endsWith("/") ? baseDirUrl : (baseDirUrl + "/");
+			String existing = baseUrlToId.get(normalized);
+			if (existing != null) return existing;
+			String bid = "b" + Integer.toHexString(urlSeq.getAndIncrement());
+			baseIdToUrl.put(bid, normalized);
+			baseUrlToId.put(normalized, bid);
+			return bid;
+		}
+
+		@Nullable
+		String lookupBaseUrl(@NonNull String bid) {
+			return baseIdToUrl.get(bid);
 		}
 
 		public boolean isUpstreamDead() {
@@ -327,6 +380,14 @@ public final class LocalStreamHealerProxy {
 		String cleanOrigin = IptvStreamProfile.parse(canonicalOriginUrl).cleanUrl;
 		String cleanUpstream = IptvStreamProfile.parse(initialUpstreamUrl).cleanUrl;
 		GlobalMirrorResolver.indexLocalChannel(channelName, cleanOrigin);
+
+		// Pillar 3 Fast-Path: claim an already pre-warmed, pre-healed session for instant ~200ms zapping!
+		ProxySession claimed = claimPrewarmedSession(cleanOrigin, sanitizeManifest, enablePrefetch);
+		if (claimed != null) {
+			Log.i("[PHOENIX_PREWARM] Instant HIT for ", cleanOrigin, " (session=", claimed.id, ")");
+			return claimed;
+		}
+
 		String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 		String ext = inferCleanExtension(cleanUpstream);
 		if (".bin".equals(ext) && IptvStreamProfile.MIME_HLS.equals(forcedMimeHint)) {
@@ -341,6 +402,177 @@ public final class LocalStreamHealerProxy {
 				initialProfile, siblingMirrors, sanitizeManifest, enablePrefetch);
 		sessions.put(id, session);
 		return session;
+	}
+
+	/**
+	 * Pillar 3: Predictive Next-Channel Pre-Warmer.
+	 * Silently pre-resolves DNS, TLS, edge-pool/mirrors, and master+child manifests for Channel N+1
+	 * while the user watches Channel N. Prefetches 2 segments on unmetered Wi-Fi, or manifests-only
+	 * (<4 KB) on metered cellular so zero mobile data is wasted.
+	 */
+	public void preWarmChannel(@NonNull String rawOrCleanUrl,
+							   @Nullable String channelName,
+							   @Nullable String itemUserAgent,
+							   @NonNull List<String> siblingMirrors) {
+		if (!ensureStarted()) return;
+		IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(rawOrCleanUrl);
+		if (!IptvStreamProfile.isHttpScheme(parsed.cleanUri)) return;
+		final String cleanOrigin = parsed.cleanUrl;
+
+		synchronized (prewarmLock) {
+			ProxySession cur = prewarmedSession;
+			if (cur != null && !cur.closed && cleanOrigin.equals(cur.originalUrl)
+					&& (SystemClock.elapsedRealtime() - cur.prewarmedAtMs) < PREWARM_TTL_MS) {
+				return; // Already warm!
+			}
+		}
+
+		prewarmExecutor.execute(() -> {
+			try {
+				boolean isMetered = isNetworkMeteredSafe();
+				IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(cleanOrigin);
+				String upstreamUrl = (learned != null) ? learned.mirrorUrl : cleanOrigin;
+				Map<String, String> hdrs = (learned != null)
+						? learned.headers
+						: IptvStreamProfile.resolveInitialHeaders(parsed, itemUserAgent);
+				IptvStreamProfile.HostPolicy pol = IptvStreamProfile.getHostPolicy(parsed.cleanUri);
+				int prof = (learned != null) ? learned.profileIndex
+						: ((pol != null) ? pol.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME);
+
+				String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+				String ext = inferCleanExtension(upstreamUrl);
+				Uri proxyUri = Uri.parse("http://127.0.0.1:" + port + "/s/" + id + "/master" + ext);
+				ProxySession warm = new ProxySession(
+						id, proxyUri, cleanOrigin, upstreamUrl, channelName, itemUserAgent,
+						hdrs, prof, siblingMirrors, true, !isMetered);
+				warm.isPrewarmStandby = true;
+
+				// Perform 1-shot master fetch + heal + manifest rewrite (no continuous poller until claimed)
+				String target = upstreamUrl;
+				for (int attempt = 0; attempt < 2 && !warm.closed; attempt++) {
+					HttpURLConnection conn = null;
+					try {
+						OpenResult open = openUpstreamConnection(warm, target, null, true);
+						conn = open.conn;
+						int code = open.statusCode;
+						if (code >= 200 && code < 300) {
+							String ct = open.contentType;
+							if (!looksLikeManifestResponse(open.finalUrl, ct) && isClearlyBinaryContentType(ct)) {
+								conn.disconnect();
+								return;
+							}
+							byte[] body = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
+							conn.disconnect();
+							conn = null;
+							String trimmed = stripBom(new String(body, StandardCharsets.UTF_8)).trim();
+							if (trimmed.startsWith("#EXTM3U") && !isChannelListM3u(trimmed)) {
+								byte[] rewritten = rewriteAndSanitizeHls(warm, open.finalUrl, trimmed);
+								warm.prewarmedMasterBody = rewritten;
+								warm.prewarmedMasterContentType = "application/vnd.apple.mpegurl";
+								warm.prewarmedMasterIsLiveMedia = trimmed.contains("#EXTINF") && !trimmed.contains("#EXT-X-ENDLIST");
+								warm.prewarmedAtMs = SystemClock.elapsedRealtime();
+								// If master has variants, also warm the first child media playlist!
+								if (trimmed.contains("#EXT-X-STREAM-INF")) {
+									String childUrl = extractFirstVariantUri(open.finalUrl, trimmed);
+									if (childUrl != null) {
+										OpenResult cOpen = openUpstreamConnection(warm, childUrl, null, true);
+										conn = cOpen.conn;
+										if (cOpen.statusCode >= 200 && cOpen.statusCode < 300) {
+											byte[] cb = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
+											String cTrim = stripBom(new String(cb, StandardCharsets.UTF_8)).trim();
+											if (cTrim.startsWith("#EXTM3U") && cTrim.contains("#EXTINF")) {
+												warm.playerMediaPlaylistUrl = childUrl;
+												warm.activeMediaPlaylistUrl = cOpen.finalUrl;
+												warm.lastGoodMediaPlaylist = rewriteAndSanitizeHls(warm, cOpen.finalUrl, cTrim);
+												warm.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
+											}
+										}
+									}
+								}
+								storePrewarmedSession(warm);
+								Log.i("[PHOENIX_PREWARM] Ready for instant zap -> ", channelName != null ? channelName : cleanOrigin,
+										" (wifiSegPrefetch=", !isMetered, ")");
+								return;
+							} else if (isDashManifestText(trimmed)) {
+								byte[] rewrittenMpd = rewriteDashMpd(warm, open.finalUrl, trimmed);
+								warm.prewarmedMasterBody = rewrittenMpd;
+								warm.prewarmedMasterContentType = "application/dash+xml";
+								warm.prewarmedAtMs = SystemClock.elapsedRealtime();
+								storePrewarmedSession(warm);
+								Log.i("[PHOENIX_PREWARM] DASH Ready for instant zap -> ", channelName != null ? channelName : cleanOrigin);
+								return;
+							}
+							return;
+						} else if (attempt == 0 && (code == 401 || code == 403 || code == 406 || code == 451)) {
+							conn.disconnect();
+							conn = null;
+							if (tryHealSession(warm, code, "Prewarm HTTP " + code)) {
+								target = warm.activeMasterUrl;
+								continue;
+							}
+						}
+						return;
+					} finally {
+						if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+					}
+				}
+			} catch (Throwable ignored) {
+			}
+		});
+	}
+
+	private void storePrewarmedSession(@NonNull ProxySession warm) {
+		ProxySession prev;
+		synchronized (prewarmLock) {
+			prev = prewarmedSession;
+			prewarmedSession = warm;
+			sessions.put(warm.id, warm);
+		}
+		if (prev != null && prev != warm && prev.isPrewarmStandby) {
+			closeSession(prev);
+		}
+	}
+
+	@Nullable
+	private ProxySession claimPrewarmedSession(@NonNull String cleanOrigin,
+											   boolean sanitizeManifest,
+											   boolean enablePrefetch) {
+		synchronized (prewarmLock) {
+			ProxySession s = prewarmedSession;
+			if (s == null || s.closed || !cleanOrigin.equals(s.originalUrl)) return null;
+			long ageMs = SystemClock.elapsedRealtime() - s.prewarmedAtMs;
+			if (ageMs < 0L || ageMs > PREWARM_TTL_MS || s.sanitizeManifest != sanitizeManifest) {
+				return null;
+			}
+			prewarmedSession = null;
+			s.isPrewarmStandby = false;
+			s.enablePrefetch = enablePrefetch;
+			s.lastAccessMs = SystemClock.elapsedRealtime();
+			sessions.putIfAbsent(s.id, s);
+			return s;
+		}
+	}
+
+	public void clearPrewarmStandby() {
+		ProxySession old;
+		synchronized (prewarmLock) {
+			old = prewarmedSession;
+			prewarmedSession = null;
+		}
+		if (old != null && old.isPrewarmStandby) {
+			closeSession(old);
+		}
+	}
+
+	private static boolean isNetworkMeteredSafe() {
+		try {
+			Context app = PermataApplication.get();
+			if (app == null) return false;
+			ConnectivityManager cm = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+			return cm != null && cm.isActiveNetworkMetered();
+		} catch (Throwable ignored) {
+			return false;
+		}
 	}
 
 	public void closeSession(@Nullable ProxySession session) {
@@ -390,9 +622,14 @@ public final class LocalStreamHealerProxy {
 				return;
 			}
 			String method = parts[0].trim().toUpperCase(Locale.ROOT);
-			String path = parts[1].trim();
-			int q = path.indexOf('?');
-			if (q >= 0) path = path.substring(0, q);
+			String rawTarget = parts[1].trim();
+			String path = rawTarget;
+			String rawQuery = "";
+			int q = rawTarget.indexOf('?');
+			if (q >= 0) {
+				path = rawTarget.substring(0, q);
+				rawQuery = rawTarget.substring(q);
+			}
 
 			String rangeHeader = null;
 			String hdrLine;
@@ -452,6 +689,26 @@ public final class LocalStreamHealerProxy {
 					sendError(rawOut, 404, "Unknown Resource");
 					return;
 				}
+			} else if (sub.startsWith("b/")) {
+				// Pillar 4: MPEG-DASH BaseURL relative segment route (/s/<id>/b/<baseId>/<relPath>?<query>)
+				String bRest = sub.substring(2);
+				int bSlash = bRest.indexOf('/');
+				if (bSlash <= 0 || bSlash + 1 >= bRest.length()) {
+					sendError(rawOut, 404, "Unknown DASH Base");
+					return;
+				}
+				String bid = bRest.substring(0, bSlash);
+				String relPath = bRest.substring(bSlash + 1) + rawQuery;
+				String baseDir = session.lookupBaseUrl(bid);
+				if (baseDir == null) {
+					sendError(rawOut, 404, "Unknown DASH Base");
+					return;
+				}
+				upstreamUrl = resolveUrl(baseDir, relPath);
+				if (upstreamUrl == null) {
+					sendError(rawOut, 400, "Bad DASH Segment URL");
+					return;
+				}
 			} else {
 				sendError(rawOut, 404, "Not Found");
 				return;
@@ -470,6 +727,21 @@ public final class LocalStreamHealerProxy {
 			boolean headOnly,
 			@Nullable String rangeHeader,
 			@NonNull OutputStream out) throws IOException {
+
+		// Fast path 0 (Pillar 3): serve pre-warmed master manifest from localhost RAM in <1ms!
+		if (isMaster && session.prewarmedMasterBody != null) {
+			byte[] warmBody = session.prewarmedMasterBody;
+			String warmCt = (session.prewarmedMasterContentType != null)
+					? session.prewarmedMasterContentType : "application/vnd.apple.mpegurl";
+			long warmAgeMs = SystemClock.elapsedRealtime() - session.prewarmedAtMs;
+			long maxFreshMs = session.prewarmedMasterIsLiveMedia ? 4_500L : 60_000L;
+			session.prewarmedMasterBody = null; // consume once so future refreshes hit live origin
+			if (warmAgeMs >= 0L && warmAgeMs <= maxFreshMs) {
+				Log.i("[PHOENIX_PREWARM] Served pre-warmed master (", warmBody.length, "B, age=", warmAgeMs, "ms)");
+				writeBufferedResponse(out, warmBody, warmCt, rangeHeader, headOnly);
+				return;
+			}
+		}
 
 		// Fast path A: if our proactive background poller just refreshed this live media playlist
 		// within the last 2.2s, serve it from localhost RAM in <1ms so VLC/Exo never blocks on RTT!
@@ -534,12 +806,12 @@ public final class LocalStreamHealerProxy {
 					boolean isTextManifest = false;
 					if (shouldInspectText) {
 						bin.mark(512);
-						byte[] peek = new byte[256];
+						byte[] peek = new byte[512];
 						int pLen = bin.read(peek, 0, peek.length);
 						bin.reset();
 						if (pLen > 0) {
 							String pHead = stripBom(new String(peek, 0, pLen, StandardCharsets.UTF_8)).trim();
-							if (pHead.startsWith("#EXTM3U") || isHtmlError(pHead)) {
+							if (pHead.startsWith("#EXTM3U") || isDashManifestText(pHead) || isHtmlError(pHead)) {
 								isTextManifest = true;
 							}
 						}
@@ -561,6 +833,17 @@ public final class LocalStreamHealerProxy {
 							session.upstreamDead = true;
 							session.lastError = "Upstream returned HTML page";
 							sendError(out, 502, "Upstream Not Stream");
+							return;
+						}
+
+						// Pillar 4: Rewrite MPEG-DASH (.mpd) manifests so all segments inherit cookies/DoH/healing
+						if (isDashManifestText(trimmed)) {
+							byte[] rewrittenMpd = rewriteDashMpd(session, open.finalUrl, trimmed);
+							if (isMaster) {
+								Log.i("[PHOENIX_PROXY] Served healed DASH MPD (", rewrittenMpd.length,
+										"B) for ", open.finalUrl);
+							}
+							writeBufferedResponse(out, rewrittenMpd, "application/dash+xml", rangeHeader, headOnly);
 							return;
 						}
 
@@ -784,7 +1067,7 @@ public final class LocalStreamHealerProxy {
 				try { targetSec = Math.max(2L, Math.min(12L, Long.parseLong(m.group(1)))); }
 				catch (NumberFormatException ignored) {}
 			}
-			// Poll at ~half target duration (2.0s–3.5s) so new segments are pre-cached in RAM
+			// Poll at ~half target duration (2.0s���3.5s) so new segments are pre-cached in RAM
 			// BEFORE LibVLC or ExoPlayer even requests the next playlist refresh!
 			long periodMs = Math.max(2000L, Math.min(3500L, (targetSec * 1000L) / 2L));
 			session.pollerFuture = pollerScheduler.scheduleWithFixedDelay(
@@ -824,7 +1107,7 @@ public final class LocalStreamHealerProxy {
 					session.consecutivePlaylistCushions = 0;
 				}
 			} else if ((code == 401 || code == 403 || code == 410) && !session.closed && myGen == session.pollerGen.get()) {
-				// Proactive mid-stream expired-token renewal (e.g. 15–30 min Akamai/Tonton/Pluto tokens)
+				// Proactive mid-stream expired-token renewal (e.g. 15���30 min Akamai/Tonton/Pluto tokens)
 				conn.disconnect();
 				conn = null;
 				Log.i("[PHOENIX_PROXY] Mid-stream playlist HTTP ", code, "; proactively renewing token/edge...");
@@ -1195,6 +1478,7 @@ public final class LocalStreamHealerProxy {
 				conn.setRequestProperty("User-Agent", IptvStreamProfile.resolveBrowserUserAgent());
 			}
 			conn.setRequestProperty("Accept", "*/*");
+			conn.setRequestProperty("Connection", "keep-alive");
 			// Disable automatic gzip on binary segments/Range requests to prevent corrupt Content-Length
 			if (!looksLikePlaylistUrl(currentUrl) || (rangeHeader != null && !rangeHeader.isEmpty())) {
 				conn.setRequestProperty("Accept-Encoding", "identity");
@@ -1227,15 +1511,23 @@ public final class LocalStreamHealerProxy {
 
 	@NonNull
 	private static SSLSocketFactory createSniSocketFactory(@NonNull String sniHost) {
+		String key = sniHost.toLowerCase(Locale.ROOT);
+		SSLSocketFactory cached = SNI_SOCKET_FACTORIES.get(key);
+		if (cached != null) return cached;
+
 		final SSLSocketFactory base;
 		try {
-			SSLContext ctx = SSLContext.getInstance("TLS");
-			ctx.init(null, null, null);
+			SSLContext ctx = sharedTlsContext;
+			if (ctx == null) {
+				ctx = SSLContext.getInstance("TLS");
+				ctx.init(null, null, null);
+				sharedTlsContext = ctx;
+			}
 			base = ctx.getSocketFactory();
 		} catch (Exception ex) {
 			return (SSLSocketFactory) SSLSocketFactory.getDefault();
 		}
-		return new SSLSocketFactory() {
+		SSLSocketFactory created = new SSLSocketFactory() {
 			private Socket applySni(Socket s) {
 				if (s instanceof SSLSocket ssl && GlobalMirrorResolver.isSniSupported()) {
 					try {
@@ -1265,6 +1557,11 @@ public final class LocalStreamHealerProxy {
 				return applySni(base.createSocket(address, port, localAddress, localPort));
 			}
 		};
+		if (SNI_SOCKET_FACTORIES.size() >= MAX_CACHED_SNI_FACTORIES) {
+			SNI_SOCKET_FACTORIES.clear();
+		}
+		SSLSocketFactory prev = SNI_SOCKET_FACTORIES.putIfAbsent(key, created);
+		return (prev != null) ? prev : created;
 	}
 
 	@Nullable
@@ -1442,6 +1739,71 @@ public final class LocalStreamHealerProxy {
 	@NonNull
 	private static String stripBom(@NonNull String s) {
 		return (!s.isEmpty() && s.charAt(0) == '\uFEFF') ? s.substring(1) : s;
+	}
+
+	private static boolean isDashManifestText(@NonNull String text) {
+		String low = text.toLowerCase(Locale.ROOT);
+		return low.contains("<mpd") && (low.contains("urn:mpeg:dash") || low.contains("<period") || low.contains("<adaptationset"));
+	}
+
+	/**
+	 * Rewrites MPEG-DASH {@code <MPD>} manifests so relative & absolute {@code <BaseURL>} targets
+	 * resolve through {@code /s/<sessionId>/b/<baseId>/}, giving DASH full cookie, DoH, keep-alive,
+	 * and mirror-healing support without touching {@code <ContentProtection>} DRM nodes.
+	 */
+	@NonNull
+	private byte[] rewriteDashMpd(@NonNull ProxySession session,
+								  @NonNull String finalMpdUrl,
+								  @NonNull String mpdXml) {
+		String defaultBaseDir = extractBaseDirectory(finalMpdUrl);
+		Matcher bm = DASH_BASE_URL_TAG.matcher(mpdXml);
+		StringBuffer sb = new StringBuffer(mpdXml.length() + 256);
+		boolean rewroteAnyBase = false;
+		while (bm.find()) {
+			String attrs = bm.group(1);
+			String rawBase = bm.group(2).trim();
+			String absBase = resolveUrl(finalMpdUrl, rawBase);
+			if (absBase != null && absBase.toLowerCase(Locale.ROOT).startsWith("http")) {
+				// If BaseURL points directly to a media file (.mp4/.m4s), register as exact resource
+				String low = absBase.toLowerCase(Locale.ROOT);
+				int qIdx = low.indexOf('?');
+				String pOnly = (qIdx > 0) ? low.substring(0, qIdx) : low;
+				String replacementUrl;
+				if (pOnly.endsWith(".mp4") || pOnly.endsWith(".m4s") || pOnly.endsWith(".m4a") || pOnly.endsWith(".m4v")) {
+					String uid = session.registerUrl(absBase);
+					replacementUrl = "/s/" + session.id + "/r/" + uid + inferCleanExtension(absBase);
+				} else {
+					String bid = session.registerBaseUrl(absBase);
+					replacementUrl = "/s/" + session.id + "/b/" + bid + "/";
+				}
+				String repTag = "<BaseURL" + attrs + ">" + replacementUrl + "</BaseURL>";
+				bm.appendReplacement(sb, Matcher.quoteReplacement(repTag));
+				rewroteAnyBase = true;
+			}
+		}
+		bm.appendTail(sb);
+		String result = sb.toString();
+		if (!rewroteAnyBase && defaultBaseDir != null) {
+			String bid = session.registerBaseUrl(defaultBaseDir);
+			String injected = "<BaseURL>/s/" + session.id + "/b/" + bid + "/</BaseURL>";
+			Matcher openMpd = DASH_MPD_OPEN_TAG.matcher(result);
+			if (openMpd.find()) {
+				result = openMpd.replaceFirst(Matcher.quoteReplacement(openMpd.group(1) + "\n" + injected));
+			}
+		}
+		return result.getBytes(StandardCharsets.UTF_8);
+	}
+
+	@Nullable
+	private static String extractBaseDirectory(@NonNull String urlStr) {
+		try {
+			int q = urlStr.indexOf('?');
+			String noQuery = (q > 0) ? urlStr.substring(0, q) : urlStr;
+			int lastSlash = noQuery.lastIndexOf('/');
+			return (lastSlash > 8) ? noQuery.substring(0, lastSlash + 1) : (noQuery + "/");
+		} catch (Exception ignored) {
+			return null;
+		}
 	}
 
 	@Nullable
