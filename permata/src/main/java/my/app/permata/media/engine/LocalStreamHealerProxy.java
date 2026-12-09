@@ -17,6 +17,12 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -60,8 +66,10 @@ public final class LocalStreamHealerProxy {
 
 	private static final LocalStreamHealerProxy INSTANCE = new LocalStreamHealerProxy();
 
-	private static final int CONNECT_TIMEOUT_MS = 7000;
-	private static final int READ_TIMEOUT_MS = 12000;
+	// Keep primary connect crisp (4.5s) so DoH + alt-IP + HTTP + Global Mirror healing completes
+	// well inside ExoPlayer's 20s localhost read timeout without premature socket abort.
+	private static final int CONNECT_TIMEOUT_MS = 4500;
+	private static final int READ_TIMEOUT_MS = 9000;
 	private static final int MAX_REDIRECTS = 6;
 	private static final int MAX_MANIFEST_BYTES = 512 * 1024;
 	private static final int MAX_PREFETCH_SEGMENT_BYTES = 4 * 1024 * 1024;
@@ -117,6 +125,7 @@ public final class LocalStreamHealerProxy {
 		@NonNull public final String id;
 		@NonNull public final Uri proxyUri;
 		@NonNull public final String originalUrl;
+		@Nullable public final String channelName;
 		@Nullable public final String itemUserAgent;
 		@NonNull public final List<String> siblingMirrors;
 		public final boolean sanitizeManifest;
@@ -126,7 +135,9 @@ public final class LocalStreamHealerProxy {
 		@NonNull volatile Map<String, String> activeHeaders;
 		volatile int activeProfileIndex;
 		volatile long lastHealUptimeMs;
+		volatile boolean httpFallbackTried;
 		volatile boolean upstreamDead;
+		final ConcurrentHashMap<String, String> hostPinnedIp = new ConcurrentHashMap<>();
 		@Nullable volatile String lastError;
 		volatile long lastAccessMs;
 		volatile boolean closed;
@@ -138,12 +149,14 @@ public final class LocalStreamHealerProxy {
 		final LinkedHashMap<String, String> urlToId = new LinkedHashMap<>(64, 0.75f, true);
 
 		ProxySession(@NonNull String id, @NonNull Uri proxyUri, @NonNull String originalUrl,
+					 @Nullable String channelName,
 					 @Nullable String itemUserAgent, @NonNull Map<String, String> initialHeaders,
 					 int initialProfile, @NonNull List<String> siblingMirrors,
 					 boolean sanitizeManifest, boolean enablePrefetch) {
 			this.id = id;
 			this.proxyUri = proxyUri;
 			this.originalUrl = originalUrl;
+			this.channelName = channelName;
 			this.activeMasterUrl = originalUrl;
 			this.itemUserAgent = itemUserAgent;
 			this.activeHeaders = new LinkedHashMap<>(initialHeaders);
@@ -253,6 +266,7 @@ public final class LocalStreamHealerProxy {
 	@Nullable
 	public ProxySession createSession(
 			@NonNull String rawOrCleanUrl,
+			@Nullable String channelName,
 			@Nullable String itemUserAgent,
 			@NonNull Map<String, String> initialHeaders,
 			int initialProfile,
@@ -264,12 +278,13 @@ public final class LocalStreamHealerProxy {
 		pruneIdleSessions();
 
 		String cleanUrl = IptvStreamProfile.parse(rawOrCleanUrl).cleanUrl;
+		GlobalMirrorResolver.indexLocalChannel(channelName, cleanUrl);
 		String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 		String ext = inferCleanExtension(cleanUrl);
 		Uri proxyUri = Uri.parse("http://127.0.0.1:" + port + "/s/" + id + "/master" + ext);
 
 		ProxySession session = new ProxySession(
-				id, proxyUri, cleanUrl, itemUserAgent, initialHeaders, initialProfile,
+				id, proxyUri, cleanUrl, channelName, itemUserAgent, initialHeaders, initialProfile,
 				siblingMirrors, sanitizeManifest, enablePrefetch);
 		sessions.put(id, session);
 		return session;
@@ -576,25 +591,40 @@ public final class LocalStreamHealerProxy {
 							targetUrl, ": ", ioe.getClass().getSimpleName(), " - ", ioe.getMessage());
 				}
 				if (healAttempt == 0 && !session.closed) {
+					// Step 1: Try DoH alternate IPv4/IPv6 bypass (defeats ISP DNS poisoning & dead single edges)
+					if (isMaster && tryPinAlternateIpViaDoH(session, targetUrl, ioe)) {
+						continue;
+					}
+					// Step 2: Try full mirror healing (siblings + multi-ISP + CloudFront alternates + global iptv-org)
 					if (isMaster && tryHealSession(session, -1, ioe.getClass().getSimpleName())) {
 						targetUrl = session.activeMasterUrl;
 						continue;
 					}
-					// If HTTPS timed out or failed TLS handshake on master, also try cleartext HTTP fallback
-					if (isMaster && targetUrl.toLowerCase(Locale.ROOT).startsWith("https://")) {
+					// Step 3: If HTTPS timed out/TLS failed, try cleartext HTTP fallback before marking dead
+					if (isMaster && !session.httpFallbackTried
+							&& targetUrl.toLowerCase(Locale.ROOT).startsWith("https://")) {
+						session.httpFallbackTried = true;
+						session.upstreamDead = false;
 						String httpFallback = "http://" + targetUrl.substring(8);
 						Log.i("[PHOENIX_PROXY] Retrying via HTTP fallback: ", httpFallback);
 						session.activeMasterUrl = httpFallback;
 						targetUrl = httpFallback;
 						continue;
 					}
-					try { Thread.sleep(250L); } catch (InterruptedException ignored) {
-						Thread.currentThread().interrupt();
+					if (!isMaster) {
+						try { Thread.sleep(200L); } catch (InterruptedException ignored) {
+							Thread.currentThread().interrupt();
+						}
+						continue;
 					}
-					continue;
 				}
 				if (isMaster) {
-					session.lastError = ioe.getClass().getSimpleName();
+					session.upstreamDead = true;
+					session.lastError = (ioe.getMessage() != null && !ioe.getMessage().isEmpty())
+							? ioe.getMessage() : ioe.getClass().getSimpleName();
+					IptvStreamProfile.markHostUnreachableBriefly(Uri.parse(session.originalUrl));
+					sendError(out, 504, "Upstream Unreachable");
+					return;
 				}
 				throw ioe;
 			} finally {
@@ -603,6 +633,27 @@ public final class LocalStreamHealerProxy {
 				}
 			}
 		}
+	}
+
+	private boolean tryPinAlternateIpViaDoH(@NonNull ProxySession session,
+											@NonNull String targetUrl,
+											@NonNull IOException ioe) {
+		try {
+			URL u = new URL(targetUrl);
+			String host = u.getHost();
+			if (host == null || GlobalMirrorResolver.isIpLiteral(host)) return false;
+			String failedIp = GlobalMirrorResolver.extractFailedIpFromError(ioe);
+			List<String> altIps = GlobalMirrorResolver.resolveAlternateIpsViaDoH(host, failedIp);
+			if (altIps.isEmpty()) return false;
+			for (String altIp : altIps) {
+				if (session.closed) return false;
+				Log.i("[PHOENIX_DOH] Testing DoH alternate IP ", altIp, " for ", host);
+				session.hostPinnedIp.put(host.toLowerCase(Locale.ROOT), altIp);
+				return true;
+			}
+		} catch (Throwable ignored) {
+		}
+		return false;
 	}
 
 	private boolean tryHealSession(@NonNull ProxySession session, int httpCode, @NonNull String reason) {
@@ -622,9 +673,21 @@ public final class LocalStreamHealerProxy {
 			res = IptvStreamProfile.negotiate(req, session.itemUserAgent, session.activeProfileIndex);
 		}
 		if (res == null || !res.success) {
-			res = IptvStreamProfile.negotiateMirrors(req, session.itemUserAgent, session.siblingMirrors);
+			// Merge local sibling mirrors + cross-playlist catalog + multi-CDN + global iptv-org directory
+			List<String> combinedMirrors = new ArrayList<>(session.siblingMirrors);
+			List<String> discovered = GlobalMirrorResolver.discoverExternalMirrors(
+					req.cleanUrl, session.channelName, true);
+			if (!discovered.isEmpty()) {
+				Log.i("[PHOENIX_DIR] Discovered ", discovered.size(),
+						" global/CDN mirror candidates for ", session.channelName, ": ", discovered);
+				combinedMirrors.addAll(discovered);
+			}
+			if (!combinedMirrors.isEmpty() || IptvStreamProfile.hasMultiNodeHint(req.cleanUrl)) {
+				res = IptvStreamProfile.negotiateMirrors(req, session.itemUserAgent, combinedMirrors);
+			}
 		}
 		if (res != null && res.success) {
+			session.upstreamDead = false;
 			session.activeMasterUrl = res.resolvedUri.toString();
 			session.activeHeaders = new LinkedHashMap<>(res.headers);
 			session.activeProfileIndex = res.profileIndex;
@@ -636,7 +699,6 @@ public final class LocalStreamHealerProxy {
 					" (", res.summary, ")");
 			return true;
 		}
-		session.upstreamDead = true;
 		session.lastError = "All profiles & mirrors failed (" + reason + ")";
 		return false;
 	}
@@ -826,7 +888,24 @@ public final class LocalStreamHealerProxy {
 
 		for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
 			URL url = new URL(currentUrl);
-			HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+			String origHost = url.getHost();
+			String pinnedIp = (origHost != null)
+					? session.hostPinnedIp.get(origHost.toLowerCase(Locale.ROOT)) : null;
+			URL connectUrl = url;
+			if (pinnedIp != null && !GlobalMirrorResolver.isIpLiteral(origHost)) {
+				String direct = GlobalMirrorResolver.buildDirectIpUrl(currentUrl, pinnedIp);
+				if (direct != null) connectUrl = new URL(direct);
+			}
+			HttpURLConnection conn = (HttpURLConnection) connectUrl.openConnection();
+			if (pinnedIp != null && origHost != null) {
+				String hostHdr = (url.getPort() > 0) ? (origHost + ":" + url.getPort()) : origHost;
+				conn.setRequestProperty("Host", hostHdr);
+				if (conn instanceof HttpsURLConnection httpsConn) {
+					httpsConn.setSSLSocketFactory(createSniSocketFactory(origHost));
+					httpsConn.setHostnameVerifier((h, sslSession) ->
+							HttpsURLConnection.getDefaultHostnameVerifier().verify(origHost, sslSession));
+				}
+			}
 			conn.setInstanceFollowRedirects(false);
 			conn.setConnectTimeout(connTimeout);
 			conn.setReadTimeout(readTimeout);
@@ -869,6 +948,48 @@ public final class LocalStreamHealerProxy {
 			return new OpenResult(conn, code, currentUrl, conn.getContentType());
 		}
 		throw new IOException("Too many redirects");
+	}
+
+	@NonNull
+	private static SSLSocketFactory createSniSocketFactory(@NonNull String sniHost) {
+		final SSLSocketFactory base;
+		try {
+			SSLContext ctx = SSLContext.getInstance("TLS");
+			ctx.init(null, null, null);
+			base = ctx.getSocketFactory();
+		} catch (Exception ex) {
+			return (SSLSocketFactory) SSLSocketFactory.getDefault();
+		}
+		return new SSLSocketFactory() {
+			private Socket applySni(Socket s) {
+				if (s instanceof SSLSocket ssl && GlobalMirrorResolver.isSniSupported()) {
+					try {
+						SSLParameters params = ssl.getSSLParameters();
+						params.setServerNames(Collections.singletonList(new SNIHostName(sniHost)));
+						ssl.setSSLParameters(params);
+					} catch (Throwable ignored) {
+					}
+				}
+				return s;
+			}
+			@Override public String[] getDefaultCipherSuites() { return base.getDefaultCipherSuites(); }
+			@Override public String[] getSupportedCipherSuites() { return base.getSupportedCipherSuites(); }
+			@Override public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
+				return applySni(base.createSocket(s, sniHost, port, autoClose));
+			}
+			@Override public Socket createSocket(String host, int port) throws IOException {
+				return applySni(base.createSocket(host, port));
+			}
+			@Override public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+				return applySni(base.createSocket(host, port, localHost, localPort));
+			}
+			@Override public Socket createSocket(InetAddress host, int port) throws IOException {
+				return applySni(base.createSocket(host, port));
+			}
+			@Override public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+				return applySni(base.createSocket(address, port, localAddress, localPort));
+			}
+		};
 	}
 
 	@Nullable
