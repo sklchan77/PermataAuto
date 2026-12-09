@@ -37,7 +37,6 @@ import org.videolan.libvlc.interfaces.IVLCVout;
 import java.io.Closeable;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -97,7 +96,7 @@ public class VlcEngine extends MediaEngineBase
 	@Nullable private VideoView videoView;
 	private boolean closed = false;
 	private long prepareGeneration = 0;
-	private static final long VLC_STALL_TIMEOUT_MS = 12_000L;
+	private static final long VLC_STALL_TIMEOUT_MS = 18_000L;
 	private static final long REBUFFER_WINDOW_MS = 60_000L;
 	private static final long REBUFFER_GRACE_AFTER_START_MS = 4_000L;
 	private static final int REBUFFER_ESCALATION_THRESHOLD = 3;
@@ -243,11 +242,6 @@ public class VlcEngine extends MediaEngineBase
 		prepareInternal(sourceItem, targetUri, headers, false, false);
 	}
 
-	private static boolean isAdaptiveHlsOrDash(@NonNull Uri uri) {
-		String s = uri.toString().toLowerCase(Locale.ROOT);
-		return s.contains(".m3u8") || s.contains(".mpd") || s.contains("/hls/") || s.contains("playlist");
-	}
-
 	private void prepareInternal(@NonNull PlayableItem sourceItem, @NonNull Uri uri,
 								 @NonNull Map<String, String> headers,
 								 boolean forceSoftwareDecode, boolean deepBufferMode) {
@@ -283,9 +277,6 @@ public class VlcEngine extends MediaEngineBase
 			}
 
 			boolean isNetwork = (scheme != null) && !"file".equalsIgnoreCase(scheme) && !"content".equalsIgnoreCase(scheme);
-			boolean isAdaptive = isNetwork && isAdaptiveHlsOrDash(uri);
-			boolean vlcPreferredHost = isNetwork && IptvStreamProfile.hostPrefersVlc(uri);
-
 			if (scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
 				String agent = headers.get("User-Agent");
 				if (agent == null || agent.trim().isEmpty()) {
@@ -303,26 +294,14 @@ public class VlcEngine extends MediaEngineBase
 			}
 
 			if (isNetwork || sourceItem.isStream()) {
-				// Network & live socket jitter buffers
-				int netCacheMs = deepBufferMode ? 6500 : 5000;
-				int liveCacheMs = deepBufferMode ? 6000 : 4500;
+				// Proven LibVLC 3.x live caching without :adaptive-livedelay or :no-ts-trust-pcr
+				// (those flags stalled Wowza/OSMF HLS startup beyond watchdog timeout).
+				int netCacheMs = deepBufferMode ? 5500 : 3500;
+				int liveCacheMs = deepBufferMode ? 5000 : 3000;
 				media.addOption(":network-caching=" + netCacheMs);
 				media.addOption(":live-caching=" + liveCacheMs);
-				media.addOption(":file-caching=2000");
+				media.addOption(":file-caching=1500");
 				media.addOption(":drop-late-frames");
-			}
-
-			if (isAdaptive) {
-				// LibVLC's adaptive (HLS/DASH) demuxer manages its own segment window independently
-				// of :network-caching. Keep a 2-3 segment live cushion & prevent ABR thrashing.
-				int liveDelayMs = deepBufferMode ? 22000 : 15000;
-				int maxBufMs = deepBufferMode ? 60000 : 45000;
-				media.addOption(":adaptive-livedelay=" + liveDelayMs);
-				media.addOption(":adaptive-maxbuffer=" + maxBufMs);
-				media.addOption(":adaptive-logic=nearoptimal");
-				// Ignore broken PCR jumps & continuity-counter gaps across quirky Wowza/OSMF HLS segments
-				media.addOption(":no-ts-trust-pcr");
-				media.addOption(":no-ts-cc-check");
 			}
 
 			if (sourceItem.isSeekable()) {
@@ -332,19 +311,16 @@ public class VlcEngine extends MediaEngineBase
 			if (forceSoftwareDecode) {
 				media.setHWDecoderEnabled(false, false);
 			} else {
-				int hwPref = sourceItem.getPrefs().getHwAccelPref();
-				// On streams that failed ExoPlayer's MediaCodec pipeline (e.g. GOOD TV / OSMF)
-				// or after repeated mid-stream pauses, disable MediaCodec Direct Rendering
-				// while keeping HW decoding enabled so VLC's video queue smooths segment seams.
-				boolean disableDirectRender = (hwPref == HW_ACCEL_DECODING) || vlcPreferredHost || deepBufferMode;
-				if (hwPref == HW_ACCEL_DISABLED) {
-					media.setHWDecoderEnabled(false, false);
-				} else if (disableDirectRender) {
-					media.setHWDecoderEnabled(true, true);
-					media.addOption(":no-mediacodec-dr");
-					media.addOption(":no-omxil-dr");
-				} else {
-					media.setHWDecoderEnabled(true, true);
+				// Respect user's HW accel preference cleanly (do NOT force :no-mediacodec-dr,
+				// which breaks SurfaceView vout on devices with strict MediaCodec DR pipelines).
+				switch (sourceItem.getPrefs().getHwAccelPref()) {
+					case HW_ACCEL_DECODING -> {
+						media.setHWDecoderEnabled(true, true);
+						media.addOption(":no-mediacodec-dr");
+						media.addOption(":no-omxil-dr");
+					}
+					case HW_ACCEL_FULL -> media.setHWDecoderEnabled(true, true);
+					case HW_ACCEL_DISABLED -> media.setHWDecoderEnabled(false, false);
 				}
 			}
 
@@ -1094,14 +1070,26 @@ public class VlcEngine extends MediaEngineBase
 				}
 				final IptvStreamProfile.NegotiationResult finalRes = res;
 				MAIN_HANDLER.post(() -> {
+					boolean fallbackToSw = false;
 					synchronized (engineLock) {
 						if (closed || gen != prepareGeneration) return;
 						if (finalRes != null && finalRes.success) {
 							currentProfileIndex = finalRes.profileIndex;
+						} else if (!swDecodeFallbackTried && !renderedCurrentSource && item.isVideo()
+								&& item.getPrefs().getHwAccelPref() != HW_ACCEL_DISABLED) {
+							swDecodeFallbackTried = true;
+							fallbackToSw = true;
 						}
 					}
 					if (finalRes != null && finalRes.success) {
 						prepareInternal(item, finalRes.resolvedUri, finalRes.headers, false, deepBufferEscalated);
+					} else if (fallbackToSw) {
+						Log.i("VlcEngine: No mirror change; falling back to FFmpeg software decode for ", item.getLocation());
+						IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
+						Uri targetUri = (learned != null) ? learned.mirrorUri : parsed.cleanUri;
+						Map<String, String> hdrs = (learned != null)
+								? learned.headers : IptvStreamProfile.resolveInitialHeaders(parsed, item.getUserAgent());
+						prepareInternal(item, targetUri, hdrs, true, deepBufferEscalated);
 					} else {
 						Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException(reason)));
 					}
