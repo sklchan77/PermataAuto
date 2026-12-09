@@ -40,6 +40,9 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.ExoTimeoutException;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback;
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.hls.SampleQueueMappingException;
@@ -55,6 +58,7 @@ import org.chromium.net.CronetEngine;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.net.CookieHandler;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -158,6 +162,8 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private AudioEffects audioEffects;
     private int activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET;
     @Nullable private String lastSyncedAudioChannelId;
+    private final LoadErrorHandlingPolicy iptvErrorPolicy;
+    private final DefaultExtractorsFactory extractorsFactory;
     private final DefaultMediaSourceFactory mediaSourceFactory;
     private final HlsMediaSource.Factory tolerantHlsMediaSourceFactory;
     private final Context appCtx;
@@ -264,14 +270,14 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         // Smart IPTV Error Policy: fail fast on 401/403/406/410/451/HTTP2/SampleQueue so adaptive
         // negotiation kicks in immediately, while resiliently retrying transient live-segment glitches.
-        LoadErrorHandlingPolicy iptvErrorPolicy = new IptvLoadErrorHandlingPolicy();
+        this.iptvErrorPolicy = new IptvLoadErrorHandlingPolicy();
 
         // Permissive MPEG-TS flags for quirky broadcast/IPTV encoders
         int permissiveTsFlags = DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
                 | DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
                 | DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM;
 
-        DefaultExtractorsFactory extractorsFactory = new DefaultExtractorsFactory()
+        this.extractorsFactory = new DefaultExtractorsFactory()
                 .setTsExtractorFlags(permissiveTsFlags);
 
         // RAM buffering only, ensuring time-travel cache trap doesn't hit live streams
@@ -509,8 +515,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         Log.d("ExoPlayerEngine", "Routing stream: [" + uri.toString() + "]");
 
-        // Fast handoff for LibVLC-native protocols OR hosts where Phoenix Brain learned LibVLC wins.
-        if (PlaybackBrain.prefersVlcForHost(uri)) {
+        // Fast handoff for LibVLC-native protocols OR hosts where Phoenix Brain learned LibVLC wins
+        // (never hand off DRM streams to LibVLC since only Media3 ExoPlayer supports ClearKey/Widevine!).
+        if (parsed.drmConfig == null && PlaybackBrain.prefersVlcForHost(uri)) {
             final String reason = IptvStreamProfile.isVlcPreferredProtocol(uri)
                     ? ("Protocol requires VLC: " + scheme)
                     : ("Phoenix Brain routes host to LibVLC: " + IptvStreamProfile.hostKey(uri));
@@ -2051,11 +2058,55 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     mediaItemBuilder.setMimeType(mimeType);
                 }
 
+                // Pillar 5: Native #KODIPROP ClearKey / Widevine / PlayReady DRM wiring (Media3 1.11.0)
+                IptvStreamProfile.ParsedRequest curReq = this.activeRequest;
+                IptvStreamProfile.DrmConfig drm = (curReq != null) ? curReq.drmConfig : null;
+                DefaultDrmSessionManager inlineClearKeyManager = null;
+                if (drm != null) {
+                    if (drm.isInlineClearKey()) {
+                        try {
+                            byte[] jwkBytes = drm.clearKeyJson.getBytes(StandardCharsets.UTF_8);
+                            LocalMediaDrmCallback cb = new LocalMediaDrmCallback(jwkBytes);
+                            inlineClearKeyManager = new DefaultDrmSessionManager.Builder()
+                                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                                    .setMultiSession(true)
+                                    .build(cb);
+                            Log.i("[PHOENIX_DRM] Attached inline ClearKey DRM session for ", curReq.cleanUrl);
+                        } catch (Throwable ex) {
+                            Log.w(ex, "[PHOENIX_DRM] Failed to initialize inline ClearKey session");
+                        }
+                    } else if (drm.licenseUrl != null && !drm.licenseUrl.isEmpty()) {
+                        java.util.UUID drmUuid = (drm.scheme == IptvStreamProfile.DrmScheme.WIDEVINE)
+                                ? C.WIDEVINE_UUID
+                                : ((drm.scheme == IptvStreamProfile.DrmScheme.PLAYREADY)
+                                        ? C.PLAYREADY_UUID : C.CLEARKEY_UUID);
+                        androidx.media3.common.MediaItem.DrmConfiguration.Builder drmBuilder =
+                                new androidx.media3.common.MediaItem.DrmConfiguration.Builder(drmUuid)
+                                        .setLicenseUri(drm.licenseUrl)
+                                        .setMultiSession(true);
+                        if (!drm.licenseHeaders.isEmpty()) {
+                            drmBuilder.setLicenseRequestHeaders(drm.licenseHeaders);
+                        }
+                        mediaItemBuilder.setDrmConfiguration(drmBuilder.build());
+                        Log.i("[PHOENIX_DRM] Attached ", drm.scheme, " license DRM for ", curReq.cleanUrl);
+                    }
+                }
+
                 androidx.media3.common.MediaItem mediaItem = mediaItemBuilder.build();
 
-                androidx.media3.exoplayer.source.MediaSource mediaSource = useTolerantHls
-                        ? this.tolerantHlsMediaSourceFactory.createMediaSource(mediaItem)
-                        : this.mediaSourceFactory.createMediaSource(mediaItem);
+                final androidx.media3.exoplayer.source.MediaSource mediaSource;
+                if (inlineClearKeyManager != null) {
+                    final DefaultDrmSessionManager ckMgr = inlineClearKeyManager;
+                    mediaSource = new DefaultMediaSourceFactory(appCtx, this.extractorsFactory)
+                            .setDataSourceFactory(this.dsFactory)
+                            .setLoadErrorHandlingPolicy(this.iptvErrorPolicy)
+                            .setDrmSessionManagerProvider(mi -> ckMgr)
+                            .createMediaSource(mediaItem);
+                } else {
+                    mediaSource = useTolerantHls
+                            ? this.tolerantHlsMediaSourceFactory.createMediaSource(mediaItem)
+                            : this.mediaSourceFactory.createMediaSource(mediaItem);
+                }
 
                 // Stop cleanly before swapping mediaSource so Media3 releases any stuck HW MediaCodec
                 // and re-queries adaptiveCodecSelector when switching to EXO_PROXY_SW_CODEC.
