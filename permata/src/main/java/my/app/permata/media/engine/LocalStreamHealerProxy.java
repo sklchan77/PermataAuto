@@ -113,6 +113,7 @@ public final class LocalStreamHealerProxy {
 	private volatile boolean running = false;
 
 	private final ConcurrentHashMap<String, ProxySession> sessions = new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<String, VerifiedChildEntry> verifiedAvChildCache = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, CompletableFuture<CachedPayload>> inFlightPrefetches =
 			new ConcurrentHashMap<>();
 
@@ -311,6 +312,16 @@ public final class LocalStreamHealerProxy {
 			ScheduledFuture<?> pf = pollerFuture;
 			pollerFuture = null;
 			if (pf != null) pf.cancel(false);
+		}
+	}
+
+	private static final class VerifiedChildEntry {
+		@NonNull final String childUrl;
+		final long storedAtMs;
+
+		VerifiedChildEntry(@NonNull String childUrl, long storedAtMs) {
+			this.childUrl = childUrl;
+			this.storedAtMs = storedAtMs;
 		}
 	}
 
@@ -1592,11 +1603,12 @@ public final class LocalStreamHealerProxy {
 	 */
 	private static final class TsPacketStitcher {
 		private static final long PTS_MASK = 0x1FFFFFFFFL;
-		private static final long TICKS_90K_2S = 2L * 90_000L;
-		private static final long TICKS_90K_15S = 15L * 90_000L;
+		private static final long TICKS_90K_5S = 5L * 90_000L;
+		private static final long TICKS_90K_30S = 30L * 90_000L;
 		private static final long FRAME_STEP_TICKS = 3_600L; // 40ms safe join delta
 
 		private final int[] nextCc = new int[8192];
+		private final int[] prevRawCcInSeg = new int[8192];
 		private final boolean[] seenPid = new boolean[8192];
 		private final java.util.Set<Integer> pmtPids = new java.util.HashSet<>();
 		private boolean hasLastEmittedPts = false;
@@ -1609,20 +1621,22 @@ public final class LocalStreamHealerProxy {
 			int start = findMpegTsSyncOffset(rawSeg, rawSeg.length);
 			if (start < 0) return false;
 
-			// Pre-scan this segment's first raw PTS so any reset/jump is shifted uniformly across
-			// ALL Video PTS/DTS, Audio PTS, and PCR packets in the segment (preserving 0ms lip-sync!).
+			// Pre-scan this segment's first raw A/V PES PTS so a true upstream encoder reset
+			// (< -5s or > +30s) is rebased uniformly across ALL Video/Audio PTS/DTS & PCR packets.
+			// Continuous feeds keep activeTimestampOffset == 0L (100% bit-exact original timestamps!).
 			if (segmentsStitched > 0 && hasLastEmittedPts) {
 				long firstRawPts = findFirstMediaPts(rawSeg, start, rawSeg.length);
 				if (firstRawPts >= 0L) {
 					long projected = (firstRawPts + activeTimestampOffset) & PTS_MASK;
 					long signedDelta = signedPtsDiff(projected, lastEmittedPts);
-					if (signedDelta < -TICKS_90K_2S || signedDelta > TICKS_90K_15S) {
+					if (signedDelta < -TICKS_90K_5S || signedDelta > TICKS_90K_30S) {
 						activeTimestampOffset = (lastEmittedPts + FRAME_STEP_TICKS - firstRawPts) & PTS_MASK;
 						timestampRebases++;
 					}
 				}
 			}
 
+			java.util.Arrays.fill(prevRawCcInSeg, -1);
 			byte[] pkt = new byte[188];
 			int emitted = 0;
 			for (int off = start; off + 188 <= rawSeg.length; off += 188) {
@@ -1643,22 +1657,28 @@ public final class LocalStreamHealerProxy {
 				}
 				boolean pusi = (pkt[1] & 0x40) != 0;
 				int afc = (pkt[3] & 0x30) >>> 4;
+				int rawCc = pkt[3] & 0x0F;
 				boolean hasPayload = (afc == 1 || afc == 3);
 				boolean hasAdapt = (afc == 2 || afc == 3);
 
-				// Maintain monotonic 4-bit Continuity Counter per PID across segment boundaries
+				// Maintain ISO/IEC 13818-1 monotonic 4-bit Continuity Counter per PID across joins,
+				// while preserving intentional in-segment duplicate packets!
 				int cc;
 				if (!seenPid[pid]) {
 					seenPid[pid] = true;
-					cc = pkt[3] & 0x0F;
+					cc = rawCc;
 					nextCc[pid] = hasPayload ? ((cc + 1) & 0x0F) : cc;
 				} else if (hasPayload) {
-					cc = nextCc[pid];
-					nextCc[pid] = (cc + 1) & 0x0F;
+					if (prevRawCcInSeg[pid] == rawCc) {
+						cc = (nextCc[pid] - 1) & 0x0F;
+					} else {
+						cc = nextCc[pid];
+						nextCc[pid] = (cc + 1) & 0x0F;
+					}
 				} else {
-					// Adaptation-only packets MUST repeat previous CC per ISO/IEC 13818-1
 					cc = (nextCc[pid] - 1) & 0x0F;
 				}
+				if (hasPayload) prevRawCcInSeg[pid] = rawCc;
 				pkt[3] = (byte) ((pkt[3] & 0xF0) | cc);
 
 				int pOff = 4;
@@ -1683,19 +1703,22 @@ public final class LocalStreamHealerProxy {
 					} else if (!pmtPids.contains(pid) && pOff + 14 <= 188
 							&& pkt[pOff] == 0x00 && pkt[pOff + 1] == 0x00 && pkt[pOff + 2] == 0x01) {
 						int sid = pkt[pOff + 3] & 0xFF;
-						if (((sid >= 0xC0 && sid <= 0xEF) || sid == 0xBD) && (pkt[pOff + 6] & 0xC0) == 0x80) {
+						boolean isAvPes = (sid >= 0xC0 && sid <= 0xEF);
+						if ((isAvPes || sid == 0xBD) && (pkt[pOff + 6] & 0xC0) == 0x80) {
 							int flags = (pkt[pOff + 7] >>> 6) & 0x03;
-							if (flags == 0x02 || flags == 0x03) {
+							int hdrDataLen = pkt[pOff + 8] & 0xFF;
+							if ((flags == 0x02 || flags == 0x03) && hdrDataLen >= 5 && hasValidPtsMarkers(pkt, pOff + 9)) {
 								long pts = decodePts(pkt, pOff + 9);
 								long outPts = (pts + activeTimestampOffset) & PTS_MASK;
 								if (activeTimestampOffset != 0L) {
 									encodePts(pkt, pOff + 9, outPts);
 								}
-								if (!hasLastEmittedPts || signedPtsDiff(outPts, lastEmittedPts) > 0L) {
+								if (isAvPes && (!hasLastEmittedPts || signedPtsDiff(outPts, lastEmittedPts) > 0L)) {
 									lastEmittedPts = outPts;
 									hasLastEmittedPts = true;
 								}
-								if (flags == 0x03 && pOff + 19 <= 188 && activeTimestampOffset != 0L) {
+								if (flags == 0x03 && hdrDataLen >= 10 && pOff + 19 <= 188
+										&& activeTimestampOffset != 0L && hasValidPtsMarkers(pkt, pOff + 14)) {
 									long dts = decodePts(pkt, pOff + 14);
 									encodePts(pkt, pOff + 14, (dts + activeTimestampOffset) & PTS_MASK);
 								}
@@ -1710,6 +1733,12 @@ public final class LocalStreamHealerProxy {
 			out.flush();
 			if (emitted > 0) segmentsStitched++;
 			return emitted > 0;
+		}
+
+		private static boolean hasValidPtsMarkers(@NonNull byte[] b, int off) {
+			return ((b[off] & 0x01) == 0x01)
+					&& ((b[off + 2] & 0x01) == 0x01)
+					&& ((b[off + 4] & 0x01) == 0x01);
 		}
 
 		private void recordPmtPids(@NonNull byte[] pkt, int pOff) {
@@ -1738,9 +1767,10 @@ public final class LocalStreamHealerProxy {
 				int pOff = off + 4 + ((afc == 3) ? (1 + (buf[off + 4] & 0xFF)) : 0);
 				if (pOff + 14 <= off + 188 && buf[pOff] == 0x00 && buf[pOff + 1] == 0x00 && buf[pOff + 2] == 0x01) {
 					int sid = buf[pOff + 3] & 0xFF;
-					if (((sid >= 0xC0 && sid <= 0xEF) || sid == 0xBD) && (buf[pOff + 6] & 0xC0) == 0x80) {
+					if (sid >= 0xC0 && sid <= 0xEF && (buf[pOff + 6] & 0xC0) == 0x80) {
 						int flags = (buf[pOff + 7] >>> 6) & 0x03;
-						if (flags == 0x02 || flags == 0x03) {
+						int hdrDataLen = buf[pOff + 8] & 0xFF;
+						if ((flags == 0x02 || flags == 0x03) && hdrDataLen >= 5 && hasValidPtsMarkers(buf, pOff + 9)) {
 							return decodePts(buf, pOff + 9);
 						}
 					}
@@ -1802,8 +1832,8 @@ public final class LocalStreamHealerProxy {
 		}
 		mediaPlaylistUrl = snap.finalUrl;
 
-		// Start 2-3 segments behind live edge so ExoPlayer/VLC receives an instant 12-18s RAM burst!
-		int startIdx = snap.isVod ? 0 : Math.max(0, snap.segments.size() - 3);
+		// Start 2 segments behind live edge (12-16s instant RAM burst) for fast zap + rock-solid cushion
+		int startIdx = snap.isVod ? 0 : Math.max(0, snap.segments.size() - 2);
 		String firstSegUrl = snap.segments.get(startIdx);
 		byte[] firstSegBytes = fetchOrWaitSegmentBytes(session, firstSegUrl);
 		if (firstSegBytes == null || findMpegTsSyncOffset(firstSegBytes, firstSegBytes.length) < 0) {
@@ -1812,7 +1842,7 @@ public final class LocalStreamHealerProxy {
 		}
 
 		Log.i("[PHOENIX_TS_STITCH] Starting continuous video/mp2t stream for ", session.originalUrl,
-				" | child=", mediaPlaylistUrl, ", targetDur=", snap.targetDurSec, "s");
+				" | child=", mediaPlaylistUrl, ", targetDur=", snap.targetDurSec, "s, seq=", snap.mediaSequence);
 
 		String hdr = "HTTP/1.1 200 OK\r\n"
 				+ "Content-Type: video/mp2t\r\n"
@@ -1823,43 +1853,59 @@ public final class LocalStreamHealerProxy {
 		if (headOnly) return;
 
 		TsPacketStitcher stitcher = new TsPacketStitcher();
-		LinkedHashMap<String, Boolean> emitted = new LinkedHashMap<>(64, 0.75f, false) {
+		LinkedHashMap<String, Boolean> emitted = new LinkedHashMap<>(96, 0.75f, false) {
 			@Override
 			protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
-				return size() > 64;
+				return size() > 96;
 			}
 		};
+		// CRITICAL: Mark ALL older skipped segments [0 .. startIdx-1] as already seen so the
+		// poll loop NEVER replays past segments after the live edge!
+		for (int i = 0; i < startIdx; i++) {
+			emitted.put(segmentIdentityKey(snap.segments.get(i)), Boolean.TRUE);
+		}
+		long highestEmittedSeq = (snap.mediaSequence >= 0L) ? (snap.mediaSequence + startIdx - 1L) : -1L;
 
 		// Emit initial pre-loaded segment + remaining queued segments in initial snapshot
 		for (int i = startIdx + 1; i < snap.segments.size(); i++) {
 			schedulePrefetch(session, snap.segments.get(i));
 		}
-		stitcher.writeSegment(firstSegBytes, out);
-		emitted.put(firstSegUrl, Boolean.TRUE);
-		session.lastAccessMs = SystemClock.elapsedRealtime();
+		if (stitcher.writeSegment(firstSegBytes, out)) {
+			emitted.put(segmentIdentityKey(firstSegUrl), Boolean.TRUE);
+			if (snap.mediaSequence >= 0L) highestEmittedSeq = Math.max(highestEmittedSeq, snap.mediaSequence + startIdx);
+			session.lastAccessMs = SystemClock.elapsedRealtime();
+		}
 
 		for (int i = startIdx + 1; i < snap.segments.size() && !session.closed; i++) {
 			String segUrl = snap.segments.get(i);
-			if (emitted.containsKey(segUrl)) continue;
+			String segKey = segmentIdentityKey(segUrl);
+			if (emitted.containsKey(segKey)) continue;
 			byte[] segBytes = fetchOrWaitSegmentBytes(session, segUrl);
 			if (segBytes != null && stitcher.writeSegment(segBytes, out)) {
-				emitted.put(segUrl, Boolean.TRUE);
+				emitted.put(segKey, Boolean.TRUE);
+				if (snap.mediaSequence >= 0L) highestEmittedSeq = Math.max(highestEmittedSeq, snap.mediaSequence + i);
 				session.lastAccessMs = SystemClock.elapsedRealtime();
 			}
 		}
 
 		if (snap.isVod) return;
 
-		long pollIntervalMs = Math.max(1500L, Math.min(3000L, snap.targetDurSec * 450L));
+		long pollIntervalMs = Math.max(1500L, Math.min(3000L, snap.targetDurSec * 400L));
 		long lastNewSegmentMs = SystemClock.elapsedRealtime();
 		int consecutiveRefreshFails = 0;
 
 		while (!session.closed) {
-			try {
-				Thread.sleep(pollIntervalMs);
-			} catch (InterruptedException ie) {
-				Thread.currentThread().interrupt();
-				break;
+			// Interruptible 250ms-sliced wait so old stitch threads exit immediately on channel zap
+			long slept = 0L;
+			while (slept < pollIntervalMs && !session.closed) {
+				try {
+					long step = Math.min(250L, pollIntervalMs - slept);
+					Thread.sleep(step);
+					slept += step;
+				} catch (InterruptedException ie) {
+					Thread.currentThread().interrupt();
+					break;
+				}
 			}
 			if (session.closed) break;
 			session.lastAccessMs = SystemClock.elapsedRealtime();
@@ -1868,6 +1914,7 @@ public final class LocalStreamHealerProxy {
 			if (nextSnap == null || nextSnap.segments.isEmpty()) {
 				consecutiveRefreshFails++;
 				if (consecutiveRefreshFails >= 3) {
+					verifiedAvChildCache.remove(session.originalUrl);
 					String renewed = resolveLiveTsChildPlaylist(session);
 					if (renewed != null) {
 						mediaPlaylistUrl = renewed;
@@ -1881,23 +1928,39 @@ public final class LocalStreamHealerProxy {
 			consecutiveRefreshFails = 0;
 			mediaPlaylistUrl = nextSnap.finalUrl;
 
-			List<String> unseen = new ArrayList<>();
-			for (String segUrl : nextSnap.segments) {
-				if (!emitted.containsKey(segUrl)) unseen.add(segUrl);
+			// Guard against stale/lagging CDN edge nodes returning an older #EXT-X-MEDIA-SEQUENCE!
+			if (highestEmittedSeq >= 0L && nextSnap.mediaSequence >= 0L) {
+				long maxSeqInSnap = nextSnap.mediaSequence + nextSnap.segments.size() - 1L;
+				if (maxSeqInSnap <= highestEmittedSeq) {
+					if ((SystemClock.elapsedRealtime() - lastNewSegmentMs) > 45_000L) break;
+					continue;
+				}
 			}
-			if (unseen.isEmpty()) {
+
+			List<Integer> unseenIndices = new ArrayList<>();
+			for (int i = 0; i < nextSnap.segments.size(); i++) {
+				long segSeq = (nextSnap.mediaSequence >= 0L) ? (nextSnap.mediaSequence + i) : -1L;
+				if (highestEmittedSeq >= 0L && segSeq >= 0L && segSeq <= highestEmittedSeq) continue;
+				String segKey = segmentIdentityKey(nextSnap.segments.get(i));
+				if (!emitted.containsKey(segKey)) unseenIndices.add(i);
+			}
+			if (unseenIndices.isEmpty()) {
 				if ((SystemClock.elapsedRealtime() - lastNewSegmentMs) > 45_000L) break;
 				continue;
 			}
 			// Prefetch all newly discovered segments in parallel before writing them sequentially!
-			for (String segUrl : unseen) {
-				schedulePrefetch(session, segUrl);
+			for (int idx : unseenIndices) {
+				schedulePrefetch(session, nextSnap.segments.get(idx));
 			}
-			for (String segUrl : unseen) {
+			for (int idx : unseenIndices) {
 				if (session.closed) break;
+				String segUrl = nextSnap.segments.get(idx);
 				byte[] segBytes = fetchOrWaitSegmentBytes(session, segUrl);
 				if (segBytes != null && stitcher.writeSegment(segBytes, out)) {
-					emitted.put(segUrl, Boolean.TRUE);
+					emitted.put(segmentIdentityKey(segUrl), Boolean.TRUE);
+					if (nextSnap.mediaSequence >= 0L) {
+						highestEmittedSeq = Math.max(highestEmittedSeq, nextSnap.mediaSequence + idx);
+					}
 					lastNewSegmentMs = SystemClock.elapsedRealtime();
 					session.lastAccessMs = SystemClock.elapsedRealtime();
 				}
@@ -1907,18 +1970,26 @@ public final class LocalStreamHealerProxy {
 				" (stitchedSegs=", stitcher.segmentsStitched, ", ptsRebases=", stitcher.timestampRebases, ")");
 	}
 
+	@NonNull
+	private static String segmentIdentityKey(@NonNull String segUrl) {
+		int q = segUrl.indexOf('?');
+		return (q > 0) ? segUrl.substring(0, q) : segUrl;
+	}
+
 	private static final class PlaylistSnapshot {
 		@NonNull final String finalUrl;
 		@NonNull final List<String> segments;
 		final long targetDurSec;
+		final long mediaSequence;
 		final boolean isVod;
 		final boolean isNonRawTs;
 
 		PlaylistSnapshot(@NonNull String finalUrl, @NonNull List<String> segments,
-						 long targetDurSec, boolean isVod, boolean isNonRawTs) {
+						 long targetDurSec, long mediaSequence, boolean isVod, boolean isNonRawTs) {
 			this.finalUrl = finalUrl;
 			this.segments = segments;
 			this.targetDurSec = targetDurSec;
+			this.mediaSequence = mediaSequence;
 			this.isVod = isVod;
 			this.isNonRawTs = isNonRawTs;
 		}
@@ -1926,6 +1997,10 @@ public final class LocalStreamHealerProxy {
 
 	@Nullable
 	private String resolveLiveTsChildPlaylist(@NonNull ProxySession session) {
+		VerifiedChildEntry cachedChild = verifiedAvChildCache.get(session.originalUrl);
+		if (cachedChild != null && (SystemClock.elapsedRealtime() - cachedChild.storedAtMs) < 300_000L) {
+			return cachedChild.childUrl;
+		}
 		String targetUrl = session.activeMasterUrl;
 		for (int attempt = 0; attempt < 3 && !session.closed; attempt++) {
 			HttpURLConnection conn = null;
@@ -1949,7 +2024,12 @@ public final class LocalStreamHealerProxy {
 						MasterVariant best = (variants.size() == 1)
 								? variants.get(0)
 								: selectBestAvVariantBinary(session, open.finalUrl, variants);
-						return (best != null) ? best.resolvedUrl : null;
+						if (best != null) {
+							verifiedAvChildCache.put(session.originalUrl,
+									new VerifiedChildEntry(best.resolvedUrl, SystemClock.elapsedRealtime()));
+							return best.resolvedUrl;
+						}
+						return null;
 					}
 					if (trimmed.contains("#EXTINF")) {
 						return open.finalUrl;
@@ -2002,8 +2082,14 @@ public final class LocalStreamHealerProxy {
 				try { targetSec = Math.max(2L, Math.min(15L, Long.parseLong(tm.group(1)))); }
 				catch (NumberFormatException ignored) {}
 			}
+			long mediaSeq = -1L;
+			Matcher sm = MEDIA_SEQUENCE_TAG.matcher(trimmed);
+			if (sm.find()) {
+				try { mediaSeq = Long.parseLong(sm.group(1)); }
+				catch (NumberFormatException ignored) {}
+			}
 			List<String> segs = extractAllMediaSegmentUris(open.finalUrl, trimmed);
-			return new PlaylistSnapshot(open.finalUrl, segs, targetSec, trimmed.contains("#EXT-X-ENDLIST"), nonRawTs);
+			return new PlaylistSnapshot(open.finalUrl, segs, targetSec, mediaSeq, trimmed.contains("#EXT-X-ENDLIST"), nonRawTs);
 		} catch (Throwable ignored) {
 			return null;
 		} finally {
