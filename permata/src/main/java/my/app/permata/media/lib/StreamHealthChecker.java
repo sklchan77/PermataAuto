@@ -23,14 +23,17 @@ import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import my.app.permata.media.engine.IptvStreamProfile;
 import my.app.utils.log.Log;
 
 /**
@@ -141,7 +144,7 @@ public final class StreamHealthChecker {
 	private static final int RETRY_READ_TIMEOUT_MS = 6000;
 	private static final long STRIKE_TWO_DELAY_MS = 2200L;
 	private static final int MAX_REDIRECTS = 5;
-	private static final int MAX_PROBE_BYTES = 2048;
+	private static final int MAX_PROBE_BYTES = 4096;
 	private static final int MAX_CACHE_ENTRIES = 600;
 
 	private static final String UA_PRIMARY = "ExoPlayerLib/2.19.1 (Linux; Android)";
@@ -512,8 +515,25 @@ public final class StreamHealthChecker {
 
 	private AttemptOutcome probeHttpOnce(String startUrl, String userAgent,
 										 int connectTimeoutMs, int readTimeoutMs, boolean sendRange) {
+		IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(startUrl);
+		Map<String, String> cookies = new LinkedHashMap<>();
+		String explicitCookie = parsed.explicitHeaders.get("Cookie");
+		if (explicitCookie != null && !explicitCookie.isEmpty()) {
+			mergeCookies(explicitCookie, cookies);
+		}
+		return probeHttpInternal(parsed.cleanUrl, userAgent, parsed.explicitHeaders, cookies,
+				connectTimeoutMs, readTimeoutMs, sendRange, 0);
+	}
+
+	private AttemptOutcome probeHttpInternal(String startUrl, String userAgent,
+											 Map<String, String> extraHeaders,
+											 Map<String, String> cookies,
+											 int connectTimeoutMs, int readTimeoutMs,
+											 boolean sendRange, int hlsDepth) {
 		long startNs = System.nanoTime();
 		String currentUrl = startUrl;
+		String effectiveUa = (extraHeaders != null && extraHeaders.containsKey("User-Agent"))
+				? extraHeaders.get("User-Agent") : userAgent;
 
 		for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
 			HttpURLConnection conn = null;
@@ -525,16 +545,29 @@ public final class StreamHealthChecker {
 				conn.setConnectTimeout(connectTimeoutMs);
 				conn.setReadTimeout(readTimeoutMs);
 				conn.setUseCaches(false);
-				conn.setRequestProperty("User-Agent", userAgent);
+				conn.setRequestProperty("User-Agent", effectiveUa);
 				conn.setRequestProperty("Accept", "*/*");
 				conn.setRequestProperty("Connection", "close");
 				conn.setRequestProperty("Icy-MetaData", "0");
+				if (extraHeaders != null) {
+					for (Map.Entry<String, String> e : extraHeaders.entrySet()) {
+						String k = e.getKey();
+						if (!"User-Agent".equalsIgnoreCase(k) && !"Cookie".equalsIgnoreCase(k)) {
+							conn.setRequestProperty(k, e.getValue());
+						}
+					}
+				}
+				if (!cookies.isEmpty()) {
+					conn.setRequestProperty("Cookie", buildCookieString(cookies));
+				}
 				if (sendRange) {
-					conn.setRequestProperty("Range", "bytes=0-" + (MAX_PROBE_BYTES - 1));
+					int maxRange = (hlsDepth >= 2) ? 63 : (MAX_PROBE_BYTES - 1);
+					conn.setRequestProperty("Range", "bytes=0-" + maxRange);
 				}
 
 				int code = conn.getResponseCode();
 				int elapsedMs = (int) Math.max(1L, (System.nanoTime() - startNs) / 1_000_000L);
+				captureCookies(conn, cookies);
 
 				// Follow 301/302/303/307/308 redirects (including cross-scheme HTTP <-> HTTPS)
 				if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -554,15 +587,16 @@ public final class StreamHealthChecker {
 					String icyMeta = conn.getHeaderField("icy-metaint");
 					boolean hasIcyHeader = (icyName != null) || (icyBr != null) || (icyMeta != null);
 
-					byte[] buf = new byte[MAX_PROBE_BYTES];
+					int cap = (hlsDepth >= 2) ? 188 : MAX_PROBE_BYTES;
+					byte[] buf = new byte[cap];
 					int totalRead = 0;
 					try (InputStream is = conn.getInputStream()) {
 						while (totalRead < buf.length) {
 							int n = is.read(buf, totalRead, buf.length - totalRead);
 							if (n <= 0) break;
 							totalRead += n;
-							// For continuous audio/video streams, stop as soon as we have enough bytes to verify flow
-							if (totalRead >= 512 && isStreamMediaType(contentType, hasIcyHeader)) {
+							// For continuous binary audio/video streams, stop as soon as bytes flow
+							if (totalRead >= 188 && (hlsDepth >= 2 || isBinaryMediaType(contentType, hasIcyHeader))) {
 								break;
 							}
 						}
@@ -573,14 +607,42 @@ public final class StreamHealthChecker {
 						return new AttemptOutcome(OutcomeKind.CONGESTED, code, elapsedMs, "Slow response");
 					}
 
-					if (isValidStreamPayload(currentUrl, contentType, hasIcyHeader, buf, totalRead)) {
-						return new AttemptOutcome(OutcomeKind.LIVE, code, elapsedMs, "");
-					}
 					if (totalRead == 0) {
 						return new AttemptOutcome(OutcomeKind.CONGESTED, code, elapsedMs, "Empty stream");
 					}
 					if (looksLikeHtmlPage(contentType, buf, totalRead)) {
 						return new AttemptOutcome(OutcomeKind.TERMINAL, code, elapsedMs, "Not a stream");
+					}
+
+					String text = new String(buf, 0, totalRead, StandardCharsets.UTF_8);
+					String trimmed = stripBom(text).trim();
+
+					// Reject multi-channel M3U playlist files mistakenly added as a single stream URL
+					if (hlsDepth == 0 && isChannelListM3u(trimmed)) {
+						return new AttemptOutcome(OutcomeKind.TERMINAL, code, elapsedMs, "Playlist file (not stream)");
+					}
+
+					// Deep-verify HLS manifests (master -> child variant -> first segment) so dead
+					// downstream 403/404/500 streams do not show false-green LIVE badges.
+					if (hlsDepth < 2 && isHlsManifest(trimmed)) {
+						String nextRel = extractFirstPlaylistUri(trimmed);
+						if (nextRel != null) {
+							String nextUrl = resolveRelativeUrl(currentUrl, nextRel);
+							if (nextUrl != null) {
+								conn.disconnect();
+								conn = null;
+								int nextDepth = trimmed.contains("#EXT-X-STREAM-INF") ? (hlsDepth + 1) : 2;
+								AttemptOutcome childOut = probeHttpInternal(
+										nextUrl, userAgent, extraHeaders, cookies,
+										Math.min(connectTimeoutMs, 3000), Math.min(readTimeoutMs, 3000),
+										nextDepth >= 2, nextDepth);
+								return childOut;
+							}
+						}
+					}
+
+					if (isValidStreamPayload(currentUrl, contentType, hasIcyHeader, buf, totalRead)) {
+						return new AttemptOutcome(OutcomeKind.LIVE, code, elapsedMs, "");
 					}
 					// Unknown binary payload that still flowed bytes on 200/206: treat as LIVE to avoid false alarms
 					return new AttemptOutcome(OutcomeKind.LIVE, code, elapsedMs, "");
@@ -670,6 +732,97 @@ public final class StreamHealthChecker {
 			}
 			return new ProbeResult(Status.CONGESTED, 0, 0, 0, "Timed out", System.currentTimeMillis());
 		}
+	}
+
+	private static boolean isBinaryMediaType(@Nullable String contentType, boolean hasIcyHeader) {
+		if (hasIcyHeader) return true;
+		if (contentType == null) return false;
+		String ct = contentType.toLowerCase(Locale.ROOT);
+		if (ct.contains("mpegurl") || ct.contains("dash+xml") || ct.startsWith("text/")) return false;
+		return ct.startsWith("audio/") || ct.startsWith("video/") || ct.contains("octet-stream")
+				|| ct.contains("ogg") || ct.contains("aac");
+	}
+
+	private static String stripBom(@NonNull String s) {
+		return (!s.isEmpty() && s.charAt(0) == '\uFEFF') ? s.substring(1) : s;
+	}
+
+	private static boolean isHlsManifest(@NonNull String trimmed) {
+		return trimmed.startsWith("#EXTM3U") && (
+				trimmed.contains("#EXT-X-TARGETDURATION")
+						|| trimmed.contains("#EXT-X-STREAM-INF")
+						|| trimmed.contains("#EXT-X-MEDIA-SEQUENCE")
+						|| trimmed.contains("#EXT-X-PLAYLIST-TYPE")
+						|| trimmed.contains("#EXT-X-ENDLIST"));
+	}
+
+	/**
+	 * Detects an IPTV multi-channel M3U playlist file (e.g. GitHub channel list with
+	 * {@code #EXTINF:-1 tvg-id=...}) mistakenly added as a single playable channel URL.
+	 */
+	private static boolean isChannelListM3u(@NonNull String trimmed) {
+		if (!trimmed.startsWith("#EXTM3U")) return false;
+		if (isHlsManifest(trimmed)) return false;
+		return trimmed.contains("#EXTINF:-1")
+				|| trimmed.contains("tvg-id=")
+				|| trimmed.contains("tvg-logo=")
+				|| trimmed.contains("group-title=")
+				|| trimmed.contains("url-tvg=")
+				|| trimmed.contains("x-tvg-url=");
+	}
+
+	@Nullable
+	private static String extractFirstPlaylistUri(@NonNull String m3u8Text) {
+		String[] lines = m3u8Text.split("\\r?\\n");
+		for (String raw : lines) {
+			String line = raw.trim();
+			if (line.isEmpty() || line.startsWith("#")) continue;
+			return line;
+		}
+		return null;
+	}
+
+	@Nullable
+	private static String resolveRelativeUrl(@NonNull String baseUrl, @NonNull String rel) {
+		try {
+			return new URL(new URL(baseUrl), rel).toString();
+		} catch (Exception ex) {
+			return null;
+		}
+	}
+
+	private static void captureCookies(@NonNull HttpURLConnection conn, @NonNull Map<String, String> cookies) {
+		Map<String, List<String>> fields = conn.getHeaderFields();
+		if (fields == null) return;
+		for (Map.Entry<String, List<String>> e : fields.entrySet()) {
+			if (e.getKey() == null || !e.getKey().equalsIgnoreCase("Set-Cookie")) continue;
+			List<String> vals = e.getValue();
+			if (vals == null) continue;
+			for (String v : vals) {
+				if (v == null) continue;
+				int semi = v.indexOf(';');
+				String kv = (semi > 0) ? v.substring(0, semi).trim() : v.trim();
+				int eq = kv.indexOf('=');
+				if (eq > 0) cookies.put(kv.substring(0, eq).trim(), kv.substring(eq + 1).trim());
+			}
+		}
+	}
+
+	private static void mergeCookies(@NonNull String cookieStr, @NonNull Map<String, String> cookies) {
+		for (String p : cookieStr.split(";")) {
+			int eq = p.indexOf('=');
+			if (eq > 0) cookies.put(p.substring(0, eq).trim(), p.substring(eq + 1).trim());
+		}
+	}
+
+	@NonNull
+	private static String buildCookieString(@NonNull Map<String, String> cookies) {
+		StringBuilder sb = new StringBuilder();
+		for (Map.Entry<String, String> e : cookies.entrySet()) {
+			if (sb.length() > 0) sb.append("; ");
+			sb.append(e.getKey()).append('=').append(e.getValue());
+		}
+		return sb.toString();
 	}
 
 	private static boolean isStreamMediaType(@Nullable String contentType, boolean hasIcyHeader) {
