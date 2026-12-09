@@ -86,8 +86,8 @@ public final class PlaybackBrain {
 		BUFFER_STALL_JITTER   // Repeated mid-stream pauses -> proxy prefetch / VLC proxy
 	}
 
-	// Bumped to v8 after fixing TS stitcher segment replay & enabling FLAG_DETECT_ACCESS_UNITS on EXO_PROXY_TS_STITCH
-	private static final String PREFS_NAME = "phoenix_playback_brain_v8";
+	// Bumped to v9 after adding ISO/IEC 13818-1 inline MPEG-TS Split/Partial PMT Healer (ExoPlayer#4167)
+	private static final String PREFS_NAME = "phoenix_playback_brain_v9";
 	private static final String[] SHARED_CDN_SUFFIXES = new String[]{
 			"cloudfront.net", "akamaized.net", "akamaihd.net", "fastly.net",
 			"amagi.tv", "wurl.tv", "jmp2.uk", "youtube.com", "youtu.be",
