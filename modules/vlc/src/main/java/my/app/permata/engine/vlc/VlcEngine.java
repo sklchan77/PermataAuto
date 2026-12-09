@@ -20,6 +20,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.view.SurfaceView;
 import android.view.ViewGroup;
 
@@ -36,6 +37,7 @@ import org.videolan.libvlc.interfaces.IVLCVout;
 import java.io.Closeable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -96,13 +98,24 @@ public class VlcEngine extends MediaEngineBase
 	private boolean closed = false;
 	private long prepareGeneration = 0;
 	private static final long VLC_STALL_TIMEOUT_MS = 12_000L;
+	private static final long REBUFFER_WINDOW_MS = 60_000L;
+	private static final long REBUFFER_GRACE_AFTER_START_MS = 4_000L;
+	private static final int REBUFFER_ESCALATION_THRESHOLD = 3;
 	private boolean swDecodeFallbackTried = false;
+	private boolean deepBufferEscalated = false;
 	private boolean headerNegotiationTried = false;
 	private boolean mirrorFallbackTried = false;
 	private boolean usingLearnedMirror = false;
 	private boolean renderedCurrentSource = false;
+	private boolean initialTracksConfigured = false;
 	private boolean voutReady = false;
+	private boolean inRebufferPause = false;
+	private long firstPlayingUptimeMs = 0L;
+	private long rebufferWindowStartMs = 0L;
+	private int rebufferCountInWindow = 0;
 	private int currentProfileIndex = IptvStreamProfile.PROFILE_BROWSER_CHROME;
+	@Nullable private Uri activePlayUri;
+	@NonNull private Map<String, String> activeHeaders = java.util.Collections.emptyMap();
 	@NonNull private List<String> activeSiblingMirrors = emptyList();
 	@Nullable private Runnable stallWatchdog;
 
@@ -213,24 +226,43 @@ public class VlcEngine extends MediaEngineBase
 		synchronized (engineLock) {
 			cancelStallWatchdogLocked();
 			swDecodeFallbackTried = false;
+			deepBufferEscalated = false;
 			headerNegotiationTried = false;
 			mirrorFallbackTried = false;
 			usingLearnedMirror = usedMirror;
 			renderedCurrentSource = false;
+			initialTracksConfigured = false;
 			voutReady = false;
+			inRebufferPause = false;
+			firstPlayingUptimeMs = 0L;
+			rebufferWindowStartMs = 0L;
+			rebufferCountInWindow = 0;
 			currentProfileIndex = prof;
 			activeSiblingMirrors = siblings;
 		}
-		prepareInternal(sourceItem, targetUri, headers, false);
+		prepareInternal(sourceItem, targetUri, headers, false, false);
+	}
+
+	private static boolean isAdaptiveHlsOrDash(@NonNull Uri uri) {
+		String s = uri.toString().toLowerCase(Locale.ROOT);
+		return s.contains(".m3u8") || s.contains(".mpd") || s.contains("/hls/") || s.contains("playlist");
 	}
 
 	private void prepareInternal(@NonNull PlayableItem sourceItem, @NonNull Uri uri,
-								 @NonNull Map<String, String> headers, boolean forceSoftwareDecode) {
+								 @NonNull Map<String, String> headers,
+								 boolean forceSoftwareDecode, boolean deepBufferMode) {
 		final Source prevSource;
 		synchronized (engineLock) {
 			if (closed) return;
 			prepareGeneration++;
 			stopped(false);
+			initialTracksConfigured = false;
+			inRebufferPause = false;
+			firstPlayingUptimeMs = 0L;
+			rebufferWindowStartMs = 0L;
+			rebufferCountInWindow = 0;
+			activePlayUri = uri;
+			activeHeaders = headers;
 			prevSource = this.source;
 			this.source = Source.NULL;
 			ensurePlayerLocked();
@@ -251,6 +283,9 @@ public class VlcEngine extends MediaEngineBase
 			}
 
 			boolean isNetwork = (scheme != null) && !"file".equalsIgnoreCase(scheme) && !"content".equalsIgnoreCase(scheme);
+			boolean isAdaptive = isNetwork && isAdaptiveHlsOrDash(uri);
+			boolean vlcPreferredHost = isNetwork && IptvStreamProfile.hostPrefersVlc(uri);
+
 			if (scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
 				String agent = headers.get("User-Agent");
 				if (agent == null || agent.trim().isEmpty()) {
@@ -268,25 +303,48 @@ public class VlcEngine extends MediaEngineBase
 			}
 
 			if (isNetwork || sourceItem.isStream()) {
-				// Clean, stable IPTV buffering without disabling clock sync or dropping keyframes
-				media.addOption(":network-caching=2000");
-				media.addOption(":live-caching=1500");
+				// Network & live socket jitter buffers
+				int netCacheMs = deepBufferMode ? 6500 : 5000;
+				int liveCacheMs = deepBufferMode ? 6000 : 4500;
+				media.addOption(":network-caching=" + netCacheMs);
+				media.addOption(":live-caching=" + liveCacheMs);
+				media.addOption(":file-caching=2000");
 				media.addOption(":drop-late-frames");
 			}
 
-			media.addOption(":input-fast-seek");
+			if (isAdaptive) {
+				// LibVLC's adaptive (HLS/DASH) demuxer manages its own segment window independently
+				// of :network-caching. Keep a 2-3 segment live cushion & prevent ABR thrashing.
+				int liveDelayMs = deepBufferMode ? 22000 : 15000;
+				int maxBufMs = deepBufferMode ? 60000 : 45000;
+				media.addOption(":adaptive-livedelay=" + liveDelayMs);
+				media.addOption(":adaptive-maxbuffer=" + maxBufMs);
+				media.addOption(":adaptive-logic=nearoptimal");
+				// Ignore broken PCR jumps & continuity-counter gaps across quirky Wowza/OSMF HLS segments
+				media.addOption(":no-ts-trust-pcr");
+				media.addOption(":no-ts-cc-check");
+			}
+
+			if (sourceItem.isSeekable()) {
+				media.addOption(":input-fast-seek");
+			}
 
 			if (forceSoftwareDecode) {
 				media.setHWDecoderEnabled(false, false);
 			} else {
-				switch (sourceItem.getPrefs().getHwAccelPref()) {
-					case HW_ACCEL_DECODING -> {
-						media.setHWDecoderEnabled(true, true);
-						media.addOption(":no-mediacodec-dr");
-						media.addOption(":no-omxil-dr");
-					}
-					case HW_ACCEL_FULL -> media.setHWDecoderEnabled(true, true);
-					case HW_ACCEL_DISABLED -> media.setHWDecoderEnabled(false, false);
+				int hwPref = sourceItem.getPrefs().getHwAccelPref();
+				// On streams that failed ExoPlayer's MediaCodec pipeline (e.g. GOOD TV / OSMF)
+				// or after repeated mid-stream pauses, disable MediaCodec Direct Rendering
+				// while keeping HW decoding enabled so VLC's video queue smooths segment seams.
+				boolean disableDirectRender = (hwPref == HW_ACCEL_DECODING) || vlcPreferredHost || deepBufferMode;
+				if (hwPref == HW_ACCEL_DISABLED) {
+					media.setHWDecoderEnabled(false, false);
+				} else if (disableDirectRender) {
+					media.setHWDecoderEnabled(true, true);
+					media.addOption(":no-mediacodec-dr");
+					media.addOption(":no-omxil-dr");
+				} else {
+					media.setHWDecoderEnabled(true, true);
 				}
 			}
 
@@ -812,48 +870,105 @@ public class VlcEngine extends MediaEngineBase
 		switch (event.type) {
 			case MediaPlayer.Event.Buffering -> {
 				float percent = event.getBuffering();
-				if (percent == 100F) {
+				if (percent >= 100F) {
+					synchronized (engineLock) {
+						inRebufferPause = false;
+					}
 					Optional.ofNullable(listener).ifPresent(l -> l.onEngineBufferingCompleted(this));
 				} else {
+					boolean shouldEscalateDeepBuffer = false;
+					PlayableItem escalateItem = null;
+					Uri escalateUri = null;
+					Map<String, String> escalateHeaders = null;
+					long escalateGen = 0L;
+					synchronized (engineLock) {
+						if (renderedCurrentSource && !inRebufferPause && source != Source.NULL) {
+							long now = SystemClock.elapsedRealtime();
+							if (firstPlayingUptimeMs > 0L && (now - firstPlayingUptimeMs) >= REBUFFER_GRACE_AFTER_START_MS) {
+								inRebufferPause = true;
+								if (rebufferWindowStartMs == 0L || (now - rebufferWindowStartMs) > REBUFFER_WINDOW_MS) {
+									rebufferWindowStartMs = now;
+									rebufferCountInWindow = 1;
+								} else {
+									rebufferCountInWindow++;
+								}
+								PlayableItem cur = source.getItem();
+								if (!deepBufferEscalated && cur != null && cur.isStream()
+										&& rebufferCountInWindow >= REBUFFER_ESCALATION_THRESHOLD) {
+									deepBufferEscalated = true;
+									shouldEscalateDeepBuffer = true;
+									escalateItem = cur;
+									escalateUri = (activePlayUri != null) ? activePlayUri : cur.getLocation();
+									escalateHeaders = activeHeaders;
+									escalateGen = prepareGeneration;
+								}
+							}
+						}
+					}
+					if (shouldEscalateDeepBuffer && escalateItem != null && escalateUri != null) {
+						final PlayableItem fItem = escalateItem;
+						final Uri fUri = escalateUri;
+						final Map<String, String> fHeaders = escalateHeaders;
+						final long fGen = escalateGen;
+						Log.i("[VLC_SMOOTH] Detected ", REBUFFER_ESCALATION_THRESHOLD,
+								" mid-stream pauses in 60s; escalating to deep-buffer stable mode for ", fUri);
+						MAIN_HANDLER.post(() -> {
+							synchronized (engineLock) {
+								if (closed || fGen != prepareGeneration) return;
+							}
+							prepareInternal(fItem, fUri, fHeaders, false, true);
+						});
+						break;
+					}
 					Optional.ofNullable(listener).ifPresent(l -> l.onEngineBuffering(this, (int) percent));
 				}
 			}
 			case MediaPlayer.Event.Playing -> {
 				synchronized (engineLock) {
 					if (closed || this.player == null) return;
-					if (this.source instanceof VideoSource vs) {
-						PlayableItemPrefs prefs = vs.getItem().getPrefs();
-						MediaEngine.selectMediaStream(
-								prefs::getAudioIdPref,
-								prefs::getAudioLangPref,
-								prefs::getAudioKeyPref,
-								() -> completed(getAudioStreamInfo()),
-								this::setCurrentAudioStream
-						);
+					inRebufferPause = false;
+					// Configure audio/subtitle tracks ONCE per item so mid-stream HLS segment
+					// resumes do not call setAudioTrack/setSpuTrack and flush VLC's ES pipeline.
+					if (!initialTracksConfigured) {
+						initialTracksConfigured = true;
+						if (this.source instanceof VideoSource vs) {
+							PlayableItemPrefs prefs = vs.getItem().getPrefs();
+							MediaEngine.selectMediaStream(
+									prefs::getAudioIdPref,
+									prefs::getAudioLangPref,
+									prefs::getAudioKeyPref,
+									() -> completed(getAudioStreamInfo()),
+									this::setCurrentAudioStream
+							);
 
-						if (BuildConfig.AUTO && (videoView != null)) {
-							MainActivityDelegate.getActivityDelegate(videoView.getContext()).onSuccess(a -> {
-								synchronized (engineLock) {
-									if (this.player != null) {
-										int delay = prefs.getAudioDelayPref(a.isCarActivity());
-										if (delay != 0) this.player.setAudioDelay(delay * 1000L);
+							if (BuildConfig.AUTO && (videoView != null)) {
+								MainActivityDelegate.getActivityDelegate(videoView.getContext()).onSuccess(a -> {
+									synchronized (engineLock) {
+										if (this.player != null) {
+											int delay = prefs.getAudioDelayPref(a.isCarActivity());
+											if (delay != 0) this.player.setAudioDelay(delay * 1000L);
+										}
 									}
-								}
-							});
+								});
+							} else {
+								int delay = prefs.getAudioDelayPref(false);
+								if (delay != 0) this.player.setAudioDelay(delay * 1000L);
+							}
 						} else {
-							int delay = prefs.getAudioDelayPref(false);
-							if (delay != 0) this.player.setAudioDelay(delay * 1000L);
+							this.player.setAudioDelay(0);
 						}
-					} else {
-						this.player.setAudioDelay(0);
+
+						if (!isPaused()) {
+							this.player.setSpuTrack(-1);
+						}
 					}
 
 					if (pendingPosition != -1) {
 						this.player.setTime(pendingPosition);
 						pendingPosition = -1;
 					}
-					if (!isPaused()) {
-						this.player.setSpuTrack(-1);
+					if (firstPlayingUptimeMs == 0L) {
+						firstPlayingUptimeMs = SystemClock.elapsedRealtime();
 					}
 					renderedCurrentSource = true;
 					started();
@@ -924,15 +1039,16 @@ public class VlcEngine extends MediaEngineBase
 				usingLearnedMirror = false;
 				IptvStreamProfile.invalidateLearnedMirror(parsed.cleanUrl);
 			}
-			if (!headerNegotiationTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)
-					&& IptvStreamProfile.getHostPolicy(parsed.cleanUri) == null) {
+			boolean recentlyExhausted = IptvStreamProfile.isRecentlyExhausted(parsed.cleanUrl);
+			if (!recentlyExhausted && !headerNegotiationTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)
+					&& !IptvStreamProfile.hasVerifiedHostProfile(parsed.cleanUri)) {
 				headerNegotiationTried = true;
 				tryHeader = true;
 				tryMirror = !mirrorFallbackTried;
 				if (tryMirror) mirrorFallbackTried = true;
 				trySw = false;
 				failedProfile = currentProfileIndex;
-			} else if (!mirrorFallbackTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)) {
+			} else if (!recentlyExhausted && !mirrorFallbackTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)) {
 				mirrorFallbackTried = true;
 				tryHeader = false;
 				tryMirror = true;
@@ -961,7 +1077,7 @@ public class VlcEngine extends MediaEngineBase
 				synchronized (engineLock) {
 					if (closed || gen != prepareGeneration) return;
 				}
-				prepareInternal(item, targetUri, headers, true);
+				prepareInternal(item, targetUri, headers, true, deepBufferEscalated);
 			});
 			return true;
 		}
@@ -985,7 +1101,7 @@ public class VlcEngine extends MediaEngineBase
 						}
 					}
 					if (finalRes != null && finalRes.success) {
-						prepareInternal(item, finalRes.resolvedUri, finalRes.headers, false);
+						prepareInternal(item, finalRes.resolvedUri, finalRes.headers, false, deepBufferEscalated);
 					} else {
 						Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException(reason)));
 					}
