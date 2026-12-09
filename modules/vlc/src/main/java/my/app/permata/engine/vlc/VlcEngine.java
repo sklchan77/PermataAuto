@@ -97,10 +97,13 @@ public class VlcEngine extends MediaEngineBase
 	private static final long REBUFFER_WINDOW_MS = 60_000L;
 	private static final long REBUFFER_GRACE_AFTER_START_MS = 4_000L;
 	private static final int REBUFFER_ESCALATION_THRESHOLD = 3;
+	private static final long LIVE_RECONNECT_WINDOW_MS = 120_000L;
+	private static final int MAX_LIVE_RECONNECTS_IN_WINDOW = 5;
 	private PlaybackBrain.Strategy activeStrategy = PlaybackBrain.Strategy.VLC_PROXY_HW_FULL;
 	@Nullable private LocalStreamHealerProxy.ProxySession activeProxySession;
 	@NonNull private final java.util.Set<PlaybackBrain.Strategy> attemptedStrategies = PlaybackBrain.newSessionAttemptSet();
 	private boolean usingLearnedMirror = false;
+	private boolean deepBufferBoost = false;
 	private boolean renderedCurrentSource = false;
 	private boolean initialTracksConfigured = false;
 	private boolean voutReady = false;
@@ -108,6 +111,8 @@ public class VlcEngine extends MediaEngineBase
 	private long firstPlayingUptimeMs = 0L;
 	private long rebufferWindowStartMs = 0L;
 	private int rebufferCountInWindow = 0;
+	private long liveReconnectWindowStartMs = 0L;
+	private int liveReconnectCountInWindow = 0;
 	private int currentProfileIndex = IptvStreamProfile.PROFILE_BROWSER_CHROME;
 	@Nullable private Uri activeOriginalUri;
 	@Nullable private Uri activePlayUri;
@@ -233,6 +238,9 @@ public class VlcEngine extends MediaEngineBase
 			cancelWatchdogsLocked();
 			closeActiveProxySessionLocked();
 			attemptedStrategies.clear();
+			deepBufferBoost = false;
+			liveReconnectWindowStartMs = 0L;
+			liveReconnectCountInWindow = 0;
 			activeOriginalUri = parsed.cleanUri;
 			activeSiblingMirrors = siblings;
 		}
@@ -342,13 +350,14 @@ public class VlcEngine extends MediaEngineBase
 			}
 
 			if (isNetwork || sourceItem.isStream()) {
-				// LocalStreamHealerProxy already pre-fetches live segments in RAM (<2ms delivery),
-				// so LibVLC stays crisp and pause-free with clean 2.5s-3.5s buffers.
-				int netCacheMs = (newSession != null) ? 2500 : 4000;
-				int liveCacheMs = (newSession != null) ? 2000 : 3500;
+				// Generous 4.5s/4.0s international HLS jitter cushion (6.5s/6.0s on jitter boost)
+				// paired with LocalStreamHealerProxy's 4-segment RAM prefetcher eliminates micro-pauses
+				// on overseas Wowza/OSMF broadcasts like Taiwan GOOD TV.
+				int netCacheMs = deepBufferBoost ? 6500 : ((newSession != null) ? 4500 : 5000);
+				int liveCacheMs = deepBufferBoost ? 6000 : ((newSession != null) ? 4000 : 4500);
 				media.addOption(":network-caching=" + netCacheMs);
 				media.addOption(":live-caching=" + liveCacheMs);
-				media.addOption(":file-caching=1500");
+				media.addOption(":file-caching=2000");
 				media.addOption(":drop-late-frames");
 			}
 
@@ -955,6 +964,31 @@ public class VlcEngine extends MediaEngineBase
 						}
 					}
 					if (shouldEscalateJitter) {
+						final PlayableItem boostItem;
+						final PlaybackBrain.Strategy boostStrat;
+						final long boostGen;
+						boolean doBufferBoost = false;
+						synchronized (engineLock) {
+							boostItem = source.getItem();
+							boostStrat = activeStrategy;
+							boostGen = prepareGeneration;
+							if (!deepBufferBoost && boostItem != null) {
+								deepBufferBoost = true;
+								doBufferBoost = true;
+							}
+						}
+						if (doBufferBoost && boostItem != null) {
+							Log.i("[PHOENIX_VLC] Boosting jitter cache (6.5s) on ", boostStrat,
+									" after repeated mid-stream pauses for ", boostItem.getLocation());
+							IptvStreamProfile.ParsedRequest p = IptvStreamProfile.parse(boostItem.getLocation());
+							MAIN_HANDLER.post(() -> {
+								synchronized (engineLock) {
+									if (closed || boostGen != prepareGeneration) return;
+								}
+								launchVlcStrategy(boostItem, p, boostStrat);
+							});
+							break;
+						}
 						MAIN_HANDLER.post(() -> escalateVlcStrategy(
 								PlaybackBrain.FailureCause.BUFFER_STALL_JITTER,
 								"Repeated mid-stream pauses in VLC"));
@@ -1017,33 +1051,81 @@ public class VlcEngine extends MediaEngineBase
 				Optional.ofNullable(listener).ifPresent(l -> l.onEngineStarted(this));
 			}
 			case MediaPlayer.Event.EndReached -> {
-				boolean isStreamUrl = false;
+				final PlayableItem endedItem;
+				final boolean isStreamUrl;
+				final boolean wasPlaying;
+				final long gen;
+				final PlaybackBrain.Strategy curStrat;
+				boolean doSeamlessReconnect = false;
+				int reconnectAttempt = 0;
+				float pos = mp.getTime();
+				long rawDur = mp.getLength();
+
 				synchronized (engineLock) {
 					if (closed || this.player == null) return;
-					stopped(false);
-
-					// --- Reset Active Channel Profile Context on Media EndReached ---
-					if (effects != null) {
-						effects.resetToGlobalSettings(vlc.getAppContext());
-					}
-					// ----------------------------------------------------------------
-
-					PlayableItem s = getSource();
-					if (s != null) {
-						if (s.isStream()) {
-							isStreamUrl = true;
+					endedItem = getSource();
+					wasPlaying = renderedCurrentSource;
+					gen = prepareGeneration;
+					curStrat = activeStrategy;
+					boolean streamFlag = false;
+					if (endedItem != null) {
+						if (endedItem.isStream()) {
+							streamFlag = true;
 						} else {
-							String scheme = s.getLocation().getScheme();
-							if (scheme != null && scheme.startsWith("http")) isStreamUrl = true;
+							String scheme = endedItem.getLocation().getScheme();
+							if (scheme != null && scheme.startsWith("http")) streamFlag = true;
+						}
+					}
+					isStreamUrl = streamFlag;
+
+					// CRITICAL LIVE-TV FIX: A live IPTV/radio stream (rawDur <= 0) NEVER naturally
+					// finishes like an MP3 file! If EndReached fires after 50s+ of playback due to
+					// a brief HLS server glitch, auto-reconnect on the same winning strategy instead
+					// of firing onEngineEnded() and jumping to the next Favorite channel!
+					if (isStreamUrl && rawDur <= 0 && wasPlaying && endedItem != null) {
+						long now = SystemClock.elapsedRealtime();
+						if (liveReconnectWindowStartMs == 0L
+								|| (now - liveReconnectWindowStartMs) > LIVE_RECONNECT_WINDOW_MS) {
+							liveReconnectWindowStartMs = now;
+							liveReconnectCountInWindow = 1;
+						} else {
+							liveReconnectCountInWindow++;
+						}
+						reconnectAttempt = liveReconnectCountInWindow;
+						if (liveReconnectCountInWindow <= MAX_LIVE_RECONNECTS_IN_WINDOW) {
+							doSeamlessReconnect = true;
+							if (liveReconnectCountInWindow >= 2) {
+								deepBufferBoost = true;
+							}
+						}
+					}
+
+					if (!doSeamlessReconnect) {
+						stopped(false);
+						if (effects != null) {
+							effects.resetToGlobalSettings(vlc.getAppContext());
 						}
 					}
 				}
 
+				if (doSeamlessReconnect && endedItem != null) {
+					Log.w("[PHOENIX_VLC] Live stream dropped mid-session (pos=", (long) pos,
+							"ms); seamless reconnect #", reconnectAttempt, " on ", curStrat,
+							" for ", endedItem.getLocation());
+					IptvStreamProfile.ParsedRequest p = IptvStreamProfile.parse(endedItem.getLocation());
+					MAIN_HANDLER.postDelayed(() -> {
+						synchronized (engineLock) {
+							if (closed || gen != prepareGeneration) return;
+						}
+						launchVlcStrategy(endedItem, p, curStrat);
+					}, 350L);
+					break;
+				}
+
 				if (isStreamUrl) {
-					float pos = mp.getTime();
-					float dur = mp.getLength() * 0.9F;
-					if ((dur > 0 && pos < dur) || (dur <= 0 && pos <= 1000)) {
-						Log.d("Stream ended prematurely: pos=", pos, ", dur=", dur);
+					float dur = rawDur * 0.9F;
+					if ((dur > 0 && pos < dur) || rawDur <= 0) {
+						Log.d("Stream ended prematurely: pos=", pos, ", dur=", rawDur);
 						escalateVlcStrategy(PlaybackBrain.FailureCause.NETWORK_OR_WAF, "Failed to read stream");
 						break;
 					}
