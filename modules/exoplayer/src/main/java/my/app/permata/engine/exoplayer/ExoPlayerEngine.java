@@ -126,8 +126,8 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         http11DsFactory = new DefaultHttpDataSource.Factory()
                 .setUserAgent(null)
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(15_000);
+                .setConnectTimeoutMs(7_000)
+                .setReadTimeoutMs(12_000);
 
         CronetEngine cre = null;
         try {
@@ -139,8 +139,8 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         if (cre != null) {
             // Omit RFC 9113-forbidden HTTP/2 'Connection: keep-alive' header
             cronetDsFactory = new CronetDataSource.Factory(cre, asyncIoExecutor)
-                    .setConnectionTimeoutMs(10_000)
-                    .setReadTimeoutMs(15_000);
+                    .setConnectionTimeoutMs(6_000)
+                    .setReadTimeoutMs(10_000);
         } else {
             cronetDsFactory = null;
         }
@@ -1364,8 +1364,13 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     || hasCause(ex, ParserException.class)) {
                 return C.TIME_UNSET;
             }
+            // Fail fast on manifest timeouts so Phoenix escalates from Cronet to Healer Proxy in ~7s instead of 31s
+            if (loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST
+                    && hasCause(ex, java.net.SocketTimeoutException.class)) {
+                return C.TIME_UNSET;
+            }
             // Resilient fast retry for transient live-segment 404/5xx/socket blips
-            if (loadErrorInfo.errorCount <= 4) {
+            if (loadErrorInfo.errorCount <= 3) {
                 return Math.min(400L * (1L << Math.min(loadErrorInfo.errorCount - 1, 3)), 2000L);
             }
             return C.TIME_UNSET;
@@ -1373,7 +1378,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         @Override
         public int getMinimumLoadableRetryCount(int dataType) {
-            return (dataType == C.DATA_TYPE_MANIFEST) ? 2 : 4;
+            return (dataType == C.DATA_TYPE_MANIFEST) ? 1 : 3;
         }
     }
 
@@ -1550,18 +1555,29 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             }
         }
 
-        // 5b. Dead/timed-out/5xx/404/malformed node -> rotate multi-ISP / multi-mirror candidates
+        // 5b. Timeout / IO / 5xx / 404 / malformed manifest -> escalate through Phoenix Brain
+        //     (e.g. Cronet SocketTimeoutException on EXO_DIRECT -> HTTP/1.1 EXO_PROXY_SANITIZED)
+        //     and rotate multi-ISP / sibling mirrors before handing off to VLC!
         if ((httpCode == 404 || httpCode == 410 || httpCode >= 500
                 || hasCause(error, HttpDataSource.HttpDataSourceException.class)
                 || hasCause(error, ParserException.class))
                 && !hasCause(error, UnrecognizedInputFormatException.class)) {
+            // First: if we haven't tried the HTTP/1.1 LocalStreamHealerProxy yet (e.g. Cronet timed out),
+            // escalate straight to EXO_PROXY_SANITIZED (which bypasses Cronet + retries + tries HTTP fallback).
+            if (this.activeStrategy == PlaybackBrain.Strategy.EXO_DIRECT
+                    && hasCause(error, HttpDataSource.HttpDataSourceException.class)
+                    && httpCode != 404 && httpCode != 410) {
+                escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.NETWORK_OR_WAF,
+                        "Direct HTTP/Cronet failure (" + error.getMessage() + ")", error);
+                return;
+            }
             final PlayableItem curSrc;
             final IptvStreamProfile.ParsedRequest req;
             final List<String> siblings;
             synchronized (engineLock) {
                 if (!mirrorFallbackAttempted && (source != null) && (activeRequest != null)
                         && IptvStreamProfile.isHttpScheme(activeRequest.cleanUri)) {
-                    if (usingLearnedMirror) {
+                    if (usingLearnedMirror && this.activeProxySession == null) {
                         usingLearnedMirror = false;
                         IptvStreamProfile.invalidateLearnedMirror(activeRequest.cleanUrl);
                     }
@@ -1587,10 +1603,14 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                         }
                         return;
                     }
-                    reportTerminalError(error, currentGeneration);
+                    escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.NETWORK_OR_WAF,
+                            "No working mirror after " + error.getMessage(), error);
                 });
                 return;
             }
+            escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.NETWORK_OR_WAF,
+                    "Stream IO/manifest error: " + error.getMessage(), error);
+            return;
         }
 
         // 6. UnrecognizedInputFormatException on extensionless HTTP stream -> sniff bytes & retry once
