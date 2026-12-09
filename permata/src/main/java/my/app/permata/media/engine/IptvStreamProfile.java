@@ -129,7 +129,9 @@ public final class IptvStreamProfile {
 	private static final ConcurrentHashMap<String, HostPolicy> HOST_CACHE = new ConcurrentHashMap<>();
 	private static volatile boolean persistedLoaded = false;
 	private static final ConcurrentHashMap<String, MirrorResolution> MIRROR_CACHE = new ConcurrentHashMap<>();
+	private static final long UNREACHABLE_HOST_COOLDOWN_MS = 12_000L;
 	private static final ConcurrentHashMap<String, Long> RECENT_EXHAUSTED_PROBES = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, Long> RECENT_UNREACHABLE_HOSTS = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, Map<String, String>> EXPLICIT_URL_HEADERS = new ConcurrentHashMap<>();
 
 	private IptvStreamProfile() {
@@ -390,6 +392,29 @@ public final class IptvStreamProfile {
 		RECENT_EXHAUSTED_PROBES.remove(cleanUrl);
 	}
 
+	public static void markHostUnreachableBriefly(@Nullable Uri uri) {
+		String key = hostKey(uri);
+		if (key == null) return;
+		if (RECENT_UNREACHABLE_HOSTS.size() >= 128) RECENT_UNREACHABLE_HOSTS.clear();
+		RECENT_UNREACHABLE_HOSTS.put(key, SystemClock.elapsedRealtime());
+	}
+
+	public static boolean isHostRecentlyUnreachable(@Nullable Uri uri) {
+		String key = hostKey(uri);
+		if (key == null) return false;
+		Long ts = RECENT_UNREACHABLE_HOSTS.get(key);
+		if (ts == null) return false;
+		if ((SystemClock.elapsedRealtime() - ts) > UNREACHABLE_HOST_COOLDOWN_MS) {
+			RECENT_UNREACHABLE_HOSTS.remove(key);
+			return false;
+		}
+		return true;
+	}
+
+	public static boolean hasMultiNodeHint(@NonNull String cleanUrl) {
+		return findMultiNodeQueryParam(cleanUrl) != null || isKnownMultiIspRelay(Uri.parse(cleanUrl));
+	}
+
 	private static void ensurePersistedLoaded() {
 		if (persistedLoaded) return;
 		synchronized (HOST_CACHE) {
@@ -595,6 +620,7 @@ public final class IptvStreamProfile {
 				Uri u = pi.getLocation();
 				if (u == null) continue;
 				String candClean = parse(u).cleanUrl;
+				GlobalMirrorResolver.indexLocalChannel(pi.getName(), candClean);
 				if (candClean.equals(srcClean) || !isHttpScheme(Uri.parse(candClean))) continue;
 
 				boolean matched = false;
