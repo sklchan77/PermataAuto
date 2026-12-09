@@ -40,14 +40,15 @@ public final class PlaybackBrain {
 	 * and LibVLC (FFmpeg), with and without {@link LocalStreamHealerProxy}.
 	 */
 	public enum Strategy {
-		// Phoenix v7 Proxy-First: EXO_PROXY_SANITIZED leads on HTTP/HTTPS from byte 0 (<2ms loopback
-		// overhead) so manifest sanitization, Keep-Alive pooling, RAM prefetching, DASH healing,
-		// DoH bypass, and next-channel pre-warming work immediately with zero cold-start failures.
-		EXO_PROXY_SANITIZED(EngineKind.EXO, true, true, false, false, 105),
+		// Phoenix v7.2 Proxy-First Clean: Rung #1 uses LocalStreamHealerProxy from byte 0 WITH
+		// valid CODECS= preserved (sanitizeManifest=false) so Media3 cleanly binds video + audio
+		// renditions and separates audio-only variants. Lying CODECS= are stripped ONLY on
+		// EXO_PROXY_TOLERANT / EXO_PROXY_SW_CODEC when a stream actually triggers demuxer errors.
+		EXO_PROXY_SANITIZED(EngineKind.EXO, true, false, false, false, 105),
 		EXO_DIRECT(EngineKind.EXO, false, false, false, false, 90),
 		EXO_PROXY_TOLERANT(EngineKind.EXO, true, true, true, false, 75),
 		EXO_PROXY_SW_CODEC(EngineKind.EXO, true, true, true, true, 55),
-		VLC_PROXY_HW_FULL(EngineKind.VLC, true, true, false, false, 40),
+		VLC_PROXY_HW_FULL(EngineKind.VLC, true, false, false, false, 40),
 		VLC_PROXY_HW_NODR(EngineKind.VLC, true, true, false, false, 30),
 		VLC_PROXY_SW_FFMPEG(EngineKind.VLC, true, true, false, true, 20),
 		VLC_DIRECT_RAW(EngineKind.VLC, false, false, false, false, 10);
@@ -82,8 +83,8 @@ public final class PlaybackBrain {
 		BUFFER_STALL_JITTER   // Repeated mid-stream pauses -> proxy prefetch / VLC proxy
 	}
 
-	// Bumped to v5 after eliminating audio-only variant trap so GOOD TV re-evaluates natively on ExoPlayer
-	private static final String PREFS_NAME = "phoenix_playback_brain_v5";
+	// Bumped to v6 after preserving CODECS= on Rung #1 & fixing audioTotal==0 audit
+	private static final String PREFS_NAME = "phoenix_playback_brain_v6";
 	private static final String[] SHARED_CDN_SUFFIXES = new String[]{
 			"cloudfront.net", "akamaized.net", "akamaihd.net", "fastly.net",
 			"amagi.tv", "wurl.tv", "jmp2.uk", "youtube.com", "youtu.be",
