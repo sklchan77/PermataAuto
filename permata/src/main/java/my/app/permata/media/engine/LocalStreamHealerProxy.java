@@ -1645,6 +1645,19 @@ public final class LocalStreamHealerProxy {
 		return crc;
 	}
 
+	private static int esStreamCategory(int streamType) {
+		// 0 = Video, 1 = Audio, 2 = Other/Metadata (deterministic canonical PMT ordering!)
+		if (streamType == 0x1B || streamType == 0x24 || streamType == 0x01
+				|| streamType == 0x02 || streamType == 0x10) {
+			return 0;
+		}
+		if (streamType == 0x0F || streamType == 0x11 || streamType == 0x03
+				|| streamType == 0x04 || streamType == 0x81 || streamType == 0x87) {
+			return 1;
+		}
+		return 2;
+	}
+
 	@NonNull
 	private static byte[] healPartialMpegTsPmt(@NonNull ProxySession session, @NonNull byte[] rawSeg) {
 		int len = rawSeg.length;
@@ -1653,12 +1666,13 @@ public final class LocalStreamHealerProxy {
 
 		java.util.Set<Integer> pmtPids = new java.util.HashSet<>();
 		List<Integer> pmtOffsets = new ArrayList<>(8);
-		java.util.Set<Integer> firstPmtEsPids = null;
+		List<List<Integer>> perPmtOrderedPids = new ArrayList<>(8);
 		LinkedHashMap<Integer, byte[]> mergedEs = new LinkedHashMap<>();
 		LinkedHashMap<Integer, Integer> inferredPesTypes = new LinkedHashMap<>();
 
 		int progNum = 1;
 		int pcrPid = 0x1FFF;
+		int observedPcrPid = 0x1FFF;
 		byte versionByte = (byte) 0xC1;
 		byte[] progInfoBytes = new byte[0];
 
@@ -1668,6 +1682,12 @@ public final class LocalStreamHealerProxy {
 			int pid = ((rawSeg[off + 1] & 0x1F) << 8) | (rawSeg[off + 2] & 0xFF);
 			if (pid == 0x1FFF) continue;
 			int afc = (rawSeg[off + 3] & 0x30) >>> 4;
+			if ((afc == 2 || afc == 3) && observedPcrPid == 0x1FFF) {
+				int aLen = rawSeg[off + 4] & 0xFF;
+				if (aLen >= 7 && (rawSeg[off + 5] & 0x10) != 0) {
+					observedPcrPid = pid;
+				}
+			}
 			if (afc != 1 && afc != 3) continue;
 			int pOff = off + 4;
 			if (afc == 3) pOff += 1 + (rawSeg[off + 4] & 0xFF);
@@ -1707,7 +1727,7 @@ public final class LocalStreamHealerProxy {
 							System.arraycopy(rawSeg, sec + 12, progInfoBytes, 0, progInfoLen);
 						}
 						int pos = sec + 12 + progInfoLen;
-						java.util.Set<Integer> thisPmtPids = new java.util.LinkedHashSet<>();
+						List<Integer> thisPmtPids = new ArrayList<>(4);
 						while (pos + 5 <= end) {
 							int esPid = ((rawSeg[pos + 1] & 0x1F) << 8) | (rawSeg[pos + 2] & 0xFF);
 							int esInfoLen = ((rawSeg[pos + 3] & 0x0F) << 8) | (rawSeg[pos + 4] & 0xFF);
@@ -1721,9 +1741,7 @@ public final class LocalStreamHealerProxy {
 							}
 							pos += entryLen;
 						}
-						if (firstPmtEsPids == null) {
-							firstPmtEsPids = thisPmtPids;
-						}
+						perPmtOrderedPids.add(thisPmtPids);
 					}
 				}
 				continue;
@@ -1749,7 +1767,7 @@ public final class LocalStreamHealerProxy {
 			}
 		}
 
-		if (pmtOffsets.isEmpty() || firstPmtEsPids == null) return rawSeg;
+		if (pmtOffsets.isEmpty() || perPmtOrderedPids.isEmpty()) return rawSeg;
 
 		// Merge any PES PIDs observed in this segment that were omitted from the PMT(s)
 		for (Map.Entry<Integer, Integer> inf : inferredPesTypes.entrySet()) {
@@ -1777,22 +1795,43 @@ public final class LocalStreamHealerProxy {
 			}
 		}
 
-		// Fast zero-copy path: if the very first PMT already declares EVERY ES PID, touch nothing!
-		if (firstPmtEsPids.containsAll(mergedEs.keySet())) {
+		// Deterministic canonical ES ordering: Video first (ascending PID), Audio second, Others third.
+		// Prevents HlsMediaSource SampleQueueMappingException when segments flip [Audio,Video] vs [Video,Audio]!
+		List<Map.Entry<Integer, byte[]>> sortedEs = new ArrayList<>(mergedEs.entrySet());
+		sortedEs.sort((a, b) -> {
+			int ca = esStreamCategory(a.getValue()[0] & 0xFF);
+			int cb = esStreamCategory(b.getValue()[0] & 0xFF);
+			if (ca != cb) return Integer.compare(ca, cb);
+			return Integer.compare(a.getKey(), b.getKey());
+		});
+		List<Integer> canonicalPidOrder = new ArrayList<>(sortedEs.size());
+		for (Map.Entry<Integer, byte[]> e : sortedEs) canonicalPidOrder.add(e.getKey());
+
+		// Fast zero-copy path: touch nothing ONLY if EVERY PMT in the segment already declares
+		// ALL ES PIDs cleanly (never skip healing when PMT #2 mid-segment is partial!).
+		boolean allPmtsComplete = true;
+		for (List<Integer> pmtList : perPmtOrderedPids) {
+			if (!pmtList.containsAll(canonicalPidOrder)) {
+				allPmtsComplete = false;
+				break;
+			}
+		}
+		if (allPmtsComplete) {
 			return rawSeg;
 		}
 
-		// Build complete merged single-packet PMT section
+		// Build complete merged canonical single-packet PMT section
 		int esTotalBytes = 0;
-		for (byte[] entry : mergedEs.values()) esTotalBytes += entry.length;
-		// section_length = 9 (header after length) + progInfoLen + esTotalBytes + 4 (CRC32)
+		for (Map.Entry<Integer, byte[]> e : sortedEs) esTotalBytes += e.getValue().length;
 		int sectionLen = 9 + progInfoBytes.length + esTotalBytes + 4;
 		int fullSecLen = 3 + sectionLen;
 		if (fullSecLen > 183) return rawSeg; // Multi-packet PMT (rare); leave untouched
 
-		// If PCR PID was 0x1FFF, point it to the first video/audio ES PID
-		if (pcrPid == 0x1FFF && !mergedEs.isEmpty()) {
-			pcrPid = mergedEs.keySet().iterator().next();
+		// Use actual PCR-carrying PID observed in this segment so clock sync never drifts across segments
+		if (observedPcrPid != 0x1FFF) {
+			pcrPid = observedPcrPid;
+		} else if (pcrPid == 0x1FFF && !canonicalPidOrder.isEmpty()) {
+			pcrPid = canonicalPidOrder.get(0);
 		}
 
 		byte[] sec = new byte[fullSecLen];
@@ -1813,7 +1852,8 @@ public final class LocalStreamHealerProxy {
 			System.arraycopy(progInfoBytes, 0, sec, wPos, progInfoBytes.length);
 			wPos += progInfoBytes.length;
 		}
-		for (byte[] entry : mergedEs.values()) {
+		for (Map.Entry<Integer, byte[]> e : sortedEs) {
+			byte[] entry = e.getValue();
 			System.arraycopy(entry, 0, sec, wPos, entry.length);
 			wPos += entry.length;
 		}
@@ -1827,7 +1867,6 @@ public final class LocalStreamHealerProxy {
 		boolean replacedAny = false;
 		for (int pmtOff : pmtOffsets) {
 			int afc = (healed[pmtOff + 3] & 0x30) >>> 4;
-			// Never clobber an adaptation field carrying a PCR
 			if (afc == 3 && (healed[pmtOff + 4] & 0xFF) >= 7 && (healed[pmtOff + 5] & 0x10) != 0) {
 				continue;
 			}
@@ -1845,38 +1884,97 @@ public final class LocalStreamHealerProxy {
 		if (replacedAny && !session.loggedPmtHeal) {
 			session.loggedPmtHeal = true;
 			StringBuilder esDesc = new StringBuilder();
-			for (Map.Entry<Integer, byte[]> e : mergedEs.entrySet()) {
+			for (Map.Entry<Integer, byte[]> e : sortedEs) {
 				if (esDesc.length() > 0) esDesc.append(", ");
 				esDesc.append("pid=0x").append(Integer.toHexString(e.getKey()))
 						.append("(type=0x").append(Integer.toHexString(e.getValue()[0] & 0xFF)).append(')');
 			}
 			Log.i("[PHOENIX_PMT_HEAL] Healed split/partial PMT for ", session.originalUrl,
-					" | firstPmtPids=", firstPmtEsPids, " -> complete=[", esDesc, "]");
+					" | firstPmtPids=", perPmtOrderedPids.get(0), " -> canonical=[", esDesc,
+					"], pcrPid=0x", Integer.toHexString(pcrPid));
 		}
 		return replacedAny ? healed : rawSeg;
 	}
 
 	/**
-	 * Broadcast-grade inline MPEG-TS packet stitcher.
-	 * Rewrites per-PID Continuity Counters monotonically across HLS segment boundaries, clears
-	 * segment-join discontinuity flags, and smoothly rebases PCR/PTS/DTS ONLY when an upstream
-	 * encoder resets or jumps timestamps across 6-second chunks.
+	 * Phoenix v7.6 Broadcast-Grade H.264 / MPEG-TS Visual Frame Seam Splicer.
+	 * Eliminates 6–8s HLS segment-boundary macroblocks & visual artifacts via:
+	 *  1. True ISO/IEC 13818-1 duplicate-CC detection (payload FNV-1a hash verify — never drops
+	 *     real video packets when an encoder resets CC=0 mid-segment after a second PMT!).
+	 *  2. Orphan PUSI=0 packet dropping at every segment seam (never glues stray bytes onto
+	 *     Segment N's last frame).
+	 *  3. H.264 Annex-B video PES frame-boundary analyzer:
+	 *     - Trims incomplete/truncated trailing video PES at Segment N EOF.
+	 *     - Deduplicates overlapping/repeated boundary video & audio PES (DTS/PTS <= last emitted).
+	 *     - Skips broken leading open-GOP / pre-IDR non-IDR slices before a clean IDR keyframe.
+	 *     - Injects a clean 188-byte H.264 AUD (00 00 00 01 09 F0) flush before Segment N+1's first
+	 *       video PES when missing, plus cached SPS+PPS if an IDR omits parameter sets.
+	 *  4. Canonical PAT/PMT stabilization (re-emits Segment 0's verified PAT+PMT with zero drift).
 	 */
 	private static final class TsPacketStitcher {
 		private static final long PTS_MASK = 0x1FFFFFFFFL;
+		private static final long TICKS_90K_2S = 2L * 90_000L;
 		private static final long TICKS_90K_5S = 5L * 90_000L;
 		private static final long TICKS_90K_30S = 30L * 90_000L;
+		private static final long TICKS_90K_120MS = 10_800L;
+		private static final long TICKS_90K_350MS = 31_500L;
 		private static final long FRAME_STEP_TICKS = 3_600L; // 40ms safe join delta
 
 		private final int[] nextCc = new int[8192];
 		private final int[] prevRawCcInSeg = new int[8192];
+		private final long[] prevRawHashInSeg = new long[8192];
 		private final boolean[] seenPid = new boolean[8192];
+		private final boolean[] seenFirstPusiInSeg = new boolean[8192];
 		private final java.util.Set<Integer> pmtPids = new java.util.HashSet<>();
+		private final java.util.Set<Integer> videoPids = new java.util.HashSet<>();
+		private final java.util.Set<Integer> audioPids = new java.util.HashSet<>();
+		private int primaryVideoPid = -1;
+		private boolean primaryVideoIsH264 = false;
+
+		@Nullable private byte[] canonicalPatPacket;
+		@Nullable private byte[] canonicalPmtPacket;
+		@Nullable private byte[] cachedH264Sps;
+		@Nullable private byte[] cachedH264Pps;
+
 		private boolean hasLastEmittedPts = false;
 		private long lastEmittedPts = 0L;
+		private boolean hasLastVideoDts = false;
+		private long lastEmittedVideoDts = 0L;
+		private boolean hasLastAudioPts = false;
+		private long lastEmittedAudioPts = 0L;
+		private boolean prevSegmentTrimmedTail = false;
 		private long activeTimestampOffset = 0L;
 		private int segmentsStitched = 0;
 		private int timestampRebases = 0;
+		private int seamLogsEmitted = 0;
+
+		private static final class VideoPesUnit {
+			final int startOff;
+			int endOff;
+			final long rawPts;
+			final long rawDts;
+			final int declaredPesLen;
+			int actualEsBytes;
+			boolean hasAud;
+			boolean startsWithAud;
+			boolean hasSps;
+			boolean hasPps;
+			boolean hasIdr;
+			boolean hasNonIdrSlice;
+			@NonNull String nalSummary = "";
+
+			VideoPesUnit(int startOff, int endOff, long rawPts, long rawDts, int declaredPesLen) {
+				this.startOff = startOff;
+				this.endOff = endOff;
+				this.rawPts = rawPts;
+				this.rawDts = rawDts;
+				this.declaredPesLen = declaredPesLen;
+			}
+
+			long sortTime() {
+				return (rawDts >= 0L) ? rawDts : rawPts;
+			}
+		}
 
 		boolean writeSegment(@NonNull ProxySession session, @NonNull byte[] rawSeg, @NonNull OutputStream out) throws IOException {
 			byte[] seg = healPartialMpegTsPmt(session, rawSeg);
@@ -1884,9 +1982,10 @@ public final class LocalStreamHealerProxy {
 			if (start < 0) return false;
 			rawSeg = seg;
 
-			// Pre-scan this segment's first raw A/V PES PTS so a true upstream encoder reset
-			// (< -5s or > +30s) is rebased uniformly across ALL Video/Audio PTS/DTS & PCR packets.
-			// Continuous feeds keep activeTimestampOffset == 0L (100% bit-exact original timestamps!).
+			// 1. Discover PAT/PMT/Video/Audio PIDs early so seam analysis works on Segment 0 too
+			discoverPidsFromSegment(rawSeg, start, rawSeg.length);
+
+			// 2. Check for true upstream encoder clock reset (< -5s or > +30s)
 			if (segmentsStitched > 0 && hasLastEmittedPts) {
 				long firstRawPts = findFirstMediaPts(rawSeg, start, rawSeg.length);
 				if (firstRawPts >= 0L) {
@@ -1899,12 +1998,131 @@ public final class LocalStreamHealerProxy {
 				}
 			}
 
+			// 3. H.264 Visual Frame Seam Analysis: compute exact video PES skip/trim boundaries
+			int firstKeptVideoOff = -1;
+			int stopVideoAtOff = Integer.MAX_VALUE;
+			boolean needAudFlushBeforeVideo = false;
+			boolean needSpsPpsBeforeVideo = false;
+			long firstKeptVideoPts = -1L;
+			long firstKeptVideoDts = -1L;
+			int droppedDupVideoPes = 0;
+			int droppedPreIdrPes = 0;
+			boolean trimmedTailPes = false;
+			long seamDtsGapMs = 0L;
+			String firstKeptNalSummary = "";
+			boolean firstKeptStartsIdr = false;
+
+			if (primaryVideoPid >= 0) {
+				List<VideoPesUnit> units = scanVideoPesUnits(rawSeg, start, rawSeg.length, primaryVideoPid, primaryVideoIsH264);
+				if (!units.isEmpty()) {
+					int firstIdx = 0;
+					int lastIdx = units.size() - 1;
+
+					// 3a. Tail guard: drop incomplete/dangling last video PES (truncated or 0 VCL slices)
+					if (lastIdx > 0) {
+						VideoPesUnit tail = units.get(lastIdx);
+						boolean truncated = (tail.declaredPesLen > 0 && tail.actualEsBytes + 16 < tail.declaredPesLen);
+						boolean noVcl = primaryVideoIsH264 && !tail.hasIdr && !tail.hasNonIdrSlice;
+						if (truncated || noVcl) {
+							stopVideoAtOff = tail.startOff;
+							lastIdx--;
+							trimmedTailPes = true;
+						}
+					}
+
+					// 3b. Head seam alignment on Segment 1+ (dedup overlapping frames & skip pre-IDR RASL/orphans)
+					if (segmentsStitched > 0 && hasLastVideoDts) {
+						// Skip duplicate/overlapping video frames (DTS <= lastEmittedVideoDts within -2s)
+						while (firstIdx <= lastIdx) {
+							VideoPesUnit u = units.get(firstIdx);
+							long t = u.sortTime();
+							if (t < 0L) break;
+							long proj = (t + activeTimestampOffset) & PTS_MASK;
+							long diff = signedPtsDiff(proj, lastEmittedVideoDts);
+							if (diff <= 0L && diff > -TICKS_90K_2S) {
+								droppedDupVideoPes++;
+								firstIdx++;
+							} else {
+								break;
+							}
+						}
+
+						if (firstIdx <= lastIdx && primaryVideoIsH264) {
+							VideoPesUnit firstU = units.get(firstIdx);
+							long firstT = firstU.sortTime();
+							long gapTicks = (firstT >= 0L)
+									? signedPtsDiff((firstT + activeTimestampOffset) & PTS_MASK, lastEmittedVideoDts)
+									: 0L;
+							seamDtsGapMs = gapTicks / 90L;
+
+							// If first kept frame is non-IDR, check if a clean IDR arrives right after it:
+							// - Within 350ms: almost always open-GOP leading RASL/B-frames -> snap to IDR!
+							// - Within 2.5s if there was a >120ms DTS gap or a trimmed tail -> snap to IDR!
+							if (!firstU.hasIdr) {
+								boolean seamBroken = (gapTicks > TICKS_90K_120MS) || prevSegmentTrimmedTail;
+								long maxIdrLookahead = seamBroken ? (2500L * 90L) : TICKS_90K_350MS;
+								int idrIdx = -1;
+								for (int k = firstIdx + 1; k <= lastIdx; k++) {
+									VideoPesUnit cand = units.get(k);
+									if (firstT >= 0L && cand.sortTime() >= 0L) {
+										long span = signedPtsDiff(cand.sortTime(), firstT);
+										if (span > maxIdrLookahead) break;
+									}
+									if (cand.hasIdr) {
+										idrIdx = k;
+										break;
+									}
+								}
+								if (idrIdx > firstIdx) {
+									droppedPreIdrPes = idrIdx - firstIdx;
+									firstIdx = idrIdx;
+								}
+							}
+						}
+					}
+
+					if (firstIdx <= lastIdx) {
+						VideoPesUnit kept = units.get(firstIdx);
+						firstKeptVideoOff = kept.startOff;
+						firstKeptNalSummary = kept.nalSummary;
+						firstKeptStartsIdr = kept.hasIdr;
+						if (segmentsStitched > 0 && primaryVideoIsH264) {
+							// Ensure clean H.264 AUD access-unit flush between Segment N and Segment N+1!
+							needAudFlushBeforeVideo = !kept.startsWithAud;
+							// Ensure IDR keyframe has SPS+PPS available if upstream omitted them
+							if (kept.hasIdr && (!kept.hasSps || !kept.hasPps)
+									&& cachedH264Sps != null && cachedH264Pps != null) {
+								needSpsPpsBeforeVideo = true;
+								firstKeptVideoPts = (kept.rawPts >= 0L) ? ((kept.rawPts + activeTimestampOffset) & PTS_MASK) : -1L;
+								firstKeptVideoDts = (kept.rawDts >= 0L) ? ((kept.rawDts + activeTimestampOffset) & PTS_MASK) : -1L;
+							}
+						}
+					} else {
+						firstKeptVideoOff = Integer.MAX_VALUE;
+					}
+				}
+			}
+
 			java.util.Arrays.fill(prevRawCcInSeg, -1);
+			java.util.Arrays.fill(prevRawHashInSeg, 0L);
+			java.util.Arrays.fill(seenFirstPusiInSeg, false);
+
+			// Re-emit canonical Segment 0 PAT+PMT cleanly once at the start of Segment N+1 (0% table drift)
+			if (segmentsStitched > 0 && canonicalPatPacket != null && canonicalPmtPacket != null) {
+				emitSinglePacketWithCc(canonicalPatPacket.clone(), out);
+				emitSinglePacketWithCc(canonicalPmtPacket.clone(), out);
+			}
+
 			byte[] pkt = new byte[188];
 			int emitted = 0;
+			int droppedOrphanPusi0 = 0;
+			int droppedDupAudioPes = 0;
+			int ccResetsHealed = 0;
+			boolean skippingAudioPes = false;
+			boolean emittedSeamInjections = false;
+
 			for (int off = start; off + 188 <= rawSeg.length; off += 188) {
 				if (rawSeg[off] != 0x47) {
-					// Re-sync cleanly to next valid 0x47 188-byte packet boundary
 					int resync = findMpegTsSyncOffsetFrom(rawSeg, off + 1, rawSeg.length);
 					if (resync < 0) break;
 					off = resync - 188;
@@ -1918,39 +2136,64 @@ public final class LocalStreamHealerProxy {
 					emitted++;
 					continue;
 				}
+
 				boolean pusi = (pkt[1] & 0x40) != 0;
 				int afc = (pkt[3] & 0x30) >>> 4;
 				int rawCc = pkt[3] & 0x0F;
 				boolean hasPayload = (afc == 1 || afc == 3);
 				boolean hasAdapt = (afc == 2 || afc == 3);
+				boolean isPatOrPmt = (pid == 0x0000 || pmtPids.contains(pid));
 
-				// Maintain ISO/IEC 13818-1 monotonic 4-bit Continuity Counter per PID across joins,
-				// while preserving intentional in-segment duplicate packets!
-				int cc;
-				if (!seenPid[pid]) {
-					seenPid[pid] = true;
-					cc = rawCc;
-					nextCc[pid] = hasPayload ? ((cc + 1) & 0x0F) : cc;
-				} else if (hasPayload) {
-					if (prevRawCcInSeg[pid] == rawCc) {
-						cc = (nextCc[pid] - 1) & 0x0F;
-					} else {
-						cc = nextCc[pid];
-						nextCc[pid] = (cc + 1) & 0x0F;
+				// Cache canonical PAT/PMT on Segment 0; suppress raw conflicting PAT/PMT on Segment 1+
+				if (isPatOrPmt) {
+					if (segmentsStitched == 0) {
+						if (pid == 0x0000 && pusi && canonicalPatPacket == null) {
+							canonicalPatPacket = pkt.clone();
+						} else if (pmtPids.contains(pid) && pusi && canonicalPmtPacket == null) {
+							canonicalPmtPacket = pkt.clone();
+						}
+					} else if (canonicalPatPacket != null && canonicalPmtPacket != null) {
+						// Skip redundant/inconsistent raw PAT/PMT on Segment 1+ (canonical already emitted!)
+						continue;
 					}
-				} else {
-					cc = (nextCc[pid] - 1) & 0x0F;
 				}
-				if (hasPayload) prevRawCcInSeg[pid] = rawCc;
-				pkt[3] = (byte) ((pkt[3] & 0xF0) | cc);
+
+				// Video seam frame gating (drop overlapping/pre-IDR/truncated tail video PES cleanly)
+				if (pid == primaryVideoPid) {
+					if (firstKeptVideoOff >= 0 && off < firstKeptVideoOff) {
+						continue;
+					}
+					if (off >= stopVideoAtOff) {
+						continue;
+					}
+					if (segmentsStitched > 0 && !emittedSeamInjections && off == firstKeptVideoOff) {
+						emittedSeamInjections = true;
+						if (needAudFlushBeforeVideo) {
+							emitAudFlushPacket(primaryVideoPid, out);
+						}
+						if (needSpsPpsBeforeVideo && cachedH264Sps != null && cachedH264Pps != null) {
+							emitSpsPpsPesPacket(primaryVideoPid, cachedH264Sps, cachedH264Pps,
+									firstKeptVideoPts, firstKeptVideoDts, out);
+						}
+					}
+				}
+
+				// Orphan PUSI=0 drop at every segment boundary (never glue stray continuation bytes!)
+				if (segmentsStitched > 0 && !isPatOrPmt && hasPayload) {
+					if (pusi) {
+						seenFirstPusiInSeg[pid] = true;
+					} else if (!seenFirstPusiInSeg[pid]) {
+						droppedOrphanPusi0++;
+						continue;
+					}
+				}
 
 				int pOff = 4;
 				if (hasAdapt) {
 					int adaptLen = pkt[4] & 0xFF;
 					if (adaptLen >= 1 && 5 < 188) {
 						if (segmentsStitched > 0) {
-							// Clear discontinuity_indicator across segment joins so decoders never flush
-							pkt[5] = (byte) (pkt[5] & 0x7F);
+							pkt[5] = (byte) (pkt[5] & 0x7F); // clear discontinuity_indicator
 						}
 						if (activeTimestampOffset != 0L && adaptLen >= 7 && (pkt[5] & 0x10) != 0) {
 							long pcr = decodePcrBase(pkt, 6);
@@ -1959,6 +2202,62 @@ public final class LocalStreamHealerProxy {
 					}
 					pOff = 5 + adaptLen;
 				}
+
+				// Audio seam deduplication: skip overlapping audio PES at segment boundary
+				if (segmentsStitched > 0 && audioPids.contains(pid) && hasPayload) {
+					if (pusi) {
+						skippingAudioPes = false;
+						if (hasLastAudioPts && pOff + 14 <= 188
+								&& pkt[pOff] == 0x00 && pkt[pOff + 1] == 0x00 && pkt[pOff + 2] == 0x01
+								&& (pkt[pOff + 6] & 0xC0) == 0x80) {
+							int flags = (pkt[pOff + 7] >>> 6) & 0x03;
+							int hdrLen = pkt[pOff + 8] & 0xFF;
+							if ((flags == 0x02 || flags == 0x03) && hdrLen >= 5 && hasValidPtsMarkers(pkt, pOff + 9)) {
+								long outPts = (decodePts(pkt, pOff + 9) + activeTimestampOffset) & PTS_MASK;
+								long diff = signedPtsDiff(outPts, lastEmittedAudioPts);
+								if (diff <= 0L && diff > -TICKS_90K_2S) {
+									skippingAudioPes = true;
+									droppedDupAudioPes++;
+									continue;
+								}
+							}
+						}
+					} else if (skippingAudioPes) {
+						continue;
+					}
+				}
+
+				// TRUE ISO/IEC 13818-1 Continuity Counter management:
+				// Only repeat CC if BOTH rawCc AND packet body bytes are identical (true duplicate)!
+				// If rawCc repeated due to an upstream encoder CC=0 reset with DIFFERENT payload bytes,
+				// increment CC normally so ExoPlayer TsExtractor NEVER drops a real video packet!
+				long bodyHash = hasPayload ? fnv1a64(pkt, 4, 184) : 0L;
+				int cc;
+				if (!seenPid[pid]) {
+					seenPid[pid] = true;
+					cc = rawCc;
+					nextCc[pid] = hasPayload ? ((cc + 1) & 0x0F) : cc;
+				} else if (hasPayload) {
+					if (prevRawCcInSeg[pid] == rawCc) {
+						if (prevRawHashInSeg[pid] == bodyHash) {
+							cc = (nextCc[pid] - 1) & 0x0F; // True identical duplicate packet
+						} else {
+							ccResetsHealed++;
+							cc = nextCc[pid];              // Encoder CC reset -> preserve packet!
+							nextCc[pid] = (cc + 1) & 0x0F;
+						}
+					} else {
+						cc = nextCc[pid];
+						nextCc[pid] = (cc + 1) & 0x0F;
+					}
+				} else {
+					cc = (nextCc[pid] - 1) & 0x0F;
+				}
+				if (hasPayload) {
+					prevRawCcInSeg[pid] = rawCc;
+					prevRawHashInSeg[pid] = bodyHash;
+				}
+				pkt[3] = (byte) ((pkt[3] & 0xF0) | cc);
 
 				if (hasPayload && pusi && pOff < 188) {
 					if (pid == 0x0000) {
@@ -1980,10 +2279,25 @@ public final class LocalStreamHealerProxy {
 									lastEmittedPts = outPts;
 									hasLastEmittedPts = true;
 								}
+								long outDts = outPts;
 								if (flags == 0x03 && hdrDataLen >= 10 && pOff + 19 <= 188
-										&& activeTimestampOffset != 0L && hasValidPtsMarkers(pkt, pOff + 14)) {
+										&& hasValidPtsMarkers(pkt, pOff + 14)) {
 									long dts = decodePts(pkt, pOff + 14);
-									encodePts(pkt, pOff + 14, (dts + activeTimestampOffset) & PTS_MASK);
+									outDts = (dts + activeTimestampOffset) & PTS_MASK;
+									if (activeTimestampOffset != 0L) {
+										encodePts(pkt, pOff + 14, outDts);
+									}
+								}
+								if (pid == primaryVideoPid) {
+									if (!hasLastVideoDts || signedPtsDiff(outDts, lastEmittedVideoDts) > 0L) {
+										lastEmittedVideoDts = outDts;
+										hasLastVideoDts = true;
+									}
+								} else if (audioPids.contains(pid)) {
+									if (!hasLastAudioPts || signedPtsDiff(outPts, lastEmittedAudioPts) > 0L) {
+										lastEmittedAudioPts = outPts;
+										hasLastAudioPts = true;
+									}
 								}
 							}
 						}
@@ -1992,8 +2306,6 @@ public final class LocalStreamHealerProxy {
 
 				out.write(pkt, 0, 188);
 				emitted++;
-				// Gently pace segments after the initial startup burst (every ~96 KB) so LibVLC's
-				// PCR clock never experiences a 4 MB/1 ms burst shock on 8-second HLS chunks!
 				if (segmentsStitched >= 2 && (emitted % 512) == 0) {
 					out.flush();
 					if (session.closed) break;
@@ -2004,8 +2316,304 @@ public final class LocalStreamHealerProxy {
 				}
 			}
 			out.flush();
+
+			if (segmentsStitched > 0 && (seamLogsEmitted < 2
+					|| droppedDupVideoPes > 0 || droppedPreIdrPes > 0 || droppedOrphanPusi0 > 0
+					|| trimmedTailPes || ccResetsHealed > 0 || needAudFlushBeforeVideo || needSpsPpsBeforeVideo)) {
+				seamLogsEmitted++;
+				Log.i("[PHOENIX_TS_SEAM] seg#", segmentsStitched,
+						" | vPid=0x", Integer.toHexString(Math.max(0, primaryVideoPid)),
+						", dtsGap=", seamDtsGapMs, "ms, idr=", firstKeptStartsIdr,
+						", nals=[", firstKeptNalSummary, "]",
+						", audInject=", needAudFlushBeforeVideo, ", spsInject=", needSpsPpsBeforeVideo,
+						", dropDupV=", droppedDupVideoPes, ", dropPreIdr=", droppedPreIdrPes,
+						", dropPusi0=", droppedOrphanPusi0, ", dropDupA=", droppedDupAudioPes,
+						", trimTail=", trimmedTailPes, ", ccResets=", ccResetsHealed);
+			}
+
+			prevSegmentTrimmedTail = trimmedTailPes;
 			if (emitted > 0) segmentsStitched++;
 			return emitted > 0;
+		}
+
+		private void emitSinglePacketWithCc(@NonNull byte[] pkt, @NonNull OutputStream out) throws IOException {
+			int pid = ((pkt[1] & 0x1F) << 8) | (pkt[2] & 0xFF);
+			int afc = (pkt[3] & 0x30) >>> 4;
+			boolean hasPayload = (afc == 1 || afc == 3);
+			int cc;
+			if (!seenPid[pid]) {
+				seenPid[pid] = true;
+				cc = pkt[3] & 0x0F;
+				nextCc[pid] = hasPayload ? ((cc + 1) & 0x0F) : cc;
+			} else if (hasPayload) {
+				cc = nextCc[pid];
+				nextCc[pid] = (cc + 1) & 0x0F;
+			} else {
+				cc = (nextCc[pid] - 1) & 0x0F;
+			}
+			pkt[3] = (byte) ((pkt[3] & 0xF0) | cc);
+			out.write(pkt, 0, 188);
+		}
+
+		private void emitAudFlushPacket(int videoPid, @NonNull OutputStream out) throws IOException {
+			// 188-byte TS packet (PUSI=0, AFC=3, 177B stuffing adaptation + 6B H.264 AUD 00 00 00 01 09 F0)
+			// Cleanly closes Segment N's final access unit inside Media3 H264Reader before Segment N+1's PES!
+			byte[] pkt = new byte[188];
+			pkt[0] = 0x47;
+			pkt[1] = (byte) ((videoPid >>> 8) & 0x1F); // PUSI = 0
+			pkt[2] = (byte) (videoPid & 0xFF);
+			pkt[3] = 0x30;                             // AFC = 3 (adaptation + payload)
+			pkt[4] = (byte) 177;                       // adaptation_field_length = 177
+			pkt[5] = 0x00;                             // flags = 0
+			for (int k = 6; k < 182; k++) pkt[k] = (byte) 0xFF;
+			pkt[182] = 0x00; pkt[183] = 0x00; pkt[184] = 0x00;
+			pkt[185] = 0x01; pkt[186] = 0x09; pkt[187] = (byte) 0xF0;
+			emitSinglePacketWithCc(pkt, out);
+		}
+
+		private void emitSpsPpsPesPacket(int videoPid, @NonNull byte[] sps, @NonNull byte[] pps,
+										 long pts, long dts, @NonNull OutputStream out) throws IOException {
+			boolean hasPts = (pts >= 0L);
+			boolean hasDts = hasPts && (dts >= 0L);
+			int pesHdrLen = 9 + (hasPts ? (hasDts ? 10 : 5) : 0);
+			int totalPayload = pesHdrLen + sps.length + pps.length;
+			if (totalPayload > 182) return; // Exceeds single TS packet; skip safely
+
+			byte[] pkt = new byte[188];
+			pkt[0] = 0x47;
+			pkt[1] = (byte) (0x40 | ((videoPid >>> 8) & 0x1F)); // PUSI = 1
+			pkt[2] = (byte) (videoPid & 0xFF);
+			int padTotal = 184 - totalPayload;
+			int pOff;
+			if (padTotal == 0) {
+				pkt[3] = 0x10;
+				pOff = 4;
+			} else if (padTotal == 1) {
+				pkt[3] = 0x30;
+				pkt[4] = 0x00;
+				pOff = 5;
+			} else {
+				pkt[3] = 0x30;
+				pkt[4] = (byte) (padTotal - 1);
+				pkt[5] = 0x00;
+				for (int k = 6; k < 4 + padTotal; k++) pkt[k] = (byte) 0xFF;
+				pOff = 4 + padTotal;
+			}
+			// Build minimal PES header (stream_id = 0xE0)
+			pkt[pOff] = 0x00; pkt[pOff + 1] = 0x00; pkt[pOff + 2] = 0x01; pkt[pOff + 3] = (byte) 0xE0;
+			int pesLenField = (pesHdrLen - 6) + sps.length + pps.length;
+			pkt[pOff + 4] = (byte) ((pesLenField >>> 8) & 0xFF);
+			pkt[pOff + 5] = (byte) (pesLenField & 0xFF);
+			pkt[pOff + 6] = (byte) 0x80;
+			pkt[pOff + 7] = (byte) (hasDts ? 0xC0 : (hasPts ? 0x80 : 0x00));
+			pkt[pOff + 8] = (byte) (hasDts ? 10 : (hasPts ? 5 : 0));
+			int w = pOff + 9;
+			if (hasPts) {
+				pkt[w] = (byte) (hasDts ? 0x31 : 0x21);
+				encodePts(pkt, w, pts);
+				w += 5;
+				if (hasDts) {
+					pkt[w] = 0x11;
+					encodePts(pkt, w, dts);
+					w += 5;
+				}
+			}
+			System.arraycopy(sps, 0, pkt, w, sps.length);
+			w += sps.length;
+			System.arraycopy(pps, 0, pkt, w, pps.length);
+			emitSinglePacketWithCc(pkt, out);
+		}
+
+		private void discoverPidsFromSegment(@NonNull byte[] buf, int start, int len) {
+			int limit = Math.min(len, start + 188 * 256);
+			for (int off = start; off + 188 <= limit; off += 188) {
+				if (buf[off] != 0x47) continue;
+				boolean pusi = (buf[off + 1] & 0x40) != 0;
+				if (!pusi) continue;
+				int pid = ((buf[off + 1] & 0x1F) << 8) | (buf[off + 2] & 0xFF);
+				int afc = (buf[off + 3] & 0x30) >>> 4;
+				if (afc != 1 && afc != 3) continue;
+				int pOff = off + 4 + ((afc == 3) ? (1 + (buf[off + 4] & 0xFF)) : 0);
+				if (pOff >= off + 188) continue;
+
+				if (pid == 0x0000) {
+					int ptr = buf[pOff] & 0xFF;
+					int sec = pOff + 1 + ptr;
+					if (sec + 8 < off + 188 && (buf[sec] & 0xFF) == 0x00) {
+						int secLen = ((buf[sec + 1] & 0x0F) << 8) | (buf[sec + 2] & 0xFF);
+						int end = Math.min(off + 188, sec + 3 + secLen - 4);
+						for (int pos = sec + 8; pos + 4 <= end; pos += 4) {
+							int pn = ((buf[pos] & 0xFF) << 8) | (buf[pos + 1] & 0xFF);
+							int pmtPid = ((buf[pos + 2] & 0x1F) << 8) | (buf[pos + 3] & 0xFF);
+							if (pn != 0) pmtPids.add(pmtPid);
+						}
+					}
+				} else if (pmtPids.contains(pid)) {
+					int ptr = buf[pOff] & 0xFF;
+					int sec = pOff + 1 + ptr;
+					if (sec + 12 < off + 188 && (buf[sec] & 0xFF) == 0x02) {
+						int secLen = ((buf[sec + 1] & 0x0F) << 8) | (buf[sec + 2] & 0xFF);
+						int progInfoLen = ((buf[sec + 10] & 0x0F) << 8) | (buf[sec + 11] & 0xFF);
+						int end = Math.min(off + 188, sec + 3 + secLen - 4);
+						int pos = sec + 12 + progInfoLen;
+						while (pos + 5 <= end) {
+							int st = buf[pos] & 0xFF;
+							int esPid = ((buf[pos + 1] & 0x1F) << 8) | (buf[pos + 2] & 0xFF);
+							int esInfoLen = ((buf[pos + 3] & 0x0F) << 8) | (buf[pos + 4] & 0xFF);
+							if (esStreamCategory(st) == 0) {
+								videoPids.add(esPid);
+								if (primaryVideoPid < 0) {
+									primaryVideoPid = esPid;
+									primaryVideoIsH264 = (st == 0x1B);
+								}
+							} else if (esStreamCategory(st) == 1) {
+								audioPids.add(esPid);
+							}
+							pos += 5 + esInfoLen;
+						}
+					}
+				}
+			}
+		}
+
+		@NonNull
+		private List<VideoPesUnit> scanVideoPesUnits(@NonNull byte[] buf, int start, int len,
+													 int vPid, boolean isH264) {
+			List<VideoPesUnit> units = new ArrayList<>(64);
+			VideoPesUnit cur = null;
+			ByteArrayOutputStream headEsBuf = new ByteArrayOutputStream(1024);
+
+			for (int off = start; off + 188 <= len; off += 188) {
+				if (buf[off] != 0x47) continue;
+				int pid = ((buf[off + 1] & 0x1F) << 8) | (buf[off + 2] & 0xFF);
+				if (pid != vPid) continue;
+				int afc = (buf[off + 3] & 0x30) >>> 4;
+				if (afc != 1 && afc != 3) continue;
+				int pOff = off + 4 + ((afc == 3) ? (1 + (buf[off + 4] & 0xFF)) : 0);
+				int pEnd = off + 188;
+				if (pOff >= pEnd) continue;
+				boolean pusi = (buf[off + 1] & 0x40) != 0;
+
+				if (pusi) {
+					if (cur != null) {
+						if (isH264) analyzeH264PesPrefix(cur, headEsBuf.toByteArray());
+						units.add(cur);
+					}
+					headEsBuf.reset();
+					long pts = -1L;
+					long dts = -1L;
+					int declLen = 0;
+					int esStart = pOff;
+					if (pOff + 9 <= pEnd && buf[pOff] == 0x00 && buf[pOff + 1] == 0x00 && buf[pOff + 2] == 0x01) {
+						int pesLenField = ((buf[pOff + 4] & 0xFF) << 8) | (buf[pOff + 5] & 0xFF);
+						int hdrDataLen = buf[pOff + 8] & 0xFF;
+						if (pesLenField > 0) declLen = Math.max(0, pesLenField - 3 - hdrDataLen);
+						if ((buf[pOff + 6] & 0xC0) == 0x80) {
+							int flags = (buf[pOff + 7] >>> 6) & 0x03;
+							if ((flags == 0x02 || flags == 0x03) && hdrDataLen >= 5
+									&& pOff + 14 <= pEnd && hasValidPtsMarkers(buf, pOff + 9)) {
+								pts = decodePts(buf, pOff + 9);
+								if (flags == 0x03 && hdrDataLen >= 10
+										&& pOff + 19 <= pEnd && hasValidPtsMarkers(buf, pOff + 14)) {
+									dts = decodePts(buf, pOff + 14);
+								}
+							}
+						}
+						esStart = Math.min(pEnd, pOff + 9 + hdrDataLen);
+					}
+					cur = new VideoPesUnit(off, pEnd, pts, dts, declLen);
+					int esChunk = pEnd - esStart;
+					if (esChunk > 0) {
+						cur.actualEsBytes += esChunk;
+						if (isH264) headEsBuf.write(buf, esStart, Math.min(esChunk, 1024));
+					}
+				} else if (cur != null) {
+					cur.endOff = pEnd;
+					int esChunk = pEnd - pOff;
+					cur.actualEsBytes += esChunk;
+					if (isH264 && headEsBuf.size() < 1024) {
+						headEsBuf.write(buf, pOff, Math.min(esChunk, 1024 - headEsBuf.size()));
+					}
+				}
+			}
+			if (cur != null) {
+				if (isH264) analyzeH264PesPrefix(cur, headEsBuf.toByteArray());
+				units.add(cur);
+			}
+			return units;
+		}
+
+		private void analyzeH264PesPrefix(@NonNull VideoPesUnit u, @NonNull byte[] es) {
+			int n = es.length;
+			StringBuilder sb = new StringBuilder(24);
+			boolean firstNal = true;
+			int i = 0;
+			while (i + 3 < n) {
+				int scLen = 0;
+				if (es[i] == 0x00 && es[i + 1] == 0x00) {
+					if (es[i + 2] == 0x01) {
+						scLen = 3;
+					} else if (es[i + 2] == 0x00 && i + 4 < n && es[i + 3] == 0x01) {
+						scLen = 4;
+					}
+				}
+				if (scLen == 0) {
+					i++;
+					continue;
+				}
+				int nalType = es[i + scLen] & 0x1F;
+				int nalEnd = findNextStartCode(es, i + scLen + 1, n);
+				if (sb.length() > 0) sb.append(',');
+				sb.append(nalType);
+				if (firstNal) {
+					firstNal = false;
+					if (nalType == 9) u.startsWithAud = true;
+				}
+				if (nalType == 9) u.hasAud = true;
+				else if (nalType == 7) {
+					u.hasSps = true;
+					int nalLen = nalEnd - i;
+					if (nalLen >= 6 && nalLen <= 128) {
+						byte[] copy = new byte[nalLen];
+						System.arraycopy(es, i, copy, 0, nalLen);
+						cachedH264Sps = copy;
+					}
+				} else if (nalType == 8) {
+					u.hasPps = true;
+					int nalLen = nalEnd - i;
+					if (nalLen >= 5 && nalLen <= 64) {
+						byte[] copy = new byte[nalLen];
+						System.arraycopy(es, i, copy, 0, nalLen);
+						cachedH264Pps = copy;
+					}
+				} else if (nalType == 5) {
+					u.hasIdr = true;
+				} else if (nalType == 1) {
+					u.hasNonIdrSlice = true;
+				}
+				i = nalEnd;
+			}
+			u.nalSummary = sb.toString();
+		}
+
+		private static int findNextStartCode(@NonNull byte[] es, int from, int len) {
+			for (int i = from; i + 3 < len; i++) {
+				if (es[i] == 0x00 && es[i + 1] == 0x00) {
+					if (es[i + 2] == 0x01 || (es[i + 2] == 0x00 && es[i + 3] == 0x01)) {
+						return i;
+					}
+				}
+			}
+			return len;
+		}
+
+		private static long fnv1a64(@NonNull byte[] data, int off, int len) {
+			long h = 0xcbf29ce484222325L;
+			for (int i = off; i < off + len; i++) {
+				h ^= (data[i] & 0xFFL);
+				h *= 0x100000001b3L;
+			}
+			return h;
 		}
 
 		private static boolean hasValidPtsMarkers(@NonNull byte[] b, int off) {
