@@ -60,8 +60,8 @@ public final class LocalStreamHealerProxy {
 
 	private static final LocalStreamHealerProxy INSTANCE = new LocalStreamHealerProxy();
 
-	private static final int CONNECT_TIMEOUT_MS = 4500;
-	private static final int READ_TIMEOUT_MS = 8000;
+	private static final int CONNECT_TIMEOUT_MS = 7000;
+	private static final int READ_TIMEOUT_MS = 12000;
 	private static final int MAX_REDIRECTS = 6;
 	private static final int MAX_MANIFEST_BYTES = 512 * 1024;
 	private static final int MAX_PREFETCH_SEGMENT_BYTES = 4 * 1024 * 1024;
@@ -209,21 +209,27 @@ public final class LocalStreamHealerProxy {
 	}
 
 	private boolean ensureStarted() {
-		if (running && port > 0) return true;
+		if (running && port > 0 && serverSocket != null && !serverSocket.isClosed()) return true;
 		synchronized (serverLock) {
-			if (running && port > 0) return true;
+			if (running && port > 0 && serverSocket != null && !serverSocket.isClosed()) return true;
 			try {
-				ServerSocket ss = new ServerSocket(0, 64, InetAddress.getLoopbackAddress());
+				// CRITICAL ANDROID FIX: InetAddress.getLoopbackAddress() returns IPv6 ::1 on Android,
+				// causing ConnectException on http://127.0.0.1:<port>! Bind explicitly to IPv4 127.0.0.1.
+				InetAddress ipv4Loopback = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
+				ServerSocket ss = new ServerSocket(0, 64, ipv4Loopback);
 				this.serverSocket = ss;
 				this.port = ss.getLocalPort();
 				this.running = true;
 				Thread acceptThread = new Thread(() -> acceptLoop(ss), "Permata-HealerAccept");
 				acceptThread.setDaemon(true);
 				acceptThread.start();
-				Log.i("[PHOENIX_PROXY] Loopback Stream Healer started on 127.0.0.1:", port);
+				Log.i("[PHOENIX_PROXY] IPv4 Loopback Stream Healer started on ",
+						ss.getInetAddress().getHostAddress(), ":", port);
 				return true;
 			} catch (Throwable ex) {
-				Log.e(ex, "[PHOENIX_PROXY] Failed to start loopback proxy");
+				Log.e(ex, "[PHOENIX_PROXY] Failed to start IPv4 loopback proxy");
+				this.running = false;
+				this.port = -1;
 				return false;
 			}
 		}
@@ -333,6 +339,12 @@ public final class LocalStreamHealerProxy {
 			boolean headOnly = "HEAD".equals(method);
 			if (!"GET".equals(method) && !headOnly) {
 				sendError(rawOut, 405, "Method Not Allowed");
+				return;
+			}
+
+			if ("/ping".equals(path)) {
+				writeBufferedResponse(rawOut, "OK".getBytes(StandardCharsets.US_ASCII),
+						"text/plain", null, headOnly);
 				return;
 			}
 
@@ -476,6 +488,10 @@ public final class LocalStreamHealerProxy {
 						}
 
 						byte[] rewritten = rewriteAndSanitizeHls(session, open.finalUrl, trimmed);
+						if (isMaster) {
+							Log.i("[PHOENIX_PROXY] Served master HLS (", rewritten.length, "B, sanitized=",
+									session.sanitizeManifest, ") for ", open.finalUrl);
+						}
 						writeBufferedResponse(out, rewritten, "application/vnd.apple.mpegurl", rangeHeader, headOnly);
 						return;
 					}
@@ -555,12 +571,24 @@ public final class LocalStreamHealerProxy {
 				if (conn != null) {
 					try { conn.disconnect(); } catch (Throwable ignored) {}
 				}
+				if (isMaster) {
+					Log.w("[PHOENIX_PROXY] Upstream IO error (attempt ", healAttempt, ") on ",
+							targetUrl, ": ", ioe.getClass().getSimpleName(), " - ", ioe.getMessage());
+				}
 				if (healAttempt == 0 && !session.closed) {
 					if (isMaster && tryHealSession(session, -1, ioe.getClass().getSimpleName())) {
 						targetUrl = session.activeMasterUrl;
 						continue;
 					}
-					try { Thread.sleep(200L); } catch (InterruptedException ignored) {
+					// If HTTPS timed out or failed TLS handshake on master, also try cleartext HTTP fallback
+					if (isMaster && targetUrl.toLowerCase(Locale.ROOT).startsWith("https://")) {
+						String httpFallback = "http://" + targetUrl.substring(8);
+						Log.i("[PHOENIX_PROXY] Retrying via HTTP fallback: ", httpFallback);
+						session.activeMasterUrl = httpFallback;
+						targetUrl = httpFallback;
+						continue;
+					}
+					try { Thread.sleep(250L); } catch (InterruptedException ignored) {
 						Thread.currentThread().interrupt();
 					}
 					continue;
