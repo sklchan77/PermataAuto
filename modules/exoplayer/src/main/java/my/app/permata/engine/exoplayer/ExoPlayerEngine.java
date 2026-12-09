@@ -1348,6 +1348,15 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         Optional.ofNullable(listener).ifPresent(l -> l.onVideoSizeChanged(this, videoSize.width, videoSize.height));
     }
 
+    private static boolean isStuckPlayerError(@Nullable Throwable err) {
+        Throwable c = err;
+        for (int d = 0; c != null && d < 10; d++, c = c.getCause()) {
+            String msg = c.getMessage();
+            if (msg != null && msg.contains("Player stuck")) return true;
+        }
+        return false;
+    }
+
     private static boolean isDetachSurfaceTimeout(@Nullable PlaybackException error) {
         Throwable cause = (error == null) ? null : error.getCause();
         for (int depth = 0; (cause != null) && (depth < 8); depth++, cause = cause.getCause()) {
@@ -1496,11 +1505,16 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             return;
         }
 
-        // 3. HLS SampleQueueMappingException / ParserException -> escalate via Phoenix Strategy Ladder
-        //    (EXO_DIRECT -> EXO_PROXY_SANITIZED [strips bad CODECS=] -> EXO_PROXY_TOLERANT -> VLC)
-        if (hasCause(error, SampleQueueMappingException.class)) {
+        // 3. HLS SampleQueueMappingException / invalid AES key / Media3 StuckPlayerException -> escalate cleanly
+        if (hasCause(error, SampleQueueMappingException.class)
+                || hasCause(error, java.security.InvalidKeyException.class)) {
             escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.MANIFEST_OR_DEMUXER,
-                    "SampleQueueMappingException on " + activeStrategy, error);
+                    "Manifest/key error on " + activeStrategy + ": " + error.getMessage(), error);
+            return;
+        }
+        if (isStuckPlayerError(error)) {
+            escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.BUFFER_STALL_JITTER,
+                    "ExoPlayer stuck with no progress on " + activeStrategy, error);
             return;
         }
 
