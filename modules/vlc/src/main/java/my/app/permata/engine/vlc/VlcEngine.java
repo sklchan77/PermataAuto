@@ -381,6 +381,15 @@ public class VlcEngine extends MediaEngineBase
 				media.addOption(":live-caching=" + liveCacheMs);
 				media.addOption(":file-caching=2000");
 				media.addOption(":drop-late-frames");
+				// Prevent LibVLC ABR bitrate ping-ponging when reading from localhost RAM cache
+				// (cached hits look like 500 Mbps vs misses at 2 Mbps, causing 6s MediaCodec flushes)
+				if (newSession != null) {
+					android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+							vlc.getAppContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+					boolean isMetered = (cm != null) && cm.isActiveNetworkMetered();
+					media.addOption(":adaptive-logic=highest");
+					media.addOption(":adaptive-maxwidth=" + (isMetered ? 1280 : 1920));
+				}
 			}
 
 			if (sourceItem.isSeekable()) {
