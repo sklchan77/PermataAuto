@@ -372,14 +372,16 @@ public class VlcEngine extends MediaEngineBase
 			}
 
 			if (isNetwork || sourceItem.isStream()) {
-				// 5.5s/5.0s live HLS cushion (7.5s/7.0s on jitter boost) paired with
-				// LocalStreamHealerProxy's active background playlist poller + 4-segment RAM cache
-				// delivers segments in <2ms and eliminates overseas micro-pauses.
-				int netCacheMs = deepBufferBoost ? 7500 : ((newSession != null) ? 5500 : 5500);
-				int liveCacheMs = deepBufferBoost ? 7000 : ((newSession != null) ? 5000 : 5000);
+				// Must exceed standard 6-second HLS chunk duration (8.5s/8.0s base, 11.0s/10.0s boost)
+				// so LibVLC's AudioTrack never underruns at 6s segment boundaries (esp. over BT A2DP).
+				int netCacheMs = deepBufferBoost ? 11000 : 8500;
+				int liveCacheMs = deepBufferBoost ? 10000 : 8000;
 				media.addOption(":network-caching=" + netCacheMs);
 				media.addOption(":live-caching=" + liveCacheMs);
-				media.addOption(":file-caching=2000");
+				media.addOption(":file-caching=2500");
+				media.addOption(":clock-jitter=0");
+				media.addOption(":clock-synchro=0");
+				media.addOption(":audio-time-stretch");
 				media.addOption(":drop-late-frames");
 				// Prevent LibVLC ABR bitrate ping-ponging when reading from localhost RAM cache
 				// (cached hits look like 500 Mbps vs misses at 2 Mbps, causing 6s MediaCodec flushes)
