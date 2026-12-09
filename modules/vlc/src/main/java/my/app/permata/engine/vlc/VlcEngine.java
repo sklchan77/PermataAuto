@@ -92,7 +92,7 @@ public class VlcEngine extends MediaEngineBase
 	@Nullable private VideoView videoView;
 	private boolean closed = false;
 	private long prepareGeneration = 0;
-	private static final long VLC_STALL_TIMEOUT_MS = 12_000L;
+	private static final long VLC_STALL_TIMEOUT_MS = 16_000L;
 	private static final long STABILITY_REWARD_DELAY_MS = 10_000L;
 	private static final long REBUFFER_WINDOW_MS = 60_000L;
 	private static final long REBUFFER_GRACE_AFTER_START_MS = 4_000L;
