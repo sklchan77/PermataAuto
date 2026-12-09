@@ -167,6 +167,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private final DefaultExtractorsFactory extractorsFactory;
     private final DefaultMediaSourceFactory mediaSourceFactory;
     private final HlsMediaSource.Factory tolerantHlsMediaSourceFactory;
+    private final androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory tsStitchMediaSourceFactory;
     private final Context appCtx;
     private final DefaultBandwidthMeter bandwidthMeter;
     private final DefaultDataSource.Factory dsFactory;
@@ -297,6 +298,14 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         this.tolerantHlsMediaSourceFactory = new HlsMediaSource.Factory(this.dsFactory)
                 .setExtractorFactory(tolerantHlsExtractorFactory)
                 .setAllowChunklessPreparation(false)
+                .setLoadErrorHandlingPolicy(iptvErrorPolicy);
+
+        // Dedicated Continuous MPEG-TS Stitcher factory (ProgressiveMediaSource + TsExtractor MODE_SINGLE_PMT
+        // WITH FLAG_DETECT_ACCESS_UNITS): locks onto BOTH H.264 streams lacking AUD delimiters AND AAC audio!
+        DefaultExtractorsFactory tsStitchExtractorsFactory = new DefaultExtractorsFactory()
+                .setTsExtractorFlags(permissiveTsFlags);
+        this.tsStitchMediaSourceFactory = new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
+                this.dsFactory, tsStitchExtractorsFactory)
                 .setLoadErrorHandlingPolicy(iptvErrorPolicy);
 
         // RENDERER UPGRADES: Hardware Fallbacks & Audio Advances
@@ -667,7 +676,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         my.app.utils.app.App.get().run(() -> {
             if (generation == activeStreamId.get()) {
-                applyMediaSource(sourceItem, playUri, resolvedMime, useTolerantHls, generation);
+                applyMediaSource(sourceItem, playUri, resolvedMime, useTolerantHls, usingTsStitch, generation);
             }
         });
     }
@@ -1293,6 +1302,14 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             }
 
             if (videoSelected == 0) {
+                if (activeStrategy.tsStitch && !isAudioRecheck) {
+                    Log.w("[PHOENIX_EXO] Continuous TS ready before first video keyframe [", diag,
+                            "]; re-auditing in ", AUDIO_RECHECK_DELAY_MS, "ms...");
+                    Runnable recheck = () -> auditTracksForAvIntegrity(gen, true);
+                    this.audioRecheckRunnable = recheck;
+                    MAIN_HANDLER.postDelayed(recheck, AUDIO_RECHECK_DELAY_MS);
+                    return;
+                }
                 failReason = "No playable video track selected on ExoPlayer [" + diag + "]";
                 cause = PlaybackBrain.FailureCause.MANIFEST_OR_DEMUXER;
             } else if (audioTotal > 0 && audioSelected == 0) {
@@ -2099,6 +2116,12 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private void applyMediaSource(@NonNull PlayableItem sourceItem, @NonNull Uri uri,
                                   @androidx.annotation.Nullable String mimeType,
                                   boolean useTolerantHls, final long generation) {
+        applyMediaSource(sourceItem, uri, mimeType, useTolerantHls, false, generation);
+    }
+
+    private void applyMediaSource(@NonNull PlayableItem sourceItem, @NonNull Uri uri,
+                                  @androidx.annotation.Nullable String mimeType,
+                                  boolean useTolerantHls, boolean useTsStitch, final long generation) {
         my.app.utils.app.App.get().run(() -> {
             synchronized (engineLock) {
                 if ((player == null) || (generation != activeStreamId.get()) || (this.source != sourceItem)) return;
@@ -2154,6 +2177,8 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                             .setLoadErrorHandlingPolicy(this.iptvErrorPolicy)
                             .setDrmSessionManagerProvider(mi -> ckMgr)
                             .createMediaSource(mediaItem);
+                } else if (useTsStitch) {
+                    mediaSource = this.tsStitchMediaSourceFactory.createMediaSource(mediaItem);
                 } else {
                     mediaSource = useTolerantHls
                             ? this.tolerantHlsMediaSourceFactory.createMediaSource(mediaItem)
