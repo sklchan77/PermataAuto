@@ -79,7 +79,8 @@ public final class PlaybackBrain {
 		BUFFER_STALL_JITTER   // Repeated mid-stream pauses -> proxy prefetch / VLC proxy
 	}
 
-	private static final String PREFS_NAME = "phoenix_playback_brain_v1";
+	// Bumped to v2 to clear any poisoned proxy scores from the Android IPv6 loopback bug
+	private static final String PREFS_NAME = "phoenix_playback_brain_v2";
 	private static final long MEMORY_TTL_MS = 7L * 24L * 60L * 60L * 1000L; // 7 days
 	private static final int MAX_HOSTS = 256;
 
