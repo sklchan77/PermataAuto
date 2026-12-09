@@ -123,11 +123,13 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         // CRITICAL: Leave userAgent=null and defaultRequestProperties empty on DefaultHttpDataSource!
         // Media3 DefaultHttpDataSource.makeConnection() applies non-null userAgent AFTER
         // dataSpec.httpRequestHeaders, which would clobber per-stream/negotiated User-Agent.
+        // Read timeout 22s allows LocalStreamHealerProxy (127.0.0.1) to complete DoH +
+        // global mirror healing cleanly without ExoPlayer aborting localhost mid-heal.
         http11DsFactory = new DefaultHttpDataSource.Factory()
                 .setUserAgent(null)
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(7_000)
-                .setReadTimeoutMs(12_000);
+                .setReadTimeoutMs(22_000);
 
         CronetEngine cre = null;
         try {
@@ -597,6 +599,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         if (strategy.useProxy && IptvStreamProfile.isHttpScheme(upstreamUri)) {
             LocalStreamHealerProxy.ProxySession session = LocalStreamHealerProxy.getInstance().createSession(
                     upstreamUri.toString(),
+                    sourceItem.getName(),
                     sourceItem.getUserAgent(),
                     hdrs,
                     prof,
