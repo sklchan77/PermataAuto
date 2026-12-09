@@ -82,6 +82,7 @@ public final class IptvStreamProfile {
 
 	private static final long HOST_CACHE_TTL_MS = 2L * 60L * 60L * 1000L; // 2 hours
 	private static final long MIRROR_CACHE_TTL_MS = 30L * 60L * 1000L; // 30 minutes
+	private static final long RECENT_EXHAUSTED_TTL_MS = 8_000L; // prevent duplicate Exo+VLC probe storms
 	private static final int MAX_HOST_CACHE_ENTRIES = 256;
 	private static final int MAX_MIRROR_CACHE_ENTRIES = 256;
 	private static final int MAX_EXPLICIT_URL_ENTRIES = 512;
@@ -89,8 +90,9 @@ public final class IptvStreamProfile {
 	private static final int PROBE_READ_TIMEOUT_MS = 3000;
 	private static final int MIRROR_PROBE_CONNECT_MS = 1800;
 	private static final int MIRROR_PROBE_READ_MS = 2400;
-	private static final long MIRROR_PROBE_BUDGET_MS = 6000L;
-	private static final int MAX_MIRROR_CANDIDATES = 14;
+	private static final long MIRROR_PROBE_BUDGET_MS = 6500L;
+	private static final long MIRROR_STAGGER_MS = 100L;
+	private static final int MAX_MIRROR_CANDIDATES = 12;
 	private static final int MAX_REDIRECTS = 6;
 	private static final int MAX_PLAYLIST_SNIFF_BYTES = 8192;
 
@@ -112,7 +114,8 @@ public final class IptvStreamProfile {
 	);
 	private static final Pattern NON_WORD_SPACES = Pattern.compile("[\\p{Punct}\\s]+");
 
-	private static final ExecutorService MIRROR_PROBE_EXECUTOR = Executors.newFixedThreadPool(4, r -> {
+	// Cap mirror probe concurrency to 2 workers so IPTV load-balancers never IP-ban us for request bursts
+	private static final ExecutorService MIRROR_PROBE_EXECUTOR = Executors.newFixedThreadPool(2, r -> {
 		Thread t = new Thread(r, "Permata-MirrorProbe");
 		t.setDaemon(true);
 		return t;
@@ -120,6 +123,7 @@ public final class IptvStreamProfile {
 
 	private static final ConcurrentHashMap<String, HostPolicy> HOST_CACHE = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, MirrorResolution> MIRROR_CACHE = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, Long> RECENT_EXHAUSTED_PROBES = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, Map<String, String>> EXPLICIT_URL_HEADERS = new ConcurrentHashMap<>();
 
 	private IptvStreamProfile() {
@@ -140,6 +144,7 @@ public final class IptvStreamProfile {
 
 	public static final class HostPolicy {
 		public final int profileIndex;
+		public final boolean profileVerified;
 		public final boolean preferHttp11;
 		public final boolean needsTolerantHls;
 		public final boolean preferVlc;
@@ -148,11 +153,12 @@ public final class IptvStreamProfile {
 		@Nullable public final String preferredParamValue; // "" means strip param
 		public final long updatedAtMs;
 
-		HostPolicy(int profileIndex, boolean preferHttp11, boolean needsTolerantHls,
-				   boolean preferVlc, @Nullable String cookie,
+		HostPolicy(int profileIndex, boolean profileVerified, boolean preferHttp11,
+				   boolean needsTolerantHls, boolean preferVlc, @Nullable String cookie,
 				   @Nullable String preferredParamKey, @Nullable String preferredParamValue,
 				   long updatedAtMs) {
 			this.profileIndex = profileIndex;
+			this.profileVerified = profileVerified;
 			this.preferHttp11 = preferHttp11;
 			this.needsTolerantHls = needsTolerantHls;
 			this.preferVlc = preferVlc;
@@ -353,6 +359,31 @@ public final class IptvStreamProfile {
 		return policy != null && policy.preferVlc;
 	}
 
+	public static boolean hasVerifiedHostProfile(@Nullable Uri uri) {
+		HostPolicy policy = getHostPolicy(uri);
+		return policy != null && policy.profileVerified;
+	}
+
+	public static boolean isRecentlyExhausted(@Nullable String cleanUrl) {
+		if (cleanUrl == null || cleanUrl.isEmpty()) return false;
+		Long ts = RECENT_EXHAUSTED_PROBES.get(cleanUrl);
+		if (ts == null) return false;
+		if ((SystemClock.elapsedRealtime() - ts) > RECENT_EXHAUSTED_TTL_MS) {
+			RECENT_EXHAUSTED_PROBES.remove(cleanUrl);
+			return false;
+		}
+		return true;
+	}
+
+	private static void markRecentlyExhausted(@NonNull String cleanUrl) {
+		if (RECENT_EXHAUSTED_PROBES.size() >= 128) RECENT_EXHAUSTED_PROBES.clear();
+		RECENT_EXHAUSTED_PROBES.put(cleanUrl, SystemClock.elapsedRealtime());
+	}
+
+	private static void clearRecentlyExhausted(@NonNull String cleanUrl) {
+		RECENT_EXHAUSTED_PROBES.remove(cleanUrl);
+	}
+
 	@Nullable
 	public static HostPolicy getHostPolicy(@Nullable Uri uri) {
 		String key = hostKey(uri);
@@ -397,6 +428,7 @@ public final class IptvStreamProfile {
 		HostPolicy old = getHostPolicy(uri);
 		putHostPolicy(key, new HostPolicy(
 				(old != null) ? old.profileIndex : PROFILE_BROWSER_CHROME,
+				(old != null) && old.profileVerified,
 				true,
 				(old != null) && old.needsTolerantHls,
 				(old != null) && old.preferVlc,
@@ -412,6 +444,7 @@ public final class IptvStreamProfile {
 		HostPolicy old = getHostPolicy(uri);
 		putHostPolicy(key, new HostPolicy(
 				(old != null) ? old.profileIndex : PROFILE_BROWSER_CHROME,
+				(old != null) && old.profileVerified,
 				(old != null) && old.preferHttp11,
 				true,
 				(old != null) && old.preferVlc,
@@ -427,6 +460,7 @@ public final class IptvStreamProfile {
 		HostPolicy old = getHostPolicy(uri);
 		putHostPolicy(key, new HostPolicy(
 				(old != null) ? old.profileIndex : PROFILE_BROWSER_CHROME,
+				(old != null) && old.profileVerified,
 				(old != null) && old.preferHttp11,
 				(old != null) && old.needsTolerantHls,
 				true,
@@ -456,6 +490,7 @@ public final class IptvStreamProfile {
 				? paramVal : ((old != null) ? old.preferredParamValue : null);
 		putHostPolicy(key, new HostPolicy(
 				profileIndex,
+				true,
 				preferHttp11,
 				(old != null) && old.needsTolerantHls,
 				(old != null) && old.preferVlc,
@@ -633,6 +668,7 @@ public final class IptvStreamProfile {
 				PROFILE_BROWSER_CHROME
 		};
 
+		int downstreamRejectCount = 0;
 		for (int prof : order) {
 			if (prof == failedProfileIndex) continue;
 			Map<String, String> headers = buildHeadersForProfile(
@@ -651,6 +687,7 @@ public final class IptvStreamProfile {
 				}
 				Uri finalUri = Uri.parse(out.finalUrl);
 				Uri playUri = looksLikeTokenizedRedirect(req.cleanUrl, out.finalUrl) ? req.cleanUri : finalUri;
+				clearRecentlyExhausted(req.cleanUrl);
 				cacheWinningProfile(req.cleanUri, prof, true, out.capturedCookie);
 				cacheWinningProfile(finalUri, prof, true, out.capturedCookie);
 				summary.append("] -> WIN=P").append(prof)
@@ -659,6 +696,17 @@ public final class IptvStreamProfile {
 				Log.i("[IPTV_PROBE] Negotiated ", req.cleanUrl, " | ", summary.toString());
 				return new NegotiationResult(true, prof, playUri, out.detectedMime,
 						headers, true, out.preferVlc, summary.toString());
+			}
+
+			// Anti-flood early abort: if the master playlist returned 200 but the downstream
+			// child/segment rejected 2 distinct profiles, the node itself is blocked/broken
+			// (not the User-Agent). Stop immediately so we don't trip IP rate limits.
+			if (out.statusLabel.contains("->child:403") || out.statusLabel.contains("->child:404")
+					|| out.statusLabel.contains("->seg:500") || out.statusLabel.contains("->seg:404")) {
+				if (++downstreamRejectCount >= 2) {
+					summary.append(", early-abort(node-reject)");
+					break;
+				}
 			}
 		}
 
@@ -680,60 +728,76 @@ public final class IptvStreamProfile {
 			@Nullable List<String> siblingMirrorUrls) {
 		List<MirrorCandidate> candidates = buildMirrorCandidates(req, siblingMirrorUrls);
 		if (candidates.isEmpty()) {
+			markRecentlyExhausted(req.cleanUrl);
 			return new NegotiationResult(false, PROFILE_BROWSER_CHROME, req.cleanUri, null,
 					Collections.emptyMap(), true, false, "no-mirror-candidates");
 		}
 
 		final long startMs = SystemClock.elapsedRealtime();
 		final long deadlineMs = startMs + MIRROR_PROBE_BUDGET_MS;
-		final AtomicReference<NegotiationResult> winner = new AtomicReference<>(null);
-		final AtomicInteger checkedCount = new AtomicInteger(0);
 		final HostPolicy hostPolicy = getHostPolicy(req.cleanUri);
+		final int primaryProfile = (hostPolicy != null && hostPolicy.profileVerified)
+				? hostPolicy.profileIndex : PROFILE_VLC_CLEAN;
 
-		final int[] probeProfiles = buildMirrorProbeProfileOrder(hostPolicy);
-		final CountDownLatch latch = new CountDownLatch(candidates.size());
+		// Phase 1 (Zero-Flood Priority): if candidate #0 is our host's learned winning ISP node,
+		// test ONLY that single node first (up to 2 attempts in case round-robin handed out a
+		// stale edge IP). On hit, we exit in 1-2 requests instead of flooding all 10 nodes!
+		int startIdx = 0;
+		if (candidates.get(0).sourceTag.startsWith("learned:")) {
+			MirrorCandidate learnedCand = candidates.get(0);
+			startIdx = 1;
+			for (int attempt = 0; attempt < 2 && SystemClock.elapsedRealtime() < deadlineMs; attempt++) {
+				NegotiationResult fastWin = probeMirrorCandidate(
+						req, learnedCand, itemUserAgent, new int[]{primaryProfile}, startMs, 1, candidates.size());
+				if (fastWin != null) return fastWin;
+				if (attempt == 0) {
+					try { Thread.sleep(150L); } catch (InterruptedException ie) {
+						Thread.currentThread().interrupt();
+						break;
+					}
+				}
+			}
+		}
 
-		for (final MirrorCandidate cand : candidates) {
+		int remainingCount = candidates.size() - startIdx;
+		if (remainingCount <= 0) {
+			markRecentlyExhausted(req.cleanUrl);
+			return new NegotiationResult(false, primaryProfile, req.cleanUri, null,
+					Collections.emptyMap(), true, false, "learned-mirror-failed");
+		}
+
+		// Phase 2 (Polite Throttled Search): probe remaining mirrors at concurrency=2 using
+		// 1 profile for same-host node rotations (or 2 profiles for cross-host siblings).
+		final String reqHost = hostKey(req.cleanUri);
+		final AtomicReference<NegotiationResult> winner = new AtomicReference<>(null);
+		final AtomicInteger checkedCount = new AtomicInteger(startIdx);
+		final CountDownLatch latch = new CountDownLatch(remainingCount);
+
+		for (int idx = startIdx; idx < candidates.size(); idx++) {
+			final MirrorCandidate cand = candidates.get(idx);
+			final int orderInBatch = idx - startIdx;
 			MIRROR_PROBE_EXECUTOR.execute(() -> {
 				try {
 					if (winner.get() != null || SystemClock.elapsedRealtime() >= deadlineMs) return;
-					checkedCount.incrementAndGet();
-
-					ParsedRequest candReq = parse(cand.url);
-					for (int prof : probeProfiles) {
-						if (winner.get() != null || SystemClock.elapsedRealtime() >= deadlineMs) return;
-						Map<String, String> headers = buildHeadersForProfile(
-								prof, candReq.cleanUrl, itemUserAgent, candReq.explicitHeaders, null);
-						ProbeOutcome out = probeSingleProfileDeep(
-								candReq.cleanUrl, headers, MIRROR_PROBE_CONNECT_MS, MIRROR_PROBE_READ_MS);
-						if (out.accepted) {
-							if (out.capturedCookie != null && !out.capturedCookie.isEmpty()) {
-								headers = new LinkedHashMap<>(headers);
-								headers.put("Cookie", out.capturedCookie);
-							}
-							Uri finalUri = Uri.parse(out.finalUrl);
-							Uri playUri = looksLikeTokenizedRedirect(candReq.cleanUrl, out.finalUrl)
-									? candReq.cleanUri : finalUri;
-							NegotiationResult res = new NegotiationResult(
-									true, prof, playUri, out.detectedMime,
-									headers, true, out.preferVlc,
-									"mirror=" + cand.sourceTag + ",P" + prof + ":" + out.statusLabel);
-
-							if (winner.compareAndSet(null, res)) {
-								cacheWinningProfileAndParam(req.cleanUri, prof, true, out.capturedCookie,
-										cand.mutatedParamKey, cand.mutatedParamValue);
-								cacheWinningProfile(playUri, prof, true, out.capturedCookie);
-								cacheLearnedMirror(req.cleanUrl, new MirrorResolution(
-										playUri, playUri.toString(), prof, out.detectedMime,
-										headers, out.preferVlc, SystemClock.elapsedRealtime()));
-								long elapsed = SystemClock.elapsedRealtime() - startMs;
-								Log.i("[IPTV_MIRROR] Fallback WIN for ", req.cleanUrl,
-										" -> ", playUri, " | ", res.summary,
-										", checked=", checkedCount.get(), "/", candidates.size(),
-										", elapsed=", elapsed, "ms");
-							}
+					if (orderInBatch >= 2) {
+						try { Thread.sleep(MIRROR_STAGGER_MS); } catch (InterruptedException ie) {
+							Thread.currentThread().interrupt();
 							return;
 						}
+					}
+					if (winner.get() != null || SystemClock.elapsedRealtime() >= deadlineMs) return;
+					int num = checkedCount.incrementAndGet();
+
+					String candHost = hostKey(Uri.parse(cand.url));
+					boolean sameHost = (reqHost != null) && reqHost.equals(candHost);
+					int[] profiles = sameHost
+							? new int[]{primaryProfile}
+							: new int[]{PROFILE_BROWSER_CHROME, PROFILE_VLC_CLEAN};
+
+					NegotiationResult res = probeMirrorCandidate(
+							req, cand, itemUserAgent, profiles, startMs, num, candidates.size());
+					if (res != null) {
+						winner.compareAndSet(null, res);
 					}
 				} catch (Throwable ignored) {
 				} finally {
@@ -742,7 +806,6 @@ public final class IptvStreamProfile {
 			});
 		}
 
-		// Wait until first winner appears or all candidates finish / budget expires
 		long waitSliceMs = 60L;
 		while (winner.get() == null) {
 			long rem = deadlineMs - SystemClock.elapsedRealtime();
@@ -760,22 +823,59 @@ public final class IptvStreamProfile {
 		NegotiationResult win = winner.get();
 		if (win != null) return win;
 
+		markRecentlyExhausted(req.cleanUrl);
 		long elapsed = SystemClock.elapsedRealtime() - startMs;
 		Log.w("[IPTV_MIRROR] No working mirror for ", req.cleanUrl,
 				" | checked=", checkedCount.get(), "/", candidates.size(),
 				", elapsed=", elapsed, "ms");
-		return new NegotiationResult(false, PROFILE_BROWSER_CHROME, req.cleanUri, null,
+		return new NegotiationResult(false, primaryProfile, req.cleanUri, null,
 				Collections.emptyMap(), true, false,
 				"mirrors-exhausted(" + checkedCount.get() + "/" + candidates.size() + ")");
 	}
 
-	@NonNull
-	private static int[] buildMirrorProbeProfileOrder(@Nullable HostPolicy policy) {
-		if (policy != null && policy.profileIndex != PROFILE_BROWSER_CHROME
-				&& policy.profileIndex != PROFILE_VLC_CLEAN) {
-			return new int[]{policy.profileIndex, PROFILE_VLC_CLEAN, PROFILE_BROWSER_CHROME};
+	@Nullable
+	private static NegotiationResult probeMirrorCandidate(
+			@NonNull ParsedRequest origReq,
+			@NonNull MirrorCandidate cand,
+			@Nullable String itemUserAgent,
+			@NonNull int[] profiles,
+			long startMs,
+			int checkedNum,
+			int totalCandidates) {
+		ParsedRequest candReq = parse(cand.url);
+		for (int prof : profiles) {
+			Map<String, String> headers = buildHeadersForProfile(
+					prof, candReq.cleanUrl, itemUserAgent, candReq.explicitHeaders, null);
+			ProbeOutcome out = probeSingleProfileDeep(
+					candReq.cleanUrl, headers, MIRROR_PROBE_CONNECT_MS, MIRROR_PROBE_READ_MS);
+			if (out.accepted) {
+				if (out.capturedCookie != null && !out.capturedCookie.isEmpty()) {
+					headers = new LinkedHashMap<>(headers);
+					headers.put("Cookie", out.capturedCookie);
+				}
+				Uri finalUri = Uri.parse(out.finalUrl);
+				Uri playUri = looksLikeTokenizedRedirect(candReq.cleanUrl, out.finalUrl)
+						? candReq.cleanUri : finalUri;
+				NegotiationResult res = new NegotiationResult(
+						true, prof, playUri, out.detectedMime,
+						headers, true, out.preferVlc,
+						"mirror=" + cand.sourceTag + ",P" + prof + ":" + out.statusLabel);
+				clearRecentlyExhausted(origReq.cleanUrl);
+				cacheWinningProfileAndParam(origReq.cleanUri, prof, true, out.capturedCookie,
+						cand.mutatedParamKey, cand.mutatedParamValue);
+				cacheWinningProfile(playUri, prof, true, out.capturedCookie);
+				cacheLearnedMirror(origReq.cleanUrl, new MirrorResolution(
+						playUri, playUri.toString(), prof, out.detectedMime,
+						headers, out.preferVlc, SystemClock.elapsedRealtime()));
+				long elapsed = SystemClock.elapsedRealtime() - startMs;
+				Log.i("[IPTV_MIRROR] Fallback WIN for ", origReq.cleanUrl,
+						" -> ", playUri, " | ", res.summary,
+						", checked=", checkedNum, "/", totalCandidates,
+						", elapsed=", elapsed, "ms");
+				return res;
+			}
 		}
-		return new int[]{PROFILE_VLC_CLEAN, PROFILE_BROWSER_CHROME, PROFILE_LAVF_CLEAN};
+		return null;
 	}
 
 	@NonNull
