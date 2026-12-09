@@ -303,7 +303,7 @@ public class VlcEngine extends MediaEngineBase
 					strategy.sanitizeManifest,
 					true);
 			if (newSession != null) {
-				playUri = newSession.proxyUri;
+				playUri = strategy.tsStitch ? newSession.stitchUri : newSession.proxyUri;
 			}
 		}
 
@@ -338,7 +338,7 @@ public class VlcEngine extends MediaEngineBase
 		retireAsync(null, prevSource);
 
 		Log.i("[PHOENIX_VLC] Launching strategy ", strategy, " | proxy=", (newSession != null),
-				" -> ", parsed.cleanUrl);
+				", tsStitch=", (strategy.tsStitch && newSession != null), " -> ", parsed.cleanUrl);
 
 		Media media = null;
 		ParcelFileDescriptor fd = null;
@@ -385,7 +385,7 @@ public class VlcEngine extends MediaEngineBase
 				media.addOption(":drop-late-frames");
 				// Prevent LibVLC ABR bitrate ping-ponging when reading from localhost RAM cache
 				// (cached hits look like 500 Mbps vs misses at 2 Mbps, causing 6s MediaCodec flushes)
-				if (newSession != null) {
+				if (newSession != null && !strategy.tsStitch) {
 					android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
 							vlc.getAppContext().getSystemService(Context.CONNECTIVITY_SERVICE);
 					boolean isMetered = (cm != null) && cm.isActiveNetworkMetered();
