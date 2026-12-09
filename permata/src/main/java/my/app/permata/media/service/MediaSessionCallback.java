@@ -204,8 +204,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private MediaEngine startupPrepareEngine;
 	private boolean startupPrepareAborted = false;
 	private MediaMetadataCompat metadata;
-	private static final int MAX_STREAM_RETRIES = 2;
-	private static final long STREAM_RETRY_DELAY_MS = 1500L;
+	private static final int MAX_STREAM_RETRIES = 3;
+	private static final long STREAM_RETRY_DELAY_MS = 1200L;
 	private static final long STREAM_STABLE_RESET_MS = 15_000L;
 	@Nullable
 	private String lastRetriedStreamId;
@@ -1399,7 +1399,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		PlayableItem i = engine.getSource();
 
 		if (i != null) {
-			if (i instanceof StreamItem) {
+			// Match ALL live streams (Radio StreamItem + Favorite IPTV + TV M3U), never skip to next channel!
+			if (i.isStream() || (i instanceof StreamItem)) {
 				String sid = i.getId();
 				long uptimeMs = (streamPlayStartMs > 0L)
 						? (SystemClock.elapsedRealtime() - streamPlayStartMs) : 0L;
@@ -1623,7 +1624,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 			PlayableItem current = eng.getSource();
 
 			if ((current != null) && !current.isExternal()) {
-				if (current instanceof StreamItem) {
+				if (current.isStream() || (current instanceof StreamItem)) {
 					playPreparedItem(eng, i, pos, current, 0);
 				} else {
 					eng.getPosition().main()
