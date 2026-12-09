@@ -156,10 +156,12 @@ public final class LocalStreamHealerProxy {
 		volatile boolean upstreamDead;
 		final ConcurrentHashMap<String, String> hostPinnedIp = new ConcurrentHashMap<>();
 		final java.util.Set<String> failedPinnedIps = Collections.synchronizedSet(new java.util.HashSet<>());
+		@Nullable volatile String playerMediaPlaylistUrl;
 		@Nullable volatile String activeMediaPlaylistUrl;
 		@Nullable volatile byte[] lastGoodMediaPlaylist;
 		volatile long lastGoodPlaylistUptimeMs;
 		volatile int consecutivePlaylistCushions;
+		final AtomicInteger pollerGen = new AtomicInteger(0);
 		@Nullable volatile ScheduledFuture<?> pollerFuture;
 		@Nullable volatile String lastError;
 		volatile long lastAccessMs;
@@ -344,6 +346,7 @@ public final class LocalStreamHealerProxy {
 	public void closeSession(@Nullable ProxySession session) {
 		if (session == null) return;
 		session.closed = true;
+		session.pollerGen.incrementAndGet();
 		ScheduledFuture<?> pf = session.pollerFuture;
 		session.pollerFuture = null;
 		if (pf != null) pf.cancel(false);
@@ -470,13 +473,21 @@ public final class LocalStreamHealerProxy {
 
 		// Fast path A: if our proactive background poller just refreshed this live media playlist
 		// within the last 2.2s, serve it from localhost RAM in <1ms so VLC/Exo never blocks on RTT!
-		if (!isMaster && session.enablePrefetch && looksLikePlaylistUrl(upstreamUrl)
-				&& upstreamUrl.equals(session.activeMediaPlaylistUrl)) {
-			byte[] freshPlaylist = session.lastGoodMediaPlaylist;
-			long ageMs = SystemClock.elapsedRealtime() - session.lastGoodPlaylistUptimeMs;
-			if (freshPlaylist != null && ageMs >= 0L && ageMs <= FRESH_PLAYLIST_SERVE_WINDOW_MS) {
-				writeBufferedResponse(out, freshPlaylist, "application/vnd.apple.mpegurl", rangeHeader, headOnly);
-				return;
+		String effectiveUpstreamUrl = upstreamUrl;
+		if (!isMaster && looksLikePlaylistUrl(upstreamUrl)
+				&& upstreamUrl.equals(session.playerMediaPlaylistUrl)) {
+			if (session.enablePrefetch) {
+				byte[] freshPlaylist = session.lastGoodMediaPlaylist;
+				long ageMs = SystemClock.elapsedRealtime() - session.lastGoodPlaylistUptimeMs;
+				if (freshPlaylist != null && ageMs >= 0L && ageMs <= FRESH_PLAYLIST_SERVE_WINDOW_MS) {
+					writeBufferedResponse(out, freshPlaylist, "application/vnd.apple.mpegurl", rangeHeader, headOnly);
+					return;
+				}
+			}
+			// If mid-stream token renewal switched to a fresh upstream playlist URL, fetch that one!
+			String activeLive = session.activeMediaPlaylistUrl;
+			if (activeLive != null && !activeLive.isEmpty()) {
+				effectiveUpstreamUrl = activeLive;
 			}
 		}
 
@@ -501,7 +512,7 @@ public final class LocalStreamHealerProxy {
 		}
 
 		// Multi-stage self-healing loop (up to 4 distinct bounded stages: Primary -> DoH -> Mirrors -> HTTP fallback)
-		String targetUrl = upstreamUrl;
+		String targetUrl = effectiveUpstreamUrl;
 		boolean healedToChildExpected = false;
 		for (int healAttempt = 0; healAttempt < 4; healAttempt++) {
 			if (session.closed) {
@@ -583,7 +594,7 @@ public final class LocalStreamHealerProxy {
 							session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
 							session.consecutivePlaylistCushions = 0;
 							if (session.enablePrefetch) {
-								ensureLivePlaylistPollerRunning(session, open.finalUrl, trimmed);
+								ensureLivePlaylistPollerRunning(session, upstreamUrl, open.finalUrl, trimmed);
 							}
 						}
 						if (isMaster) {
@@ -745,22 +756,27 @@ public final class LocalStreamHealerProxy {
 	}
 
 	private void ensureLivePlaylistPollerRunning(@NonNull ProxySession session,
-												 @NonNull String mediaPlaylistUrl,
+												 @NonNull String playerRequestedUrl,
+												 @NonNull String upstreamMediaUrl,
 												 @NonNull String m3u8Text) {
 		if (session.closed) return;
-		String prev = session.activeMediaPlaylistUrl;
-		if (mediaPlaylistUrl.equals(prev) && session.pollerFuture != null && !session.pollerFuture.isDone()) {
+		if (playerRequestedUrl.equals(session.playerMediaPlaylistUrl)
+				&& upstreamMediaUrl.equals(session.activeMediaPlaylistUrl)
+				&& session.pollerFuture != null && !session.pollerFuture.isDone()) {
 			return;
 		}
 		synchronized (session) {
 			if (session.closed) return;
-			if (mediaPlaylistUrl.equals(session.activeMediaPlaylistUrl)
+			if (playerRequestedUrl.equals(session.playerMediaPlaylistUrl)
+					&& upstreamMediaUrl.equals(session.activeMediaPlaylistUrl)
 					&& session.pollerFuture != null && !session.pollerFuture.isDone()) {
 				return;
 			}
+			final int myGen = session.pollerGen.incrementAndGet();
 			ScheduledFuture<?> old = session.pollerFuture;
 			if (old != null) old.cancel(false);
-			session.activeMediaPlaylistUrl = mediaPlaylistUrl;
+			session.playerMediaPlaylistUrl = playerRequestedUrl;
+			session.activeMediaPlaylistUrl = upstreamMediaUrl;
 
 			long targetSec = 5L;
 			Matcher m = TARGET_DURATION_TAG.matcher(m3u8Text);
@@ -772,30 +788,33 @@ public final class LocalStreamHealerProxy {
 			// BEFORE LibVLC or ExoPlayer even requests the next playlist refresh!
 			long periodMs = Math.max(2000L, Math.min(3500L, (targetSec * 1000L) / 2L));
 			session.pollerFuture = pollerScheduler.scheduleWithFixedDelay(
-					() -> pollLiveMediaPlaylistOnce(session, mediaPlaylistUrl),
+					() -> pollLiveMediaPlaylistOnce(session, myGen),
 					periodMs, periodMs, TimeUnit.MILLISECONDS);
 		}
 	}
 
-	private void pollLiveMediaPlaylistOnce(@NonNull ProxySession session, @NonNull String mediaPlaylistUrl) {
-		if (session.closed || !mediaPlaylistUrl.equals(session.activeMediaPlaylistUrl)) {
-			ScheduledFuture<?> pf = session.pollerFuture;
-			if (pf != null) pf.cancel(false);
+	private void pollLiveMediaPlaylistOnce(@NonNull ProxySession session, int myGen) {
+		// Generation check prevents an old poller tick from ever canceling a newly spawned poller!
+		if (myGen != session.pollerGen.get()) return;
+		if (session.closed || (SystemClock.elapsedRealtime() - session.lastAccessMs) > POLLER_IDLE_STOP_MS) {
+			synchronized (session) {
+				if (myGen == session.pollerGen.get()) {
+					ScheduledFuture<?> pf = session.pollerFuture;
+					session.pollerFuture = null;
+					if (pf != null) pf.cancel(false);
+				}
+			}
 			return;
 		}
-		// Stop automatically if player paused/stopped for >22s so zero mobile data is wasted
-		if ((SystemClock.elapsedRealtime() - session.lastAccessMs) > POLLER_IDLE_STOP_MS) {
-			ScheduledFuture<?> pf = session.pollerFuture;
-			session.pollerFuture = null;
-			if (pf != null) pf.cancel(false);
-			return;
-		}
+		String currentUpstreamUrl = session.activeMediaPlaylistUrl;
+		if (currentUpstreamUrl == null || currentUpstreamUrl.isEmpty()) return;
+
 		HttpURLConnection conn = null;
 		try {
-			OpenResult open = openUpstreamConnection(session, mediaPlaylistUrl, null, true);
+			OpenResult open = openUpstreamConnection(session, currentUpstreamUrl, null, true);
 			conn = open.conn;
 			int code = open.statusCode;
-			if (code >= 200 && code < 300 && !session.closed) {
+			if (code >= 200 && code < 300 && !session.closed && myGen == session.pollerGen.get()) {
 				byte[] body = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
 				String trimmed = stripBom(new String(body, StandardCharsets.UTF_8)).trim();
 				if (trimmed.startsWith("#EXTM3U") && trimmed.contains("#EXTINF")) {
@@ -804,7 +823,7 @@ public final class LocalStreamHealerProxy {
 					session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
 					session.consecutivePlaylistCushions = 0;
 				}
-			} else if ((code == 401 || code == 403 || code == 410) && !session.closed) {
+			} else if ((code == 401 || code == 403 || code == 410) && !session.closed && myGen == session.pollerGen.get()) {
 				// Proactive mid-stream expired-token renewal (e.g. 15–30 min Akamai/Tonton/Pluto tokens)
 				conn.disconnect();
 				conn = null;
@@ -826,6 +845,8 @@ public final class LocalStreamHealerProxy {
 									byte[] cb = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
 									String ct = stripBom(new String(cb, StandardCharsets.UTF_8)).trim();
 									if (ct.startsWith("#EXTM3U") && ct.contains("#EXTINF")) {
+										// Persist renewed upstream child URL so future ticks & player refreshes use it!
+										session.activeMediaPlaylistUrl = childOpen.finalUrl;
 										session.lastGoodMediaPlaylist = rewriteAndSanitizeHls(session, childOpen.finalUrl, ct);
 										session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
 										session.consecutivePlaylistCushions = 0;
@@ -833,6 +854,7 @@ public final class LocalStreamHealerProxy {
 								}
 							}
 						} else if (trimmed.startsWith("#EXTM3U") && trimmed.contains("#EXTINF")) {
+							session.activeMediaPlaylistUrl = renewed.finalUrl;
 							session.lastGoodMediaPlaylist = rewriteAndSanitizeHls(session, renewed.finalUrl, trimmed);
 							session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
 							session.consecutivePlaylistCushions = 0;
