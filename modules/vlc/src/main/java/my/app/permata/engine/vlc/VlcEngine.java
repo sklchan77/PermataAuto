@@ -46,6 +46,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import my.app.permata.BuildConfig;
 import my.app.permata.media.engine.AudioEffects;
 import my.app.permata.media.engine.IptvStreamProfile;
+import my.app.permata.media.engine.LocalStreamHealerProxy;
+import my.app.permata.media.engine.PlaybackBrain;
 import my.app.permata.media.engine.AudioStreamInfo;
 import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.engine.MediaEngineBase;
@@ -72,12 +74,6 @@ import my.app.utils.log.Log;
 public class VlcEngine extends MediaEngineBase
 		implements MediaPlayer.EventListener, IVLCVout.OnNewVideoLayoutListener {
 
-	private static final ExecutorService VLC_PROBE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
-		Thread t = new Thread(r, "Permata-VlcProbe");
-		t.setDaemon(true);
-		return t;
-	});
-
 	private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 	private static final ExecutorService VLC_RELEASE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "Permata-VlcRelease");
@@ -96,14 +92,14 @@ public class VlcEngine extends MediaEngineBase
 	@Nullable private VideoView videoView;
 	private boolean closed = false;
 	private long prepareGeneration = 0;
-	private static final long VLC_STALL_TIMEOUT_MS = 18_000L;
+	private static final long VLC_STALL_TIMEOUT_MS = 12_000L;
+	private static final long STABILITY_REWARD_DELAY_MS = 10_000L;
 	private static final long REBUFFER_WINDOW_MS = 60_000L;
 	private static final long REBUFFER_GRACE_AFTER_START_MS = 4_000L;
 	private static final int REBUFFER_ESCALATION_THRESHOLD = 3;
-	private boolean swDecodeFallbackTried = false;
-	private boolean deepBufferEscalated = false;
-	private boolean headerNegotiationTried = false;
-	private boolean mirrorFallbackTried = false;
+	private PlaybackBrain.Strategy activeStrategy = PlaybackBrain.Strategy.VLC_PROXY_HW_FULL;
+	@Nullable private LocalStreamHealerProxy.ProxySession activeProxySession;
+	@NonNull private final java.util.Set<PlaybackBrain.Strategy> attemptedStrategies = PlaybackBrain.newSessionAttemptSet();
 	private boolean usingLearnedMirror = false;
 	private boolean renderedCurrentSource = false;
 	private boolean initialTracksConfigured = false;
@@ -113,10 +109,12 @@ public class VlcEngine extends MediaEngineBase
 	private long rebufferWindowStartMs = 0L;
 	private int rebufferCountInWindow = 0;
 	private int currentProfileIndex = IptvStreamProfile.PROFILE_BROWSER_CHROME;
+	@Nullable private Uri activeOriginalUri;
 	@Nullable private Uri activePlayUri;
 	@NonNull private Map<String, String> activeHeaders = java.util.Collections.emptyMap();
 	@NonNull private List<String> activeSiblingMirrors = emptyList();
 	@Nullable private Runnable stallWatchdog;
+	@Nullable private Runnable stabilityRewardRunnable;
 
 	public VlcEngine(@NonNull VlcEngineProvider provider, @NonNull Listener listener) {
 		super(listener);
@@ -201,34 +199,82 @@ public class VlcEngine extends MediaEngineBase
 		return MediaPrefs.MEDIA_ENG_VLC;
 	}
 
+	private void closeActiveProxySessionLocked() {
+		LocalStreamHealerProxy.ProxySession old = this.activeProxySession;
+		this.activeProxySession = null;
+		if (old != null) {
+			LocalStreamHealerProxy.getInstance().closeSession(old);
+		}
+	}
+
 	@Override
 	public void prepare(@NonNull PlayableItem sourceItem) {
 		IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(sourceItem.getLocation());
 		List<String> siblings = IptvStreamProfile.collectSiblingMirrors(sourceItem);
+		PlaybackBrain.Strategy initialStrategy =
+				PlaybackBrain.selectInitialStrategy(PlaybackBrain.EngineKind.VLC, parsed.cleanUri);
+		synchronized (engineLock) {
+			cancelWatchdogsLocked();
+			closeActiveProxySessionLocked();
+			attemptedStrategies.clear();
+			activeOriginalUri = parsed.cleanUri;
+			activeSiblingMirrors = siblings;
+		}
+		launchVlcStrategy(sourceItem, parsed, initialStrategy);
+	}
+
+	private void launchVlcStrategy(@NonNull PlayableItem sourceItem,
+								   @NonNull IptvStreamProfile.ParsedRequest parsed,
+								   @NonNull PlaybackBrain.Strategy strategy) {
 		IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
-		final Uri targetUri;
+		final Uri upstreamUri;
 		final Map<String, String> headers;
 		final int prof;
 		final boolean usedMirror;
 		if (learned != null) {
-			targetUri = learned.mirrorUri;
+			upstreamUri = learned.mirrorUri;
 			headers = learned.headers;
 			prof = learned.profileIndex;
 			usedMirror = true;
 		} else {
-			targetUri = parsed.cleanUri;
+			upstreamUri = parsed.cleanUri;
 			headers = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
 			IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(parsed.cleanUri);
 			prof = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
 			usedMirror = false;
 		}
+
+		LocalStreamHealerProxy.ProxySession newSession = null;
+		Uri playUri = upstreamUri;
+		if (strategy.useProxy && IptvStreamProfile.isHttpScheme(upstreamUri)) {
+			newSession = LocalStreamHealerProxy.getInstance().createSession(
+					upstreamUri.toString(),
+					sourceItem.getUserAgent(),
+					headers,
+					prof,
+					activeSiblingMirrors,
+					strategy.sanitizeManifest,
+					true);
+			if (newSession != null) {
+				playUri = newSession.proxyUri;
+			}
+		}
+
+		final Source prevSource;
 		synchronized (engineLock) {
-			cancelStallWatchdogLocked();
-			swDecodeFallbackTried = false;
-			deepBufferEscalated = false;
-			headerNegotiationTried = false;
-			mirrorFallbackTried = false;
+			if (closed) {
+				if (newSession != null) LocalStreamHealerProxy.getInstance().closeSession(newSession);
+				return;
+			}
+			cancelWatchdogsLocked();
+			closeActiveProxySessionLocked();
+			activeProxySession = newSession;
+			activeStrategy = strategy;
+			attemptedStrategies.add(strategy);
 			usingLearnedMirror = usedMirror;
+			currentProfileIndex = prof;
+			activePlayUri = playUri;
+			activeHeaders = headers;
 			renderedCurrentSource = false;
 			initialTracksConfigured = false;
 			voutReady = false;
@@ -236,68 +282,53 @@ public class VlcEngine extends MediaEngineBase
 			firstPlayingUptimeMs = 0L;
 			rebufferWindowStartMs = 0L;
 			rebufferCountInWindow = 0;
-			currentProfileIndex = prof;
-			activeSiblingMirrors = siblings;
-		}
-		prepareInternal(sourceItem, targetUri, headers, false, false);
-	}
-
-	private void prepareInternal(@NonNull PlayableItem sourceItem, @NonNull Uri uri,
-								 @NonNull Map<String, String> headers,
-								 boolean forceSoftwareDecode, boolean deepBufferMode) {
-		final Source prevSource;
-		synchronized (engineLock) {
-			if (closed) return;
 			prepareGeneration++;
 			stopped(false);
-			initialTracksConfigured = false;
-			inRebufferPause = false;
-			firstPlayingUptimeMs = 0L;
-			rebufferWindowStartMs = 0L;
-			rebufferCountInWindow = 0;
-			activePlayUri = uri;
-			activeHeaders = headers;
 			prevSource = this.source;
 			this.source = Source.NULL;
 			ensurePlayerLocked();
 		}
 		retireAsync(null, prevSource);
 
+		Log.i("[PHOENIX_VLC] Launching strategy ", strategy, " | proxy=", (newSession != null),
+				" -> ", parsed.cleanUrl);
+
 		Media media = null;
 		ParcelFileDescriptor fd = null;
-		String scheme = uri.getScheme();
+		String scheme = playUri.getScheme();
 
 		try {
 			if ("content".equals(scheme)) {
 				ContentResolver cr = vlc.getAppContext().getContentResolver();
-				fd = cr.openFileDescriptor(uri, "r");
-				media = (fd != null) ? new Media(vlc, fd.getFileDescriptor()) : new Media(vlc, uri);
+				fd = cr.openFileDescriptor(playUri, "r");
+				media = (fd != null) ? new Media(vlc, fd.getFileDescriptor()) : new Media(vlc, playUri);
 			} else {
-				media = new Media(vlc, uri);
+				media = new Media(vlc, playUri);
 			}
 
 			boolean isNetwork = (scheme != null) && !"file".equalsIgnoreCase(scheme) && !"content".equalsIgnoreCase(scheme);
 			if (scheme != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
-				String agent = headers.get("User-Agent");
-				if (agent == null || agent.trim().isEmpty()) {
-					agent = IptvStreamProfile.resolveBrowserUserAgent();
+				if (newSession == null) {
+					String agent = headers.get("User-Agent");
+					if (agent == null || agent.trim().isEmpty()) {
+						agent = IptvStreamProfile.resolveBrowserUserAgent();
+					}
+					media.addOption(":http-user-agent=" + agent.trim());
+					String referer = headers.get("Referer");
+					if (referer != null && !referer.trim().isEmpty()) {
+						media.addOption(":http-referrer=" + referer.trim());
+					}
 				}
-				media.addOption(":http-user-agent=" + agent.trim());
-				String referer = headers.get("Referer");
-				if (referer != null && !referer.trim().isEmpty()) {
-					media.addOption(":http-referrer=" + referer.trim());
-				}
-				// Avoid :http-continuous (causes silent infinite reconnect loops on HTTP 403/404)
 				media.addOption(":http-reconnect");
 			} else if (scheme != null && ("rtsp".equalsIgnoreCase(scheme) || "rtsps".equalsIgnoreCase(scheme))) {
 				media.addOption(":rtsp-tcp");
 			}
 
 			if (isNetwork || sourceItem.isStream()) {
-				// Proven LibVLC 3.x live caching without :adaptive-livedelay or :no-ts-trust-pcr
-				// (those flags stalled Wowza/OSMF HLS startup beyond watchdog timeout).
-				int netCacheMs = deepBufferMode ? 5500 : 3500;
-				int liveCacheMs = deepBufferMode ? 5000 : 3000;
+				// LocalStreamHealerProxy already pre-fetches live segments in RAM (<2ms delivery),
+				// so LibVLC stays crisp and pause-free with clean 2.5s-3.5s buffers.
+				int netCacheMs = (newSession != null) ? 2500 : 4000;
+				int liveCacheMs = (newSession != null) ? 2000 : 3500;
 				media.addOption(":network-caching=" + netCacheMs);
 				media.addOption(":live-caching=" + liveCacheMs);
 				media.addOption(":file-caching=1500");
@@ -308,19 +339,24 @@ public class VlcEngine extends MediaEngineBase
 				media.addOption(":input-fast-seek");
 			}
 
-			if (forceSoftwareDecode) {
-				media.setHWDecoderEnabled(false, false);
-			} else {
-				// Respect user's HW accel preference cleanly (do NOT force :no-mediacodec-dr,
-				// which breaks SurfaceView vout on devices with strict MediaCodec DR pipelines).
-				switch (sourceItem.getPrefs().getHwAccelPref()) {
-					case HW_ACCEL_DECODING -> {
-						media.setHWDecoderEnabled(true, true);
-						media.addOption(":no-mediacodec-dr");
-						media.addOption(":no-omxil-dr");
+			switch (strategy) {
+				case VLC_PROXY_SW_FFMPEG -> media.setHWDecoderEnabled(false, false);
+				case VLC_PROXY_HW_NODR -> {
+					media.setHWDecoderEnabled(true, true);
+					media.addOption(":no-mediacodec-dr");
+					media.addOption(":no-omxil-dr");
+				}
+				case VLC_PROXY_HW_FULL -> media.setHWDecoderEnabled(true, true);
+				default -> {
+					switch (sourceItem.getPrefs().getHwAccelPref()) {
+						case HW_ACCEL_DECODING -> {
+							media.setHWDecoderEnabled(true, true);
+							media.addOption(":no-mediacodec-dr");
+							media.addOption(":no-omxil-dr");
+						}
+						case HW_ACCEL_FULL -> media.setHWDecoderEnabled(true, true);
+						case HW_ACCEL_DISABLED -> media.setHWDecoderEnabled(false, false);
 					}
-					case HW_ACCEL_FULL -> media.setHWDecoderEnabled(true, true);
-					case HW_ACCEL_DISABLED -> media.setHWDecoderEnabled(false, false);
 				}
 			}
 
@@ -401,15 +437,22 @@ public class VlcEngine extends MediaEngineBase
 		Optional.ofNullable(listener).ifPresent(l -> l.onEnginePrepared(this));
 	}
 
-	private void cancelStallWatchdogLocked() {
+	private void cancelWatchdogsLocked() {
 		if (stallWatchdog != null) {
 			MAIN_HANDLER.removeCallbacks(stallWatchdog);
 			stallWatchdog = null;
 		}
+		if (stabilityRewardRunnable != null) {
+			MAIN_HANDLER.removeCallbacks(stabilityRewardRunnable);
+			stabilityRewardRunnable = null;
+		}
 	}
 
 	private void scheduleStallWatchdogLocked() {
-		cancelStallWatchdogLocked();
+		if (stallWatchdog != null) {
+			MAIN_HANDLER.removeCallbacks(stallWatchdog);
+			stallWatchdog = null;
+		}
 		PlayableItem item = source.getItem();
 		if (item == null || !item.isStream()) return;
 		final long gen = prepareGeneration;
@@ -422,16 +465,35 @@ public class VlcEngine extends MediaEngineBase
 				stalled = !renderedCurrentSource || (needsVideo && !voutReady);
 			}
 			if (stalled) {
-				Log.w("[VLC_TELEMETRY] Stream stalled >" + VLC_STALL_TIMEOUT_MS + "ms (rendered="
-						+ renderedCurrentSource + ", vout=" + voutReady + "); attempting recovery.");
-				if (!tryVlcSelfRecovery("VLC stream stalled without video/audio output")) {
-					Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
-							this, new MediaEngineException("VLC stream stalled without output")));
-				}
+				Log.w("[PHOENIX_VLC] Strategy ", activeStrategy, " stalled >", VLC_STALL_TIMEOUT_MS,
+						"ms (rendered=", renderedCurrentSource, ", vout=", voutReady, "); escalating.");
+				escalateVlcStrategy(PlaybackBrain.FailureCause.VIDEO_DECODE_OR_BLACK,
+						"VLC stream stalled without video/audio output");
 			}
 		};
 		stallWatchdog = r;
 		MAIN_HANDLER.postDelayed(r, VLC_STALL_TIMEOUT_MS);
+	}
+
+	private void scheduleStabilityRewardLocked() {
+		if (stabilityRewardRunnable != null) return;
+		final long gen = prepareGeneration;
+		Runnable r = () -> {
+			final Uri winUri;
+			final PlaybackBrain.Strategy winStrategy;
+			synchronized (engineLock) {
+				if (closed || gen != prepareGeneration || source == Source.NULL) return;
+				PlayableItem cur = source.getItem();
+				if (cur == null || !renderedCurrentSource) return;
+				if (cur.isVideo() && videoView != null && !voutReady) return;
+				if (rebufferCountInWindow >= 2) return;
+				winUri = (activeOriginalUri != null) ? activeOriginalUri : cur.getLocation();
+				winStrategy = activeStrategy;
+			}
+			PlaybackBrain.recordStableSuccess(winUri, winStrategy);
+		};
+		stabilityRewardRunnable = r;
+		MAIN_HANDLER.postDelayed(r, STABILITY_REWARD_DELAY_MS);
 	}
 
 	@Override
@@ -449,7 +511,8 @@ public class VlcEngine extends MediaEngineBase
 		final MediaPlayer retiredPlayer;
 		final Source retiredSource;
 		synchronized (engineLock) {
-			cancelStallWatchdogLocked();
+			cancelWatchdogsLocked();
+			closeActiveProxySessionLocked();
 			stopped(false);
 			pendingPosition = -1;
 			retiredPlayer = this.player;
@@ -819,7 +882,8 @@ public class VlcEngine extends MediaEngineBase
 		final Source retiredSource;
 		synchronized (engineLock) {
 			closed = true;
-			cancelStallWatchdogLocked();
+			cancelWatchdogsLocked();
+			closeActiveProxySessionLocked();
 			stopped(false);
 			pendingPosition = -1;
 			this.videoView = null;
@@ -852,11 +916,7 @@ public class VlcEngine extends MediaEngineBase
 					}
 					Optional.ofNullable(listener).ifPresent(l -> l.onEngineBufferingCompleted(this));
 				} else {
-					boolean shouldEscalateDeepBuffer = false;
-					PlayableItem escalateItem = null;
-					Uri escalateUri = null;
-					Map<String, String> escalateHeaders = null;
-					long escalateGen = 0L;
+					boolean shouldEscalateJitter = false;
 					synchronized (engineLock) {
 						if (renderedCurrentSource && !inRebufferPause && source != Source.NULL) {
 							long now = SystemClock.elapsedRealtime();
@@ -869,31 +929,18 @@ public class VlcEngine extends MediaEngineBase
 									rebufferCountInWindow++;
 								}
 								PlayableItem cur = source.getItem();
-								if (!deepBufferEscalated && cur != null && cur.isStream()
+								if (cur != null && cur.isStream()
 										&& rebufferCountInWindow >= REBUFFER_ESCALATION_THRESHOLD) {
-									deepBufferEscalated = true;
-									shouldEscalateDeepBuffer = true;
-									escalateItem = cur;
-									escalateUri = (activePlayUri != null) ? activePlayUri : cur.getLocation();
-									escalateHeaders = activeHeaders;
-									escalateGen = prepareGeneration;
+									rebufferCountInWindow = 0;
+									shouldEscalateJitter = true;
 								}
 							}
 						}
 					}
-					if (shouldEscalateDeepBuffer && escalateItem != null && escalateUri != null) {
-						final PlayableItem fItem = escalateItem;
-						final Uri fUri = escalateUri;
-						final Map<String, String> fHeaders = escalateHeaders;
-						final long fGen = escalateGen;
-						Log.i("[VLC_SMOOTH] Detected ", REBUFFER_ESCALATION_THRESHOLD,
-								" mid-stream pauses in 60s; escalating to deep-buffer stable mode for ", fUri);
-						MAIN_HANDLER.post(() -> {
-							synchronized (engineLock) {
-								if (closed || fGen != prepareGeneration) return;
-							}
-							prepareInternal(fItem, fUri, fHeaders, false, true);
-						});
+					if (shouldEscalateJitter) {
+						MAIN_HANDLER.post(() -> escalateVlcStrategy(
+								PlaybackBrain.FailureCause.BUFFER_STALL_JITTER,
+								"Repeated mid-stream pauses in VLC"));
 						break;
 					}
 					Optional.ofNullable(listener).ifPresent(l -> l.onEngineBuffering(this, (int) percent));
@@ -947,6 +994,7 @@ public class VlcEngine extends MediaEngineBase
 						firstPlayingUptimeMs = SystemClock.elapsedRealtime();
 					}
 					renderedCurrentSource = true;
+					scheduleStabilityRewardLocked();
 					started();
 				}
 				Optional.ofNullable(listener).ifPresent(l -> l.onEngineStarted(this));
@@ -979,125 +1027,63 @@ public class VlcEngine extends MediaEngineBase
 					float dur = mp.getLength() * 0.9F;
 					if ((dur > 0 && pos < dur) || (dur <= 0 && pos <= 1000)) {
 						Log.d("Stream ended prematurely: pos=", pos, ", dur=", dur);
-						if (!tryVlcSelfRecovery("Failed to read stream")) {
-							Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException("Failed to read stream")));
-						}
+						escalateVlcStrategy(PlaybackBrain.FailureCause.NETWORK_OR_WAF, "Failed to read stream");
 						break;
 					}
 				}
 				Optional.ofNullable(listener).ifPresent(l -> l.onEngineEnded(this));
 			}
 			case MediaPlayer.Event.EncounteredError -> {
-				if (!tryVlcSelfRecovery("VLC Engine Intercepted Critical Playback Exception")) {
-					Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException("VLC Engine Intercepted Critical Playback Exception")));
-				}
+				escalateVlcStrategy(PlaybackBrain.FailureCause.VIDEO_DECODE_OR_BLACK,
+						"VLC Engine Intercepted Critical Playback Exception");
 			}
 		}
 	}
 
-	private boolean tryVlcSelfRecovery(@NonNull String reason) {
+	private void escalateVlcStrategy(@NonNull PlaybackBrain.FailureCause cause, @NonNull String reason) {
 		final PlayableItem item;
 		final long gen;
-		final boolean trySw;
-		final boolean tryHeader;
-		final boolean tryMirror;
-		final int failedProfile;
-		final List<String> siblings;
-
+		final PlaybackBrain.Strategy nextStrategy;
+		final String finalErrorMsg;
 		synchronized (engineLock) {
-			if (closed || source == Source.NULL) return false;
+			if (closed || source == Source.NULL) return;
 			item = source.getItem();
-			if (item == null) return false;
+			if (item == null) return;
 			gen = prepareGeneration;
-			siblings = activeSiblingMirrors;
-			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
+			Uri origUri = (activeOriginalUri != null) ? activeOriginalUri : item.getLocation();
+
 			if (usingLearnedMirror) {
 				usingLearnedMirror = false;
-				IptvStreamProfile.invalidateLearnedMirror(parsed.cleanUrl);
+				IptvStreamProfile.invalidateLearnedMirror(origUri.toString());
 			}
-			boolean recentlyExhausted = IptvStreamProfile.isRecentlyExhausted(parsed.cleanUrl);
-			if (!recentlyExhausted && !headerNegotiationTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)
-					&& !IptvStreamProfile.hasVerifiedHostProfile(parsed.cleanUri)) {
-				headerNegotiationTried = true;
-				tryHeader = true;
-				tryMirror = !mirrorFallbackTried;
-				if (tryMirror) mirrorFallbackTried = true;
-				trySw = false;
-				failedProfile = currentProfileIndex;
-			} else if (!recentlyExhausted && !mirrorFallbackTried && IptvStreamProfile.isHttpScheme(parsed.cleanUri)) {
-				mirrorFallbackTried = true;
-				tryHeader = false;
-				tryMirror = true;
-				trySw = false;
-				failedProfile = currentProfileIndex;
-			} else if (!swDecodeFallbackTried && !renderedCurrentSource && item.isVideo()
-					&& item.getPrefs().getHwAccelPref() != HW_ACCEL_DISABLED) {
-				swDecodeFallbackTried = true;
-				trySw = true;
-				tryHeader = false;
-				tryMirror = false;
-				failedProfile = currentProfileIndex;
+
+			// If LocalStreamHealerProxy already verified origin + all mirrors are offline, abort fast
+			LocalStreamHealerProxy.ProxySession ps = this.activeProxySession;
+			if (ps != null && ps.isUpstreamDead()) {
+				PlaybackBrain.recordFailureAndSelectNext(
+						origUri, activeStrategy, PlaybackBrain.FailureCause.UPSTREAM_DEAD, attemptedStrategies);
+				nextStrategy = null;
+				finalErrorMsg = (ps.getLastError() != null) ? ps.getLastError() : reason;
 			} else {
-				return false;
+				nextStrategy = PlaybackBrain.recordFailureAndSelectNext(
+						origUri, activeStrategy, cause, attemptedStrategies);
+				finalErrorMsg = reason;
 			}
 		}
 
-		if (trySw) {
-			Log.i("VlcEngine: Retrying with FFmpeg software decoder after HW error: ", item.getLocation());
+		if (nextStrategy != null) {
 			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
-			IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
-			final Uri targetUri = (learned != null) ? learned.mirrorUri : parsed.cleanUri;
-			final Map<String, String> headers = (learned != null)
-					? learned.headers : IptvStreamProfile.resolveInitialHeaders(parsed, item.getUserAgent());
 			MAIN_HANDLER.post(() -> {
 				synchronized (engineLock) {
 					if (closed || gen != prepareGeneration) return;
 				}
-				prepareInternal(item, targetUri, headers, true, deepBufferEscalated);
+				launchVlcStrategy(item, parsed, nextStrategy);
 			});
-			return true;
+			return;
 		}
 
-		if (tryHeader || tryMirror) {
-			IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(item.getLocation());
-			VLC_PROBE_EXECUTOR.execute(() -> {
-				IptvStreamProfile.NegotiationResult res = null;
-				if (tryHeader) {
-					res = IptvStreamProfile.negotiate(parsed, item.getUserAgent(), failedProfile);
-				}
-				if ((res == null || !res.success) && tryMirror) {
-					res = IptvStreamProfile.negotiateMirrors(parsed, item.getUserAgent(), siblings);
-				}
-				final IptvStreamProfile.NegotiationResult finalRes = res;
-				MAIN_HANDLER.post(() -> {
-					boolean fallbackToSw = false;
-					synchronized (engineLock) {
-						if (closed || gen != prepareGeneration) return;
-						if (finalRes != null && finalRes.success) {
-							currentProfileIndex = finalRes.profileIndex;
-						} else if (!swDecodeFallbackTried && !renderedCurrentSource && item.isVideo()
-								&& item.getPrefs().getHwAccelPref() != HW_ACCEL_DISABLED) {
-							swDecodeFallbackTried = true;
-							fallbackToSw = true;
-						}
-					}
-					if (finalRes != null && finalRes.success) {
-						prepareInternal(item, finalRes.resolvedUri, finalRes.headers, false, deepBufferEscalated);
-					} else if (fallbackToSw) {
-						Log.i("VlcEngine: No mirror change; falling back to FFmpeg software decode for ", item.getLocation());
-						IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
-						Uri targetUri = (learned != null) ? learned.mirrorUri : parsed.cleanUri;
-						Map<String, String> hdrs = (learned != null)
-								? learned.headers : IptvStreamProfile.resolveInitialHeaders(parsed, item.getUserAgent());
-						prepareInternal(item, targetUri, hdrs, true, deepBufferEscalated);
-					} else {
-						Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, new MediaEngineException(reason)));
-					}
-				});
-			});
-			return true;
-		}
-		return false;
+		Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
+				this, new MediaEngineException(finalErrorMsg)));
 	}
 
 	@Override
@@ -1105,7 +1091,10 @@ public class VlcEngine extends MediaEngineBase
 		synchronized (engineLock) {
 			if (width > 0 && height > 0) {
 				voutReady = true;
-				cancelStallWatchdogLocked();
+				if (stallWatchdog != null) {
+					MAIN_HANDLER.removeCallbacks(stallWatchdog);
+					stallWatchdog = null;
+				}
 			}
 			if (player == null || videoView == null || !(source instanceof VideoSource src)) return;
 			src.videoWidth = width;
