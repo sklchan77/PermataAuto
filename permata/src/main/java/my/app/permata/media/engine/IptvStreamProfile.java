@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.util.Base64;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -35,6 +36,7 @@ import my.app.permata.PermataApplication;
 import my.app.permata.media.lib.MediaLib.BrowsableItem;
 import my.app.permata.media.lib.MediaLib.Item;
 import my.app.permata.media.lib.MediaLib.PlayableItem;
+import my.app.permata.media.lib.StreamHealthChecker;
 import my.app.utils.function.Supplier;
 import my.app.utils.log.Log;
 import my.app.utils.net.http.HttpFileDownloader;
@@ -137,20 +139,55 @@ public final class IptvStreamProfile {
 	private static final ConcurrentHashMap<String, Long> RECENT_EXHAUSTED_PROBES = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, Long> RECENT_UNREACHABLE_HOSTS = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, Map<String, String>> EXPLICIT_URL_HEADERS = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, DrmConfig> EXPLICIT_URL_DRM = new ConcurrentHashMap<>();
 
 	private IptvStreamProfile() {
+	}
+
+	public enum DrmScheme {
+		CLEARKEY,
+		WIDEVINE,
+		PLAYREADY
+	}
+
+	/**
+	 * Normalized DRM configuration extracted from M3U {@code #KODIPROP} tags or inline
+	 * pipe parameters ({@code |license_type=clearkey&license_key=KID:KEY} or Widevine license URL).
+	 */
+	public static final class DrmConfig {
+		@NonNull public final DrmScheme scheme;
+		@Nullable public final String licenseUrl;
+		@Nullable public final String clearKeyJson;
+		@NonNull public final Map<String, String> licenseHeaders;
+
+		public DrmConfig(@NonNull DrmScheme scheme,
+						 @Nullable String licenseUrl,
+						 @Nullable String clearKeyJson,
+						 @NonNull Map<String, String> licenseHeaders) {
+			this.scheme = scheme;
+			this.licenseUrl = licenseUrl;
+			this.clearKeyJson = clearKeyJson;
+			this.licenseHeaders = licenseHeaders;
+		}
+
+		public boolean isInlineClearKey() {
+			return scheme == DrmScheme.CLEARKEY && clearKeyJson != null && !clearKeyJson.isEmpty();
+		}
 	}
 
 	public static final class ParsedRequest {
 		@NonNull public final Uri cleanUri;
 		@NonNull public final String cleanUrl;
 		@NonNull public final Map<String, String> explicitHeaders;
+		@Nullable public final DrmConfig drmConfig;
 
 		ParsedRequest(@NonNull Uri cleanUri, @NonNull String cleanUrl,
-					  @NonNull Map<String, String> explicitHeaders) {
+					  @NonNull Map<String, String> explicitHeaders,
+					  @Nullable DrmConfig drmConfig) {
 			this.cleanUri = cleanUri;
 			this.cleanUrl = cleanUrl;
 			this.explicitHeaders = explicitHeaders;
+			this.drmConfig = drmConfig;
 		}
 	}
 
@@ -283,17 +320,165 @@ public final class IptvStreamProfile {
 		return parse(rawUri.toString());
 	}
 
+	public static void registerDrmConfig(@NonNull String rawOrCleanUrl, @Nullable DrmConfig drm) {
+		if (drm == null) return;
+		String clean = stripPipeHeaders(rawOrCleanUrl);
+		if (clean.isEmpty()) return;
+		if (EXPLICIT_URL_DRM.size() >= MAX_EXPLICIT_URL_ENTRIES) {
+			EXPLICIT_URL_DRM.clear();
+		}
+		EXPLICIT_URL_DRM.put(clean, drm);
+	}
+
+	/**
+	 * Parses a {@code #KODIPROP:key=value} directive line from an M3U playlist into a property map.
+	 * Call {@link #buildDrmConfigFromProps(Map, Map)} and {@link #registerDrmConfig(String, DrmConfig)}
+	 * when the channel URL line is reached.
+	 */
+	public static void parseKodiPropLine(@Nullable String line, @NonNull Map<String, String> propsOut) {
+		if (line == null) return;
+		String t = line.trim();
+		if (!t.regionMatches(true, 0, "#KODIPROP:", 0, 10)) return;
+		String body = t.substring(10).trim();
+		int eq = body.indexOf('=');
+		if (eq <= 0) return;
+		String k = body.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+		String v = body.substring(eq + 1).trim();
+		if (!k.isEmpty() && !v.isEmpty()) {
+			propsOut.put(k, v);
+		}
+	}
+
+	@Nullable
+	public static DrmConfig buildDrmConfigFromProps(@Nullable Map<String, String> kodiProps,
+													@Nullable Map<String, String> extraHeaders) {
+		if (kodiProps == null || kodiProps.isEmpty()) return null;
+		String rawScheme = firstNonEmpty(kodiProps,
+				"inputstream.adaptive.license_type", "license_type", "drm_scheme", "drmscheme");
+		String rawKey = firstNonEmpty(kodiProps,
+				"inputstream.adaptive.license_key", "license_key", "drm_license_url", "drm_license_key", "clearkey");
+		if (rawKey == null || rawKey.isEmpty()) return null;
+
+		DrmScheme scheme = parseDrmScheme(rawScheme, rawKey);
+		if (scheme == null) return null;
+
+		Map<String, String> licHeaders = new LinkedHashMap<>();
+		if (extraHeaders != null && !extraHeaders.isEmpty()) {
+			licHeaders.putAll(extraHeaders);
+		}
+		String licSpec = rawKey.trim();
+		if (scheme == DrmScheme.CLEARKEY) {
+			if (licSpec.toLowerCase(Locale.ROOT).startsWith("http://")
+					|| licSpec.toLowerCase(Locale.ROOT).startsWith("https://")) {
+				String[] split = splitLicenseUrlAndHeaders(licSpec, licHeaders);
+				return new DrmConfig(DrmScheme.CLEARKEY, split[0], null, Collections.unmodifiableMap(licHeaders));
+			}
+			String jwk = buildClearKeyJwkJson(licSpec);
+			if (jwk != null) {
+				return new DrmConfig(DrmScheme.CLEARKEY, null, jwk, Collections.unmodifiableMap(licHeaders));
+			}
+			return null;
+		}
+		String[] split = splitLicenseUrlAndHeaders(licSpec, licHeaders);
+		if (split[0].isEmpty()) return null;
+		return new DrmConfig(scheme, split[0], null, Collections.unmodifiableMap(licHeaders));
+	}
+
+	@Nullable
+	private static DrmScheme parseDrmScheme(@Nullable String rawScheme, @NonNull String rawKey) {
+		if (rawScheme != null) {
+			String s = rawScheme.toLowerCase(Locale.ROOT).trim();
+			if (s.contains("clearkey") || s.equals("ck") || s.contains("e2719d58")) return DrmScheme.CLEARKEY;
+			if (s.contains("widevine") || s.equals("wv") || s.contains("edef8ba9")) return DrmScheme.WIDEVINE;
+			if (s.contains("playready") || s.equals("pr") || s.contains("9a04f079")) return DrmScheme.PLAYREADY;
+		}
+		// Auto-detect ClearKey from inline hex KID:KEY or JWK JSON
+		String trimmedKey = rawKey.trim();
+		if (trimmedKey.startsWith("{") || (trimmedKey.contains(":") && !trimmedKey.contains("://"))) {
+			return DrmScheme.CLEARKEY;
+		}
+		return null;
+	}
+
+	@NonNull
+	private static String[] splitLicenseUrlAndHeaders(@NonNull String spec, @NonNull Map<String, String> outHeaders) {
+		// Kodi format: https://license.url|Header1=Val1&Header2=Val2|R{SSM}|
+		int pipe = spec.indexOf('|');
+		if (pipe < 0) return new String[]{spec.trim()};
+		String url = spec.substring(0, pipe).trim();
+		String rest = spec.substring(pipe + 1);
+		int nextPipe = rest.indexOf('|');
+		String hdrPart = (nextPipe >= 0) ? rest.substring(0, nextPipe).trim() : rest.trim();
+		if (!hdrPart.isEmpty()) {
+			parseHeaderQueryString(hdrPart, outHeaders);
+		}
+		return new String[]{url};
+	}
+
+	@Nullable
+	private static String buildClearKeyJwkJson(@NonNull String keySpec) {
+		String t = keySpec.trim();
+		if (t.startsWith("{") && t.contains("\"keys\"")) {
+			return t;
+		}
+		// Support "hexKid:hexKey" or comma-separated "kid1:key1,kid2:key2"
+		StringBuilder sb = new StringBuilder(128);
+		sb.append("{\"keys\":[");
+		int count = 0;
+		for (String pair : t.split(",")) {
+			int colon = pair.indexOf(':');
+			if (colon <= 0) continue;
+			String kidStr = pair.substring(0, colon).trim().replace("-", "");
+			String keyStr = pair.substring(colon + 1).trim().replace("-", "");
+			byte[] kidBytes = hexToBytes(kidStr);
+			byte[] keyBytes = hexToBytes(keyStr);
+			if (kidBytes == null || keyBytes == null || kidBytes.length == 0 || keyBytes.length == 0) continue;
+			String kidB64 = Base64.encodeToString(kidBytes, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+			String keyB64 = Base64.encodeToString(keyBytes, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+			if (count > 0) sb.append(',');
+			sb.append("{\"kty\":\"oct\",\"k\":\"").append(keyB64)
+					.append("\",\"kid\":\"").append(kidB64).append("\"}");
+			count++;
+		}
+		sb.append("],\"type\":\"temporary\"}");
+		return (count > 0) ? sb.toString() : null;
+	}
+
+	@Nullable
+	private static byte[] hexToBytes(@NonNull String hex) {
+		int len = hex.length();
+		if (len == 0 || (len & 1) != 0) return null;
+		byte[] out = new byte[len / 2];
+		for (int i = 0; i < len; i += 2) {
+			int hi = Character.digit(hex.charAt(i), 16);
+			int lo = Character.digit(hex.charAt(i + 1), 16);
+			if (hi < 0 || lo < 0) return null;
+			out[i / 2] = (byte) ((hi << 4) + lo);
+		}
+		return out;
+	}
+
+	@Nullable
+	private static String firstNonEmpty(@NonNull Map<String, String> map, @NonNull String... keys) {
+		for (String k : keys) {
+			String v = map.get(k);
+			if (v != null && !v.trim().isEmpty()) return v.trim();
+		}
+		return null;
+	}
+
 	@NonNull
 	public static ParsedRequest parse(@NonNull String rawUrl) {
 		String trimmed = rawUrl.trim();
 		Map<String, String> headers = new LinkedHashMap<>();
+		Map<String, String> drmProps = new LinkedHashMap<>();
 		String clean = trimmed;
 
 		int pipe = trimmed.indexOf('|');
 		if (pipe > 0) {
 			clean = trimmed.substring(0, pipe).trim();
 			String headerPart = trimmed.substring(pipe + 1).trim();
-			parseHeaderQueryString(headerPart, headers);
+			parsePipeParams(headerPart, headers, drmProps);
 		}
 
 		Map<String, String> registered = EXPLICIT_URL_HEADERS.get(clean);
@@ -305,7 +490,37 @@ public final class IptvStreamProfile {
 			}
 		}
 
-		return new ParsedRequest(Uri.parse(clean), clean, headers);
+		DrmConfig drm = !drmProps.isEmpty()
+				? buildDrmConfigFromProps(drmProps, headers)
+				: EXPLICIT_URL_DRM.get(clean);
+
+		return new ParsedRequest(Uri.parse(clean), clean, headers, drm);
+	}
+
+	private static void parsePipeParams(@Nullable String headerStr,
+										@NonNull Map<String, String> headersOut,
+										@NonNull Map<String, String> drmOut) {
+		if (headerStr == null || headerStr.isEmpty()) return;
+		String[] pairs = headerStr.split("&");
+		for (String pair : pairs) {
+			int eq = pair.indexOf('=');
+			if (eq <= 0) continue;
+			String rawKey = urlDecodeSafe(pair.substring(0, eq).trim());
+			String rawVal = urlDecodeSafe(pair.substring(eq + 1).trim());
+			String lowKey = rawKey.toLowerCase(Locale.ROOT);
+			if (lowKey.equals("license_type") || lowKey.equals("license_key")
+					|| lowKey.equals("drm_scheme") || lowKey.equals("drmscheme")
+					|| lowKey.equals("drm_license_url") || lowKey.equals("drm_license_key")
+					|| lowKey.equals("clearkey")
+					|| lowKey.startsWith("inputstream.adaptive.license_")) {
+				if (!rawVal.isEmpty()) drmOut.put(lowKey, rawVal);
+				continue;
+			}
+			String key = canonicalHeaderName(rawKey);
+			if (!key.isEmpty() && !rawVal.isEmpty()) {
+				headersOut.put(key, rawVal);
+			}
+		}
 	}
 
 	public static void parseHeaderQueryString(@Nullable String headerStr,
@@ -983,10 +1198,11 @@ public final class IptvStreamProfile {
 		final boolean isRoundRobinRelay = isKnownMultiIspRelay(req.cleanUri);
 
 		// Phase 1 (Zero-Flood Priority):
-		// 1a. First test any direct persisted healthy edge-pool candidates (1 request each, <300ms!).
+		// 1a. First test any direct persisted healthy edge-pool OR Link-Checker verified LIVE mirrors!
 		int startIdx = 0;
 		while (startIdx < candidates.size()
-				&& candidates.get(startIdx).sourceTag.startsWith("edge-pool:")
+				&& (candidates.get(startIdx).sourceTag.startsWith("edge-pool:")
+						|| "health-live".equals(candidates.get(startIdx).sourceTag))
 				&& SystemClock.elapsedRealtime() < deadlineMs) {
 			MirrorCandidate edgeCand = candidates.get(startIdx);
 			startIdx++;
@@ -1203,30 +1419,32 @@ public final class IptvStreamProfile {
 			}
 		}
 
-		// 2. Prioritize CROSS-HOST mirrors (different CDN/server from failing URL) BEFORE
-		//    same-host siblings so 10 same-host isp=* entries never crowd out global mirrors!
-		if (siblingMirrorUrls != null) {
+		// 2. Phoenix v7 Link-Checker-Guided Mirror Intelligence:
+		//    Consult StreamHealthChecker's O(1) RAM cache to rank verified LIVE mirrors first,
+		//    then cross-host unknown mirrors, then same-host siblings, and demote DEAD_CONFIRMED!
+		if (siblingMirrorUrls != null && !siblingMirrorUrls.isEmpty()) {
 			String origHost = hostKey(req.cleanUri);
-			List<String> sameHostSibs = new ArrayList<>();
+			StreamHealthChecker checker = StreamHealthChecker.getInstance();
+			List<String> rankedSibs = new ArrayList<>(siblingMirrorUrls.size());
 			for (String sib : siblingMirrorUrls) {
-				if (sib == null || sib.isEmpty()) continue;
-				String cleanSib = parse(sib).cleanUrl;
-				String sibHost = hostKey(Uri.parse(cleanSib));
-				if (origHost != null && origHost.equals(sibHost)) {
-					sameHostSibs.add(cleanSib);
-				} else if (seen.add(cleanSib)) {
-					out.add(new MirrorCandidate(cleanSib, "cross-host", null, null));
-					if (out.size() >= MAX_MIRROR_CANDIDATES) return out;
-				}
+				if (sib != null && !sib.isEmpty()) rankedSibs.add(parse(sib).cleanUrl);
 			}
-			for (String cleanSib : sameHostSibs) {
-				if (seen.add(cleanSib)) {
-					String[] kv = findMultiNodeQueryParam(cleanSib);
-					out.add(new MirrorCandidate(cleanSib, "sibling",
-							(kv != null) ? kv[0] : null,
-							(kv != null) ? kv[1] : null));
-					if (out.size() >= MAX_MIRROR_CANDIDATES) return out;
-				}
+			rankedSibs.sort((a, b) -> Integer.compare(
+					computeMirrorPriorityScore(a, origHost, checker),
+					computeMirrorPriorityScore(b, origHost, checker)));
+			for (String cleanSib : rankedSibs) {
+				if (!seen.add(cleanSib)) continue;
+				String sibHost = hostKey(Uri.parse(cleanSib));
+				boolean crossHost = (origHost == null || !origHost.equals(sibHost));
+				StreamHealthChecker.ProbeResult pr = checker.getCached(cleanSib);
+				boolean verifiedLive = (pr != null && checker.isCacheFresh(pr)
+						&& (pr.status == StreamHealthChecker.Status.LIVE || pr.status == StreamHealthChecker.Status.CONGESTED));
+				String tag = verifiedLive ? "health-live" : (crossHost ? "cross-host" : "sibling");
+				String[] kv = findMultiNodeQueryParam(cleanSib);
+				out.add(new MirrorCandidate(cleanSib, tag,
+						(kv != null) ? kv[0] : null,
+						(kv != null) ? kv[1] : null));
+				if (out.size() >= MAX_MIRROR_CANDIDATES) return out;
 			}
 		}
 
@@ -1279,6 +1497,27 @@ public final class IptvStreamProfile {
 		}
 
 		return out;
+	}
+
+	private static int computeMirrorPriorityScore(@NonNull String cleanUrl,
+												  @Nullable String origHost,
+												  @NonNull StreamHealthChecker checker) {
+		String candHost = hostKey(Uri.parse(cleanUrl));
+		boolean crossHost = (origHost == null || !origHost.equals(candHost));
+		StreamHealthChecker.ProbeResult pr = checker.getCached(cleanUrl);
+		if (pr != null && checker.isCacheFresh(pr)) {
+			if (pr.status == StreamHealthChecker.Status.LIVE) {
+				return Math.min(900, Math.max(0, pr.latencyMs)); // Tier 0: 0..900 (lowest latency wins)
+			}
+			if (pr.status == StreamHealthChecker.Status.CONGESTED) {
+				return 1000 + Math.min(900, Math.max(0, pr.latencyMs)); // Tier 1: playable slow
+			}
+			if (pr.status == StreamHealthChecker.Status.DEAD_CONFIRMED
+					|| pr.status == StreamHealthChecker.Status.GEO_BLOCKED) {
+				return 5000 + (crossHost ? 0 : 500); // Tier 4: demote known-dead/blocked mirrors
+			}
+		}
+		return crossHost ? 2000 : 3000; // Tier 2: cross-host unknown, Tier 3: same-host unknown
 	}
 
 	private static boolean isKnownMultiIspRelay(@NonNull Uri uri) {
