@@ -111,6 +111,8 @@ import my.app.permata.BuildConfig;
 import my.app.permata.PermataApplication;
 import my.app.permata.R;
 import my.app.permata.media.engine.AudioEffects;
+import my.app.permata.media.engine.IptvStreamProfile;
+import my.app.permata.media.engine.LocalStreamHealerProxy;
 import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.engine.MediaEngineManager;
 import my.app.permata.media.engine.MediaEngineProvider;
@@ -211,8 +213,11 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private String lastRetriedStreamId;
 	private int streamRetryCount;
 	private long streamPlayStartMs;
+	private static final long NEXT_CHANNEL_PREWARM_DELAY_MS = 8_000L;
 	@Nullable
 	private Runnable pendingStreamRetry;
+	@Nullable
+	private Runnable pendingNextChannelPrewarm;
 
 	public MediaSessionCallback(PermataMediaService service, MediaSessionCompat session,
 															MediaLib lib,
@@ -338,8 +343,42 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		}
 	}
 
+	private void cancelPendingNextChannelPrewarm() {
+		if (pendingNextChannelPrewarm != null) {
+			handler.removeCallbacks(pendingNextChannelPrewarm);
+			pendingNextChannelPrewarm = null;
+		}
+	}
+
+	private void scheduleNextChannelPrewarm(@NonNull MediaEngine activeEng) {
+		cancelPendingNextChannelPrewarm();
+		PlayableItem cur = activeEng.getSource();
+		if (cur == null || !cur.isStream()) return;
+		Runnable task = new Runnable() {
+			@Override
+			public void run() {
+				if (pendingNextChannelPrewarm != this || engine != activeEng || !isPlaying()) return;
+				pendingNextChannelPrewarm = null;
+				PlayableItem currentNow = activeEng.getSource();
+				if (currentNow == null || !currentNow.isStream()) return;
+				getNextPlayable(currentNow).main().onSuccess(next -> {
+					if (engine != activeEng || !isPlaying() || next == null || next.equals(currentNow)) return;
+					if (!next.isStream() || next.getLocation() == null) return;
+					Uri nextUri = IptvStreamProfile.parse(next.getLocation()).cleanUri;
+					if (!IptvStreamProfile.isHttpScheme(nextUri)) return;
+					List<String> nextSibs = IptvStreamProfile.collectSiblingMirrors(next);
+					LocalStreamHealerProxy.getInstance().preWarmChannel(
+							next.getLocation().toString(), next.getName(), next.getUserAgent(), nextSibs);
+				});
+			}
+		};
+		pendingNextChannelPrewarm = task;
+		handler.postDelayed(task, NEXT_CHANNEL_PREWARM_DELAY_MS);
+	}
+
 	private void resetStreamRetryState() {
 		cancelPendingStreamRetry();
+		cancelPendingNextChannelPrewarm();
 		lastRetriedStreamId = null;
 		streamRetryCount = 0;
 		streamPlayStartMs = 0L;
@@ -853,6 +892,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onPause() {
+		cancelPendingNextChannelPrewarm();
 		PlayableItem i;
 		MediaEngine eng = getEngine();
 		if ((eng == null) || ((i = eng.getSource()) == null)) return;
@@ -915,6 +955,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 			return completedVoid();
 		}
 
+		cancelPendingNextChannelPrewarm();
+		LocalStreamHealerProxy.getInstance().clearPrewarmStandby();
 		playOnAudioFocus = false;
 		isMuted = false;
 		stopTimer();
@@ -1287,6 +1329,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	public void onEngineStarted(MediaEngine engine) {
 		if (this.engine != engine) return;
 		streamPlayStartMs = SystemClock.elapsedRealtime();
+		scheduleNextChannelPrewarm(engine);
 		engine.getPosition().and(engine.getSpeed()).main()
 				.onSuccess(h -> setPlayingState(engine, true, h.value1, h.value2));
 	}
