@@ -468,8 +468,15 @@ public final class StreamHealthChecker {
 			return buildPlayableResult(a1, false);
 		}
 
-		// Step 2: DRM-protected -> immediately ORANGE
+		// Step 2: DRM-protected -> if stream carries valid #KODIPROP / inline ClearKey/Widevine keys,
+		// report LIVE (DRM Ready) instead of ORANGE blocked!
 		if (a1.kind == OutcomeKind.DRM_PROTECTED) {
+			if (parsed.drmConfig != null) {
+				String drmTag = (parsed.drmConfig.scheme == IptvStreamProfile.DrmScheme.CLEARKEY)
+						? "ClearKey" : ((parsed.drmConfig.scheme == IptvStreamProfile.DrmScheme.WIDEVINE) ? "Widevine" : "DRM");
+				Status st = (a1.latencyMs >= SLOW_LATENCY_THRESHOLD_MS) ? Status.CONGESTED : Status.LIVE;
+				return new ProbeResult(st, a1.httpCode, a1.latencyMs, 0, drmTag, System.currentTimeMillis());
+			}
 			return new ProbeResult(Status.GEO_BLOCKED, a1.httpCode, a1.latencyMs, 0,
 					a1.reason, System.currentTimeMillis());
 		}
