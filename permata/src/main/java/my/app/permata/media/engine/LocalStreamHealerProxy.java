@@ -37,6 +37,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,8 +75,10 @@ public final class LocalStreamHealerProxy {
 	private static final int MAX_REDIRECTS = 6;
 	private static final int MAX_MANIFEST_BYTES = 512 * 1024;
 	private static final int MAX_PREFETCH_SEGMENT_BYTES = 4 * 1024 * 1024;
-	private static final long MAX_CACHE_TOTAL_BYTES = 16L * 1024L * 1024L;
-	private static final long SEGMENT_CACHE_TTL_MS = 45_000L;
+	private static final long MAX_CACHE_TOTAL_BYTES = 24L * 1024L * 1024L;
+	private static final long SEGMENT_CACHE_TTL_MS = 60_000L;
+	private static final long FRESH_PLAYLIST_SERVE_WINDOW_MS = 2200L;
+	private static final long POLLER_IDLE_STOP_MS = 22_000L;
 	private static final long SESSION_IDLE_TTL_MS = 10L * 60_000L;
 	private static final int MAX_ACTIVE_SESSIONS = 8;
 	private static final int MAX_URLS_PER_SESSION = 512;
@@ -82,6 +86,7 @@ public final class LocalStreamHealerProxy {
 	private static final Pattern QUOTED_URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
 	private static final Pattern CODECS_ATTR = Pattern.compile("(?:^|,)\\s*CODECS=\"[^\"]*\"");
 	private static final Pattern CC_ATTR = Pattern.compile("(?:^|,)\\s*CLOSED-CAPTIONS=(?:\"[^\"]*\"|[^,\\s]+)");
+	private static final Pattern TARGET_DURATION_TAG = Pattern.compile("#EXT-X-TARGETDURATION:(\\d+)");
 
 	private final Object serverLock = new Object();
 	@Nullable private ServerSocket serverSocket;
@@ -96,18 +101,26 @@ public final class LocalStreamHealerProxy {
 	private final LinkedHashMap<String, CachedPayload> segmentCache = new LinkedHashMap<>(32, 0.75f, true);
 	private long totalCachedBytes = 0L;
 
+	// Non-blocking rejection (AbortPolicy caught in acceptLoop) prevents acceptThread deadlock under load
 	private final ExecutorService requestPool = new ThreadPoolExecutor(
-			2, 20, 30L, TimeUnit.SECONDS,
-			new LinkedBlockingQueue<>(64),
+			4, 32, 30L, TimeUnit.SECONDS,
+			new LinkedBlockingQueue<>(96),
 			r -> {
 				Thread t = new Thread(r, "Permata-HealerReq");
 				t.setDaemon(true);
 				return t;
 			},
-			new ThreadPoolExecutor.CallerRunsPolicy());
+			new ThreadPoolExecutor.AbortPolicy());
 
-	private final ExecutorService prefetchPool = Executors.newFixedThreadPool(3, r -> {
+	private final ExecutorService prefetchPool = Executors.newFixedThreadPool(4, r -> {
 		Thread t = new Thread(r, "Permata-HealerPrefetch");
+		t.setDaemon(true);
+		t.setPriority(Thread.NORM_PRIORITY - 1);
+		return t;
+	});
+
+	private final ScheduledExecutorService pollerScheduler = Executors.newScheduledThreadPool(2, r -> {
+		Thread t = new Thread(r, "Permata-HealerPoller");
 		t.setDaemon(true);
 		t.setPriority(Thread.NORM_PRIORITY - 1);
 		return t;
@@ -131,16 +144,23 @@ public final class LocalStreamHealerProxy {
 		public final boolean sanitizeManifest;
 		public final boolean enablePrefetch;
 
+		final Object healLock = new Object();
 		volatile String activeMasterUrl;
 		@NonNull volatile Map<String, String> activeHeaders;
 		volatile int activeProfileIndex;
 		volatile long lastHealUptimeMs;
+		volatile boolean lastHealSucceeded;
+		volatile boolean dohTried;
+		volatile boolean mirrorHealTried;
 		volatile boolean httpFallbackTried;
 		volatile boolean upstreamDead;
 		final ConcurrentHashMap<String, String> hostPinnedIp = new ConcurrentHashMap<>();
+		final java.util.Set<String> failedPinnedIps = Collections.synchronizedSet(new java.util.HashSet<>());
+		@Nullable volatile String activeMediaPlaylistUrl;
 		@Nullable volatile byte[] lastGoodMediaPlaylist;
 		volatile long lastGoodPlaylistUptimeMs;
 		volatile int consecutivePlaylistCushions;
+		@Nullable volatile ScheduledFuture<?> pollerFuture;
 		@Nullable volatile String lastError;
 		volatile long lastAccessMs;
 		volatile boolean closed;
@@ -152,6 +172,7 @@ public final class LocalStreamHealerProxy {
 		final LinkedHashMap<String, String> urlToId = new LinkedHashMap<>(64, 0.75f, true);
 
 		ProxySession(@NonNull String id, @NonNull Uri proxyUri, @NonNull String originalUrl,
+					 @NonNull String initialUpstreamUrl,
 					 @Nullable String channelName,
 					 @Nullable String itemUserAgent, @NonNull Map<String, String> initialHeaders,
 					 int initialProfile, @NonNull List<String> siblingMirrors,
@@ -160,7 +181,7 @@ public final class LocalStreamHealerProxy {
 			this.proxyUri = proxyUri;
 			this.originalUrl = originalUrl;
 			this.channelName = channelName;
-			this.activeMasterUrl = originalUrl;
+			this.activeMasterUrl = initialUpstreamUrl;
 			this.itemUserAgent = itemUserAgent;
 			this.activeHeaders = new LinkedHashMap<>(initialHeaders);
 			this.activeProfileIndex = initialProfile;
@@ -253,14 +274,19 @@ public final class LocalStreamHealerProxy {
 
 	private void acceptLoop(@NonNull ServerSocket ss) {
 		while (running && !ss.isClosed()) {
+			Socket client = null;
 			try {
-				Socket client = ss.accept();
+				client = ss.accept();
 				client.setSoTimeout(15_000);
 				client.setTcpNoDelay(true);
-				requestPool.execute(() -> handleClient(client));
+				final Socket accepted = client;
+				requestPool.execute(() -> handleClient(accepted));
 			} catch (Throwable ex) {
+				if (client != null) {
+					try { client.close(); } catch (Throwable ignored) {}
+				}
 				if (running && !ss.isClosed()) {
-					Log.w("[PHOENIX_PROXY] Accept error: ", ex.getMessage());
+					Log.w("[PHOENIX_PROXY] Accept/dispatch error: ", ex.getMessage());
 				}
 			}
 		}
@@ -276,19 +302,41 @@ public final class LocalStreamHealerProxy {
 			@NonNull List<String> siblingMirrors,
 			boolean sanitizeManifest,
 			boolean enablePrefetch) {
+		return createSession(rawOrCleanUrl, rawOrCleanUrl, null, channelName, itemUserAgent,
+				initialHeaders, initialProfile, siblingMirrors, sanitizeManifest, enablePrefetch);
+	}
+
+	@Nullable
+	public ProxySession createSession(
+			@NonNull String canonicalOriginUrl,
+			@NonNull String initialUpstreamUrl,
+			@Nullable String forcedMimeHint,
+			@Nullable String channelName,
+			@Nullable String itemUserAgent,
+			@NonNull Map<String, String> initialHeaders,
+			int initialProfile,
+			@NonNull List<String> siblingMirrors,
+			boolean sanitizeManifest,
+			boolean enablePrefetch) {
 		if (!ensureStarted()) return null;
 
 		pruneIdleSessions();
 
-		String cleanUrl = IptvStreamProfile.parse(rawOrCleanUrl).cleanUrl;
-		GlobalMirrorResolver.indexLocalChannel(channelName, cleanUrl);
+		String cleanOrigin = IptvStreamProfile.parse(canonicalOriginUrl).cleanUrl;
+		String cleanUpstream = IptvStreamProfile.parse(initialUpstreamUrl).cleanUrl;
+		GlobalMirrorResolver.indexLocalChannel(channelName, cleanOrigin);
 		String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-		String ext = inferCleanExtension(cleanUrl);
+		String ext = inferCleanExtension(cleanUpstream);
+		if (".bin".equals(ext) && IptvStreamProfile.MIME_HLS.equals(forcedMimeHint)) {
+			ext = ".m3u8";
+		} else if (".bin".equals(ext) && IptvStreamProfile.MIME_DASH.equals(forcedMimeHint)) {
+			ext = ".mpd";
+		}
 		Uri proxyUri = Uri.parse("http://127.0.0.1:" + port + "/s/" + id + "/master" + ext);
 
 		ProxySession session = new ProxySession(
-				id, proxyUri, cleanUrl, channelName, itemUserAgent, initialHeaders, initialProfile,
-				siblingMirrors, sanitizeManifest, enablePrefetch);
+				id, proxyUri, cleanOrigin, cleanUpstream, channelName, itemUserAgent, initialHeaders,
+				initialProfile, siblingMirrors, sanitizeManifest, enablePrefetch);
 		sessions.put(id, session);
 		return session;
 	}
@@ -296,6 +344,9 @@ public final class LocalStreamHealerProxy {
 	public void closeSession(@Nullable ProxySession session) {
 		if (session == null) return;
 		session.closed = true;
+		ScheduledFuture<?> pf = session.pollerFuture;
+		session.pollerFuture = null;
+		if (pf != null) pf.cancel(false);
 		sessions.remove(session.id);
 	}
 
@@ -304,22 +355,20 @@ public final class LocalStreamHealerProxy {
 		for (Map.Entry<String, ProxySession> e : sessions.entrySet()) {
 			ProxySession s = e.getValue();
 			if (s.closed || (now - s.lastAccessMs) > SESSION_IDLE_TTL_MS) {
-				s.closed = true;
-				sessions.remove(e.getKey());
+				closeSession(s);
 			}
 		}
 		if (sessions.size() >= MAX_ACTIVE_SESSIONS) {
-			String oldestKey = null;
+			ProxySession oldest = null;
 			long oldestTs = Long.MAX_VALUE;
 			for (Map.Entry<String, ProxySession> e : sessions.entrySet()) {
 				if (e.getValue().lastAccessMs < oldestTs) {
 					oldestTs = e.getValue().lastAccessMs;
-					oldestKey = e.getKey();
+					oldest = e.getValue();
 				}
 			}
-			if (oldestKey != null) {
-				ProxySession removed = sessions.remove(oldestKey);
-				if (removed != null) removed.closed = true;
+			if (oldest != null) {
+				closeSession(oldest);
 			}
 		}
 	}
@@ -419,7 +468,19 @@ public final class LocalStreamHealerProxy {
 			@Nullable String rangeHeader,
 			@NonNull OutputStream out) throws IOException {
 
-		// Fast path: check RAM prefetch cache or in-flight prefetch future for non-master segments
+		// Fast path A: if our proactive background poller just refreshed this live media playlist
+		// within the last 2.2s, serve it from localhost RAM in <1ms so VLC/Exo never blocks on RTT!
+		if (!isMaster && session.enablePrefetch && looksLikePlaylistUrl(upstreamUrl)
+				&& upstreamUrl.equals(session.activeMediaPlaylistUrl)) {
+			byte[] freshPlaylist = session.lastGoodMediaPlaylist;
+			long ageMs = SystemClock.elapsedRealtime() - session.lastGoodPlaylistUptimeMs;
+			if (freshPlaylist != null && ageMs >= 0L && ageMs <= FRESH_PLAYLIST_SERVE_WINDOW_MS) {
+				writeBufferedResponse(out, freshPlaylist, "application/vnd.apple.mpegurl", rangeHeader, headOnly);
+				return;
+			}
+		}
+
+		// Fast path B: check RAM prefetch cache or in-flight prefetch future for media segments
 		if (!isMaster && session.enablePrefetch && !looksLikePlaylistUrl(upstreamUrl)) {
 			CachedPayload hit = getCachedSegment(upstreamUrl);
 			if (hit != null) {
@@ -429,7 +490,7 @@ public final class LocalStreamHealerProxy {
 			CompletableFuture<CachedPayload> inflight = inFlightPrefetches.get(upstreamUrl);
 			if (inflight != null) {
 				try {
-					CachedPayload joined = inflight.get(5500, TimeUnit.MILLISECONDS);
+					CachedPayload joined = inflight.get(9500, TimeUnit.MILLISECONDS);
 					if (joined != null && joined.data.length > 0) {
 						writeBufferedResponse(out, joined.data, joined.contentType, rangeHeader, headOnly);
 						return;
@@ -439,9 +500,10 @@ public final class LocalStreamHealerProxy {
 			}
 		}
 
-		// Try up to 2 attempts (attempt 0 normal, attempt 1 after inline healing if needed)
+		// Multi-stage self-healing loop (up to 4 distinct bounded stages: Primary -> DoH -> Mirrors -> HTTP fallback)
 		String targetUrl = upstreamUrl;
-		for (int healAttempt = 0; healAttempt < 2; healAttempt++) {
+		boolean healedToChildExpected = false;
+		for (int healAttempt = 0; healAttempt < 4; healAttempt++) {
 			if (session.closed) {
 				sendError(out, 410, "Session Closed");
 				return;
@@ -505,11 +567,24 @@ public final class LocalStreamHealerProxy {
 							return;
 						}
 
+						// If player requested a child media playlist (!isMaster) and healing redirected us
+						// to a MASTER playlist (#EXT-X-STREAM-INF), unwrap 1 level to child media playlist!
+						if (!isMaster && healedToChildExpected && trimmed.contains("#EXT-X-STREAM-INF")) {
+							String firstChild = extractFirstVariantUri(open.finalUrl, trimmed);
+							if (firstChild != null) {
+								healedToChildExpected = false;
+								targetUrl = firstChild;
+								continue;
+							}
+						}
 						byte[] rewritten = rewriteAndSanitizeHls(session, open.finalUrl, trimmed);
 						if (trimmed.contains("#EXTINF") && !trimmed.contains("#EXT-X-ENDLIST")) {
 							session.lastGoodMediaPlaylist = rewritten;
 							session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
 							session.consecutivePlaylistCushions = 0;
+							if (session.enablePrefetch) {
+								ensureLivePlaylistPollerRunning(session, open.finalUrl, trimmed);
+							}
 						}
 						if (isMaster) {
 							Log.i("[PHOENIX_PROXY] Served master HLS (", rewritten.length, "B, sanitized=",
@@ -538,21 +613,29 @@ public final class LocalStreamHealerProxy {
 					out.flush();
 
 					if (!headOnly) {
+						// Cache discrete HLS segments (both known Content-Length AND Transfer-Encoding: chunked)
 						boolean shouldCache = !isMaster && session.enablePrefetch
 								&& code == 200 && rangeHeader == null
-								&& contentLen > 0 && contentLen <= MAX_PREFETCH_SEGMENT_BYTES;
+								&& (contentLen <= MAX_PREFETCH_SEGMENT_BYTES);
 						ByteArrayOutputStream cacheBuf = shouldCache
-								? new ByteArrayOutputStream((int) contentLen) : null;
+								? new ByteArrayOutputStream((contentLen > 0) ? (int) contentLen : 65536) : null;
 						byte[] buf = new byte[32768];
 						try (InputStream in = bin) {
 							int n;
 							while ((n = in.read(buf)) > 0) {
 								out.write(buf, 0, n);
-								if (cacheBuf != null) cacheBuf.write(buf, 0, n);
+								if (cacheBuf != null) {
+									if (cacheBuf.size() + n <= MAX_PREFETCH_SEGMENT_BYTES) {
+										cacheBuf.write(buf, 0, n);
+									} else {
+										cacheBuf = null;
+									}
+								}
 							}
 							out.flush();
 						}
-						if (cacheBuf != null && cacheBuf.size() == contentLen) {
+						if (cacheBuf != null && cacheBuf.size() > 0
+								&& (contentLen < 0 || cacheBuf.size() == contentLen)) {
 							putCachedSegment(upstreamUrl, cacheBuf.toByteArray(), respCt);
 						}
 					} else {
@@ -567,15 +650,19 @@ public final class LocalStreamHealerProxy {
 				}
 
 				// Upstream rejected (401/403/404/410/5xx) -> heal transparently!
-				if (healAttempt == 0 && (code == 401 || code == 403 || code == 406 || code == 451
+				if (healAttempt < 2 && (code == 401 || code == 403 || code == 406 || code == 451
 						|| code == 404 || code == 410 || code >= 500)) {
-					if (isMaster || code == 401 || code == 403) {
+					if (isMaster || code == 401 || code == 403 || (looksLikePlaylistUrl(upstreamUrl) && code == 410)) {
 						if (tryHealSession(session, code, "HTTP " + code)) {
-							targetUrl = (isMaster || looksLikePlaylistUrl(upstreamUrl))
-									? session.activeMasterUrl : upstreamUrl;
+							if (isMaster) {
+								targetUrl = session.activeMasterUrl;
+							} else if (looksLikePlaylistUrl(upstreamUrl)) {
+								targetUrl = session.activeMasterUrl;
+								healedToChildExpected = true;
+							}
 							continue;
 						}
-					} else {
+					} else if (healAttempt == 0) {
 						// Transient segment glitch: brief pause and single retry
 						try { Thread.sleep(200L); } catch (InterruptedException ignored) {
 							Thread.currentThread().interrupt();
@@ -603,17 +690,22 @@ public final class LocalStreamHealerProxy {
 					Log.w("[PHOENIX_PROXY] Upstream IO error (attempt ", healAttempt, ") on ",
 							targetUrl, ": ", ioe.getClass().getSimpleName(), " - ", ioe.getMessage());
 				}
-				if (healAttempt == 0 && !session.closed) {
-					// Step 1: Try DoH alternate IPv4/IPv6 bypass (defeats ISP DNS poisoning & dead single edges)
-					if (isMaster && tryPinAlternateIpViaDoH(session, targetUrl, ioe)) {
+				// Evict any pinned DoH IP that just failed so we never stay stuck on a bad IP!
+				evictFailedPinnedIp(session, targetUrl);
+				if (!session.closed) {
+					// Stage 1: Try DoH alternate IPv4/IPv6 bypass (never blocks Stage 2 or 3!)
+					if (isMaster && !session.dohTried && tryPinAlternateIpViaDoH(session, targetUrl, ioe)) {
 						continue;
 					}
-					// Step 2: Try full mirror healing (siblings + multi-ISP + CloudFront alternates + global iptv-org)
-					if (isMaster && tryHealSession(session, -1, ioe.getClass().getSimpleName())) {
-						targetUrl = session.activeMasterUrl;
-						continue;
+					// Stage 2: Try full mirror healing (edge-pool + siblings + multi-CDN + global iptv-org)
+					if (isMaster && !session.mirrorHealTried) {
+						session.mirrorHealTried = true;
+						if (tryHealSession(session, -1, ioe.getClass().getSimpleName())) {
+							targetUrl = session.activeMasterUrl;
+							continue;
+						}
 					}
-					// Step 3: If HTTPS timed out/TLS failed, try cleartext HTTP fallback before marking dead
+					// Stage 3: If HTTPS timed out/TLS failed, try cleartext HTTP fallback before marking dead
 					if (isMaster && !session.httpFallbackTried
 							&& targetUrl.toLowerCase(Locale.ROOT).startsWith("https://")) {
 						session.httpFallbackTried = true;
@@ -624,7 +716,7 @@ public final class LocalStreamHealerProxy {
 						targetUrl = httpFallback;
 						continue;
 					}
-					if (!isMaster) {
+					if (!isMaster && healAttempt == 0) {
 						try { Thread.sleep(200L); } catch (InterruptedException ignored) {
 							Thread.currentThread().interrupt();
 						}
@@ -652,6 +744,110 @@ public final class LocalStreamHealerProxy {
 		}
 	}
 
+	private void ensureLivePlaylistPollerRunning(@NonNull ProxySession session,
+												 @NonNull String mediaPlaylistUrl,
+												 @NonNull String m3u8Text) {
+		if (session.closed) return;
+		String prev = session.activeMediaPlaylistUrl;
+		if (mediaPlaylistUrl.equals(prev) && session.pollerFuture != null && !session.pollerFuture.isDone()) {
+			return;
+		}
+		synchronized (session) {
+			if (session.closed) return;
+			if (mediaPlaylistUrl.equals(session.activeMediaPlaylistUrl)
+					&& session.pollerFuture != null && !session.pollerFuture.isDone()) {
+				return;
+			}
+			ScheduledFuture<?> old = session.pollerFuture;
+			if (old != null) old.cancel(false);
+			session.activeMediaPlaylistUrl = mediaPlaylistUrl;
+
+			long targetSec = 5L;
+			Matcher m = TARGET_DURATION_TAG.matcher(m3u8Text);
+			if (m.find()) {
+				try { targetSec = Math.max(2L, Math.min(12L, Long.parseLong(m.group(1)))); }
+				catch (NumberFormatException ignored) {}
+			}
+			// Poll at ~half target duration (2.0s–3.5s) so new segments are pre-cached in RAM
+			// BEFORE LibVLC or ExoPlayer even requests the next playlist refresh!
+			long periodMs = Math.max(2000L, Math.min(3500L, (targetSec * 1000L) / 2L));
+			session.pollerFuture = pollerScheduler.scheduleWithFixedDelay(
+					() -> pollLiveMediaPlaylistOnce(session, mediaPlaylistUrl),
+					periodMs, periodMs, TimeUnit.MILLISECONDS);
+		}
+	}
+
+	private void pollLiveMediaPlaylistOnce(@NonNull ProxySession session, @NonNull String mediaPlaylistUrl) {
+		if (session.closed || !mediaPlaylistUrl.equals(session.activeMediaPlaylistUrl)) {
+			ScheduledFuture<?> pf = session.pollerFuture;
+			if (pf != null) pf.cancel(false);
+			return;
+		}
+		// Stop automatically if player paused/stopped for >22s so zero mobile data is wasted
+		if ((SystemClock.elapsedRealtime() - session.lastAccessMs) > POLLER_IDLE_STOP_MS) {
+			ScheduledFuture<?> pf = session.pollerFuture;
+			session.pollerFuture = null;
+			if (pf != null) pf.cancel(false);
+			return;
+		}
+		HttpURLConnection conn = null;
+		try {
+			OpenResult open = openUpstreamConnection(session, mediaPlaylistUrl, null, true);
+			conn = open.conn;
+			int code = open.statusCode;
+			if (code >= 200 && code < 300 && !session.closed) {
+				byte[] body = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
+				String trimmed = stripBom(new String(body, StandardCharsets.UTF_8)).trim();
+				if (trimmed.startsWith("#EXTM3U") && trimmed.contains("#EXTINF")) {
+					byte[] rewritten = rewriteAndSanitizeHls(session, open.finalUrl, trimmed);
+					session.lastGoodMediaPlaylist = rewritten;
+					session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
+					session.consecutivePlaylistCushions = 0;
+				}
+			} else if ((code == 401 || code == 403 || code == 410) && !session.closed) {
+				// Proactive mid-stream expired-token renewal (e.g. 15–30 min Akamai/Tonton/Pluto tokens)
+				conn.disconnect();
+				conn = null;
+				Log.i("[PHOENIX_PROXY] Mid-stream playlist HTTP ", code, "; proactively renewing token/edge...");
+				if (tryHealSession(session, code, "Mid-stream HTTP " + code)) {
+					OpenResult renewed = openUpstreamConnection(session, session.activeMasterUrl, null, true);
+					conn = renewed.conn;
+					if (renewed.statusCode >= 200 && renewed.statusCode < 300) {
+						byte[] body = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
+						String trimmed = stripBom(new String(body, StandardCharsets.UTF_8)).trim();
+						if (trimmed.contains("#EXT-X-STREAM-INF")) {
+							String child = extractFirstVariantUri(renewed.finalUrl, trimmed);
+							if (child != null) {
+								conn.disconnect();
+								conn = null;
+								OpenResult childOpen = openUpstreamConnection(session, child, null, true);
+								conn = childOpen.conn;
+								if (childOpen.statusCode >= 200 && childOpen.statusCode < 300) {
+									byte[] cb = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
+									String ct = stripBom(new String(cb, StandardCharsets.UTF_8)).trim();
+									if (ct.startsWith("#EXTM3U") && ct.contains("#EXTINF")) {
+										session.lastGoodMediaPlaylist = rewriteAndSanitizeHls(session, childOpen.finalUrl, ct);
+										session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
+										session.consecutivePlaylistCushions = 0;
+									}
+								}
+							}
+						} else if (trimmed.startsWith("#EXTM3U") && trimmed.contains("#EXTINF")) {
+							session.lastGoodMediaPlaylist = rewriteAndSanitizeHls(session, renewed.finalUrl, trimmed);
+							session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
+							session.consecutivePlaylistCushions = 0;
+						}
+					}
+				}
+			}
+		} catch (Throwable ignored) {
+		} finally {
+			if (conn != null) {
+				try { conn.disconnect(); } catch (Throwable ignored) {}
+			}
+		}
+	}
+
 	private static boolean tryServeCachedPlaylistCushion(
 			@NonNull ProxySession session,
 			@NonNull OutputStream out,
@@ -670,72 +866,90 @@ public final class LocalStreamHealerProxy {
 		return false;
 	}
 
+	private static void evictFailedPinnedIp(@NonNull ProxySession session, @NonNull String targetUrl) {
+		try {
+			String host = new URL(targetUrl).getHost();
+			if (host == null) return;
+			String removed = session.hostPinnedIp.remove(host.toLowerCase(Locale.ROOT));
+			if (removed != null) session.failedPinnedIps.add(removed);
+		} catch (Throwable ignored) {
+		}
+	}
+
 	private boolean tryPinAlternateIpViaDoH(@NonNull ProxySession session,
 											@NonNull String targetUrl,
 											@NonNull IOException ioe) {
 		try {
 			URL u = new URL(targetUrl);
 			String host = u.getHost();
-			if (host == null || GlobalMirrorResolver.isIpLiteral(host)) return false;
+			if (host == null || GlobalMirrorResolver.isIpLiteral(host)) {
+				session.dohTried = true;
+				return false;
+			}
 			String failedIp = GlobalMirrorResolver.extractFailedIpFromError(ioe);
+			if (failedIp != null) session.failedPinnedIps.add(failedIp);
 			List<String> altIps = GlobalMirrorResolver.resolveAlternateIpsViaDoH(host, failedIp);
-			if (altIps.isEmpty()) return false;
 			for (String altIp : altIps) {
 				if (session.closed) return false;
+				if (session.failedPinnedIps.contains(altIp)) continue;
 				Log.i("[PHOENIX_DOH] Testing DoH alternate IP ", altIp, " for ", host);
 				session.hostPinnedIp.put(host.toLowerCase(Locale.ROOT), altIp);
+				session.dohTried = true;
 				return true;
 			}
+			session.dohTried = true;
 		} catch (Throwable ignored) {
+			session.dohTried = true;
 		}
 		return false;
 	}
 
 	private boolean tryHealSession(@NonNull ProxySession session, int httpCode, @NonNull String reason) {
-		synchronized (session) {
+		// Synchronize on session.healLock so concurrent 403 requests WAIT for Thread 1's heal
+		// and reuse the winning mirror/headers instead of racing and falsely killing the session!
+		synchronized (session.healLock) {
+			if (session.closed) return false;
 			long now = SystemClock.elapsedRealtime();
-			if (session.closed || (session.lastHealUptimeMs > 0L && (now - session.lastHealUptimeMs) < 15_000L)) {
-				return false;
+			if (session.lastHealUptimeMs > 0L && (now - session.lastHealUptimeMs) < 12_000L) {
+				return session.lastHealSucceeded;
 			}
 			session.lastHealUptimeMs = now;
-		}
-		Log.i("[PHOENIX_PROXY] Healing ", session.originalUrl, " after ", reason);
-		IptvStreamProfile.ParsedRequest req = IptvStreamProfile.parse(session.originalUrl);
+			session.lastHealSucceeded = false;
 
-		IptvStreamProfile.NegotiationResult res = null;
-		if ((httpCode == 401 || httpCode == 403 || httpCode == 406 || httpCode == 451)
-				&& !IptvStreamProfile.hasVerifiedHostProfile(req.cleanUri)) {
-			res = IptvStreamProfile.negotiate(req, session.itemUserAgent, session.activeProfileIndex);
-		}
-		if (res == null || !res.success) {
-			// Merge local sibling mirrors + cross-playlist catalog + multi-CDN + global iptv-org directory
-			List<String> combinedMirrors = new ArrayList<>(session.siblingMirrors);
-			List<String> discovered = GlobalMirrorResolver.discoverExternalMirrors(
-					req.cleanUrl, session.channelName, true);
-			if (!discovered.isEmpty()) {
-				Log.i("[PHOENIX_DIR] Discovered ", discovered.size(),
-						" global/CDN mirror candidates for ", session.channelName, ": ", discovered);
-				combinedMirrors.addAll(discovered);
+			Log.i("[PHOENIX_PROXY] Healing ", session.originalUrl, " after ", reason);
+			IptvStreamProfile.ParsedRequest req = IptvStreamProfile.parse(session.originalUrl);
+
+			IptvStreamProfile.NegotiationResult res = null;
+			if (httpCode == 401 || httpCode == 403 || httpCode == 406 || httpCode == 451) {
+				// If a previously cached profile got rejected, unlock profile re-negotiation
+				if (!IptvStreamProfile.hasMultiNodeHint(req.cleanUrl)) {
+					IptvStreamProfile.invalidateVerifiedHostProfile(req.cleanUri);
+				}
+				if (!IptvStreamProfile.hasVerifiedHostProfile(req.cleanUri)) {
+					res = IptvStreamProfile.negotiate(req, session.itemUserAgent, session.activeProfileIndex);
+				}
 			}
-			if (!combinedMirrors.isEmpty() || IptvStreamProfile.hasMultiNodeHint(req.cleanUrl)) {
-				res = IptvStreamProfile.negotiateMirrors(req, session.itemUserAgent, combinedMirrors);
+			if (res == null || !res.success) {
+				res = IptvStreamProfile.negotiateMirrorsWithGlobal(
+						req, session.channelName, session.itemUserAgent, session.siblingMirrors);
 			}
-		}
-		if (res != null && res.success) {
-			session.upstreamDead = false;
-			session.activeMasterUrl = res.resolvedUri.toString();
-			session.activeHeaders = new LinkedHashMap<>(res.headers);
-			session.activeProfileIndex = res.profileIndex;
-			String cookie = res.headers.get("Cookie");
-			if (cookie != null && !cookie.isEmpty()) {
-				mergeCookies(cookie, session.cookies);
+			if (res != null && res.success) {
+				session.upstreamDead = false;
+				session.lastHealSucceeded = true;
+				session.activeMasterUrl = res.resolvedUri.toString();
+				session.activeHeaders = new LinkedHashMap<>(res.headers);
+				session.activeProfileIndex = res.profileIndex;
+				String cookie = res.headers.get("Cookie");
+				if (cookie != null && !cookie.isEmpty()) {
+					mergeCookies(cookie, session.cookies);
+				}
+				Log.i("[PHOENIX_PROXY] Healed session ", session.id, " -> ", session.activeMasterUrl,
+						" (", res.summary, ")");
+				return true;
 			}
-			Log.i("[PHOENIX_PROXY] Healed session ", session.id, " -> ", session.activeMasterUrl,
-					" (", res.summary, ")");
-			return true;
+			session.lastError = "All profiles & mirrors failed (" + reason + ")";
+			return false;
 		}
-		session.lastError = "All profiles & mirrors failed (" + reason + ")";
-		return false;
 	}
 
 	@NonNull
@@ -769,8 +983,8 @@ public final class LocalStreamHealerProxy {
 				}
 				String uid = session.registerUrl(absUrl);
 				String ext = inferCleanExtension(absUrl);
-				if (isMediaPlaylist && ext.equals(".m3u8")) {
-					ext = ".ts";
+				if (isMediaPlaylist && (ext.equals(".m3u8") || ext.equals(".bin"))) {
+					ext = m3u8Text.contains("#EXT-X-MAP:") ? ".m4s" : ".ts";
 				}
 				sb.append("/s/").append(session.id).append("/r/").append(uid).append(ext).append('\n');
 				if (segmentUpstreamUrls != null) {
@@ -959,6 +1173,10 @@ public final class LocalStreamHealerProxy {
 				conn.setRequestProperty("User-Agent", IptvStreamProfile.resolveBrowserUserAgent());
 			}
 			conn.setRequestProperty("Accept", "*/*");
+			// Disable automatic gzip on binary segments/Range requests to prevent corrupt Content-Length
+			if (!looksLikePlaylistUrl(currentUrl) || (rangeHeader != null && !rangeHeader.isEmpty())) {
+				conn.setRequestProperty("Accept-Encoding", "identity");
+			}
 			if (rangeHeader != null && !rangeHeader.isEmpty()) {
 				conn.setRequestProperty("Range", rangeHeader);
 			}
@@ -1202,6 +1420,16 @@ public final class LocalStreamHealerProxy {
 	@NonNull
 	private static String stripBom(@NonNull String s) {
 		return (!s.isEmpty() && s.charAt(0) == '\uFEFF') ? s.substring(1) : s;
+	}
+
+	@Nullable
+	private static String extractFirstVariantUri(@NonNull String baseUrl, @NonNull String masterM3u8) {
+		for (String raw : masterM3u8.split("\\r?\\n")) {
+			String line = raw.trim();
+			if (line.isEmpty() || line.startsWith("#")) continue;
+			return resolveUrl(baseUrl, line);
+		}
+		return null;
 	}
 
 	@Nullable
