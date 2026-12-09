@@ -86,8 +86,8 @@ public final class LocalStreamHealerProxy {
 	private static final int READ_TIMEOUT_MS = 9000;
 	private static final int MAX_REDIRECTS = 6;
 	private static final int MAX_MANIFEST_BYTES = 512 * 1024;
-	private static final int MAX_PREFETCH_SEGMENT_BYTES = 4 * 1024 * 1024;
-	private static final long MAX_CACHE_TOTAL_BYTES = 24L * 1024L * 1024L;
+	private static final int MAX_PREFETCH_SEGMENT_BYTES = 16 * 1024 * 1024;
+	private static final long MAX_CACHE_TOTAL_BYTES = 48L * 1024L * 1024L;
 	private static final long SEGMENT_CACHE_TTL_MS = 60_000L;
 	private static final long FRESH_PLAYLIST_SERVE_WINDOW_MS = 2200L;
 	private static final long POLLER_IDLE_STOP_MS = 22_000L;
@@ -1916,8 +1916,8 @@ public final class LocalStreamHealerProxy {
 		private static final long TICKS_90K_2S = 2L * 90_000L;
 		private static final long TICKS_90K_5S = 5L * 90_000L;
 		private static final long TICKS_90K_30S = 30L * 90_000L;
-		private static final long TICKS_90K_120MS = 10_800L;
-		private static final long TICKS_90K_350MS = 31_500L;
+		private static final long TICKS_90K_100MS = 9_000L;
+		private static final long TICKS_90K_4500MS = 4500L * 90L;
 		private static final long FRAME_STEP_TICKS = 3_600L; // 40ms safe join delta
 
 		private final int[] nextCc = new int[8192];
@@ -2009,11 +2009,13 @@ public final class LocalStreamHealerProxy {
 			int droppedPreIdrPes = 0;
 			boolean trimmedTailPes = false;
 			long seamDtsGapMs = 0L;
+			int videoUnitCount = 0;
 			String firstKeptNalSummary = "";
 			boolean firstKeptStartsIdr = false;
 
 			if (primaryVideoPid >= 0) {
 				List<VideoPesUnit> units = scanVideoPesUnits(rawSeg, start, rawSeg.length, primaryVideoPid, primaryVideoIsH264);
+				videoUnitCount = units.size();
 				if (!units.isEmpty()) {
 					int firstIdx = 0;
 					int lastIdx = units.size() - 1;
@@ -2055,18 +2057,16 @@ public final class LocalStreamHealerProxy {
 									: 0L;
 							seamDtsGapMs = gapTicks / 90L;
 
-							// If first kept frame is non-IDR, check if a clean IDR arrives right after it:
-							// - Within 350ms: almost always open-GOP leading RASL/B-frames -> snap to IDR!
-							// - Within 2.5s if there was a >120ms DTS gap or a trimmed tail -> snap to IDR!
-							if (!firstU.hasIdr) {
-								boolean seamBroken = (gapTicks > TICKS_90K_120MS) || prevSegmentTrimmedTail;
-								long maxIdrLookahead = seamBroken ? (2500L * 90L) : TICKS_90K_350MS;
+							// Only snap forward to a clean IDR if the seam is ACTUALLY broken (missing frames >100ms
+							// or previous segment had a truncated tail). On a contiguous 33ms seam, keep 100% of frames!
+							boolean seamBroken = (gapTicks > TICKS_90K_100MS) || prevSegmentTrimmedTail;
+							if (!firstU.hasIdr && seamBroken) {
 								int idrIdx = -1;
 								for (int k = firstIdx + 1; k <= lastIdx; k++) {
 									VideoPesUnit cand = units.get(k);
 									if (firstT >= 0L && cand.sortTime() >= 0L) {
 										long span = signedPtsDiff(cand.sortTime(), firstT);
-										if (span > maxIdrLookahead) break;
+										if (span > TICKS_90K_4500MS) break;
 									}
 									if (cand.hasIdr) {
 										idrIdx = k;
@@ -2317,12 +2317,15 @@ public final class LocalStreamHealerProxy {
 			}
 			out.flush();
 
-			if (segmentsStitched > 0 && (seamLogsEmitted < 2
+			int tailRem = (rawSeg.length - start) % 188;
+			if (segmentsStitched > 0 && (seamLogsEmitted < 3
+					|| seamDtsGapMs > 100L || tailRem != 0
 					|| droppedDupVideoPes > 0 || droppedPreIdrPes > 0 || droppedOrphanPusi0 > 0
 					|| trimmedTailPes || ccResetsHealed > 0 || needAudFlushBeforeVideo || needSpsPpsBeforeVideo)) {
 				seamLogsEmitted++;
 				Log.i("[PHOENIX_TS_SEAM] seg#", segmentsStitched,
-						" | vPid=0x", Integer.toHexString(Math.max(0, primaryVideoPid)),
+						" | segLen=", rawSeg.length, "B(rem=", tailRem, "), units=", videoUnitCount,
+						", vPid=0x", Integer.toHexString(Math.max(0, primaryVideoPid)),
 						", dtsGap=", seamDtsGapMs, "ms, idr=", firstKeptStartsIdr,
 						", nals=[", firstKeptNalSummary, "]",
 						", audInject=", needAudFlushBeforeVideo, ", spsInject=", needSpsPpsBeforeVideo,
@@ -2986,30 +2989,45 @@ public final class LocalStreamHealerProxy {
 		CompletableFuture<CachedPayload> inflight = inFlightPrefetches.get(segUrl);
 		if (inflight != null) {
 			try {
-				CachedPayload joined = inflight.get(9500, TimeUnit.MILLISECONDS);
+				CachedPayload joined = inflight.get(12_000, TimeUnit.MILLISECONDS);
 				if (joined != null && joined.data.length > 0) return joined.data;
 			} catch (Throwable ignored) {
 			}
 		}
 
-		HttpURLConnection conn = null;
-		try {
-			OpenResult open = openUpstreamConnection(session, segUrl, null, false);
-			conn = open.conn;
-			if (open.statusCode >= 200 && open.statusCode < 300) {
-				byte[] data = readBoundedBytes(conn.getInputStream(), MAX_PREFETCH_SEGMENT_BYTES);
-				if (data.length > 0) {
-					byte[] healed = healPartialMpegTsPmt(session, data);
-					String ct = (open.contentType != null) ? open.contentType : "video/mp2t";
-					putCachedSegment(segUrl, healed, ct);
-					return healed;
+		byte[] bestPartial = null;
+		for (int attempt = 0; attempt < 2 && !session.closed; attempt++) {
+			HttpURLConnection conn = null;
+			try {
+				OpenResult open = openUpstreamConnection(session, segUrl, null, false);
+				conn = open.conn;
+				if (open.statusCode >= 200 && open.statusCode < 300) {
+					long expectedLen = conn.getContentLengthLong();
+					int cap = (expectedLen > 0 && expectedLen <= 32L * 1024L * 1024L)
+							? (int) expectedLen : MAX_PREFETCH_SEGMENT_BYTES;
+					byte[] data = readBoundedBytes(conn.getInputStream(), cap);
+					if (expectedLen > 0 && data.length < expectedLen) {
+						Log.w("[PHOENIX_TS_WARN] Short segment read (attempt ", attempt + 1, "): got ",
+								data.length, "B / expected ", expectedLen, "B for ", segUrl);
+						if (bestPartial == null || data.length > bestPartial.length) {
+							bestPartial = data;
+						}
+						continue;
+					}
+					if (data.length > 0) {
+						byte[] healed = healPartialMpegTsPmt(session, data);
+						String ct = (open.contentType != null) ? open.contentType : "video/mp2t";
+						putCachedSegment(segUrl, healed, ct);
+						return healed;
+					}
 				}
+			} catch (Throwable ignored) {
+			} finally {
+				if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
 			}
-		} catch (Throwable ignored) {
-		} finally {
-			if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
 		}
-		return null;
+		return (bestPartial != null && bestPartial.length > 0)
+				? healPartialMpegTsPmt(session, bestPartial) : null;
 	}
 
 	@NonNull
@@ -3134,6 +3152,11 @@ public final class LocalStreamHealerProxy {
 						return;
 					}
 					byte[] data = readBoundedBytes(conn.getInputStream(), MAX_PREFETCH_SEGMENT_BYTES);
+					if (cl > 0 && data.length < cl) {
+						Log.w("[PHOENIX_TS_WARN] Discarding truncated prefetch: ", data.length, "B / ", cl, "B");
+						future.complete(null);
+						return;
+					}
 					if (data.length > 0 && !session.closed) {
 						byte[] healed = healPartialMpegTsPmt(session, data);
 						String ct = (open.contentType != null) ? open.contentType : "video/mp2t";
