@@ -138,6 +138,9 @@ public final class LocalStreamHealerProxy {
 		volatile boolean httpFallbackTried;
 		volatile boolean upstreamDead;
 		final ConcurrentHashMap<String, String> hostPinnedIp = new ConcurrentHashMap<>();
+		@Nullable volatile byte[] lastGoodMediaPlaylist;
+		volatile long lastGoodPlaylistUptimeMs;
+		volatile int consecutivePlaylistCushions;
 		@Nullable volatile String lastError;
 		volatile long lastAccessMs;
 		volatile boolean closed;
@@ -503,6 +506,11 @@ public final class LocalStreamHealerProxy {
 						}
 
 						byte[] rewritten = rewriteAndSanitizeHls(session, open.finalUrl, trimmed);
+						if (trimmed.contains("#EXTINF") && !trimmed.contains("#EXT-X-ENDLIST")) {
+							session.lastGoodMediaPlaylist = rewritten;
+							session.lastGoodPlaylistUptimeMs = SystemClock.elapsedRealtime();
+							session.consecutivePlaylistCushions = 0;
+						}
 						if (isMaster) {
 							Log.i("[PHOENIX_PROXY] Served master HLS (", rewritten.length, "B, sanitized=",
 									session.sanitizeManifest, ") for ", open.finalUrl);
@@ -576,7 +584,12 @@ public final class LocalStreamHealerProxy {
 					}
 				}
 
-				if (isMaster) {
+				// Cushion transient mid-stream live playlist glitches so LibVLC doesn't hit EndReached
+				if (!isMaster && looksLikePlaylistUrl(upstreamUrl) && code >= 500
+						&& tryServeCachedPlaylistCushion(session, out, rangeHeader, headOnly, "HTTP " + code)) {
+					return;
+				}
+				if (isMaster || (looksLikePlaylistUrl(upstreamUrl) && (code == 401 || code == 403 || code == 404))) {
 					session.upstreamDead = true;
 					session.lastError = "Upstream HTTP " + code;
 				}
@@ -618,6 +631,10 @@ public final class LocalStreamHealerProxy {
 						continue;
 					}
 				}
+				if (!isMaster && looksLikePlaylistUrl(upstreamUrl)
+						&& tryServeCachedPlaylistCushion(session, out, rangeHeader, headOnly, ioe.getClass().getSimpleName())) {
+					return;
+				}
 				if (isMaster) {
 					session.upstreamDead = true;
 					session.lastError = (ioe.getMessage() != null && !ioe.getMessage().isEmpty())
@@ -633,6 +650,24 @@ public final class LocalStreamHealerProxy {
 				}
 			}
 		}
+	}
+
+	private static boolean tryServeCachedPlaylistCushion(
+			@NonNull ProxySession session,
+			@NonNull OutputStream out,
+			@Nullable String rangeHeader,
+			boolean headOnly,
+			@NonNull String glitchReason) throws IOException {
+		byte[] cached = session.lastGoodMediaPlaylist;
+		long ageMs = SystemClock.elapsedRealtime() - session.lastGoodPlaylistUptimeMs;
+		if (cached != null && ageMs >= 0L && ageMs <= 14_000L && session.consecutivePlaylistCushions < 2) {
+			session.consecutivePlaylistCushions++;
+			Log.w("[PHOENIX_PROXY] Cushioned transient live playlist glitch (", glitchReason,
+					") with last-good playlist #", session.consecutivePlaylistCushions);
+			writeBufferedResponse(out, cached, "application/vnd.apple.mpegurl", rangeHeader, headOnly);
+			return true;
+		}
+		return false;
 	}
 
 	private boolean tryPinAlternateIpViaDoH(@NonNull ProxySession session,
@@ -753,8 +788,8 @@ public final class LocalStreamHealerProxy {
 					schedulePrefetch(session, segmentUpstreamUrls.get(i));
 				}
 			} else {
-				// Live HLS: prefetch the last 3 segments (where both ExoPlayer and LibVLC start/continue)
-				int start = Math.max(0, count - 3);
+				// Live HLS: prefetch the last 4 segments into RAM for seamless zero-pause playback
+				int start = Math.max(0, count - 4);
 				for (int i = start; i < count; i++) {
 					schedulePrefetch(session, segmentUpstreamUrls.get(i));
 				}
@@ -883,8 +918,8 @@ public final class LocalStreamHealerProxy {
 			@Nullable String rangeHeader,
 			boolean prefetch) throws IOException {
 		String currentUrl = startUrl;
-		int connTimeout = prefetch ? 3000 : CONNECT_TIMEOUT_MS;
-		int readTimeout = prefetch ? 5000 : READ_TIMEOUT_MS;
+		int connTimeout = prefetch ? 4500 : CONNECT_TIMEOUT_MS;
+		int readTimeout = prefetch ? 10000 : READ_TIMEOUT_MS;
 
 		for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
 			URL url = new URL(currentUrl);
