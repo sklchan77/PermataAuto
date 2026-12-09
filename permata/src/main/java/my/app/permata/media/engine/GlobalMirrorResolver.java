@@ -16,7 +16,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.Enumeration;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -53,7 +56,7 @@ public final class GlobalMirrorResolver {
 	private static final long DIRECTORY_CACHE_TTL_MS = 24L * 60L * 60L * 1000L; // 24 hours
 	private static final String DIRECTORY_CACHE_FILENAME = "phoenix_global_iptv_index.m3u";
 	private static final String IPTV_ORG_INDEX_URL = "https://iptv-org.github.io/iptv/index.m3u";
-	private static final int DOH_TIMEOUT_MS = 2500;
+	private static final int DOH_TIMEOUT_MS = 1500;
 	private static final int DIRECTORY_CONNECT_TIMEOUT_MS = 3500;
 	private static final int DIRECTORY_READ_TIMEOUT_MS = 6000;
 	private static final int MAX_LOCAL_INDEX_KEYS = 1024;
@@ -116,13 +119,22 @@ public final class GlobalMirrorResolver {
 			allIps = cached.ips;
 		} else {
 			Set<String> found = new LinkedHashSet<>();
-			// 1. Cloudflare DoH (A + AAAA)
+			boolean ipv6Avail = hasActiveGlobalIpv6();
+			// 1. Cloudflare DoH (IPv4 first; AAAA only when device has real global IPv6)
 			queryDohEndpoint("https://1.1.1.1/dns-query?name=", host, "A", found);
-			queryDohEndpoint("https://1.1.1.1/dns-query?name=", host, "AAAA", found);
-			// 2. Google DoH fallback if Cloudflare yielded <= 1 IP
-			if (found.size() <= 1) {
+			if (ipv6Avail) {
+				queryDohEndpoint("https://1.1.1.1/dns-query?name=", host, "AAAA", found);
+			}
+			// 2. Google DoH fallback only if Cloudflare yielded <= 1 distinct IP (or only failedIp)
+			boolean hasNewAlt = false;
+			for (String ip : found) {
+				if (failedIp == null || !ip.equalsIgnoreCase(failedIp)) { hasNewAlt = true; break; }
+			}
+			if (!hasNewAlt) {
 				queryDohEndpoint("https://dns.google/resolve?name=", host, "A", found);
-				queryDohEndpoint("https://dns.google/resolve?name=", host, "AAAA", found);
+				if (ipv6Avail) {
+					queryDohEndpoint("https://dns.google/resolve?name=", host, "AAAA", found);
+				}
 			}
 			// 3. System DNS all records (multi-A / dual-stack)
 			try {
@@ -202,6 +214,26 @@ public final class GlobalMirrorResolver {
 		}
 	}
 
+	private static boolean hasActiveGlobalIpv6() {
+		try {
+			Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+			while (ifaces != null && ifaces.hasMoreElements()) {
+				NetworkInterface nif = ifaces.nextElement();
+				if (!nif.isUp() || nif.isLoopback()) continue;
+				Enumeration<InetAddress> addrs = nif.getInetAddresses();
+				while (addrs.hasMoreElements()) {
+					InetAddress a = addrs.nextElement();
+					if (a instanceof Inet6Address && !a.isLinkLocalAddress()
+							&& !a.isLoopbackAddress() && !a.isSiteLocalAddress()) {
+						return true;
+					}
+				}
+			}
+		} catch (Throwable ignored) {
+		}
+		return false;
+	}
+
 	public static boolean isIpLiteral(@Nullable String host) {
 		if (host == null || host.isEmpty()) return false;
 		if (IPV4_LITERAL.matcher(host).matches()) return true;
@@ -272,6 +304,7 @@ public final class GlobalMirrorResolver {
 
 		Set<String> targetTokens = buildSearchVariants(channelName);
 		if (targetTokens.isEmpty()) return;
+		String targetChannelNum = extractChannelNumber(channelName);
 
 		String failedHost = IptvStreamProfile.hostKey(Uri.parse(failedCleanUrl));
 		try (BufferedReader br = new BufferedReader(
@@ -282,7 +315,7 @@ public final class GlobalMirrorResolver {
 				String trimmed = line.trim();
 				if (trimmed.isEmpty()) continue;
 				if (trimmed.startsWith("#EXTINF")) {
-					matchedExtInf = extInfMatchesChannel(trimmed, targetTokens);
+					matchedExtInf = extInfMatchesChannel(trimmed, targetTokens, targetChannelNum);
 				} else if (!trimmed.startsWith("#")) {
 					if (matchedExtInf) {
 						matchedExtInf = false;
@@ -318,7 +351,9 @@ public final class GlobalMirrorResolver {
 		return keys;
 	}
 
-	private static boolean extInfMatchesChannel(@NonNull String extInfLine, @NonNull Set<String> targetKeys) {
+	private static boolean extInfMatchesChannel(@NonNull String extInfLine,
+												@NonNull Set<String> targetKeys,
+												@Nullable String targetChannelNum) {
 		int comma = extInfLine.lastIndexOf(',');
 		if (comma < 0 || comma + 1 >= extInfLine.length()) return false;
 		String display = extInfLine.substring(comma + 1).trim();
@@ -326,28 +361,35 @@ public final class GlobalMirrorResolver {
 		String normDisplay = IptvStreamProfile.normalizeChannelName(display);
 		if (normDisplay.isEmpty()) return false;
 
+		// Strict channel-number guard across ALL matches (exact + prefix) so e.g.
+		// "GOOD TV 二台(真理台)" (ch 2) NEVER accidentally matches "Good TV" (ch 1)!
+		String displayNum = extractChannelNumber(display);
+		if (targetChannelNum != null && displayNum != null && !targetChannelNum.equals(displayNum)) {
+			return false;
+		}
+		if (targetChannelNum != null && !"1".equals(targetChannelNum) && displayNum == null) {
+			return false;
+		}
+
 		for (String target : targetKeys) {
 			if (normDisplay.equals(target)) return true;
-			// Match exact prefix followed by space (e.g. "good tv ch1" matches "good tv")
 			if (target.length() >= 5 && (normDisplay.startsWith(target + " ") || target.startsWith(normDisplay + " "))) {
-				// Prevent channel number cross-match (e.g. "good tv 1" must NOT match "good tv 2")
-				String dNum = extractTrailingChannelNumber(normDisplay);
-				String tNum = extractTrailingChannelNumber(target);
-				if (dNum == null || tNum == null || dNum.equals(tNum)) {
-					return true;
-				}
+				return true;
 			}
 		}
 		return false;
 	}
 
 	@Nullable
-	private static String extractTrailingChannelNumber(@NonNull String s) {
-		int i = s.length() - 1;
-		while (i >= 0 && Character.isDigit(s.charAt(i))) i--;
-		if (i < s.length() - 1) return s.substring(i + 1);
-		if (s.contains("二台") || s.contains("ch2") || s.contains(" 2 ")) return "2";
-		if (s.contains("一台") || s.contains("綜合台") || s.contains("ch1") || s.contains(" 1 ")) return "1";
+	private static String extractChannelNumber(@NonNull String raw) {
+		String s = raw.toLowerCase(Locale.ROOT);
+		if (s.contains("二台") || s.contains("真理台") || s.contains("ch2") || s.contains("tv2") || s.contains("tv 2")) return "2";
+		if (s.contains("三台") || s.contains("ch3") || s.contains("tv3") || s.contains("tv 3")) return "3";
+		if (s.contains("一台") || s.contains("綜合台") || s.contains("综合台") || s.contains("ch1") || s.contains("tv1") || s.contains("tv 1")) return "1";
+		String norm = IptvStreamProfile.normalizeChannelName(raw);
+		int i = norm.length() - 1;
+		while (i >= 0 && Character.isDigit(norm.charAt(i))) i--;
+		if (i < norm.length() - 1) return norm.substring(i + 1);
 		return null;
 	}
 
