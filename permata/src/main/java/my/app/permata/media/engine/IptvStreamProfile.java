@@ -85,7 +85,7 @@ public final class IptvStreamProfile {
 
 	private static final long HOST_CACHE_TTL_MS = 2L * 60L * 60L * 1000L; // 2 hours
 	private static final long MIRROR_CACHE_TTL_MS = 30L * 60L * 1000L; // 30 minutes
-	private static final long RECENT_EXHAUSTED_TTL_MS = 8_000L; // prevent duplicate Exo+VLC probe storms
+	private static final long RECENT_EXHAUSTED_TTL_MS = 6_000L; // prevent duplicate Exo+VLC probe storms
 	private static final int MAX_HOST_CACHE_ENTRIES = 256;
 	private static final int MAX_MIRROR_CACHE_ENTRIES = 256;
 	private static final int MAX_EXPLICIT_URL_ENTRIES = 512;
@@ -99,7 +99,7 @@ public final class IptvStreamProfile {
 	private static final int MIRROR_PROBE_READ_MS = 3200;
 	private static final long MIRROR_PROBE_BUDGET_MS = 8500L;
 	private static final long MIRROR_STAGGER_MS = 100L;
-	private static final int MAX_MIRROR_CANDIDATES = 12;
+	private static final int MAX_MIRROR_CANDIDATES = 16;
 	private static final int MAX_REDIRECTS = 6;
 	private static final int MAX_PLAYLIST_SNIFF_BYTES = 8192;
 
@@ -392,8 +392,25 @@ public final class IptvStreamProfile {
 		RECENT_EXHAUSTED_PROBES.put(cleanUrl, SystemClock.elapsedRealtime());
 	}
 
-	private static void clearRecentlyExhausted(@NonNull String cleanUrl) {
-		RECENT_EXHAUSTED_PROBES.remove(cleanUrl);
+	public static void clearRecentlyExhausted(@Nullable String cleanUrl) {
+		if (cleanUrl != null && !cleanUrl.isEmpty()) {
+			RECENT_EXHAUSTED_PROBES.remove(cleanUrl);
+		}
+	}
+
+	/**
+	 * Clears the stale profileVerified lock on a host if its previously cached User-Agent
+	 * starts receiving 401/403/406/451, allowing all 8 profiles to re-negotiate cleanly.
+	 */
+	public static void invalidateVerifiedHostProfile(@Nullable Uri uri) {
+		String key = hostKey(uri);
+		if (key == null) return;
+		HostPolicy old = getHostPolicy(uri);
+		if (old == null || !old.profileVerified) return;
+		putHostPolicy(key, new HostPolicy(
+				old.profileIndex, false, old.preferHttp11, old.needsTolerantHls,
+				old.preferVlc, null, old.preferredParamKey, old.preferredParamValue,
+				SystemClock.elapsedRealtime()));
 	}
 
 	public static void markHostUnreachableBriefly(@Nullable Uri uri) {
@@ -490,18 +507,23 @@ public final class IptvStreamProfile {
 	public static MirrorResolution getLearnedMirror(@Nullable String cleanUrl) {
 		if (cleanUrl == null || cleanUrl.isEmpty()) return null;
 		MirrorResolution mr = MIRROR_CACHE.get(cleanUrl);
+		if (mr == null) {
+			String sig = extractHostPathChannelSig(Uri.parse(cleanUrl));
+			if (sig != null) mr = MIRROR_CACHE.get("sig:" + sig);
+		}
 		if (mr == null) return null;
 		if ((SystemClock.elapsedRealtime() - mr.updatedAtMs) > MIRROR_CACHE_TTL_MS) {
-			MIRROR_CACHE.remove(cleanUrl);
+			invalidateLearnedMirror(cleanUrl);
 			return null;
 		}
 		return mr;
 	}
 
 	public static void invalidateLearnedMirror(@Nullable String cleanUrl) {
-		if (cleanUrl != null && !cleanUrl.isEmpty()) {
-			MIRROR_CACHE.remove(cleanUrl);
-		}
+		if (cleanUrl == null || cleanUrl.isEmpty()) return;
+		MIRROR_CACHE.remove(cleanUrl);
+		String sig = extractHostPathChannelSig(Uri.parse(cleanUrl));
+		if (sig != null) MIRROR_CACHE.remove("sig:" + sig);
 	}
 
 	private static void cacheLearnedMirror(@NonNull String origCleanUrl, @NonNull MirrorResolution res) {
@@ -509,6 +531,10 @@ public final class IptvStreamProfile {
 			MIRROR_CACHE.clear();
 		}
 		MIRROR_CACHE.put(origCleanUrl, res);
+		String sig = extractHostPathChannelSig(Uri.parse(origCleanUrl));
+		if (sig != null) {
+			MIRROR_CACHE.put("sig:" + sig, res);
+		}
 	}
 
 	public static void markHostPrefersHttp11(@Nullable Uri uri) {
@@ -645,15 +671,45 @@ public final class IptvStreamProfile {
 		}
 	}
 
+	private static void demoteFailedRelayEdge(@Nullable Uri relayUri, @Nullable Uri failedEdgeUri) {
+		String relayKey = hostKey(relayUri);
+		String edgeOrigin = (failedEdgeUri != null) ? extractOrigin(failedEdgeUri.toString()) : null;
+		if (relayKey == null || edgeOrigin == null) return;
+		ensureEdgePoolLoaded();
+		synchronized (RELAY_EDGE_POOL) {
+			List<String> cur = RELAY_EDGE_POOL.get(relayKey);
+			if (cur == null || !cur.contains(edgeOrigin)) return;
+			List<String> next = new ArrayList<>(cur);
+			next.remove(edgeOrigin);
+			next.add(edgeOrigin);
+			RELAY_EDGE_POOL.put(relayKey, next);
+		}
+	}
+
 	@NonNull
 	private static List<String> getHealthyRelayEdges(@Nullable Uri relayUri) {
 		ensureEdgePoolLoaded();
 		String relayKey = hostKey(relayUri);
 		if (relayKey == null) return Collections.emptyList();
+		List<String> out = new ArrayList<>();
 		synchronized (RELAY_EDGE_POOL) {
 			List<String> cur = RELAY_EDGE_POOL.get(relayKey);
-			return (cur != null && !cur.isEmpty()) ? new ArrayList<>(cur) : Collections.emptyList();
+			if (cur != null) out.addAll(cur);
 		}
+		// Cold-install bootstrap fallback edges for known jp-primehome / zhongying round-robin relays
+		// (dynamically learned edges always take priority at index 0; failed edges auto-demote).
+		if (relayUri != null && isKnownMultiIspRelay(relayUri)) {
+			String[] seeds = new String[]{
+					"http://203.156.125.132:5002",
+					"http://67.215.237.218:5002"
+			};
+			for (String seed : seeds) {
+				if (!out.contains(seed) && out.size() < MAX_EDGE_POOL_PER_HOST) {
+					out.add(seed);
+				}
+			}
+		}
+		return out;
 	}
 
 	private static void putHostPolicy(@NonNull String key, @NonNull HostPolicy policy) {
@@ -881,6 +937,30 @@ public final class IptvStreamProfile {
 	 * Probes sibling mirrors + learned host ISP + rotated multi-node query variants
 	 * concurrently with deep HLS segment verification and early exit.
 	 */
+	/**
+	 * Unified 4-tier mirror negotiation combining local siblings, cross-playlist catalog,
+	 * multi-CDN alternates, global iptv-org directory, edge pool, and multi-ISP rotation.
+	 */
+	@NonNull
+	public static NegotiationResult negotiateMirrorsWithGlobal(
+			@NonNull ParsedRequest req,
+			@Nullable String channelName,
+			@Nullable String itemUserAgent,
+			@Nullable List<String> siblingMirrorUrls) {
+		List<String> combined = new ArrayList<>();
+		if (siblingMirrorUrls != null && !siblingMirrorUrls.isEmpty()) {
+			combined.addAll(siblingMirrorUrls);
+		}
+		List<String> discovered = GlobalMirrorResolver.discoverExternalMirrors(
+				req.cleanUrl, channelName, true);
+		if (!discovered.isEmpty()) {
+			Log.i("[PHOENIX_DIR] Discovered ", discovered.size(),
+					" global/CDN mirror candidates for ", channelName, ": ", discovered);
+			combined.addAll(discovered);
+		}
+		return negotiateMirrors(req, itemUserAgent, combined);
+	}
+
 	@NonNull
 	public static NegotiationResult negotiateMirrors(
 			@NonNull ParsedRequest req,
@@ -910,10 +990,14 @@ public final class IptvStreamProfile {
 				&& SystemClock.elapsedRealtime() < deadlineMs) {
 			MirrorCandidate edgeCand = candidates.get(startIdx);
 			startIdx++;
+			int[] edgeProfiles = (primaryProfile == PROFILE_BROWSER_CHROME)
+					? new int[]{PROFILE_BROWSER_CHROME, PROFILE_VLC_CLEAN}
+					: new int[]{primaryProfile, PROFILE_BROWSER_CHROME};
 			NegotiationResult edgeWin = probeMirrorCandidate(
-					req, edgeCand, itemUserAgent, new int[]{primaryProfile},
+					req, edgeCand, itemUserAgent, edgeProfiles,
 					startMs, startIdx, candidates.size(), failureLog);
 			if (edgeWin != null) return edgeWin;
+			demoteFailedRelayEdge(req.cleanUri, Uri.parse(edgeCand.url));
 		}
 
 		// 1b. Next test the top priority round-robin relay node (redraw:orig, learned:isp=X, or isp=10)
@@ -1119,11 +1203,23 @@ public final class IptvStreamProfile {
 			}
 		}
 
-		// 2. Sibling mirrors from the user's same TV group / Favorites / Playlist
+		// 2. Prioritize CROSS-HOST mirrors (different CDN/server from failing URL) BEFORE
+		//    same-host siblings so 10 same-host isp=* entries never crowd out global mirrors!
 		if (siblingMirrorUrls != null) {
+			String origHost = hostKey(req.cleanUri);
+			List<String> sameHostSibs = new ArrayList<>();
 			for (String sib : siblingMirrorUrls) {
 				if (sib == null || sib.isEmpty()) continue;
 				String cleanSib = parse(sib).cleanUrl;
+				String sibHost = hostKey(Uri.parse(cleanSib));
+				if (origHost != null && origHost.equals(sibHost)) {
+					sameHostSibs.add(cleanSib);
+				} else if (seen.add(cleanSib)) {
+					out.add(new MirrorCandidate(cleanSib, "cross-host", null, null));
+					if (out.size() >= MAX_MIRROR_CANDIDATES) return out;
+				}
+			}
+			for (String cleanSib : sameHostSibs) {
 				if (seen.add(cleanSib)) {
 					String[] kv = findMultiNodeQueryParam(cleanSib);
 					out.add(new MirrorCandidate(cleanSib, "sibling",
@@ -1477,16 +1573,19 @@ public final class IptvStreamProfile {
 				}
 			}
 
-			String segRel = extractFirstPlaylistUri(playlistText);
-			if (segRel != null) {
-				String segUrl = resolveRelativeUrl(playlistBaseUrl, segRel);
-				if (segUrl != null) {
-					FetchResult seg = fetchHead(segUrl, headers, cookies, 64,
-							connectTimeoutMs, readTimeoutMs);
-					label += "->seg:" + seg.statusLabel;
-					if (seg.statusCode < 200 || seg.statusCode >= 300) {
-						return new ProbeOutcome(false, label, top.finalUrl, null, sniffedMime, null, false);
-					}
+			// Reject empty 0-segment HLS playlists and pick the live-edge segment (n-2) instead of
+			// the oldest evicted segment[0] to prevent false 404s on sliding-window live HLS!
+			String segRel = extractPreferredSegmentUri(playlistText);
+			if (segRel == null) {
+				return new ProbeOutcome(false, label + "->empty-hls", top.finalUrl, null, sniffedMime, null, false);
+			}
+			String segUrl = resolveRelativeUrl(playlistBaseUrl, segRel);
+			if (segUrl != null) {
+				FetchResult seg = fetchHead(segUrl, headers, cookies, 64,
+						connectTimeoutMs, readTimeoutMs);
+				label += "->seg:" + seg.statusLabel;
+				if (seg.statusCode < 200 || seg.statusCode >= 300) {
+					return new ProbeOutcome(false, label, top.finalUrl, null, sniffedMime, null, false);
 				}
 			}
 
@@ -1606,6 +1705,19 @@ public final class IptvStreamProfile {
 			return line;
 		}
 		return null;
+	}
+
+	@Nullable
+	private static String extractPreferredSegmentUri(@NonNull String m3u8Text) {
+		List<String> uris = new ArrayList<>();
+		for (String raw : m3u8Text.split("\\r?\\n")) {
+			String line = raw.trim();
+			if (line.isEmpty() || line.startsWith("#")) continue;
+			uris.add(line);
+		}
+		if (uris.isEmpty()) return null;
+		if (m3u8Text.contains("#EXT-X-ENDLIST") || uris.size() == 1) return uris.get(0);
+		return uris.get(Math.max(0, uris.size() - 2));
 	}
 
 	@Nullable
