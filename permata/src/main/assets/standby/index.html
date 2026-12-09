@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.19","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.19: Rescaled G-Force Indicator Accel/Brake range from ±1G to ±0.5G across G-Force Dial ACC/BRK wing arcs, HUD BRK/ACC bar, standalone Brake/Accel mini-card, and G-Force Details modal while preserving ±1G Longitudinal G (Y) bar and center G-Force radar dial rings."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.20","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.20: Rescaled G-Force Indicator Climb/Descent range from ±60 m/m to ±90 m/m across G-Force Dial CLB/DSC wing arcs, HUD CLB/DSC bar, standalone Baro/Climb mini-card, GPS+IMU climb clamping, and G-Force Details modal (builds on v3.9.19 ±0.5G Accel/Brake scaling)."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -5969,7 +5969,7 @@
                 <div class="modal-head">
                   <div>
                     <h2 class="modal-title">🎯 G-Force &amp; Motion Dynamics Telemetry</h2>
-                    <div class="modal-sub">Live 3D Flight Horizon (±30° Pitch/Roll), Braking/Accel (±0.5G), Climb/Desc (±60) &amp; Smart Auto-Zero Calibration</div>
+                    <div class="modal-sub">Live 3D Flight Horizon (±30° Pitch/Roll), Braking/Accel (±0.5G), Climb/Desc (±90) &amp; Smart Auto-Zero Calibration</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:8px;">
                     <div class="modal-quick-fs" id="gforceModalQuickFs"></div>
@@ -15530,7 +15530,7 @@
           const el = document.querySelector('meta[name="permata-cockpit-manifest"]');
           if (el && el.content) return JSON.parse(el.content);
         } catch (e) {}
-        return { app: 'permata_cockpit', htmlVersion: '3.9.19', bridgeApi: 4, hotUpdatable: true, requiresApkUpdate: false, notes: '' };
+        return { app: 'permata_cockpit', htmlVersion: '3.9.20', bridgeApi: 4, hotUpdatable: true, requiresApkUpdate: false, notes: '' };
       }
       const CURRENT_MANIFEST = getCurrentPageManifest();
 
@@ -19047,7 +19047,7 @@
                           <div class="vc-bar-fill pos" id="${p}BarClimbPos" style="background:linear-gradient(90deg,#22d3ee,#10b981);"></div>
                           <div class="vc-bar-zero"></div>
                         </div>
-                        <div class="vc-bar-edges"><span>-60</span><span>+60</span></div>
+                        <div class="vc-bar-edges"><span>-90</span><span>+90</span></div>
                       </div>
                     </div>
                   </div>
@@ -19912,7 +19912,7 @@
                 <div class="vc-bar-fill pos" id="${p}BaroClimbPos" style="background:linear-gradient(90deg,#22d3ee,#10b981);"></div>
                 <div class="vc-bar-zero"></div>
               </div>
-              <div class="vc-bar-edges"><span>-60</span><span id="${p}BaroHpa">m/m</span><span>+60</span></div>`;
+              <div class="vc-bar-edges"><span>-90</span><span id="${p}BaroHpa">m/m</span><span>+90</span></div>`;
           }
           return wrap;
         }
@@ -23550,7 +23550,7 @@
           const gCol = totalG > 0.40 ? '#f43f5e' : (totalG > 0.20 ? '#f59e0b' : (gSc ? gSc.ballBase : '#38bdf8'));
           const pitch = Math.max(-30, Math.min(30, PHYS.pitch));
           const roll = Math.max(-30, Math.min(30, PHYS.roll));
-          const climb = Math.max(-60, Math.min(60, PHYS.climb));
+          const climb = Math.max(-90, Math.min(90, PHYS.climb));
 
           const hudGx = (130 + latG * 64).toFixed(1);
           const hudGy = (130 - lonG * 64).toFixed(1);
@@ -23559,8 +23559,9 @@
           // v3.9.19: Accel/Brake range scaled to ±0.5G (Longitudinal Y bar & center radar rings remain ±1G)
           const accFrac = lonG > 0.008 ? Math.min(1, lonG / 0.5) : 0;
           const brkFrac = lonG < -0.008 ? Math.min(1, Math.abs(lonG) / 0.5) : 0;
-          const clbFrac = climb > 0.8 ? Math.min(1, climb / 60.0) : 0;
-          const dscFrac = climb < -0.8 ? Math.min(1, Math.abs(climb) / 60.0) : 0;
+          // v3.9.20: Climb/Descent range scaled to ±90 m/m
+          const clbFrac = climb > 0.8 ? Math.min(1, climb / 90.0) : 0;
+          const dscFrac = climb < -0.8 ? Math.min(1, Math.abs(climb) / 90.0) : 0;
           const zFrac = zG > 0.004 ? Math.min(1, zG / 0.30) : 0;
           const zCol = zG >= 0.18 ? '#f43f5e' : (zG >= 0.08 ? '#f59e0b' : '#10b981');
 
@@ -23625,7 +23626,7 @@
             setBiBar(p + 'BarPitchNeg', p + 'BarPitchPos', pitch, 30.0);
             setBiBar(p + 'BarRollNeg',  p + 'BarRollPos',  roll,  30.0);
             setBiBar(p + 'BarPedalNeg', p + 'BarPedalPos', lonG,  0.5);
-            setBiBar(p + 'BarClimbNeg', p + 'BarClimbPos', climb, 60.0);
+            setBiBar(p + 'BarClimbNeg', p + 'BarClimbPos', climb, 90.0);
             setBiBar(p + 'BarXNeg',     p + 'BarXPos',     latG,  1.0);
             setBiBar(p + 'BarYNeg',     p + 'BarYPos',     lonG,  1.0);
             const zf = document.getElementById(p + 'BarZFill');
@@ -23645,7 +23646,7 @@
             setBiBar(p + 'SlopePitchNeg', p + 'SlopePitchPos', pitch, 30.0);
             setBiBar(p + 'SlopeRollNeg',  p + 'SlopeRollPos',  roll,  30.0);
             setBiBar(p + 'PedalBrakeBar', p + 'PedalAccelBar', lonG,  0.5);
-            setBiBar(p + 'BaroClimbNeg',  p + 'BaroClimbPos',  climb, 60.0);
+            setBiBar(p + 'BaroClimbNeg',  p + 'BaroClimbPos',  climb, 90.0);
           });
 
           // Vehicle Modal detailed readouts
@@ -23675,7 +23676,7 @@
             setBiBar('gfBarPitchNeg', 'gfBarPitchPos', pitch, 30.0);
             setBiBar('gfBarRollNeg',  'gfBarRollPos',  roll,  30.0);
             setBiBar('gfBarPedalNeg', 'gfBarPedalPos', lonG,  0.5);
-            setBiBar('gfBarClimbNeg', 'gfBarClimbPos', climb, 60.0);
+            setBiBar('gfBarClimbNeg', 'gfBarClimbPos', climb, 90.0);
             setBiBar('gfBarXNeg',     'gfBarXPos',     latG,  1.0);
             setBiBar('gfBarYNeg',     'gfBarYPos',     lonG,  1.0);
             setBiBar('gfBarTurnNeg',  'gfBarTurnPos',  PHYS.hdgVel, 35.0);
@@ -23716,7 +23717,7 @@
             PHYS.zG = computeTargetZ();
             PHYS.pitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
             PHYS.roll = Math.max(-30, Math.min(30, Number(s.rollDeg || 0)));
-            PHYS.climb = Math.max(-60, Math.min(60, Number(s.climbMpm || 0)));
+            PHYS.climb = Math.max(-90, Math.min(90, Number(s.climbMpm || 0)));
             applyPhysicsToCockpitDials();
             return isMotionPhysicsActive();
           }
@@ -23744,7 +23745,7 @@
           let rawLonG = Number(s.lonG || 0);
           let rawPitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
           let rawRoll = Math.max(-30, Math.min(30, Number(s.rollDeg || 0)));
-          let rawClimb = Math.max(-60, Math.min(60, Number(s.climbMpm || 0)));
+          let rawClimb = Math.max(-90, Math.min(90, Number(s.climbMpm || 0)));
           const spdNow = Number(RT.speedKmh || 0);
           const parked = !RT.demoDrive && spdNow < 1.5;
 
@@ -23834,7 +23835,7 @@
           tgtLonG  = Math.max(-0.95, Math.min(0.95, tgtLonG));
           tgtPitch = Math.max(-30,   Math.min(30,   tgtPitch));
           tgtRoll  = Math.max(-30,   Math.min(30,   tgtRoll));
-          tgtClimb = Math.max(-60,   Math.min(60,   tgtClimb));
+          tgtClimb = Math.max(-90,   Math.min(90,   tgtClimb));
 
           // 3) Critically-Damped Linear Vehicle Dynamics
           [PHYS.latG,  PHYS.latVel]   = stepCriticallyDamped(PHYS.latG,  PHYS.latVel,  tgtLatG,         8.6, dt);
@@ -23909,7 +23910,7 @@
             if (pk) pk.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
           });
 
-          // 3) All Standalone IHU Sensor Mini-Cards (Visual-Candy Edge Bars, +/-30° Pitch/Roll, +/-60 Desc/Clb)
+          // 3) All Standalone IHU Sensor Mini-Cards (Visual-Candy Edge Bars, +/-30° Pitch/Roll, +/-90 Desc/Clb)
           const pitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
           const gradePct = Math.round(Math.tan(pitch * Math.PI / 180) * 100);
           const rough = Math.max(0, Math.min(100, Math.round(Number(s.roughness || 0))));
@@ -24173,7 +24174,7 @@
               <div class="gf-bar-card">
                 <div class="gf-bar-top"><span class="gf-bar-title">▲ Descent / Climb Rate</span><span class="gf-bar-val" id="gfValClimb">Level 0 m/m</span></div>
                 <div class="vc-bar-track"><div class="vc-bar-fill neg" id="gfBarClimbNeg" style="background:linear-gradient(270deg,#fb923c,#f43f5e);"></div><div class="vc-bar-fill pos" id="gfBarClimbPos" style="background:linear-gradient(90deg,#22d3ee,#10b981);"></div><div class="vc-bar-zero"></div></div>
-                <div class="vc-bar-edges"><span>-60 m/m Desc</span><span>0 Level</span><span>+60 m/m Climb</span></div>
+                <div class="vc-bar-edges"><span>-90 m/m Desc</span><span>0 Level</span><span>+90 m/m Climb</span></div>
               </div>
               <div class="gf-bar-card">
                 <div class="gf-bar-top"><span class="gf-bar-title">↔ Lateral G (X Cornering)</span><span class="gf-bar-val" id="gfValX" style="color:#38bdf8;">0.00 G</span></div>
@@ -24926,7 +24927,7 @@
             } else if (dDistM >= 22 && dTimeSec >= 1.4 && acc <= 35) {
               const dAlt = alt - PHYS.gradeRefAlt;
               const rawGrade = Math.max(-30, Math.min(30, Math.atan2(dAlt, dDistM) * 180 / Math.PI));
-              const rawClimb = Math.max(-60, Math.min(60, dAlt / Math.max(0.02, dTimeSec / 60)));
+              const rawClimb = Math.max(-90, Math.min(90, dAlt / Math.max(0.02, dTimeSec / 60)));
               PHYS.gpsGradeDeg = PHYS.gpsGradeDeg * 0.55 + rawGrade * 0.45;
               PHYS.gpsClimbMpm = PHYS.gpsClimbMpm * 0.55 + rawClimb * 0.45;
               PHYS.gradeRefLat = lat; PHYS.gradeRefLon = lon; PHYS.gradeRefAlt = alt; PHYS.gradeRefMs = nowMs;
