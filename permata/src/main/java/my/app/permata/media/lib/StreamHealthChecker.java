@@ -24,6 +24,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -32,6 +33,7 @@ import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -46,8 +48,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
+import my.app.permata.media.engine.GlobalMirrorResolver;
 import my.app.permata.media.engine.IptvStreamProfile;
 import my.app.utils.log.Log;
 
@@ -465,11 +474,17 @@ public final class StreamHealthChecker {
 					a1.reason, System.currentTimeMillis());
 		}
 
-		// Step 3: HTTP 401/403/406/451 -> test VLC, Lavf, and Browser+Referer profiles
+		// Step 3: HTTP 401/403/406/451 -> invalidate stale profile & test all 6 player profiles
 		if (a1.kind == OutcomeKind.GEO_BLOCKED) {
+			if (!IptvStreamProfile.hasMultiNodeHint(parsed.cleanUrl)) {
+				IptvStreamProfile.invalidateVerifiedHostProfile(parsed.cleanUri);
+			}
 			int[] altProfiles = new int[]{
 					IptvStreamProfile.PROFILE_VLC_CLEAN,
 					IptvStreamProfile.PROFILE_LAVF_CLEAN,
+					IptvStreamProfile.PROFILE_VLC_REFERER,
+					IptvStreamProfile.PROFILE_IPTV_SMARTERS,
+					IptvStreamProfile.PROFILE_EXOMEDIA_STB,
 					IptvStreamProfile.PROFILE_BROWSER_REFERER
 			};
 			for (int prof : altProfiles) {
@@ -624,7 +639,7 @@ public final class StreamHealthChecker {
 			mergeCookies(existingCookie, cookies);
 		}
 		return probeHttpInternal(cleanUrl, headers, cookies, connectTimeoutMs, readTimeoutMs,
-				0, ProbeMode.MANIFEST_OR_DIRECT, false, null);
+				0, ProbeMode.MANIFEST_OR_DIRECT, false, null, null);
 	}
 
 	private AttemptOutcome probeHttpInternal(@NonNull String startUrl,
@@ -634,7 +649,8 @@ public final class StreamHealthChecker {
 											 int hlsDepth,
 											 @NonNull ProbeMode mode,
 											 boolean expectAes128EncryptedSegment,
-											 @Nullable byte[] fmp4InitSegment) {
+											 @Nullable byte[] fmp4InitSegment,
+											 @Nullable Map<String, String> dohPinnedIps) {
 		long startNs = System.nanoTime();
 		String currentUrl = startUrl;
 
@@ -642,9 +658,11 @@ public final class StreamHealthChecker {
 			HttpURLConnection conn = null;
 			try {
 				URL u = new URL(currentUrl);
+				String pinnedIp = (dohPinnedIps != null && u.getHost() != null)
+						? dohPinnedIps.get(u.getHost().toLowerCase(Locale.ROOT)) : null;
 				conn = openConfiguredConnection(u, headers, cookies, connectTimeoutMs, readTimeoutMs,
 						mode == ProbeMode.CONTINUITY_SEGMENT ? CONTINUITY_SAMPLE_BYTES
-								: (mode == ProbeMode.DEEP_SEGMENT ? DEEP_SEGMENT_SAMPLE_BYTES : 0));
+								: (mode == ProbeMode.DEEP_SEGMENT ? DEEP_SEGMENT_SAMPLE_BYTES : 0), pinnedIp);
 
 				int code = conn.getResponseCode();
 				int elapsedMs = (int) Math.max(1L, (System.nanoTime() - startNs) / 1_000_000L);
@@ -654,7 +672,7 @@ public final class StreamHealthChecker {
 				// Retry without Range if segment server rejects Range with 416
 				if (code == 416 && mode != ProbeMode.MANIFEST_OR_DIRECT) {
 					conn.disconnect();
-					conn = openConfiguredConnection(u, headers, cookies, connectTimeoutMs, readTimeoutMs, 0);
+					conn = openConfiguredConnection(u, headers, cookies, connectTimeoutMs, readTimeoutMs, 0, pinnedIp);
 					code = conn.getResponseCode();
 					elapsedMs = (int) Math.max(1L, (System.nanoTime() - startNs) / 1_000_000L);
 				}
@@ -780,7 +798,7 @@ public final class StreamHealthChecker {
 						conn = null;
 						return verifyHlsManifestChain(
 								currentUrl, fullText, headers, cookies,
-								connectTimeoutMs, readTimeoutMs, hlsDepth, startNs);
+								connectTimeoutMs, readTimeoutMs, hlsDepth, startNs, dohPinnedIps);
 					}
 
 					// 3. MPEG-DASH manifest (.mpd) -> DRM check + real init segment fetch + MediaExtractor
@@ -790,7 +808,7 @@ public final class StreamHealthChecker {
 						conn = null;
 						return verifyDashManifest(
 								currentUrl, fullText, headers, cookies,
-								connectTimeoutMs, readTimeoutMs, startNs);
+								connectTimeoutMs, readTimeoutMs, startNs, dohPinnedIps);
 					}
 
 					// 4. SmoothStreaming manifest
@@ -817,6 +835,24 @@ public final class StreamHealthChecker {
 				return AttemptOutcome.fail(OutcomeKind.RETRYABLE_FAILURE, code, elapsedMs, "HTTP " + code);
 
 			} catch (UnknownHostException ex) {
+				// Bypass ISP DNS poisoning via DoH just like LocalStreamHealerProxy so playable streams
+				// are never falsely marked RED (DNS fail)!
+				if (dohPinnedIps == null) {
+					try {
+						String host = new URL(currentUrl).getHost();
+						if (host != null && !GlobalMirrorResolver.isIpLiteral(host)) {
+							List<String> dohIps = GlobalMirrorResolver.resolveAlternateIpsViaDoH(host, null);
+							if (!dohIps.isEmpty()) {
+								Map<String, String> pinMap = new LinkedHashMap<>();
+								pinMap.put(host.toLowerCase(Locale.ROOT), dohIps.get(0));
+								return probeHttpInternal(currentUrl, headers, cookies,
+										connectTimeoutMs, readTimeoutMs, hlsDepth, mode,
+										expectAes128EncryptedSegment, fmp4InitSegment, pinMap);
+							}
+						}
+					} catch (Throwable ignored) {
+					}
+				}
 				int elapsedMs = (int) Math.max(1L, (System.nanoTime() - startNs) / 1_000_000L);
 				return AttemptOutcome.fail(OutcomeKind.RETRYABLE_FAILURE, 0, elapsedMs, "DNS fail");
 			} catch (SocketTimeoutException ex) {
@@ -852,7 +888,31 @@ public final class StreamHealthChecker {
 															  @NonNull Map<String, String> cookies,
 															  int connectTimeoutMs, int readTimeoutMs,
 															  int rangeBytes) throws IOException {
-		HttpURLConnection conn = (HttpURLConnection) u.openConnection();
+		return openConfiguredConnection(u, headers, cookies, connectTimeoutMs, readTimeoutMs, rangeBytes, null);
+	}
+
+	@NonNull
+	private static HttpURLConnection openConfiguredConnection(@NonNull URL u,
+															  @NonNull Map<String, String> headers,
+															  @NonNull Map<String, String> cookies,
+															  int connectTimeoutMs, int readTimeoutMs,
+															  int rangeBytes, @Nullable String pinnedIp) throws IOException {
+		String origHost = u.getHost();
+		URL connectUrl = u;
+		if (pinnedIp != null && origHost != null && !GlobalMirrorResolver.isIpLiteral(origHost)) {
+			String direct = GlobalMirrorResolver.buildDirectIpUrl(u.toString(), pinnedIp);
+			if (direct != null) connectUrl = new URL(direct);
+		}
+		HttpURLConnection conn = (HttpURLConnection) connectUrl.openConnection();
+		if (pinnedIp != null && origHost != null) {
+			String hostHdr = (u.getPort() > 0) ? (origHost + ":" + u.getPort()) : origHost;
+			conn.setRequestProperty("Host", hostHdr);
+			if (conn instanceof HttpsURLConnection httpsConn) {
+				httpsConn.setSSLSocketFactory(createSniSocketFactory(origHost));
+				httpsConn.setHostnameVerifier((h, sslSession) ->
+						HttpsURLConnection.getDefaultHostnameVerifier().verify(origHost, sslSession));
+			}
+		}
 		conn.setInstanceFollowRedirects(false);
 		conn.setRequestMethod("GET");
 		conn.setConnectTimeout(connectTimeoutMs);
@@ -887,7 +947,8 @@ public final class StreamHealthChecker {
 												  @NonNull Map<String, String> headers,
 												  @NonNull Map<String, String> cookies,
 												  int connectTimeoutMs, int readTimeoutMs,
-												  int hlsDepth, long overallStartNs) {
+												  int hlsDepth, long overallStartNs,
+												  @Nullable Map<String, String> dohPinnedIps) {
 		int elapsedMs = (int) Math.max(1L, (System.nanoTime() - overallStartNs) / 1_000_000L);
 		String low = m3u8Text.toLowerCase(Locale.ROOT);
 
@@ -929,7 +990,7 @@ public final class StreamHealthChecker {
 				AttemptOutcome childRes = probeHttpInternal(
 						childUrl, headers, cookies,
 						Math.min(connectTimeoutMs, 4000), Math.min(readTimeoutMs, 4500),
-						1, ProbeMode.MANIFEST_OR_DIRECT, false, null);
+						1, ProbeMode.MANIFEST_OR_DIRECT, false, null, dohPinnedIps);
 				if (childRes.kind == OutcomeKind.PLAYABLE) {
 					int totalMs = (int) Math.max(1L, (System.nanoTime() - overallStartNs) / 1_000_000L);
 					return new AttemptOutcome(OutcomeKind.PLAYABLE, childRes.httpCode, totalMs,
@@ -989,7 +1050,7 @@ public final class StreamHealthChecker {
 		AttemptOutcome seg1 = probeHttpInternal(
 				primaryUrl, headers, cookies,
 				Math.min(connectTimeoutMs, 4000), Math.min(readTimeoutMs, 5000),
-				2, ProbeMode.DEEP_SEGMENT, isAes128, initMapBytes);
+				2, ProbeMode.DEEP_SEGMENT, isAes128, initMapBytes, dohPinnedIps);
 		if (seg1.kind != OutcomeKind.PLAYABLE) {
 			return seg1;
 		}
@@ -1002,7 +1063,7 @@ public final class StreamHealthChecker {
 				AttemptOutcome seg2 = probeHttpInternal(
 						secondUrl, headers, cookies,
 						Math.min(connectTimeoutMs, 3000), Math.min(readTimeoutMs, 3000),
-						2, ProbeMode.CONTINUITY_SEGMENT, isAes128, null);
+						2, ProbeMode.CONTINUITY_SEGMENT, isAes128, null, dohPinnedIps);
 				// Tolerate a single 404 on the bleeding live edge (n-1) ONLY if segment n-3 is live!
 				if (seg2.kind != OutcomeKind.PLAYABLE && secondIdx == n - 1 && seg2.httpCode == 404 && n >= 3) {
 					String fallbackSegUrl = resolveRelativeUrl(manifestUrl, segments.get(n - 3));
@@ -1010,7 +1071,7 @@ public final class StreamHealthChecker {
 						seg2 = probeHttpInternal(
 								fallbackSegUrl, headers, cookies,
 								Math.min(connectTimeoutMs, 3000), Math.min(readTimeoutMs, 3000),
-								2, ProbeMode.CONTINUITY_SEGMENT, isAes128, null);
+								2, ProbeMode.CONTINUITY_SEGMENT, isAes128, null, dohPinnedIps);
 					}
 				}
 				if (seg2.kind != OutcomeKind.PLAYABLE) {
@@ -1170,7 +1231,8 @@ public final class StreamHealthChecker {
 											  @NonNull Map<String, String> headers,
 											  @NonNull Map<String, String> cookies,
 											  int connectTimeoutMs, int readTimeoutMs,
-											  long overallStartNs) {
+											  long overallStartNs,
+											  @Nullable Map<String, String> dohPinnedIps) {
 		int elapsedMs = (int) Math.max(1L, (System.nanoTime() - overallStartNs) / 1_000_000L);
 		String low = mpdText.toLowerCase(Locale.ROOT);
 
@@ -1194,7 +1256,7 @@ public final class StreamHealthChecker {
 				if (base.endsWith(".mp4") || base.endsWith(".m4s") || base.endsWith(".m4a") || base.endsWith(".m4v")) {
 					AttemptOutcome segRes = probeHttpInternal(resolvedBase, headers, cookies,
 							Math.min(connectTimeoutMs, 3500), Math.min(readTimeoutMs, 4000),
-							2, ProbeMode.DEEP_SEGMENT, false, null);
+							2, ProbeMode.DEEP_SEGMENT, false, null, dohPinnedIps);
 					return segRes;
 				}
 				baseContextUrl = resolvedBase;
@@ -1824,6 +1886,48 @@ public final class StreamHealthChecker {
 			}
 			return new ProbeResult(Status.DEAD_CONFIRMED, 0, 0, 2, "Unreachable", System.currentTimeMillis());
 		}
+	}
+
+	@NonNull
+	private static SSLSocketFactory createSniSocketFactory(@NonNull String sniHost) {
+		final SSLSocketFactory base;
+		try {
+			SSLContext ctx = SSLContext.getInstance("TLS");
+			ctx.init(null, null, null);
+			base = ctx.getSocketFactory();
+		} catch (Exception ex) {
+			return (SSLSocketFactory) SSLSocketFactory.getDefault();
+		}
+		return new SSLSocketFactory() {
+			private Socket applySni(Socket s) {
+				if (s instanceof SSLSocket ssl && GlobalMirrorResolver.isSniSupported()) {
+					try {
+						SSLParameters params = ssl.getSSLParameters();
+						params.setServerNames(Collections.singletonList(new SNIHostName(sniHost)));
+						ssl.setSSLParameters(params);
+					} catch (Throwable ignored) {
+					}
+				}
+				return s;
+			}
+			@Override public String[] getDefaultCipherSuites() { return base.getDefaultCipherSuites(); }
+			@Override public String[] getSupportedCipherSuites() { return base.getSupportedCipherSuites(); }
+			@Override public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
+				return applySni(base.createSocket(s, sniHost, port, autoClose));
+			}
+			@Override public Socket createSocket(String host, int port) throws IOException {
+				return applySni(base.createSocket(host, port));
+			}
+			@Override public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+				return applySni(base.createSocket(host, port, localHost, localPort));
+			}
+			@Override public Socket createSocket(InetAddress host, int port) throws IOException {
+				return applySni(base.createSocket(host, port));
+			}
+			@Override public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+				return applySni(base.createSocket(address, port, localAddress, localPort));
+			}
+		};
 	}
 
 	private static boolean isBinaryMediaType(@Nullable String contentType, boolean hasIcyHeader) {
