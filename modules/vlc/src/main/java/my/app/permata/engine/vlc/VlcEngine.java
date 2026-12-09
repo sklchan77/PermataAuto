@@ -210,6 +210,22 @@ public class VlcEngine extends MediaEngineBase
 	@Override
 	public void prepare(@NonNull PlayableItem sourceItem) {
 		IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(sourceItem.getLocation());
+		// If ExoPlayer's Phoenix Healer Proxy just confirmed this host + DoH + global mirrors are
+		// unreachable within the last 12s, skip duplicating another 16s TCP timeout in VLC.
+		if (IptvStreamProfile.isHttpScheme(parsed.cleanUri)
+				&& IptvStreamProfile.isHostRecentlyUnreachable(parsed.cleanUri)
+				&& IptvStreamProfile.getLearnedMirror(parsed.cleanUrl) == null) {
+			Log.w("[PHOENIX_VLC] Skipping duplicate dead-origin connect for unreachable host: ",
+					IptvStreamProfile.hostKey(parsed.cleanUri));
+			synchronized (engineLock) {
+				cancelWatchdogsLocked();
+				closeActiveProxySessionLocked();
+				this.source = new Source(sourceItem, null);
+			}
+			MAIN_HANDLER.post(() -> Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
+					this, new MediaEngineException("Stream server unreachable (connection timed out)"))));
+			return;
+		}
 		List<String> siblings = IptvStreamProfile.collectSiblingMirrors(sourceItem);
 		PlaybackBrain.Strategy initialStrategy =
 				PlaybackBrain.selectInitialStrategy(PlaybackBrain.EngineKind.VLC, parsed.cleanUri);
@@ -249,6 +265,7 @@ public class VlcEngine extends MediaEngineBase
 		if (strategy.useProxy && IptvStreamProfile.isHttpScheme(upstreamUri)) {
 			newSession = LocalStreamHealerProxy.getInstance().createSession(
 					upstreamUri.toString(),
+					sourceItem.getName(),
 					sourceItem.getUserAgent(),
 					headers,
 					prof,
