@@ -170,6 +170,7 @@ public final class LocalStreamHealerProxy {
 	public static final class ProxySession {
 		@NonNull public final String id;
 		@NonNull public final Uri proxyUri;
+		@NonNull public final Uri stitchUri;
 		@NonNull public final String originalUrl;
 		@Nullable public final String channelName;
 		@Nullable public final String itemUserAgent;
@@ -210,7 +211,7 @@ public final class LocalStreamHealerProxy {
 		final ConcurrentHashMap<String, String> baseUrlToId = new ConcurrentHashMap<>();
 		final java.util.Set<String> aesKeyUrls = Collections.synchronizedSet(new java.util.HashSet<>());
 
-		ProxySession(@NonNull String id, @NonNull Uri proxyUri, @NonNull String originalUrl,
+		ProxySession(@NonNull String id, @NonNull Uri proxyUri, @NonNull Uri stitchUri, @NonNull String originalUrl,
 					 @NonNull String initialUpstreamUrl,
 					 @Nullable String channelName,
 					 @Nullable String itemUserAgent, @NonNull Map<String, String> initialHeaders,
@@ -218,6 +219,7 @@ public final class LocalStreamHealerProxy {
 					 boolean sanitizeManifest, boolean enablePrefetch) {
 			this.id = id;
 			this.proxyUri = proxyUri;
+			this.stitchUri = stitchUri;
 			this.originalUrl = originalUrl;
 			this.channelName = channelName;
 			this.activeMasterUrl = initialUpstreamUrl;
@@ -420,9 +422,10 @@ public final class LocalStreamHealerProxy {
 			ext = ".mpd";
 		}
 		Uri proxyUri = Uri.parse("http://127.0.0.1:" + port + "/s/" + id + "/master" + ext);
+		Uri stitchUri = Uri.parse("http://127.0.0.1:" + port + "/s/" + id + "/live.ts");
 
 		ProxySession session = new ProxySession(
-				id, proxyUri, cleanOrigin, cleanUpstream, channelName, itemUserAgent, initialHeaders,
+				id, proxyUri, stitchUri, cleanOrigin, cleanUpstream, channelName, itemUserAgent, initialHeaders,
 				initialProfile, siblingMirrors, sanitizeManifest, enablePrefetch);
 		sessions.put(id, session);
 		return session;
@@ -466,9 +469,10 @@ public final class LocalStreamHealerProxy {
 				String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 				String ext = inferCleanExtension(upstreamUrl);
 				Uri proxyUri = Uri.parse("http://127.0.0.1:" + port + "/s/" + id + "/master" + ext);
+				Uri stitchUri = Uri.parse("http://127.0.0.1:" + port + "/s/" + id + "/live.ts");
 				// Match Rung #1 (sanitizeManifest=false) so claimPrewarmedSession() gets instant HITs!
 				ProxySession warm = new ProxySession(
-						id, proxyUri, cleanOrigin, upstreamUrl, channelName, itemUserAgent,
+						id, proxyUri, stitchUri, cleanOrigin, upstreamUrl, channelName, itemUserAgent,
 						hdrs, prof, siblingMirrors, false, !isMetered);
 				warm.isPrewarmStandby = true;
 
@@ -701,6 +705,13 @@ public final class LocalStreamHealerProxy {
 				return;
 			}
 			session.lastAccessMs = SystemClock.elapsedRealtime();
+
+			if ("live.ts".equals(sub)) {
+				// Broadcast-grade Continuous MPEG-TS Stitcher: converts choppy/lying HLS
+				// into a single unbroken, CC+PCR+PTS-healed video/mp2t stream!
+				serveContinuousTsStitch(session, headOnly, rawOut);
+				return;
+			}
 
 			boolean isMaster = sub.startsWith("master");
 			String upstreamUrl;
@@ -1329,6 +1340,710 @@ public final class LocalStreamHealerProxy {
 		}
 	}
 
+	// =========================================================================
+	// Phoenix v7.3: Binary A/V Variant Inspector + Continuous MPEG-TS Stitcher
+	// =========================================================================
+
+	private static final class MasterVariant {
+		@NonNull final String streamInfLine;
+		@NonNull final String uriLine;
+		@NonNull final String resolvedUrl;
+		final long bandwidth;
+
+		MasterVariant(@NonNull String streamInfLine, @NonNull String uriLine,
+					  @NonNull String resolvedUrl, long bandwidth) {
+			this.streamInfLine = streamInfLine;
+			this.uriLine = uriLine;
+			this.resolvedUrl = resolvedUrl;
+			this.bandwidth = bandwidth;
+		}
+	}
+
+	private static final class TsAvSummary {
+		final boolean isMpegTs;
+		final boolean hasVideo;
+		final boolean hasAudio;
+		@NonNull final String codecsDesc;
+
+		TsAvSummary(boolean isMpegTs, boolean hasVideo, boolean hasAudio, @NonNull String codecsDesc) {
+			this.isMpegTs = isMpegTs;
+			this.hasVideo = hasVideo;
+			this.hasAudio = hasAudio;
+			this.codecsDesc = codecsDesc;
+		}
+	}
+
+	@NonNull
+	private static List<MasterVariant> parseMasterVariants(@NonNull String baseUrl, @NonNull String[] lines) {
+		List<MasterVariant> out = new ArrayList<>();
+		for (int i = 0; i < lines.length; i++) {
+			String line = lines[i].trim();
+			if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+			String uriLine = findNextNonCommentLine(lines, i + 1);
+			if (uriLine == null) continue;
+			String abs = resolveUrl(baseUrl, uriLine);
+			if (abs == null) continue;
+			long bw = 0L;
+			Matcher bm = BANDWIDTH_ATTR.matcher(line);
+			if (bm.find()) {
+				try { bw = Long.parseLong(bm.group(1)); } catch (NumberFormatException ignored) {}
+			}
+			out.add(new MasterVariant(line, uriLine, abs, bw));
+		}
+		return out;
+	}
+
+	@Nullable
+	private String buildBinaryVerifiedSingleVariantMaster(@NonNull ProxySession session,
+														  @NonNull String baseUrl,
+														  @NonNull String[] lines) {
+		List<MasterVariant> variants = parseMasterVariants(baseUrl, lines);
+		if (variants.size() <= 1) return null;
+
+		MasterVariant best = selectBestAvVariantBinary(session, baseUrl, variants);
+		if (best == null) return null;
+
+		StringBuilder sb = new StringBuilder(256);
+		sb.append("#EXTM3U\n#EXT-X-VERSION:3\n");
+		sb.append(best.streamInfLine).append('\n');
+		sb.append(best.uriLine).append('\n');
+		return sb.toString();
+	}
+
+	@Nullable
+	private MasterVariant selectBestAvVariantBinary(@NonNull ProxySession session,
+													@NonNull String baseUrl,
+													@NonNull List<MasterVariant> variants) {
+		List<MasterVariant> sorted = new ArrayList<>(variants);
+		// Probe highest-bandwidth variants first (video+audio HD renditions sit at the top)
+		sorted.sort((a, b) -> Long.compare(b.bandwidth, a.bandwidth));
+
+		StringBuilder diag = new StringBuilder();
+		MasterVariant fallbackVideoOnly = null;
+		int tested = 0;
+		for (MasterVariant v : sorted) {
+			if (session.closed || tested >= 4) break;
+			tested++;
+			TsAvSummary av = probeVariantFirstSegmentAv(session, v.resolvedUrl);
+			if (diag.length() > 0) diag.append("; ");
+			diag.append("bw=").append(v.bandwidth).append("[ts=").append(av.isMpegTs)
+					.append(",V=").append(av.hasVideo).append(",A=").append(av.hasAudio)
+					.append(',').append(av.codecsDesc).append(']');
+			if (av.hasVideo && av.hasAudio) {
+				Log.i("[PHOENIX_TS_PROBE] Verified A/V variant bw=", v.bandwidth,
+						" (", av.codecsDesc, ") for ", baseUrl, " | probed=[", diag, "]");
+				return v;
+			}
+			if (av.hasVideo && fallbackVideoOnly == null) {
+				fallbackVideoOnly = v;
+			}
+		}
+		Log.w("[PHOENIX_TS_PROBE] No variant had both V+A for ", baseUrl, " | probed=[", diag, "]");
+		return fallbackVideoOnly;
+	}
+
+	@NonNull
+	private TsAvSummary probeVariantFirstSegmentAv(@NonNull ProxySession session, @NonNull String childPlaylistUrl) {
+		HttpURLConnection conn = null;
+		try {
+			OpenResult open = openUpstreamConnection(session, childPlaylistUrl, null, true);
+			conn = open.conn;
+			if (open.statusCode < 200 || open.statusCode >= 300) {
+				return new TsAvSummary(false, false, false, "http" + open.statusCode);
+			}
+			byte[] body = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
+			conn.disconnect();
+			conn = null;
+			String trimmed = stripBom(new String(body, StandardCharsets.UTF_8)).trim();
+			if (trimmed.contains("#EXT-X-MAP:")) {
+				return new TsAvSummary(false, true, true, "fmp4");
+			}
+			if (trimmed.contains("METHOD=AES-128") || trimmed.contains("METHOD=SAMPLE-AES")) {
+				return new TsAvSummary(false, true, true, "aes");
+			}
+			List<String> segs = extractAllMediaSegmentUris(open.finalUrl, trimmed);
+			if (segs.isEmpty()) return new TsAvSummary(false, false, false, "empty");
+			String segUrl = segs.get(Math.max(0, segs.size() - 2));
+			OpenResult sOpen = openUpstreamConnection(session, segUrl, "bytes=0-65535", true);
+			conn = sOpen.conn;
+			if (sOpen.statusCode == 416) {
+				conn.disconnect();
+				sOpen = openUpstreamConnection(session, segUrl, null, true);
+				conn = sOpen.conn;
+			}
+			if (sOpen.statusCode < 200 || sOpen.statusCode >= 300) {
+				return new TsAvSummary(false, false, false, "segHttp" + sOpen.statusCode);
+			}
+			byte[] sample = readBoundedBytes(conn.getInputStream(), 65536);
+			return inspectTsAvPresence(sample, sample.length);
+		} catch (Throwable ex) {
+			return new TsAvSummary(false, false, false, ex.getClass().getSimpleName());
+		} finally {
+			if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+		}
+	}
+
+	@NonNull
+	private static List<String> extractAllMediaSegmentUris(@NonNull String baseUrl, @NonNull String m3u8Text) {
+		List<String> out = new ArrayList<>();
+		for (String raw : m3u8Text.split("\r?\n")) {
+			String line = raw.trim();
+			if (line.isEmpty() || line.startsWith("#")) continue;
+			String abs = resolveUrl(baseUrl, line);
+			if (abs != null) out.add(abs);
+		}
+		return out;
+	}
+
+	private static int findMpegTsSyncOffset(@NonNull byte[] buf, int len) {
+		return findMpegTsSyncOffsetFrom(buf, 0, len);
+	}
+
+	private static int findMpegTsSyncOffsetFrom(@NonNull byte[] buf, int fromOff, int len) {
+		int scanMax = Math.min(len - 189, fromOff + 2048);
+		for (int off = fromOff; off < scanMax; off++) {
+			if (buf[off] == 0x47 && buf[off + 188] == 0x47) {
+				if (off + 376 >= len || buf[off + 376] == 0x47) return off;
+			}
+		}
+		return -1;
+	}
+
+	@NonNull
+	private static TsAvSummary inspectTsAvPresence(@NonNull byte[] buf, int len) {
+		int start = findMpegTsSyncOffset(buf, len);
+		if (start < 0) return new TsAvSummary(false, false, false, "non-ts");
+
+		java.util.Set<Integer> pmtPids = new java.util.HashSet<>();
+		java.util.Set<Integer> videoPids = new java.util.HashSet<>();
+		java.util.Set<Integer> audioPids = new java.util.HashSet<>();
+		boolean hasVideoPes = false;
+		boolean hasAudioPes = false;
+		String vLabel = "";
+		String aLabel = "";
+
+		for (int off = start; off + 188 <= len; off += 188) {
+			if (buf[off] != 0x47) continue;
+			boolean pusi = (buf[off + 1] & 0x40) != 0;
+			int pid = ((buf[off + 1] & 0x1F) << 8) | (buf[off + 2] & 0xFF);
+			int afc = (buf[off + 3] & 0x30) >>> 4;
+			if (afc == 0 || afc == 2) continue;
+			int pOff = off + 4;
+			if (afc == 3) pOff += 1 + (buf[pOff] & 0xFF);
+			if (pOff >= off + 188) continue;
+
+			if (pid == 0x0000 && pusi) {
+				int ptr = buf[pOff] & 0xFF;
+				int sec = pOff + 1 + ptr;
+				if (sec + 8 < off + 188 && (buf[sec] & 0xFF) == 0x00) {
+					int secLen = ((buf[sec + 1] & 0x0F) << 8) | (buf[sec + 2] & 0xFF);
+					int end = Math.min(off + 188, sec + 3 + secLen - 4);
+					for (int pos = sec + 8; pos + 4 <= end; pos += 4) {
+						int progNum = ((buf[pos] & 0xFF) << 8) | (buf[pos + 1] & 0xFF);
+						int pmtPid = ((buf[pos + 2] & 0x1F) << 8) | (buf[pos + 3] & 0xFF);
+						if (progNum != 0) pmtPids.add(pmtPid);
+					}
+				}
+				continue;
+			}
+			if (pmtPids.contains(pid) && pusi) {
+				int ptr = buf[pOff] & 0xFF;
+				int sec = pOff + 1 + ptr;
+				if (sec + 12 < off + 188 && (buf[sec] & 0xFF) == 0x02) {
+					int secLen = ((buf[sec + 1] & 0x0F) << 8) | (buf[sec + 2] & 0xFF);
+					int progInfoLen = ((buf[sec + 10] & 0x0F) << 8) | (buf[sec + 11] & 0xFF);
+					int end = Math.min(off + 188, sec + 3 + secLen - 4);
+					int pos = sec + 12 + progInfoLen;
+					while (pos + 5 <= end) {
+						int st = buf[pos] & 0xFF;
+						int esPid = ((buf[pos + 1] & 0x1F) << 8) | (buf[pos + 2] & 0xFF);
+						int esInfoLen = ((buf[pos + 3] & 0x0F) << 8) | (buf[pos + 4] & 0xFF);
+						if (st == 0x1B) { videoPids.add(esPid); vLabel = "H264"; }
+						else if (st == 0x24) { videoPids.add(esPid); vLabel = "HEVC"; }
+						else if (st == 0x01 || st == 0x02 || st == 0x10) { videoPids.add(esPid); if (vLabel.isEmpty()) vLabel = "MPEGV"; }
+						else if (st == 0x0F) { audioPids.add(esPid); aLabel = "AAC"; }
+						else if (st == 0x11) { audioPids.add(esPid); aLabel = "LATM"; }
+						else if (st == 0x03 || st == 0x04) { audioPids.add(esPid); if (aLabel.isEmpty()) aLabel = "MP2/3"; }
+						else if (st == 0x81 || st == 0x87) { audioPids.add(esPid); if (aLabel.isEmpty()) aLabel = "AC3"; }
+						pos += 5 + esInfoLen;
+					}
+				}
+				continue;
+			}
+			if (videoPids.contains(pid)) hasVideoPes = true;
+			if (audioPids.contains(pid)) hasAudioPes = true;
+			if (pusi && pOff + 4 <= off + 188 && buf[pOff] == 0x00 && buf[pOff + 1] == 0x00 && buf[pOff + 2] == 0x01) {
+				int sid = buf[pOff + 3] & 0xFF;
+				if (sid >= 0xE0 && sid <= 0xEF) hasVideoPes = true;
+				else if ((sid >= 0xC0 && sid <= 0xDF) || sid == 0xBD) hasAudioPes = true;
+			}
+		}
+		boolean hasV = !videoPids.isEmpty() || hasVideoPes;
+		boolean hasA = !audioPids.isEmpty() || hasAudioPes;
+		String desc = (vLabel.isEmpty() ? (hasV ? "V" : "-") : vLabel) + "+" + (aLabel.isEmpty() ? (hasA ? "A" : "-") : aLabel);
+		return new TsAvSummary(true, hasV, hasA, desc);
+	}
+
+	/**
+	 * Broadcast-grade inline MPEG-TS packet stitcher.
+	 * Rewrites per-PID Continuity Counters monotonically across HLS segment boundaries, clears
+	 * segment-join discontinuity flags, and smoothly rebases PCR/PTS/DTS ONLY when an upstream
+	 * encoder resets or jumps timestamps across 6-second chunks.
+	 */
+	private static final class TsPacketStitcher {
+		private static final long PTS_MASK = 0x1FFFFFFFFL;
+		private static final long TICKS_90K_2S = 2L * 90_000L;
+		private static final long TICKS_90K_15S = 15L * 90_000L;
+		private static final long FRAME_STEP_TICKS = 3_600L; // 40ms safe join delta
+
+		private final int[] nextCc = new int[8192];
+		private final boolean[] seenPid = new boolean[8192];
+		private final java.util.Set<Integer> pmtPids = new java.util.HashSet<>();
+		private boolean hasLastEmittedPts = false;
+		private long lastEmittedPts = 0L;
+		private long activeTimestampOffset = 0L;
+		private int segmentsStitched = 0;
+		private int timestampRebases = 0;
+
+		boolean writeSegment(@NonNull byte[] rawSeg, @NonNull OutputStream out) throws IOException {
+			int start = findMpegTsSyncOffset(rawSeg, rawSeg.length);
+			if (start < 0) return false;
+
+			// Pre-scan this segment's first raw PTS so any reset/jump is shifted uniformly across
+			// ALL Video PTS/DTS, Audio PTS, and PCR packets in the segment (preserving 0ms lip-sync!).
+			if (segmentsStitched > 0 && hasLastEmittedPts) {
+				long firstRawPts = findFirstMediaPts(rawSeg, start, rawSeg.length);
+				if (firstRawPts >= 0L) {
+					long projected = (firstRawPts + activeTimestampOffset) & PTS_MASK;
+					long signedDelta = signedPtsDiff(projected, lastEmittedPts);
+					if (signedDelta < -TICKS_90K_2S || signedDelta > TICKS_90K_15S) {
+						activeTimestampOffset = (lastEmittedPts + FRAME_STEP_TICKS - firstRawPts) & PTS_MASK;
+						timestampRebases++;
+					}
+				}
+			}
+
+			byte[] pkt = new byte[188];
+			int emitted = 0;
+			for (int off = start; off + 188 <= rawSeg.length; off += 188) {
+				if (rawSeg[off] != 0x47) {
+					// Re-sync cleanly to next valid 0x47 188-byte packet boundary
+					int resync = findMpegTsSyncOffsetFrom(rawSeg, off + 1, rawSeg.length);
+					if (resync < 0) break;
+					off = resync - 188;
+					continue;
+				}
+				System.arraycopy(rawSeg, off, pkt, 0, 188);
+
+				int pid = ((pkt[1] & 0x1F) << 8) | (pkt[2] & 0xFF);
+				if (pid == 0x1FFF) {
+					out.write(pkt, 0, 188);
+					emitted++;
+					continue;
+				}
+				boolean pusi = (pkt[1] & 0x40) != 0;
+				int afc = (pkt[3] & 0x30) >>> 4;
+				boolean hasPayload = (afc == 1 || afc == 3);
+				boolean hasAdapt = (afc == 2 || afc == 3);
+
+				// Maintain monotonic 4-bit Continuity Counter per PID across segment boundaries
+				int cc;
+				if (!seenPid[pid]) {
+					seenPid[pid] = true;
+					cc = pkt[3] & 0x0F;
+					nextCc[pid] = hasPayload ? ((cc + 1) & 0x0F) : cc;
+				} else if (hasPayload) {
+					cc = nextCc[pid];
+					nextCc[pid] = (cc + 1) & 0x0F;
+				} else {
+					// Adaptation-only packets MUST repeat previous CC per ISO/IEC 13818-1
+					cc = (nextCc[pid] - 1) & 0x0F;
+				}
+				pkt[3] = (byte) ((pkt[3] & 0xF0) | cc);
+
+				int pOff = 4;
+				if (hasAdapt) {
+					int adaptLen = pkt[4] & 0xFF;
+					if (adaptLen >= 1 && 5 < 188) {
+						if (segmentsStitched > 0) {
+							// Clear discontinuity_indicator across segment joins so decoders never flush
+							pkt[5] = (byte) (pkt[5] & 0x7F);
+						}
+						if (activeTimestampOffset != 0L && adaptLen >= 7 && (pkt[5] & 0x10) != 0) {
+							long pcr = decodePcrBase(pkt, 6);
+							encodePcrBase(pkt, 6, (pcr + activeTimestampOffset) & PTS_MASK);
+						}
+					}
+					pOff = 5 + adaptLen;
+				}
+
+				if (hasPayload && pusi && pOff < 188) {
+					if (pid == 0x0000) {
+						recordPmtPids(pkt, pOff);
+					} else if (!pmtPids.contains(pid) && pOff + 14 <= 188
+							&& pkt[pOff] == 0x00 && pkt[pOff + 1] == 0x00 && pkt[pOff + 2] == 0x01) {
+						int sid = pkt[pOff + 3] & 0xFF;
+						if (((sid >= 0xC0 && sid <= 0xEF) || sid == 0xBD) && (pkt[pOff + 6] & 0xC0) == 0x80) {
+							int flags = (pkt[pOff + 7] >>> 6) & 0x03;
+							if (flags == 0x02 || flags == 0x03) {
+								long pts = decodePts(pkt, pOff + 9);
+								long outPts = (pts + activeTimestampOffset) & PTS_MASK;
+								if (activeTimestampOffset != 0L) {
+									encodePts(pkt, pOff + 9, outPts);
+								}
+								if (!hasLastEmittedPts || signedPtsDiff(outPts, lastEmittedPts) > 0L) {
+									lastEmittedPts = outPts;
+									hasLastEmittedPts = true;
+								}
+								if (flags == 0x03 && pOff + 19 <= 188 && activeTimestampOffset != 0L) {
+									long dts = decodePts(pkt, pOff + 14);
+									encodePts(pkt, pOff + 14, (dts + activeTimestampOffset) & PTS_MASK);
+								}
+							}
+						}
+					}
+				}
+
+				out.write(pkt, 0, 188);
+				emitted++;
+			}
+			out.flush();
+			if (emitted > 0) segmentsStitched++;
+			return emitted > 0;
+		}
+
+		private void recordPmtPids(@NonNull byte[] pkt, int pOff) {
+			int ptr = pkt[pOff] & 0xFF;
+			int sec = pOff + 1 + ptr;
+			if (sec + 8 < 188 && (pkt[sec] & 0xFF) == 0x00) {
+				int secLen = ((pkt[sec + 1] & 0x0F) << 8) | (pkt[sec + 2] & 0xFF);
+				int end = Math.min(188, sec + 3 + secLen - 4);
+				for (int pos = sec + 8; pos + 4 <= end; pos += 4) {
+					int progNum = ((pkt[pos] & 0xFF) << 8) | (pkt[pos + 1] & 0xFF);
+					int pmtPid = ((pkt[pos + 2] & 0x1F) << 8) | (pkt[pos + 3] & 0xFF);
+					if (progNum != 0) pmtPids.add(pmtPid);
+				}
+			}
+		}
+
+		private long findFirstMediaPts(@NonNull byte[] buf, int start, int len) {
+			for (int off = start; off + 188 <= len; off += 188) {
+				if (buf[off] != 0x47) continue;
+				boolean pusi = (buf[off + 1] & 0x40) != 0;
+				if (!pusi) continue;
+				int pid = ((buf[off + 1] & 0x1F) << 8) | (buf[off + 2] & 0xFF);
+				if (pid == 0x0000 || pid == 0x1FFF || pmtPids.contains(pid)) continue;
+				int afc = (buf[off + 3] & 0x30) >>> 4;
+				if (afc != 1 && afc != 3) continue;
+				int pOff = off + 4 + ((afc == 3) ? (1 + (buf[off + 4] & 0xFF)) : 0);
+				if (pOff + 14 <= off + 188 && buf[pOff] == 0x00 && buf[pOff + 1] == 0x00 && buf[pOff + 2] == 0x01) {
+					int sid = buf[pOff + 3] & 0xFF;
+					if (((sid >= 0xC0 && sid <= 0xEF) || sid == 0xBD) && (buf[pOff + 6] & 0xC0) == 0x80) {
+						int flags = (buf[pOff + 7] >>> 6) & 0x03;
+						if (flags == 0x02 || flags == 0x03) {
+							return decodePts(buf, pOff + 9);
+						}
+					}
+				}
+			}
+			return -1L;
+		}
+
+		private static long signedPtsDiff(long a, long b) {
+			long d = (a - b) & PTS_MASK;
+			return (d >= (1L << 32)) ? (d - (1L << 33)) : d;
+		}
+
+		private static long decodePcrBase(@NonNull byte[] b, int off) {
+			return ((b[off] & 0xFFL) << 25) | ((b[off + 1] & 0xFFL) << 17)
+					| ((b[off + 2] & 0xFFL) << 9) | ((b[off + 3] & 0xFFL) << 1)
+					| ((b[off + 4] & 0x80L) >>> 7);
+		}
+
+		private static void encodePcrBase(@NonNull byte[] b, int off, long val) {
+			long m = val & PTS_MASK;
+			b[off]     = (byte) (m >>> 25);
+			b[off + 1] = (byte) (m >>> 17);
+			b[off + 2] = (byte) (m >>> 9);
+			b[off + 3] = (byte) (m >>> 1);
+			b[off + 4] = (byte) (((m & 1L) << 7) | (b[off + 4] & 0x7F));
+		}
+
+		private static long decodePts(@NonNull byte[] b, int off) {
+			return (((b[off] & 0x0EL) << 29) | ((b[off + 1] & 0xFFL) << 22)
+					| ((b[off + 2] & 0xFEL) << 14) | ((b[off + 3] & 0xFFL) << 7)
+					| ((b[off + 4] & 0xFEL) >>> 1));
+		}
+
+		private static void encodePts(@NonNull byte[] b, int off, long val) {
+			long m = val & PTS_MASK;
+			b[off]     = (byte) ((b[off] & 0xF0) | ((m >>> 29) & 0x0E) | 0x01);
+			b[off + 1] = (byte) ((m >>> 22) & 0xFF);
+			b[off + 2] = (byte) (((m >>> 14) & 0xFE) | 0x01);
+			b[off + 3] = (byte) ((m >>> 7) & 0xFF);
+			b[off + 4] = (byte) (((m << 1) & 0xFE) | 0x01);
+		}
+	}
+
+	private void serveContinuousTsStitch(@NonNull ProxySession session,
+										 boolean headOnly,
+										 @NonNull OutputStream out) throws IOException {
+		// 1. Fetch & resolve master/child live HLS playlist (supporting full 4-stage healing!)
+		String mediaPlaylistUrl = resolveLiveTsChildPlaylist(session);
+		if (mediaPlaylistUrl == null) {
+			sendError(out, 415, "Not Stitchable MPEG-TS HLS");
+			return;
+		}
+
+		PlaylistSnapshot snap = fetchLivePlaylistSnapshot(session, mediaPlaylistUrl);
+		if (snap == null || snap.segments.isEmpty() || snap.isNonRawTs) {
+			sendError(out, 415, "Not Stitchable MPEG-TS HLS");
+			return;
+		}
+		mediaPlaylistUrl = snap.finalUrl;
+
+		// Start 2-3 segments behind live edge so ExoPlayer/VLC receives an instant 12-18s RAM burst!
+		int startIdx = snap.isVod ? 0 : Math.max(0, snap.segments.size() - 3);
+		String firstSegUrl = snap.segments.get(startIdx);
+		byte[] firstSegBytes = fetchOrWaitSegmentBytes(session, firstSegUrl);
+		if (firstSegBytes == null || findMpegTsSyncOffset(firstSegBytes, firstSegBytes.length) < 0) {
+			sendError(out, 415, "Segment Not Raw MPEG-TS");
+			return;
+		}
+
+		Log.i("[PHOENIX_TS_STITCH] Starting continuous video/mp2t stream for ", session.originalUrl,
+				" | child=", mediaPlaylistUrl, ", targetDur=", snap.targetDurSec, "s");
+
+		String hdr = "HTTP/1.1 200 OK\r\n"
+				+ "Content-Type: video/mp2t\r\n"
+				+ "Cache-Control: no-cache\r\n"
+				+ "Connection: close\r\n\r\n";
+		out.write(hdr.getBytes(StandardCharsets.US_ASCII));
+		out.flush();
+		if (headOnly) return;
+
+		TsPacketStitcher stitcher = new TsPacketStitcher();
+		LinkedHashMap<String, Boolean> emitted = new LinkedHashMap<>(64, 0.75f, false) {
+			@Override
+			protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+				return size() > 64;
+			}
+		};
+
+		// Emit initial pre-loaded segment + remaining queued segments in initial snapshot
+		for (int i = startIdx + 1; i < snap.segments.size(); i++) {
+			schedulePrefetch(session, snap.segments.get(i));
+		}
+		stitcher.writeSegment(firstSegBytes, out);
+		emitted.put(firstSegUrl, Boolean.TRUE);
+		session.lastAccessMs = SystemClock.elapsedRealtime();
+
+		for (int i = startIdx + 1; i < snap.segments.size() && !session.closed; i++) {
+			String segUrl = snap.segments.get(i);
+			if (emitted.containsKey(segUrl)) continue;
+			byte[] segBytes = fetchOrWaitSegmentBytes(session, segUrl);
+			if (segBytes != null && stitcher.writeSegment(segBytes, out)) {
+				emitted.put(segUrl, Boolean.TRUE);
+				session.lastAccessMs = SystemClock.elapsedRealtime();
+			}
+		}
+
+		if (snap.isVod) return;
+
+		long pollIntervalMs = Math.max(1500L, Math.min(3000L, snap.targetDurSec * 450L));
+		long lastNewSegmentMs = SystemClock.elapsedRealtime();
+		int consecutiveRefreshFails = 0;
+
+		while (!session.closed) {
+			try {
+				Thread.sleep(pollIntervalMs);
+			} catch (InterruptedException ie) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+			if (session.closed) break;
+			session.lastAccessMs = SystemClock.elapsedRealtime();
+
+			PlaylistSnapshot nextSnap = fetchLivePlaylistSnapshot(session, mediaPlaylistUrl);
+			if (nextSnap == null || nextSnap.segments.isEmpty()) {
+				consecutiveRefreshFails++;
+				if (consecutiveRefreshFails >= 3) {
+					String renewed = resolveLiveTsChildPlaylist(session);
+					if (renewed != null) {
+						mediaPlaylistUrl = renewed;
+						consecutiveRefreshFails = 0;
+						continue;
+					}
+				}
+				if ((SystemClock.elapsedRealtime() - lastNewSegmentMs) > 45_000L) break;
+				continue;
+			}
+			consecutiveRefreshFails = 0;
+			mediaPlaylistUrl = nextSnap.finalUrl;
+
+			List<String> unseen = new ArrayList<>();
+			for (String segUrl : nextSnap.segments) {
+				if (!emitted.containsKey(segUrl)) unseen.add(segUrl);
+			}
+			if (unseen.isEmpty()) {
+				if ((SystemClock.elapsedRealtime() - lastNewSegmentMs) > 45_000L) break;
+				continue;
+			}
+			// Prefetch all newly discovered segments in parallel before writing them sequentially!
+			for (String segUrl : unseen) {
+				schedulePrefetch(session, segUrl);
+			}
+			for (String segUrl : unseen) {
+				if (session.closed) break;
+				byte[] segBytes = fetchOrWaitSegmentBytes(session, segUrl);
+				if (segBytes != null && stitcher.writeSegment(segBytes, out)) {
+					emitted.put(segUrl, Boolean.TRUE);
+					lastNewSegmentMs = SystemClock.elapsedRealtime();
+					session.lastAccessMs = SystemClock.elapsedRealtime();
+				}
+			}
+		}
+		Log.i("[PHOENIX_TS_STITCH] Closed stream for ", session.originalUrl,
+				" (stitchedSegs=", stitcher.segmentsStitched, ", ptsRebases=", stitcher.timestampRebases, ")");
+	}
+
+	private static final class PlaylistSnapshot {
+		@NonNull final String finalUrl;
+		@NonNull final List<String> segments;
+		final long targetDurSec;
+		final boolean isVod;
+		final boolean isNonRawTs;
+
+		PlaylistSnapshot(@NonNull String finalUrl, @NonNull List<String> segments,
+						 long targetDurSec, boolean isVod, boolean isNonRawTs) {
+			this.finalUrl = finalUrl;
+			this.segments = segments;
+			this.targetDurSec = targetDurSec;
+			this.isVod = isVod;
+			this.isNonRawTs = isNonRawTs;
+		}
+	}
+
+	@Nullable
+	private String resolveLiveTsChildPlaylist(@NonNull ProxySession session) {
+		String targetUrl = session.activeMasterUrl;
+		for (int attempt = 0; attempt < 3 && !session.closed; attempt++) {
+			HttpURLConnection conn = null;
+			try {
+				OpenResult open = openUpstreamConnection(session, targetUrl, null, false);
+				conn = open.conn;
+				int code = open.statusCode;
+				if (code >= 200 && code < 300) {
+					byte[] body = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
+					conn.disconnect();
+					conn = null;
+					String trimmed = stripBom(new String(body, StandardCharsets.UTF_8)).trim();
+					if (!trimmed.startsWith("#EXTM3U") || isChannelListM3u(trimmed)) return null;
+					if (trimmed.contains("#EXT-X-MEDIA:") && trimmed.toUpperCase(Locale.ROOT).contains("TYPE=AUDIO")) {
+						// Demuxed external audio rendition cannot be single-TS stitched; fall back to standard HLS
+						return null;
+					}
+					if (trimmed.contains("#EXT-X-STREAM-INF:")) {
+						List<MasterVariant> variants = parseMasterVariants(open.finalUrl, trimmed.split("\r?\n"));
+						if (variants.isEmpty()) return null;
+						MasterVariant best = (variants.size() == 1)
+								? variants.get(0)
+								: selectBestAvVariantBinary(session, open.finalUrl, variants);
+						return (best != null) ? best.resolvedUrl : null;
+					}
+					if (trimmed.contains("#EXTINF")) {
+						return open.finalUrl;
+					}
+					return null;
+				}
+				if (conn != null) { conn.disconnect(); conn = null; }
+				if (attempt == 0 && (code == 401 || code == 403 || code == 406 || code == 451 || code == 410)) {
+					if (tryHealSession(session, code, "Stitch HTTP " + code)) {
+						targetUrl = session.activeMasterUrl;
+						continue;
+					}
+				}
+				return null;
+			} catch (IOException ioe) {
+				if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+				evictFailedPinnedIp(session, targetUrl);
+				if (!session.dohTried && tryPinAlternateIpViaDoH(session, targetUrl, ioe)) continue;
+				if (!session.mirrorHealTried) {
+					session.mirrorHealTried = true;
+					if (tryHealSession(session, -1, ioe.getClass().getSimpleName())) {
+						targetUrl = session.activeMasterUrl;
+						continue;
+					}
+				}
+				return null;
+			} finally {
+				if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+			}
+		}
+		return null;
+	}
+
+	@Nullable
+	private PlaylistSnapshot fetchLivePlaylistSnapshot(@NonNull ProxySession session, @NonNull String childUrl) {
+		HttpURLConnection conn = null;
+		try {
+			OpenResult open = openUpstreamConnection(session, childUrl, null, true);
+			conn = open.conn;
+			if (open.statusCode < 200 || open.statusCode >= 300) return null;
+			byte[] body = readBoundedBytes(conn.getInputStream(), MAX_MANIFEST_BYTES);
+			String trimmed = stripBom(new String(body, StandardCharsets.UTF_8)).trim();
+			if (!trimmed.startsWith("#EXTM3U")) return null;
+			boolean nonRawTs = trimmed.contains("#EXT-X-MAP:")
+					|| trimmed.contains("METHOD=AES-128")
+					|| trimmed.contains("METHOD=SAMPLE-AES");
+			long targetSec = 6L;
+			Matcher tm = TARGET_DURATION_TAG.matcher(trimmed);
+			if (tm.find()) {
+				try { targetSec = Math.max(2L, Math.min(15L, Long.parseLong(tm.group(1)))); }
+				catch (NumberFormatException ignored) {}
+			}
+			List<String> segs = extractAllMediaSegmentUris(open.finalUrl, trimmed);
+			return new PlaylistSnapshot(open.finalUrl, segs, targetSec, trimmed.contains("#EXT-X-ENDLIST"), nonRawTs);
+		} catch (Throwable ignored) {
+			return null;
+		} finally {
+			if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+		}
+	}
+
+	@Nullable
+	private byte[] fetchOrWaitSegmentBytes(@NonNull ProxySession session, @NonNull String segUrl) {
+		CachedPayload hit = getCachedSegment(segUrl);
+		if (hit != null && hit.data.length > 0) return hit.data;
+
+		CompletableFuture<CachedPayload> inflight = inFlightPrefetches.get(segUrl);
+		if (inflight != null) {
+			try {
+				CachedPayload joined = inflight.get(9500, TimeUnit.MILLISECONDS);
+				if (joined != null && joined.data.length > 0) return joined.data;
+			} catch (Throwable ignored) {
+			}
+		}
+
+		HttpURLConnection conn = null;
+		try {
+			OpenResult open = openUpstreamConnection(session, segUrl, null, false);
+			conn = open.conn;
+			if (open.statusCode >= 200 && open.statusCode < 300) {
+				byte[] data = readBoundedBytes(conn.getInputStream(), MAX_PREFETCH_SEGMENT_BYTES);
+				if (data.length > 0) {
+					String ct = (open.contentType != null) ? open.contentType : "video/mp2t";
+					putCachedSegment(segUrl, data, ct);
+					return data;
+				}
+			}
+		} catch (Throwable ignored) {
+		} finally {
+			if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+		}
+		return null;
+	}
+
 	@NonNull
 	private byte[] rewriteAndSanitizeHls(@NonNull ProxySession session,
 										 @NonNull String baseUrl,
@@ -1337,6 +2052,14 @@ public final class LocalStreamHealerProxy {
 		StringBuilder sb = new StringBuilder(m3u8Text.length() + 512);
 		boolean isMediaPlaylist = m3u8Text.contains("#EXTINF");
 		boolean isMasterPlaylist = !isMediaPlaylist && m3u8Text.contains("#EXT-X-STREAM-INF:");
+		// When sanitizeManifest==true on a multi-variant master playlist (escalated after Rung #1 failed),
+		// inspect REAL .ts PAT/PMT bytes to drop lying audio-only / video-only variants!
+		if (isMasterPlaylist && session.sanitizeManifest && !m3u8Text.contains("#EXT-X-MEDIA:")) {
+			String pinnedMaster = buildBinaryVerifiedSingleVariantMaster(session, baseUrl, lines);
+			if (pinnedMaster != null) {
+				lines = pinnedMaster.split("\\r?\\n");
+			}
+		}
 		boolean masterHasExplicitRes = isMasterPlaylist && masterContainsExplicitResolution(lines);
 		boolean masterHasVideoVariant = isMasterPlaylist && masterContainsVideoVariant(lines, masterHasExplicitRes);
 		List<String> segmentUpstreamUrls = isMediaPlaylist ? new ArrayList<>() : null;
