@@ -217,6 +217,18 @@ public class VlcEngine extends MediaEngineBase
 	@Override
 	public void prepare(@NonNull PlayableItem sourceItem) {
 		IptvStreamProfile.ParsedRequest parsed = IptvStreamProfile.parse(sourceItem.getLocation());
+		// LibVLC cannot decrypt Widevine/PlayReady/ClearKey DRM; fail fast instead of spinning.
+		if (parsed.drmConfig != null) {
+			Log.w("[PHOENIX_VLC] DRM stream requires Media3 ExoPlayer (", parsed.drmConfig.scheme, "): ", parsed.cleanUrl);
+			synchronized (engineLock) {
+				cancelWatchdogsLocked();
+				closeActiveProxySessionLocked();
+				this.source = new Source(sourceItem, null);
+			}
+			MAIN_HANDLER.post(() -> Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
+					this, new MediaEngineException("DRM playback failed on ExoPlayer (" + parsed.drmConfig.scheme + ")"))));
+			return;
+		}
 		// If ExoPlayer's Phoenix Healer Proxy just confirmed this host/URL + DoH + all global mirrors
 		// are unreachable or dead within the last few seconds, skip duplicating a 16s timeout in VLC.
 		boolean hostDown = IptvStreamProfile.isHostRecentlyUnreachable(parsed.cleanUri);
