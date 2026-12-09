@@ -90,7 +90,9 @@ public final class IptvStreamProfile {
 	private static final int MAX_MIRROR_CACHE_ENTRIES = 256;
 	private static final int MAX_EXPLICIT_URL_ENTRIES = 512;
 	private static final String PREFS_NAME = "iptv_host_policy_v1";
+	private static final String EDGE_POOL_PREFS_NAME = "iptv_edge_pool_v1";
 	private static final long PERSISTED_POLICY_TTL_MS = 24L * 60L * 60L * 1000L; // 24 hours
+	private static final int MAX_EDGE_POOL_PER_HOST = 6;
 	private static final int PROBE_CONNECT_TIMEOUT_MS = 2500;
 	private static final int PROBE_READ_TIMEOUT_MS = 3200;
 	private static final int MIRROR_PROBE_CONNECT_MS = 2500;
@@ -127,7 +129,9 @@ public final class IptvStreamProfile {
 	});
 
 	private static final ConcurrentHashMap<String, HostPolicy> HOST_CACHE = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, List<String>> RELAY_EDGE_POOL = new ConcurrentHashMap<>();
 	private static volatile boolean persistedLoaded = false;
+	private static volatile boolean edgePoolLoaded = false;
 	private static final ConcurrentHashMap<String, MirrorResolution> MIRROR_CACHE = new ConcurrentHashMap<>();
 	private static final long UNREACHABLE_HOST_COOLDOWN_MS = 12_000L;
 	private static final ConcurrentHashMap<String, Long> RECENT_EXHAUSTED_PROBES = new ConcurrentHashMap<>();
@@ -585,6 +589,73 @@ public final class IptvStreamProfile {
 				SystemClock.elapsedRealtime()));
 	}
 
+	private static void ensureEdgePoolLoaded() {
+		if (edgePoolLoaded) return;
+		synchronized (RELAY_EDGE_POOL) {
+			if (edgePoolLoaded) return;
+			edgePoolLoaded = true;
+			try {
+				Context app = PermataApplication.get();
+				if (app == null) return;
+				SharedPreferences sp = app.getSharedPreferences(EDGE_POOL_PREFS_NAME, Context.MODE_PRIVATE);
+				for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+					if (!(e.getValue() instanceof String raw) || raw.isEmpty()) continue;
+					List<String> list = new ArrayList<>();
+					for (String origin : raw.split("\\|")) {
+						String t = origin.trim();
+						if (!t.isEmpty() && !list.contains(t)) list.add(t);
+					}
+					if (!list.isEmpty()) RELAY_EDGE_POOL.putIfAbsent(e.getKey(), list);
+				}
+			} catch (Throwable ignored) {
+			}
+		}
+	}
+
+	private static void recordHealthyRelayEdge(@Nullable Uri relayUri, @Nullable Uri edgeUri) {
+		String relayKey = hostKey(relayUri);
+		String edgeOrigin = (edgeUri != null) ? extractOrigin(edgeUri.toString()) : null;
+		if (relayKey == null || edgeOrigin == null) return;
+		String edgeKey = hostKey(edgeUri);
+		if (relayKey.equals(edgeKey)) return;
+		ensureEdgePoolLoaded();
+		synchronized (RELAY_EDGE_POOL) {
+			List<String> cur = RELAY_EDGE_POOL.get(relayKey);
+			List<String> next = new ArrayList<>();
+			next.add(edgeOrigin);
+			if (cur != null) {
+				for (String o : cur) {
+					if (!o.equals(edgeOrigin) && next.size() < MAX_EDGE_POOL_PER_HOST) next.add(o);
+				}
+			}
+			RELAY_EDGE_POOL.put(relayKey, next);
+			try {
+				Context app = PermataApplication.get();
+				if (app != null) {
+					StringBuilder sb = new StringBuilder();
+					for (String o : next) {
+						if (sb.length() > 0) sb.append('|');
+						sb.append(o);
+					}
+					app.getSharedPreferences(EDGE_POOL_PREFS_NAME, Context.MODE_PRIVATE)
+							.edit().putString(relayKey, sb.toString()).apply();
+				}
+			} catch (Throwable ignored) {
+			}
+		}
+	}
+
+	@NonNull
+	private static List<String> getHealthyRelayEdges(@Nullable Uri relayUri) {
+		ensureEdgePoolLoaded();
+		String relayKey = hostKey(relayUri);
+		if (relayKey == null) return Collections.emptyList();
+		synchronized (RELAY_EDGE_POOL) {
+			List<String> cur = RELAY_EDGE_POOL.get(relayKey);
+			return (cur != null && !cur.isEmpty()) ? new ArrayList<>(cur) : Collections.emptyList();
+		}
+	}
+
 	private static void putHostPolicy(@NonNull String key, @NonNull HostPolicy policy) {
 		if (HOST_CACHE.size() >= MAX_HOST_CACHE_ENTRIES) {
 			HOST_CACHE.clear();
@@ -831,25 +902,40 @@ public final class IptvStreamProfile {
 		final List<String> failureLog = Collections.synchronizedList(new ArrayList<>());
 		final boolean isRoundRobinRelay = isKnownMultiIspRelay(req.cleanUri);
 
-		// Phase 1 (Zero-Flood Priority): test candidate #0 first if it is our learned winning
-		// ISP node OR the primary high-success node (isp=10) on a round-robin relay like
-		// jp-primehome.com. Up to 3 spaced draws bypass single bad round-robin edge IPs!
+		// Phase 1 (Zero-Flood Priority):
+		// 1a. First test any direct persisted healthy edge-pool candidates (1 request each, <300ms!).
 		int startIdx = 0;
-		MirrorCandidate firstCand = candidates.get(0);
-		boolean prioritizeFirst = firstCand.sourceTag.startsWith("learned:")
-				|| (isRoundRobinRelay && "isp=10".equals(firstCand.sourceTag));
-		if (prioritizeFirst) {
-			startIdx = 1;
-			int maxAttempts = isRoundRobinRelay ? 3 : 2;
-			for (int attempt = 0; attempt < maxAttempts && SystemClock.elapsedRealtime() < deadlineMs; attempt++) {
-				NegotiationResult fastWin = probeMirrorCandidate(
-						req, firstCand, itemUserAgent, new int[]{primaryProfile},
-						startMs, 1, candidates.size(), failureLog);
-				if (fastWin != null) return fastWin;
-				if (attempt + 1 < maxAttempts) {
-					try { Thread.sleep(180L); } catch (InterruptedException ie) {
-						Thread.currentThread().interrupt();
-						break;
+		while (startIdx < candidates.size()
+				&& candidates.get(startIdx).sourceTag.startsWith("edge-pool:")
+				&& SystemClock.elapsedRealtime() < deadlineMs) {
+			MirrorCandidate edgeCand = candidates.get(startIdx);
+			startIdx++;
+			NegotiationResult edgeWin = probeMirrorCandidate(
+					req, edgeCand, itemUserAgent, new int[]{primaryProfile},
+					startMs, startIdx, candidates.size(), failureLog);
+			if (edgeWin != null) return edgeWin;
+		}
+
+		// 1b. Next test the top priority round-robin relay node (redraw:orig, learned:isp=X, or isp=10)
+		// with up to 3 spaced draws to bypass single bad round-robin edge IPs!
+		if (startIdx < candidates.size()) {
+			MirrorCandidate firstCand = candidates.get(startIdx);
+			boolean prioritizeFirst = firstCand.sourceTag.startsWith("redraw:")
+					|| firstCand.sourceTag.startsWith("learned:")
+					|| (isRoundRobinRelay && "isp=10".equals(firstCand.sourceTag));
+			if (prioritizeFirst) {
+				startIdx++;
+				int maxAttempts = isRoundRobinRelay ? 3 : 2;
+				for (int attempt = 0; attempt < maxAttempts && SystemClock.elapsedRealtime() < deadlineMs; attempt++) {
+					NegotiationResult fastWin = probeMirrorCandidate(
+							req, firstCand, itemUserAgent, new int[]{primaryProfile},
+							startMs, startIdx, candidates.size(), failureLog);
+					if (fastWin != null) return fastWin;
+					if (attempt + 1 < maxAttempts) {
+						try { Thread.sleep(160L); } catch (InterruptedException ie) {
+							Thread.currentThread().interrupt();
+							break;
+						}
 					}
 				}
 			}
@@ -965,6 +1051,11 @@ public final class IptvStreamProfile {
 				cacheWinningProfileAndParam(origReq.cleanUri, prof, true, out.capturedCookie,
 						cand.mutatedParamKey, cand.mutatedParamValue);
 				cacheWinningProfile(playUri, prof, true, out.capturedCookie);
+				if (out.pinnedChildUrl != null) {
+					recordHealthyRelayEdge(origReq.cleanUri, playUri);
+				} else if (cand.sourceTag.startsWith("edge-pool:")) {
+					recordHealthyRelayEdge(origReq.cleanUri, playUri);
+				}
 				cacheLearnedMirror(origReq.cleanUrl, new MirrorResolution(
 						playUri, playUri.toString(), prof, out.detectedMime,
 						headers, out.preferVlc, SystemClock.elapsedRealtime()));
@@ -989,7 +1080,31 @@ public final class IptvStreamProfile {
 			@Nullable List<String> siblingMirrorUrls) {
 		List<MirrorCandidate> out = new ArrayList<>();
 		Set<String> seen = new LinkedHashSet<>();
-		seen.add(req.cleanUrl);
+		boolean isRelayHost = isKnownMultiIspRelay(req.cleanUri);
+
+		// 0. For round-robin multi-ISP relays (e.g. jp-primehome / zhongying):
+		//    a) Synthesize direct URLs against our persisted healthy edge-IP pool FIRST
+		//       (instant bypass of 403 edge roulette for ANY channel on that relay!).
+		//    b) Allow round-robin re-draws of req.cleanUrl itself (so isp=10 isn't skipped
+		//       just because draw #1 landed on a single bad edge IP!).
+		if (isRelayHost) {
+			String cid = req.cleanUri.getQueryParameter("cid");
+			if (cid != null && !cid.isEmpty()) {
+				List<String> edges = getHealthyRelayEdges(req.cleanUri);
+				int edgeIdx = 0;
+				for (String edgeOrigin : edges) {
+					String synth = edgeOrigin + "/" + cid
+							+ ".m3u8?token=guoziyun&gid=" + cid + "&channel=zhongying&uin=0&ts=0&sign=";
+					if (seen.add(synth)) {
+						out.add(new MirrorCandidate(synth, "edge-pool:" + (edgeIdx++), null, null));
+					}
+				}
+			}
+			seen.add(req.cleanUrl);
+			out.add(new MirrorCandidate(req.cleanUrl, "redraw:orig", null, null));
+		} else {
+			seen.add(req.cleanUrl);
+		}
 
 		// 1. Prioritize learned winning multi-ISP parameter for this host
 		HostPolicy policy = getHostPolicy(req.cleanUri);
