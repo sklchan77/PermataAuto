@@ -75,6 +75,8 @@ import my.app.permata.addon.TranslateAddon;
 import my.app.permata.addon.TranslateAddon.Translator;
 import my.app.permata.media.engine.AudioEffects;
 import my.app.permata.media.engine.IptvStreamProfile;
+import my.app.permata.media.engine.LocalStreamHealerProxy;
+import my.app.permata.media.engine.PlaybackBrain;
 import my.app.permata.media.engine.AudioStreamInfo;
 import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.engine.MediaEngineBase;
@@ -98,6 +100,10 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private static final long SUB_DRAIN_COALESCE_MS = 100L;
     private static final long TRACK_AUDIT_DELAY_MS = 1200L;
     private static final long FIRST_FRAME_WATCHDOG_MS = 4500L;
+    private static final long STABILITY_REWARD_DELAY_MS = 10_000L;
+    private static final long REBUFFER_WINDOW_MS = 45_000L;
+    private static final long REBUFFER_GRACE_MS = 4_000L;
+    private static final int REBUFFER_ESCALATION_THRESHOLD = 3;
     private static final int MAX_BEHIND_LIVE_RECOVERIES = 3;
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     @Nullable private static final DataSource.Factory cronetDsFactory;
@@ -160,6 +166,10 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     @NonNull private volatile java.util.Map<String, String> activeHeaders = java.util.Collections.emptyMap();
     private volatile int activeProfileIndex = IptvStreamProfile.PROFILE_BROWSER_CHROME;
     private volatile boolean activeUseHttp11;
+    private volatile boolean preferSoftwareVideoDecoder;
+    private volatile PlaybackBrain.Strategy activeStrategy = PlaybackBrain.Strategy.EXO_DIRECT;
+    @Nullable private volatile LocalStreamHealerProxy.ProxySession activeProxySession;
+    @NonNull private final java.util.Set<PlaybackBrain.Strategy> attemptedStrategies = PlaybackBrain.newSessionAttemptSet();
     private volatile boolean usingLearnedMirror;
     private volatile boolean headerNegotiationAttempted;
     private volatile boolean mirrorFallbackAttempted;
@@ -177,8 +187,12 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     private volatile boolean detachRecovered;
     private volatile boolean subSyncNeeded;
     private volatile Runnable drainBuffer;
+    private long firstReadyUptimeMs = 0L;
+    private long rebufferWindowStartMs = 0L;
+    private int rebufferCountInWindow = 0;
     @Nullable private Runnable trackAuditRunnable;
     @Nullable private Runnable firstFrameWatchdogRunnable;
+    @Nullable private Runnable stabilityRewardRunnable;
 
     private final AtomicLong activeStreamId = new AtomicLong(0);
 
@@ -271,13 +285,35 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     @NonNull androidx.media3.exoplayer.video.VideoRendererEventListener eventListener,
                     long allowedVideoJoiningTimeMs, @NonNull ArrayList<androidx.media3.exoplayer.Renderer> out) {
 
-                super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector,
+                androidx.media3.exoplayer.mediacodec.MediaCodecSelector adaptiveCodecSelector =
+                        (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+                            List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> list =
+                                    mediaCodecSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+                            if (!preferSoftwareVideoDecoder || list.size() <= 1
+                                    || mimeType == null || !mimeType.startsWith("video/")) {
+                                return list;
+                            }
+                            List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> sw = new ArrayList<>(list.size());
+                            List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> hw = new ArrayList<>(list.size());
+                            for (androidx.media3.exoplayer.mediacodec.MediaCodecInfo info : list) {
+                                String n = (info.name != null) ? info.name.toLowerCase(java.util.Locale.ROOT) : "";
+                                if (n.startsWith("c2.android.") || n.startsWith("omx.google.") || n.contains(".sw.")) {
+                                    sw.add(info);
+                                } else {
+                                    hw.add(info);
+                                }
+                            }
+                            sw.addAll(hw);
+                            return sw;
+                        };
+
+                super.buildVideoRenderers(context, extensionRendererMode, adaptiveCodecSelector,
                         enableDecoderFallback, eventHandler, eventListener, 5000L, out);
 
                 for (int i = 0; i < out.size(); i++) {
                     if (out.get(i).getClass() == androidx.media3.exoplayer.video.MediaCodecVideoRenderer.class) {
                         out.set(i, new androidx.media3.exoplayer.video.MediaCodecVideoRenderer(
-                                context, mediaCodecSelector, allowedVideoJoiningTimeMs,
+                                context, adaptiveCodecSelector, allowedVideoJoiningTimeMs,
                                 enableDecoderFallback, eventHandler, eventListener, 50) {
 
                             @Override
@@ -460,13 +496,12 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
         Log.d("ExoPlayerEngine", "Routing stream: [" + uri.toString() + "]");
 
-        // Fast handoff for LibVLC-native protocols (RTMP/UDP/RTP/MMS/SMB/FTP) OR hosts learned
-        // to carry non-MediaCodec video/audio codecs (e.g. broken HLS video/avc, AC-3, MP2, LATM).
-        if (IptvStreamProfile.isVlcPreferredProtocol(uri) || IptvStreamProfile.hostPrefersVlc(uri)) {
+        // Fast handoff for LibVLC-native protocols OR hosts where Phoenix Brain learned LibVLC wins.
+        if (PlaybackBrain.prefersVlcForHost(uri)) {
             final String reason = IptvStreamProfile.isVlcPreferredProtocol(uri)
                     ? ("Protocol requires VLC: " + scheme)
-                    : ("Host requires FFmpeg/VLC decoder: " + IptvStreamProfile.hostKey(uri));
-            Log.i("ExoPlayerEngine", "Fast handoff to VlcEngine | " + reason);
+                    : ("Phoenix Brain routes host to LibVLC: " + IptvStreamProfile.hostKey(uri));
+            Log.i("[PHOENIX] Fast handoff to VlcEngine | ", reason);
             my.app.utils.app.App.get().run(() -> {
                 synchronized (engineLock) {
                     if (generation != activeStreamId.get() || this.source != sourceItem) return;
@@ -506,42 +541,98 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             return;
         }
 
-        // HTTP/HTTPS: check learned working mirror first, otherwise apply learned host policy
+        // HTTP/HTTPS: select initial optimal strategy from Phoenix PlaybackBrain
+        PlaybackBrain.Strategy initialStrategy =
+                PlaybackBrain.selectInitialStrategy(PlaybackBrain.EngineKind.EXO, uri);
+        launchExoStrategy(sourceItem, parsed, initialStrategy, null, generation);
+    }
+
+    private void closeActiveProxySession() {
+        LocalStreamHealerProxy.ProxySession old = this.activeProxySession;
+        this.activeProxySession = null;
+        if (old != null) {
+            LocalStreamHealerProxy.getInstance().closeSession(old);
+        }
+    }
+
+    private void launchExoStrategy(@NonNull PlayableItem sourceItem,
+                                   @NonNull IptvStreamProfile.ParsedRequest parsed,
+                                   @NonNull PlaybackBrain.Strategy strategy,
+                                   @Nullable String forcedMime,
+                                   final long generation) {
+        closeActiveProxySession();
+        cancelAvGuards();
+        this.activeStrategy = strategy;
+        this.attemptedStrategies.add(strategy);
+        this.preferSoftwareVideoDecoder = strategy.preferSoftwareDecode;
+        this.firstFrameRendered = false;
+        this.avFailoverTriggered = false;
+        this.firstReadyUptimeMs = 0L;
+        this.rebufferWindowStartMs = 0L;
+        this.rebufferCountInWindow = 0;
+
         IptvStreamProfile.MirrorResolution learnedMirror = IptvStreamProfile.getLearnedMirror(parsed.cleanUrl);
-        final Uri playUri;
+        final Uri upstreamUri;
         final String initialMime;
+        final java.util.Map<String, String> hdrs;
+        final int prof;
         if (learnedMirror != null && !learnedMirror.preferVlc) {
-            playUri = learnedMirror.mirrorUri;
-            initialMime = learnedMirror.detectedMimeType;
+            upstreamUri = learnedMirror.mirrorUri;
+            initialMime = (forcedMime != null) ? forcedMime : learnedMirror.detectedMimeType;
+            hdrs = learnedMirror.headers;
+            prof = learnedMirror.profileIndex;
             this.usingLearnedMirror = true;
-            this.activeProfileIndex = learnedMirror.profileIndex;
-            this.activeHeaders = learnedMirror.headers;
-            this.activeUseHttp11 = true;
-            this.isHls = IptvStreamProfile.MIME_HLS.equals(initialMime)
-                    || (Util.inferContentType(playUri) == C.CONTENT_TYPE_HLS);
-            Log.i("[IPTV_MIRROR] Reusing cached mirror for ", parsed.cleanUrl, " -> ", playUri);
         } else {
-            playUri = uri;
+            upstreamUri = parsed.cleanUri;
+            initialMime = forcedMime;
+            IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(upstreamUri);
+            prof = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
+            hdrs = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
             this.usingLearnedMirror = false;
-            IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(uri);
-            this.activeProfileIndex = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
-            this.activeHeaders = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
-            this.activeUseHttp11 = (this.activeProfileIndex != IptvStreamProfile.PROFILE_BROWSER_CHROME)
-                    || IptvStreamProfile.shouldPreferHttp11(uri)
+        }
+        this.activeProfileIndex = prof;
+        this.activeHeaders = hdrs;
+
+        final Uri playUri;
+        if (strategy.useProxy && IptvStreamProfile.isHttpScheme(upstreamUri)) {
+            LocalStreamHealerProxy.ProxySession session = LocalStreamHealerProxy.getInstance().createSession(
+                    upstreamUri.toString(),
+                    sourceItem.getUserAgent(),
+                    hdrs,
+                    prof,
+                    this.activeSiblingMirrors,
+                    strategy.sanitizeManifest,
+                    true);
+            if (session != null) {
+                this.activeProxySession = session;
+                this.activeUseHttp11 = true;
+                playUri = session.proxyUri;
+            } else {
+                this.activeUseHttp11 = true;
+                playUri = upstreamUri;
+            }
+        } else {
+            playUri = upstreamUri;
+            this.activeUseHttp11 = (prof != IptvStreamProfile.PROFILE_BROWSER_CHROME)
+                    || IptvStreamProfile.shouldPreferHttp11(upstreamUri)
                     || !parsed.explicitHeaders.isEmpty()
-                    || this.activeHeaders.containsKey("Cookie")
-                    || this.activeHeaders.containsKey("Referer")
-                    || this.activeHeaders.containsKey("Origin");
-            initialMime = null;
+                    || hdrs.containsKey("Cookie")
+                    || hdrs.containsKey("Referer")
+                    || hdrs.containsKey("Origin");
         }
 
-        final boolean useTolerantHls = IptvStreamProfile.hostNeedsTolerantHls(playUri)
-                && (Util.inferContentType(playUri) == C.CONTENT_TYPE_HLS);
+        final boolean looksHls = IptvStreamProfile.MIME_HLS.equals(initialMime)
+                || (Util.inferContentType(playUri) == C.CONTENT_TYPE_HLS);
+        this.isHls = looksHls;
+        final boolean useTolerantHls = strategy.tolerantHls && looksHls;
         if (useTolerantHls) {
             this.tolerantHlsAttempted = true;
         }
         final String resolvedMime = useTolerantHls
                 ? androidx.media3.common.MimeTypes.APPLICATION_M3U8 : initialMime;
+
+        Log.i("[PHOENIX_EXO] Launching strategy ", strategy, " | proxy=", (activeProxySession != null),
+                ", swCodec=", preferSoftwareVideoDecoder, ", tolHls=", useTolerantHls, " -> ", parsed.cleanUrl);
 
         my.app.utils.app.App.get().run(() -> {
             if (generation == activeStreamId.get()) {
@@ -571,11 +662,18 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             this.avGuardScheduled = false;
             this.avFailoverTriggered = false;
             this.detachRecovered = false;
+            closeActiveProxySession();
+            this.attemptedStrategies.clear();
+            this.activeStrategy = PlaybackBrain.Strategy.EXO_DIRECT;
+            this.preferSoftwareVideoDecoder = false;
             this.usingLearnedMirror = false;
             this.headerNegotiationAttempted = false;
             this.mirrorFallbackAttempted = false;
             this.tolerantHlsAttempted = false;
             this.formatSniffAttempted = false;
+            this.firstReadyUptimeMs = 0L;
+            this.rebufferWindowStartMs = 0L;
+            this.rebufferCountInWindow = 0;
             this.activeSiblingMirrors = IptvStreamProfile.collectSiblingMirrors(source);
             this.behindLiveRecoveryCount = 0;
             this.subSyncNeeded = source.getPrefs().getBooleanPref(SubGenAddon.ENABLED);
@@ -607,6 +705,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         synchronized (engineLock) {
             activeStreamId.incrementAndGet();
             cancelAvGuards();
+            closeActiveProxySession();
             stopped(false);
             if (player != null) {
                 player.setPlayWhenReady(false);
@@ -957,9 +1056,35 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         synchronized (engineLock) {
             if (player == null) return;
             if (playbackState == Player.STATE_BUFFERING) {
+                boolean escalateForJitter = false;
+                final long curGen = activeStreamId.get();
+                if (!this.buffering && this.firstReadyUptimeMs > 0L) {
+                    long now = SystemClock.elapsedRealtime();
+                    if ((now - this.firstReadyUptimeMs) >= REBUFFER_GRACE_MS) {
+                        if (this.rebufferWindowStartMs == 0L || (now - this.rebufferWindowStartMs) > REBUFFER_WINDOW_MS) {
+                            this.rebufferWindowStartMs = now;
+                            this.rebufferCountInWindow = 1;
+                        } else {
+                            this.rebufferCountInWindow++;
+                        }
+                        if (this.rebufferCountInWindow >= REBUFFER_ESCALATION_THRESHOLD
+                                && !this.avFailoverTriggered && source != null && source.isStream()) {
+                            this.rebufferCountInWindow = 0;
+                            escalateForJitter = true;
+                        }
+                    }
+                }
                 this.buffering = true;
+                if (escalateForJitter) {
+                    MAIN_HANDLER.post(() -> escalateExoStrategy(
+                            curGen, PlaybackBrain.FailureCause.BUFFER_STALL_JITTER,
+                            "Repeated mid-stream stalls on " + activeStrategy, null));
+                }
                 Optional.ofNullable(listener).ifPresent(l -> l.onEngineBuffering(this, player.getBufferedPercentage()));
             } else if (playbackState == Player.STATE_READY) {
+                if (this.firstReadyUptimeMs == 0L) {
+                    this.firstReadyUptimeMs = SystemClock.elapsedRealtime();
+                }
                 if (buffering) {
                     this.buffering = false;
                     Optional.ofNullable(listener).ifPresent(l -> l.onEngineBufferingCompleted(this));
@@ -1022,33 +1147,57 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             MAIN_HANDLER.removeCallbacks(r2);
             this.firstFrameWatchdogRunnable = null;
         }
+        Runnable r3 = this.stabilityRewardRunnable;
+        if (r3 != null) {
+            MAIN_HANDLER.removeCallbacks(r3);
+            this.stabilityRewardRunnable = null;
+        }
         this.avGuardScheduled = false;
     }
 
     private void scheduleAvGuardsLocked(final long gen) {
-        if (avGuardScheduled || avFailoverTriggered || source == null || !source.isVideo()) return;
+        if (avGuardScheduled || avFailoverTriggered || source == null) return;
         avGuardScheduled = true;
 
-        Runnable audit = () -> auditTracksForAvIntegrity(gen);
-        this.trackAuditRunnable = audit;
-        MAIN_HANDLER.postDelayed(audit, TRACK_AUDIT_DELAY_MS);
+        if (source.isVideo()) {
+            Runnable audit = () -> auditTracksForAvIntegrity(gen);
+            this.trackAuditRunnable = audit;
+            MAIN_HANDLER.postDelayed(audit, TRACK_AUDIT_DELAY_MS);
 
-        if (!firstFrameRendered) {
-            Runnable watchdog = () -> checkFirstFrameRendered(gen);
-            this.firstFrameWatchdogRunnable = watchdog;
-            MAIN_HANDLER.postDelayed(watchdog, FIRST_FRAME_WATCHDOG_MS);
+            if (!firstFrameRendered) {
+                Runnable watchdog = () -> checkFirstFrameRendered(gen);
+                this.firstFrameWatchdogRunnable = watchdog;
+                MAIN_HANDLER.postDelayed(watchdog, FIRST_FRAME_WATCHDOG_MS);
+            }
         }
+
+        // Reward the active strategy after 10s of verified smooth, healthy playback
+        Runnable reward = () -> {
+            final Uri winUri;
+            final PlaybackBrain.Strategy winStrategy;
+            synchronized (engineLock) {
+                if (gen != activeStreamId.get() || player == null || source == null || avFailoverTriggered) return;
+                if (player.getPlaybackState() != Player.STATE_READY || !player.getPlayWhenReady()) return;
+                if (source.isVideo() && hasVideoView && !firstFrameRendered) return;
+                if (rebufferCountInWindow >= 2) return;
+                winUri = (activeRequest != null) ? activeRequest.cleanUri : source.getLocation();
+                winStrategy = activeStrategy;
+            }
+            PlaybackBrain.recordStableSuccess(winUri, winStrategy);
+        };
+        this.stabilityRewardRunnable = reward;
+        MAIN_HANDLER.postDelayed(reward, STABILITY_REWARD_DELAY_MS);
     }
 
     private void auditTracksForAvIntegrity(final long gen) {
         final String failReason;
-        final Uri failUri;
+        final PlaybackBrain.FailureCause cause;
         synchronized (engineLock) {
             if (gen != activeStreamId.get() || player == null || source == null || avFailoverTriggered) return;
             if (!source.isVideo() || player.getPlaybackState() != Player.STATE_READY) return;
 
             var groups = player.getCurrentTracks().getGroups();
-            int videoTotal = 0, videoSelected = 0, audioTotal = 0, audioSelected = 0;
+            int videoSelected = 0, audioTotal = 0, audioSelected = 0;
             StringBuilder diag = new StringBuilder();
             for (int i = 0; i < groups.size(); i++) {
                 var g = groups.get(i);
@@ -1061,7 +1210,6 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 diag.append(type == C.TRACK_TYPE_VIDEO ? "V:" : (type == C.TRACK_TYPE_AUDIO ? "A:" : "O:"))
                     .append(mime).append("(sel=").append(sel).append(",sup=").append(sup).append(')');
                 if (type == C.TRACK_TYPE_VIDEO) {
-                    videoTotal++;
                     if (sel) videoSelected++;
                 } else if (type == C.TRACK_TYPE_AUDIO) {
                     audioTotal++;
@@ -1071,22 +1219,19 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
             if (videoSelected == 0) {
                 failReason = "No playable video track selected on ExoPlayer [" + diag + "]";
-                failUri = (activeRequest != null) ? activeRequest.cleanUri : source.getLocation();
-                avFailoverTriggered = true;
+                cause = PlaybackBrain.FailureCause.MANIFEST_OR_DEMUXER;
             } else if (audioTotal > 0 && audioSelected == 0) {
                 failReason = "Audio track unsupported/unselected on ExoPlayer [" + diag + "]";
-                failUri = (activeRequest != null) ? activeRequest.cleanUri : source.getLocation();
-                avFailoverTriggered = true;
+                cause = PlaybackBrain.FailureCause.AUDIO_UNSUPPORTED;
             } else {
                 return;
             }
         }
-        triggerAvFailoverToVlc(gen, failUri, failReason);
+        escalateExoStrategy(gen, cause, failReason, null);
     }
 
     private void checkFirstFrameRendered(final long gen) {
         final String failReason;
-        final Uri failUri;
         synchronized (engineLock) {
             if (gen != activeStreamId.get() || player == null || source == null || avFailoverTriggered) return;
             if (!source.isVideo() || !hasVideoView || !player.getPlayWhenReady()) return;
@@ -1095,27 +1240,54 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             Format vf = player.getVideoFormat();
             String vdesc = (vf != null) ? (vf.sampleMimeType + " " + vf.width + "x" + vf.height) : "none";
             failReason = "Black screen: 0 video frames rendered in " + FIRST_FRAME_WATCHDOG_MS + "ms (videoFmt=" + vdesc + ")";
-            failUri = (activeRequest != null) ? activeRequest.cleanUri : source.getLocation();
-            avFailoverTriggered = true;
         }
-        triggerAvFailoverToVlc(gen, failUri, failReason);
+        escalateExoStrategy(gen, PlaybackBrain.FailureCause.VIDEO_DECODE_OR_BLACK, failReason, null);
     }
 
-    private void triggerAvFailoverToVlc(final long gen, @NonNull Uri uri, @NonNull String reason) {
-        Log.w("[EXO_AV_GUARD] ", reason, " -> failing over to VlcEngine for ", uri);
-        IptvStreamProfile.markHostPrefersVlc(uri);
+    private void escalateExoStrategy(final long gen,
+                                     @NonNull PlaybackBrain.FailureCause cause,
+                                     @NonNull String reason,
+                                     @Nullable PlaybackException originalError) {
+        final PlayableItem curSrc;
+        final IptvStreamProfile.ParsedRequest req;
+        final PlaybackBrain.Strategy nextStrategy;
         synchronized (engineLock) {
-            if (gen != activeStreamId.get()) return;
-            cancelAvGuards();
-            this.preparing = false;
-            this.buffering = false;
-            if (player != null) {
+            if (gen != activeStreamId.get() || player == null || source == null) return;
+            curSrc = source;
+            req = activeRequest;
+            Uri uri = (req != null) ? req.cleanUri : curSrc.getLocation();
+            nextStrategy = PlaybackBrain.recordFailureAndSelectNext(
+                    uri, activeStrategy, cause, attemptedStrategies);
+            if (nextStrategy == null) {
+                avFailoverTriggered = true;
+                cancelAvGuards();
+                closeActiveProxySession();
+                this.preparing = false;
+                this.buffering = false;
                 player.setPlayWhenReady(false);
                 player.stop();
+                if (cause == PlaybackBrain.FailureCause.AUDIO_UNSUPPORTED
+                        || cause == PlaybackBrain.FailureCause.MANIFEST_OR_DEMUXER
+                        || cause == PlaybackBrain.FailureCause.VIDEO_DECODE_OR_BLACK) {
+                    IptvStreamProfile.markHostPrefersVlc(uri);
+                }
             }
-            Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(
-                    this, new IllegalStateException(reason)));
         }
+
+        if (nextStrategy != null && req != null) {
+            launchExoStrategy(curSrc, req, nextStrategy, null, gen);
+            return;
+        }
+
+        Log.w("[PHOENIX_EXO] Handing off / terminating: ", reason);
+        final Throwable reported = (originalError != null)
+                ? originalError : new IllegalStateException(reason);
+        my.app.utils.app.App.get().run(() -> {
+            synchronized (engineLock) {
+                if (gen != activeStreamId.get()) return;
+                Optional.ofNullable(listener).ifPresent(l -> l.onEngineError(this, reported));
+            }
+        });
     }
 
     @Override
@@ -1258,27 +1430,28 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             }
         }
 
-        // 3. HLS SampleQueueMappingException -> retry immediately with tolerant chunkless-disabled HLS factory
+        // 2b. Fast abort if our LocalStreamHealerProxy already confirmed origin + all mirrors are dead
+        LocalStreamHealerProxy.ProxySession curProxy = this.activeProxySession;
+        if (curProxy != null && curProxy.isUpstreamDead()) {
+            escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.UPSTREAM_DEAD,
+                    "Upstream offline: " + curProxy.getLastError(), error);
+            return;
+        }
+
+        // 3. HLS SampleQueueMappingException / ParserException -> escalate via Phoenix Strategy Ladder
+        //    (EXO_DIRECT -> EXO_PROXY_SANITIZED [strips bad CODECS=] -> EXO_PROXY_TOLERANT -> VLC)
         if (hasCause(error, SampleQueueMappingException.class)) {
-            final PlayableItem curSrc;
-            final IptvStreamProfile.ParsedRequest req;
-            synchronized (engineLock) {
-                if (!tolerantHlsAttempted && (source != null) && (activeRequest != null)) {
-                    tolerantHlsAttempted = true;
-                    curSrc = source;
-                    req = activeRequest;
-                } else {
-                    curSrc = null;
-                    req = null;
-                }
-            }
-            if (curSrc != null && req != null) {
-                Log.i("ExoPlayerEngine", "SampleQueueMappingException on " + req.cleanUrl + "; retrying with tolerant HLS extractor.");
-                IptvStreamProfile.markHostNeedsTolerantHls(req.cleanUri);
-                this.isHls = true;
-                applyMediaSource(curSrc, req.cleanUri, androidx.media3.common.MimeTypes.APPLICATION_M3U8, true, currentGeneration);
-                return;
-            }
+            escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.MANIFEST_OR_DEMUXER,
+                    "SampleQueueMappingException on " + activeStrategy, error);
+            return;
+        }
+
+        // 3b. Video MediaCodec / Hardware Decoder crash -> escalate to EXO_PROXY_SW_CODEC -> VLC
+        if (error.errorCode >= PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                && error.errorCode < PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED) {
+            escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.VIDEO_DECODE_OR_BLACK,
+                    "Decoder error " + error.getErrorCodeName(), error);
+            return;
         }
 
         // 4. HTTP/2 protocol error on Cronet -> downgrade host to HTTP/1.1 DefaultHttpDataSource immediately
@@ -1364,15 +1537,11 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                         if (currentGeneration != activeStreamId.get()) return;
                     }
                     if (res != null && res.success && !res.preferVlc) {
-                        boolean isHlsMime = IptvStreamProfile.MIME_HLS.equals(res.detectedMimeType);
                         synchronized (engineLock) {
                             if (currentGeneration != activeStreamId.get() || this.source != curSrc) return;
-                            this.activeProfileIndex = res.profileIndex;
-                            this.activeHeaders = res.headers;
-                            this.activeUseHttp11 = res.useHttp11;
-                            this.isHls = isHlsMime || (Util.inferContentType(res.resolvedUri) == C.CONTENT_TYPE_HLS);
+                            launchExoStrategy(curSrc, req, PlaybackBrain.Strategy.EXO_PROXY_SANITIZED,
+                                    res.detectedMimeType, currentGeneration);
                         }
-                        applyMediaSource(curSrc, res.resolvedUri, res.detectedMimeType, false, currentGeneration);
                         return;
                     }
                     reportTerminalError(error, currentGeneration);
@@ -1411,15 +1580,11 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                             IptvStreamProfile.negotiateMirrors(req, curSrc.getUserAgent(), siblings);
                     if (currentGeneration != activeStreamId.get()) return;
                     if (res.success && !res.preferVlc) {
-                        boolean isHlsMime = IptvStreamProfile.MIME_HLS.equals(res.detectedMimeType);
                         synchronized (engineLock) {
                             if (currentGeneration != activeStreamId.get() || this.source != curSrc) return;
-                            this.activeProfileIndex = res.profileIndex;
-                            this.activeHeaders = res.headers;
-                            this.activeUseHttp11 = res.useHttp11;
-                            this.isHls = isHlsMime || (Util.inferContentType(res.resolvedUri) == C.CONTENT_TYPE_HLS);
+                            launchExoStrategy(curSrc, req, PlaybackBrain.Strategy.EXO_PROXY_SANITIZED,
+                                    res.detectedMimeType, currentGeneration);
                         }
-                        applyMediaSource(curSrc, res.resolvedUri, res.detectedMimeType, false, currentGeneration);
                         return;
                     }
                     reportTerminalError(error, currentGeneration);
