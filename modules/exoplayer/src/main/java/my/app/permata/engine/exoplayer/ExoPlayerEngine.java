@@ -274,13 +274,16 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         // negotiation kicks in immediately, while resiliently retrying transient live-segment glitches.
         this.iptvErrorPolicy = new IptvLoadErrorHandlingPolicy();
 
-        // Permissive MPEG-TS flags for quirky broadcast/IPTV encoders
+        // Permissive MPEG-TS flags for tolerant HLS / quirky broadcast encoders
         int permissiveTsFlags = DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
                 | DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
                 | DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM;
 
+        // Keep default TS extractor free of FLAG_DETECT_ACCESS_UNITS (which can mute some TS streams),
+        // while allowing non-IDR keyframes for instant continuous TS stitch lock-on.
         this.extractorsFactory = new DefaultExtractorsFactory()
-                .setTsExtractorFlags(permissiveTsFlags);
+                .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                        | DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM);
 
         // RAM buffering only, ensuring time-travel cache trap doesn't hit live streams
         this.mediaSourceFactory = new DefaultMediaSourceFactory(appCtx, extractorsFactory)
@@ -631,7 +634,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             if (session != null) {
                 this.activeProxySession = session;
                 this.activeUseHttp11 = true;
-                playUri = session.proxyUri;
+                playUri = strategy.tsStitch ? session.stitchUri : session.proxyUri;
             } else {
                 this.activeUseHttp11 = true;
                 playUri = upstreamUri;
@@ -646,18 +649,21 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     || hdrs.containsKey("Origin");
         }
 
-        final boolean looksHls = IptvStreamProfile.MIME_HLS.equals(initialMime)
-                || (Util.inferContentType(playUri) == C.CONTENT_TYPE_HLS);
+        final boolean usingTsStitch = strategy.tsStitch && (activeProxySession != null);
+        final boolean looksHls = !usingTsStitch && (IptvStreamProfile.MIME_HLS.equals(initialMime)
+                || (Util.inferContentType(playUri) == C.CONTENT_TYPE_HLS));
         this.isHls = looksHls;
         final boolean useTolerantHls = strategy.tolerantHls && looksHls;
         if (useTolerantHls) {
             this.tolerantHlsAttempted = true;
         }
-        final String resolvedMime = useTolerantHls
-                ? androidx.media3.common.MimeTypes.APPLICATION_M3U8 : initialMime;
+        final String resolvedMime = usingTsStitch
+                ? androidx.media3.common.MimeTypes.VIDEO_MP2T
+                : (useTolerantHls ? androidx.media3.common.MimeTypes.APPLICATION_M3U8 : initialMime);
 
         Log.i("[PHOENIX_EXO] Launching strategy ", strategy, " | proxy=", (activeProxySession != null),
-                ", swCodec=", preferSoftwareVideoDecoder, ", tolHls=", useTolerantHls, " -> ", parsed.cleanUrl);
+                ", tsStitch=", usingTsStitch, ", swCodec=", preferSoftwareVideoDecoder,
+                ", tolHls=", useTolerantHls, " -> ", parsed.cleanUrl);
 
         my.app.utils.app.App.get().run(() -> {
             if (generation == activeStreamId.get()) {
@@ -1441,7 +1447,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             Throwable ex = loadErrorInfo.exception;
             int httpCode = extractHttpStatusCode(ex);
             // Fail fast on WAF/auth blocks so Adaptive Header Negotiation fires immediately
-            if (httpCode == 401 || httpCode == 403 || httpCode == 406 || httpCode == 410 || httpCode == 451) {
+            if (httpCode == 401 || httpCode == 403 || httpCode == 406 || httpCode == 410 || httpCode == 415 || httpCode == 451) {
                 return C.TIME_UNSET;
             }
             if (httpCode == 404 && loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST) {
@@ -1658,6 +1664,13 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 });
                 return;
             }
+        }
+
+        // 4b. HTTP 415 from /live.ts means stream is fMP4/AES-128 (not raw TS) -> escalate immediately
+        if (httpCode == 415 && this.activeStrategy.tsStitch) {
+            escalateExoStrategy(currentGeneration, PlaybackBrain.FailureCause.MANIFEST_OR_DEMUXER,
+                    "Stream is not raw MPEG-TS; skipping TS_STITCH", error);
+            return;
         }
 
         // 5b. Timeout / IO / 5xx / 404 / malformed manifest -> escalate through Phoenix Brain
