@@ -1,5 +1,7 @@
 package my.app.permata.media.engine;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.SystemClock;
 
@@ -29,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
+import my.app.permata.PermataApplication;
 import my.app.permata.media.lib.MediaLib.BrowsableItem;
 import my.app.permata.media.lib.MediaLib.Item;
 import my.app.permata.media.lib.MediaLib.PlayableItem;
@@ -86,11 +89,13 @@ public final class IptvStreamProfile {
 	private static final int MAX_HOST_CACHE_ENTRIES = 256;
 	private static final int MAX_MIRROR_CACHE_ENTRIES = 256;
 	private static final int MAX_EXPLICIT_URL_ENTRIES = 512;
-	private static final int PROBE_CONNECT_TIMEOUT_MS = 2200;
-	private static final int PROBE_READ_TIMEOUT_MS = 3000;
-	private static final int MIRROR_PROBE_CONNECT_MS = 1800;
-	private static final int MIRROR_PROBE_READ_MS = 2400;
-	private static final long MIRROR_PROBE_BUDGET_MS = 6500L;
+	private static final String PREFS_NAME = "iptv_host_policy_v1";
+	private static final long PERSISTED_POLICY_TTL_MS = 24L * 60L * 60L * 1000L; // 24 hours
+	private static final int PROBE_CONNECT_TIMEOUT_MS = 2500;
+	private static final int PROBE_READ_TIMEOUT_MS = 3200;
+	private static final int MIRROR_PROBE_CONNECT_MS = 2500;
+	private static final int MIRROR_PROBE_READ_MS = 3200;
+	private static final long MIRROR_PROBE_BUDGET_MS = 8500L;
 	private static final long MIRROR_STAGGER_MS = 100L;
 	private static final int MAX_MIRROR_CANDIDATES = 12;
 	private static final int MAX_REDIRECTS = 6;
@@ -122,6 +127,7 @@ public final class IptvStreamProfile {
 	});
 
 	private static final ConcurrentHashMap<String, HostPolicy> HOST_CACHE = new ConcurrentHashMap<>();
+	private static volatile boolean persistedLoaded = false;
 	private static final ConcurrentHashMap<String, MirrorResolution> MIRROR_CACHE = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, Long> RECENT_EXHAUSTED_PROBES = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, Map<String, String>> EXPLICIT_URL_HEADERS = new ConcurrentHashMap<>();
@@ -384,8 +390,62 @@ public final class IptvStreamProfile {
 		RECENT_EXHAUSTED_PROBES.remove(cleanUrl);
 	}
 
+	private static void ensurePersistedLoaded() {
+		if (persistedLoaded) return;
+		synchronized (HOST_CACHE) {
+			if (persistedLoaded) return;
+			persistedLoaded = true;
+			try {
+				Context app = PermataApplication.get();
+				if (app == null) return;
+				SharedPreferences sp = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+				long nowWall = System.currentTimeMillis();
+				long nowMono = SystemClock.elapsedRealtime();
+				Map<String, ?> all = sp.getAll();
+				for (Map.Entry<String, ?> e : all.entrySet()) {
+					if (!(e.getValue() instanceof String val)) continue;
+					String[] parts = val.split("\\|", -1);
+					if (parts.length < 8) continue;
+					long savedAt = Long.parseLong(parts[7]);
+					if ((nowWall - savedAt) > PERSISTED_POLICY_TTL_MS || savedAt > nowWall + 60_000L) {
+						continue;
+					}
+					int profIdx = Integer.parseInt(parts[0]);
+					boolean verified = "1".equals(parts[1]);
+					boolean http11 = "1".equals(parts[2]);
+					boolean tolHls = "1".equals(parts[3]);
+					boolean prefVlc = "1".equals(parts[4]);
+					String pKey = parts[5].isEmpty() ? null : parts[5];
+					String pVal = (pKey != null) ? parts[6] : null;
+					HOST_CACHE.putIfAbsent(e.getKey(), new HostPolicy(
+							profIdx, verified, http11, tolHls, prefVlc, null, pKey, pVal, nowMono));
+				}
+			} catch (Throwable ignored) {
+			}
+		}
+	}
+
+	private static void persistHostPolicy(@NonNull String key, @NonNull HostPolicy p) {
+		try {
+			Context app = PermataApplication.get();
+			if (app == null) return;
+			SharedPreferences sp = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+			String encoded = p.profileIndex
+					+ "|" + (p.profileVerified ? "1" : "0")
+					+ "|" + (p.preferHttp11 ? "1" : "0")
+					+ "|" + (p.needsTolerantHls ? "1" : "0")
+					+ "|" + (p.preferVlc ? "1" : "0")
+					+ "|" + (p.preferredParamKey != null ? p.preferredParamKey : "")
+					+ "|" + (p.preferredParamValue != null ? p.preferredParamValue : "")
+					+ "|" + System.currentTimeMillis();
+			sp.edit().putString(key, encoded).apply();
+		} catch (Throwable ignored) {
+		}
+	}
+
 	@Nullable
 	public static HostPolicy getHostPolicy(@Nullable Uri uri) {
+		ensurePersistedLoaded();
 		String key = hostKey(uri);
 		if (key == null) return null;
 		HostPolicy p = HOST_CACHE.get(key);
@@ -505,6 +565,7 @@ public final class IptvStreamProfile {
 			HOST_CACHE.clear();
 		}
 		HOST_CACHE.put(key, policy);
+		persistHostPolicy(key, policy);
 	}
 
 	/**
@@ -686,7 +747,9 @@ public final class IptvStreamProfile {
 					headers.put("Cookie", out.capturedCookie);
 				}
 				Uri finalUri = Uri.parse(out.finalUrl);
-				Uri playUri = looksLikeTokenizedRedirect(req.cleanUrl, out.finalUrl) ? req.cleanUri : finalUri;
+				Uri playUri = (out.pinnedChildUrl != null)
+						? Uri.parse(out.pinnedChildUrl)
+						: (looksLikeTokenizedRedirect(req.cleanUrl, out.finalUrl) ? req.cleanUri : finalUri);
 				clearRecentlyExhausted(req.cleanUrl);
 				cacheWinningProfile(req.cleanUri, prof, true, out.capturedCookie);
 				cacheWinningProfile(finalUri, prof, true, out.capturedCookie);
@@ -739,19 +802,26 @@ public final class IptvStreamProfile {
 		final int primaryProfile = (hostPolicy != null && hostPolicy.profileVerified)
 				? hostPolicy.profileIndex : PROFILE_VLC_CLEAN;
 
-		// Phase 1 (Zero-Flood Priority): if candidate #0 is our host's learned winning ISP node,
-		// test ONLY that single node first (up to 2 attempts in case round-robin handed out a
-		// stale edge IP). On hit, we exit in 1-2 requests instead of flooding all 10 nodes!
+		final List<String> failureLog = Collections.synchronizedList(new ArrayList<>());
+		final boolean isRoundRobinRelay = isKnownMultiIspRelay(req.cleanUri);
+
+		// Phase 1 (Zero-Flood Priority): test candidate #0 first if it is our learned winning
+		// ISP node OR the primary high-success node (isp=10) on a round-robin relay like
+		// jp-primehome.com. Up to 3 spaced draws bypass single bad round-robin edge IPs!
 		int startIdx = 0;
-		if (candidates.get(0).sourceTag.startsWith("learned:")) {
-			MirrorCandidate learnedCand = candidates.get(0);
+		MirrorCandidate firstCand = candidates.get(0);
+		boolean prioritizeFirst = firstCand.sourceTag.startsWith("learned:")
+				|| (isRoundRobinRelay && "isp=10".equals(firstCand.sourceTag));
+		if (prioritizeFirst) {
 			startIdx = 1;
-			for (int attempt = 0; attempt < 2 && SystemClock.elapsedRealtime() < deadlineMs; attempt++) {
+			int maxAttempts = isRoundRobinRelay ? 3 : 2;
+			for (int attempt = 0; attempt < maxAttempts && SystemClock.elapsedRealtime() < deadlineMs; attempt++) {
 				NegotiationResult fastWin = probeMirrorCandidate(
-						req, learnedCand, itemUserAgent, new int[]{primaryProfile}, startMs, 1, candidates.size());
+						req, firstCand, itemUserAgent, new int[]{primaryProfile},
+						startMs, 1, candidates.size(), failureLog);
 				if (fastWin != null) return fastWin;
-				if (attempt == 0) {
-					try { Thread.sleep(150L); } catch (InterruptedException ie) {
+				if (attempt + 1 < maxAttempts) {
+					try { Thread.sleep(180L); } catch (InterruptedException ie) {
 						Thread.currentThread().interrupt();
 						break;
 					}
@@ -795,7 +865,7 @@ public final class IptvStreamProfile {
 							: new int[]{PROFILE_BROWSER_CHROME, PROFILE_VLC_CLEAN};
 
 					NegotiationResult res = probeMirrorCandidate(
-							req, cand, itemUserAgent, profiles, startMs, num, candidates.size());
+							req, cand, itemUserAgent, profiles, startMs, num, candidates.size(), failureLog);
 					if (res != null) {
 						winner.compareAndSet(null, res);
 					}
@@ -827,7 +897,7 @@ public final class IptvStreamProfile {
 		long elapsed = SystemClock.elapsedRealtime() - startMs;
 		Log.w("[IPTV_MIRROR] No working mirror for ", req.cleanUrl,
 				" | checked=", checkedCount.get(), "/", candidates.size(),
-				", elapsed=", elapsed, "ms");
+				", elapsed=", elapsed, "ms, results=", failureLog);
 		return new NegotiationResult(false, primaryProfile, req.cleanUri, null,
 				Collections.emptyMap(), true, false,
 				"mirrors-exhausted(" + checkedCount.get() + "/" + candidates.size() + ")");
@@ -841,7 +911,8 @@ public final class IptvStreamProfile {
 			@NonNull int[] profiles,
 			long startMs,
 			int checkedNum,
-			int totalCandidates) {
+			int totalCandidates,
+			@NonNull List<String> failureLog) {
 		ParsedRequest candReq = parse(cand.url);
 		for (int prof : profiles) {
 			Map<String, String> headers = buildHeadersForProfile(
@@ -854,12 +925,16 @@ public final class IptvStreamProfile {
 					headers.put("Cookie", out.capturedCookie);
 				}
 				Uri finalUri = Uri.parse(out.finalUrl);
-				Uri playUri = looksLikeTokenizedRedirect(candReq.cleanUrl, out.finalUrl)
-						? candReq.cleanUri : finalUri;
+				// Pin verified cross-host single-variant edge URL directly so ExoPlayer does not
+				// re-hit a round-robin load balancer and draw a broken 403 edge IP!
+				Uri playUri = (out.pinnedChildUrl != null)
+						? Uri.parse(out.pinnedChildUrl)
+						: (looksLikeTokenizedRedirect(candReq.cleanUrl, out.finalUrl) ? candReq.cleanUri : finalUri);
 				NegotiationResult res = new NegotiationResult(
 						true, prof, playUri, out.detectedMime,
 						headers, true, out.preferVlc,
-						"mirror=" + cand.sourceTag + ",P" + prof + ":" + out.statusLabel);
+						"mirror=" + cand.sourceTag + ",P" + prof + ":" + out.statusLabel
+								+ (out.pinnedChildUrl != null ? "(pinned-edge)" : ""));
 				clearRecentlyExhausted(origReq.cleanUrl);
 				cacheWinningProfileAndParam(origReq.cleanUri, prof, true, out.capturedCookie,
 						cand.mutatedParamKey, cand.mutatedParamValue);
@@ -873,6 +948,10 @@ public final class IptvStreamProfile {
 						", checked=", checkedNum, "/", totalCandidates,
 						", elapsed=", elapsed, "ms");
 				return res;
+			} else {
+				if (failureLog.size() < 16) {
+					failureLog.add(cand.sourceTag + ":" + out.statusLabel);
+				}
 			}
 		}
 		return null;
@@ -919,26 +998,41 @@ public final class IptvStreamProfile {
 		if (paramKv != null) {
 			String key = paramKv[0];
 			String curVal = paramKv[1];
+			boolean isRelay = isKnownMultiIspRelay(req.cleanUri) && "isp".equalsIgnoreCase(key);
 
-			// 3a. Bare URL with parameter stripped (e.g. ?cid=bs25 without &isp=5)
-			String stripped = removeQueryParam(req.cleanUrl, key);
-			if (seen.add(stripped)) {
-				out.add(new MirrorCandidate(stripped, "strip:" + key, key, ""));
-			}
-
-			// 3b. Rotate numeric node IDs (isp: 1..10; others: 1..6)
-			int maxVal = "isp".equalsIgnoreCase(key) ? 10 : 6;
-			for (int n = 1; n <= maxVal && out.size() < MAX_MIRROR_CANDIDATES; n++) {
-				String val = String.valueOf(n);
-				if (val.equals(curVal)) continue;
-				String mutated = replaceOrAddQueryParam(req.cleanUrl, key, val);
-				if (seen.add(mutated)) {
-					out.add(new MirrorCandidate(mutated, key + "=" + val, key, val));
+			if (isRelay) {
+				// On jp-primehome / zhongying relays, high ISP IDs (especially isp=10) are
+				// global routes while low IDs are regional; test descending (10 -> 1) first!
+				for (int n = 10; n >= 1 && out.size() < MAX_MIRROR_CANDIDATES; n--) {
+					String val = String.valueOf(n);
+					if (val.equals(curVal)) continue;
+					String mutated = replaceOrAddQueryParam(req.cleanUrl, key, val);
+					if (seen.add(mutated)) {
+						out.add(new MirrorCandidate(mutated, key + "=" + val, key, val));
+					}
+				}
+				String stripped = removeQueryParam(req.cleanUrl, key);
+				if (out.size() < MAX_MIRROR_CANDIDATES && seen.add(stripped)) {
+					out.add(new MirrorCandidate(stripped, "strip:" + key, key, ""));
+				}
+			} else {
+				String stripped = removeQueryParam(req.cleanUrl, key);
+				if (seen.add(stripped)) {
+					out.add(new MirrorCandidate(stripped, "strip:" + key, key, ""));
+				}
+				int maxVal = "isp".equalsIgnoreCase(key) ? 10 : 6;
+				for (int n = 1; n <= maxVal && out.size() < MAX_MIRROR_CANDIDATES; n++) {
+					String val = String.valueOf(n);
+					if (val.equals(curVal)) continue;
+					String mutated = replaceOrAddQueryParam(req.cleanUrl, key, val);
+					if (seen.add(mutated)) {
+						out.add(new MirrorCandidate(mutated, key + "=" + val, key, val));
+					}
 				}
 			}
 		} else if (isKnownMultiIspRelay(req.cleanUri)) {
-			// Bare jp-primehome / zhongying URL without isp= -> try isp=1..10
-			for (int n = 1; n <= 10 && out.size() < MAX_MIRROR_CANDIDATES; n++) {
+			// Bare jp-primehome / zhongying URL without isp= -> try isp=10 down to 1
+			for (int n = 10; n >= 1 && out.size() < MAX_MIRROR_CANDIDATES; n--) {
 				String val = String.valueOf(n);
 				String mutated = replaceOrAddQueryParam(req.cleanUrl, "isp", val);
 				if (seen.add(mutated)) {
@@ -1150,19 +1244,31 @@ public final class IptvStreamProfile {
 		final boolean accepted;
 		@NonNull final String statusLabel;
 		@NonNull final String finalUrl;
+		@Nullable final String pinnedChildUrl;
 		@Nullable final String detectedMime;
 		@Nullable final String capturedCookie;
 		final boolean preferVlc;
 
 		ProbeOutcome(boolean accepted, @NonNull String statusLabel, @NonNull String finalUrl,
-					 @Nullable String detectedMime, @Nullable String capturedCookie, boolean preferVlc) {
+					 @Nullable String pinnedChildUrl, @Nullable String detectedMime,
+					 @Nullable String capturedCookie, boolean preferVlc) {
 			this.accepted = accepted;
 			this.statusLabel = statusLabel;
 			this.finalUrl = finalUrl;
+			this.pinnedChildUrl = pinnedChildUrl;
 			this.detectedMime = detectedMime;
 			this.capturedCookie = capturedCookie;
 			this.preferVlc = preferVlc;
 		}
+	}
+
+	private static int countOccurrences(@NonNull String text, @NonNull String needle) {
+		int count = 0, idx = 0;
+		while ((idx = text.indexOf(needle, idx)) >= 0) {
+			count++;
+			idx += needle.length();
+		}
+		return count;
 	}
 
 	@NonNull
@@ -1179,12 +1285,12 @@ public final class IptvStreamProfile {
 		FetchResult top = fetchHead(startUrl, headers, cookies, MAX_PLAYLIST_SNIFF_BYTES,
 				connectTimeoutMs, readTimeoutMs);
 		if (top.statusCode < 200 || top.statusCode >= 300) {
-			return new ProbeOutcome(false, top.statusLabel, top.finalUrl, null, null, false);
+			return new ProbeOutcome(false, top.statusLabel, top.finalUrl, null, null, null, false);
 		}
 
 		String headText = (top.bodyLen > 0) ? new String(top.body, 0, top.bodyLen, StandardCharsets.UTF_8) : "";
 		if (isHtmlErrorBody(headText)) {
-			return new ProbeOutcome(false, top.statusCode + "(html)", top.finalUrl, null, null, false);
+			return new ProbeOutcome(false, top.statusCode + "(html)", top.finalUrl, null, null, null, false);
 		}
 
 		String sniffedMime = sniffMimeType(top.finalUrl, top.contentType, top.body, top.bodyLen, headText);
@@ -1195,8 +1301,10 @@ public final class IptvStreamProfile {
 			String label = String.valueOf(top.statusCode);
 			String playlistText = headText;
 			String playlistBaseUrl = top.finalUrl;
+			String pinnedChildUrl = null;
 
 			if (playlistText.contains("#EXT-X-STREAM-INF")) {
+				int variantCount = countOccurrences(playlistText, "#EXT-X-STREAM-INF");
 				String childRel = extractFirstPlaylistUri(playlistText);
 				if (childRel != null) {
 					String childUrl = resolveRelativeUrl(playlistBaseUrl, childRel);
@@ -1205,12 +1313,22 @@ public final class IptvStreamProfile {
 								connectTimeoutMs, readTimeoutMs);
 						label += "->child:" + child.statusLabel;
 						if (child.statusCode < 200 || child.statusCode >= 300) {
-							return new ProbeOutcome(false, label, top.finalUrl, sniffedMime, null, false);
+							return new ProbeOutcome(false, label, top.finalUrl, null, sniffedMime, null, false);
 						}
 						String childText = (child.bodyLen > 0)
 								? new String(child.body, 0, child.bodyLen, StandardCharsets.UTF_8) : "";
 						if (isHtmlErrorBody(childText)) {
-							return new ProbeOutcome(false, label + "(html)", top.finalUrl, sniffedMime, null, false);
+							return new ProbeOutcome(false, label + "(html)", top.finalUrl, null, sniffedMime, null, false);
+						}
+						// Pin single-variant cross-host edge URL (classic IPTV round-robin dispatcher)
+						// once it proves to be a live media playlist (#EXTM3U + #EXTINF/#EXT-X-TARGETDURATION).
+						if (variantCount == 1 && childText.trim().startsWith("#EXTM3U")
+								&& (childText.contains("#EXTINF") || childText.contains("#EXT-X-TARGETDURATION"))) {
+							String topHost = hostKey(Uri.parse(top.finalUrl));
+							String childHost = hostKey(Uri.parse(child.finalUrl));
+							if (topHost != null && childHost != null && !topHost.equals(childHost)) {
+								pinnedChildUrl = child.finalUrl;
+							}
 						}
 						playlistText = childText;
 						playlistBaseUrl = child.finalUrl;
@@ -1226,18 +1344,18 @@ public final class IptvStreamProfile {
 							connectTimeoutMs, readTimeoutMs);
 					label += "->seg:" + seg.statusLabel;
 					if (seg.statusCode < 200 || seg.statusCode >= 300) {
-						return new ProbeOutcome(false, label, top.finalUrl, sniffedMime, null, false);
+						return new ProbeOutcome(false, label, top.finalUrl, null, sniffedMime, null, false);
 					}
 				}
 			}
 
 			String cookieStr = cookies.isEmpty() ? null : buildCookieHeader(cookies);
-			return new ProbeOutcome(true, label, top.finalUrl, sniffedMime, cookieStr, preferVlc);
+			return new ProbeOutcome(true, label, top.finalUrl, pinnedChildUrl, sniffedMime, cookieStr, preferVlc);
 		}
 
 		String cookieStr = cookies.isEmpty() ? null : buildCookieHeader(cookies);
 		return new ProbeOutcome(true, String.valueOf(top.statusCode), top.finalUrl,
-				sniffedMime, cookieStr, preferVlc);
+				null, sniffedMime, cookieStr, preferVlc);
 	}
 
 	@NonNull
