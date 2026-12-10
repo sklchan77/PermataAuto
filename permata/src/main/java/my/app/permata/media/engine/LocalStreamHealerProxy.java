@@ -213,6 +213,13 @@ public final class LocalStreamHealerProxy {
 		final java.util.Set<String> aesKeyUrls = Collections.synchronizedSet(new java.util.HashSet<>());
 		final java.util.Set<String> hlsSegmentUrls = Collections.synchronizedSet(new java.util.HashSet<>());
 		final Map<Integer, byte[]> knownPmtEsEntries = Collections.synchronizedMap(new LinkedHashMap<>());
+		final Map<String, SegmentClockInfo> segmentClockCache = Collections.synchronizedMap(
+				new LinkedHashMap<String, SegmentClockInfo>(64, 0.75f, false) {
+					@Override
+					protected boolean removeEldestEntry(Map.Entry<String, SegmentClockInfo> eldest) {
+						return size() > 64;
+					}
+				});
 		volatile boolean loggedPmtHeal;
 
 		ProxySession(@NonNull String id, @NonNull Uri proxyUri, @NonNull Uri stitchUri, @NonNull String originalUrl,
@@ -318,12 +325,26 @@ public final class LocalStreamHealerProxy {
 		}
 	}
 
+	private static final class SegmentClockInfo {
+		final long firstPts;
+		final long lastPts;
+		final int pmtSig;
+
+		SegmentClockInfo(long firstPts, long lastPts, int pmtSig) {
+			this.firstPts = firstPts;
+			this.lastPts = lastPts;
+			this.pmtSig = pmtSig;
+		}
+	}
+
 	private static final class VerifiedChildEntry {
 		@NonNull final String childUrl;
+		@NonNull final List<String> backupChildUrls;
 		final long storedAtMs;
 
-		VerifiedChildEntry(@NonNull String childUrl, long storedAtMs) {
+		VerifiedChildEntry(@NonNull String childUrl, @NonNull List<String> backupChildUrls, long storedAtMs) {
 			this.childUrl = childUrl;
+			this.backupChildUrls = backupChildUrls;
 			this.storedAtMs = storedAtMs;
 		}
 	}
@@ -981,6 +1002,7 @@ public final class LocalStreamHealerProxy {
 						conn = null;
 						if (segData.length <= MAX_PREFETCH_SEGMENT_BYTES) {
 							byte[] healed = healPartialMpegTsPmt(session, segData);
+							recordSegmentClockInfo(session, upstreamUrl, healed);
 							if (session.enablePrefetch && healed.length > 0
 									&& (contentLen < 0 || segData.length == contentLen)) {
 								putCachedSegment(upstreamUrl, healed, respCt);
@@ -1430,6 +1452,84 @@ public final class LocalStreamHealerProxy {
 		return out;
 	}
 
+	@NonNull
+	private static List<String> collectBackupVariantUrls(@NonNull List<MasterVariant> variants,
+														 @NonNull MasterVariant primary) {
+		List<MasterVariant> others = new ArrayList<>(variants.size());
+		for (MasterVariant v : variants) {
+			if (!v.resolvedUrl.equals(primary.resolvedUrl) && v.bandwidth >= 350_000L) {
+				others.add(v);
+			}
+		}
+		others.sort((a, b) -> Long.compare(b.bandwidth, a.bandwidth));
+		List<String> urls = new ArrayList<>(Math.min(3, others.size()));
+		for (int i = 0; i < others.size() && urls.size() < 3; i++) {
+			urls.add(others.get(i).resolvedUrl);
+		}
+		return urls;
+	}
+
+	private static void recordSegmentClockInfo(@NonNull ProxySession session,
+											   @NonNull String segUrl,
+											   @NonNull byte[] segBytes) {
+		int len = segBytes.length;
+		int start = findMpegTsSyncOffset(segBytes, len);
+		if (start < 0) return;
+		long firstPts = -1L;
+		long lastPts = -1L;
+		int pmtSig = 1;
+		int headEnd = Math.min(len, start + 188 * 48);
+		for (int off = start; off + 188 <= headEnd; off += 188) {
+			if (segBytes[off] != 0x47) continue;
+			boolean pusi = (segBytes[off + 1] & 0x40) != 0;
+			if (!pusi) continue;
+			int pid = ((segBytes[off + 1] & 0x1F) << 8) | (segBytes[off + 2] & 0xFF);
+			int afc = (segBytes[off + 3] & 0x30) >>> 4;
+			if (afc != 1 && afc != 3) continue;
+			int pOff = off + 4 + ((afc == 3) ? (1 + (segBytes[off + 4] & 0xFF)) : 0);
+			if (pOff + 14 <= off + 188 && segBytes[pOff] == 0x00 && segBytes[pOff + 1] == 0x00
+					&& segBytes[pOff + 2] == 0x01) {
+				int sid = segBytes[pOff + 3] & 0xFF;
+				if (sid >= 0xC0 && sid <= 0xEF && (segBytes[pOff + 6] & 0xC0) == 0x80) {
+					int flags = (segBytes[pOff + 7] >>> 6) & 0x03;
+					int hLen = segBytes[pOff + 8] & 0xFF;
+					if ((flags == 0x02 || flags == 0x03) && hLen >= 5
+							&& TsPacketStitcher.hasValidPtsMarkers(segBytes, pOff + 9)) {
+						firstPts = TsPacketStitcher.decodePts(segBytes, pOff + 9);
+						pmtSig = 31 * pmtSig + pid;
+						break;
+					}
+				}
+			}
+		}
+		int tailStart = Math.max(start, len - ((len - start) % 188) - 188 * 64);
+		for (int off = tailStart; off + 188 <= len; off += 188) {
+			if (segBytes[off] != 0x47) continue;
+			boolean pusi = (segBytes[off + 1] & 0x40) != 0;
+			if (!pusi) continue;
+			int afc = (segBytes[off + 3] & 0x30) >>> 4;
+			if (afc != 1 && afc != 3) continue;
+			int pOff = off + 4 + ((afc == 3) ? (1 + (segBytes[off + 4] & 0xFF)) : 0);
+			if (pOff + 14 <= off + 188 && segBytes[pOff] == 0x00 && segBytes[pOff + 1] == 0x00
+					&& segBytes[pOff + 2] == 0x01) {
+				int sid = segBytes[pOff + 3] & 0xFF;
+				if (sid >= 0xC0 && sid <= 0xEF && (segBytes[pOff + 6] & 0xC0) == 0x80) {
+					int flags = (segBytes[pOff + 7] >>> 6) & 0x03;
+					int hLen = segBytes[pOff + 8] & 0xFF;
+					if ((flags == 0x02 || flags == 0x03) && hLen >= 5
+							&& TsPacketStitcher.hasValidPtsMarkers(segBytes, pOff + 9)) {
+						lastPts = TsPacketStitcher.decodePts(segBytes, pOff + 9);
+					}
+				}
+			}
+		}
+		if (firstPts >= 0L) {
+			if (lastPts < 0L) lastPts = firstPts;
+			session.segmentClockCache.put(segmentIdentityKey(segUrl),
+					new SegmentClockInfo(firstPts, lastPts, pmtSig));
+		}
+	}
+
 	@Nullable
 	private String buildBinaryVerifiedSingleVariantMaster(@NonNull ProxySession session,
 														  @NonNull String baseUrl,
@@ -1439,8 +1539,9 @@ public final class LocalStreamHealerProxy {
 
 		MasterVariant best = selectBestAvVariantBinary(session, baseUrl, variants);
 		if (best == null) return null;
+		List<String> backups = collectBackupVariantUrls(variants, best);
 		verifiedAvChildCache.put(session.originalUrl,
-				new VerifiedChildEntry(best.resolvedUrl, SystemClock.elapsedRealtime()));
+				new VerifiedChildEntry(best.resolvedUrl, backups, SystemClock.elapsedRealtime()));
 
 		StringBuilder sb = new StringBuilder(256);
 		sb.append("#EXTM3U\n#EXT-X-VERSION:3\n");
@@ -1917,8 +2018,16 @@ public final class LocalStreamHealerProxy {
 		private static final long TICKS_90K_5S = 5L * 90_000L;
 		private static final long TICKS_90K_30S = 30L * 90_000L;
 		private static final long TICKS_90K_100MS = 9_000L;
-		private static final long TICKS_90K_4500MS = 4500L * 90L;
+		private static final long TICKS_90K_750MS = 750L * 90L;
+		private static final long TICKS_90K_85MS = 7_650L;
+		private static final long TICKS_90K_500MS = 45_000L;
 		private static final long FRAME_STEP_TICKS = 3_600L; // 40ms safe join delta
+		private static final int[] ADTS_SAMPLE_RATES = {
+				96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350
+		};
+		// Spec-verified ISO/IEC 14496-3 AAC-LC zero-spectral silent raw_data_blocks (1024 zero PCM samples)
+		private static final byte[] AAC_LC_SILENT_MONO = {0x00, 0x00, 0x00, 0x07};
+		private static final byte[] AAC_LC_SILENT_STEREO = {0x21, 0x00, 0x00, 0x00, 0x00, 0x1C};
 
 		private final int[] nextCc = new int[8192];
 		private final int[] prevRawCcInSeg = new int[8192];
@@ -1930,6 +2039,13 @@ public final class LocalStreamHealerProxy {
 		private final java.util.Set<Integer> audioPids = new java.util.HashSet<>();
 		private int primaryVideoPid = -1;
 		private boolean primaryVideoIsH264 = false;
+		private int primaryAudioPid = -1;
+
+		// Learned H.264 SPS frame_num width & AAC-LC ADTS parameters for zero-glitch genlock
+		private int spsFrameNumBits = 0;
+		private int lastEmittedFrameNum = -1;
+		private int learnedAacFreqIdx = -1;
+		private int learnedAacChanCfg = -1;
 
 		@Nullable private byte[] canonicalPatPacket;
 		@Nullable private byte[] canonicalPmtPacket;
@@ -1943,6 +2059,8 @@ public final class LocalStreamHealerProxy {
 		private boolean hasLastAudioPts = false;
 		private long lastEmittedAudioPts = 0L;
 		private boolean prevSegmentTrimmedTail = false;
+		private boolean lastSeamHadBreak = false;
+		private long lastWriteElapsedMs = 0L;
 		private long activeTimestampOffset = 0L;
 		private int segmentsStitched = 0;
 		private int timestampRebases = 0;
@@ -1960,7 +2078,10 @@ public final class LocalStreamHealerProxy {
 			boolean hasSps;
 			boolean hasPps;
 			boolean hasIdr;
+			boolean hasRecoveryPointSei;
+			boolean isISlice;
 			boolean hasNonIdrSlice;
+			int frameNum = -1;
 			@NonNull String nalSummary = "";
 
 			VideoPesUnit(int startOff, int endOff, long rawPts, long rawDts, int declaredPesLen) {
@@ -1974,9 +2095,17 @@ public final class LocalStreamHealerProxy {
 			long sortTime() {
 				return (rawDts >= 0L) ? rawDts : rawPts;
 			}
+
+			boolean isCleanRefresh() {
+				return hasIdr || hasRecoveryPointSei || isISlice;
+			}
 		}
 
-		boolean writeSegment(@NonNull ProxySession session, @NonNull byte[] rawSeg, @NonNull OutputStream out) throws IOException {
+		boolean writeSegment(@NonNull ProxySession session, @NonNull byte[] rawSeg,
+							 long targetDurSec, boolean backlogged,
+							 @NonNull OutputStream out) throws IOException {
+			long writeStartMs = SystemClock.elapsedRealtime();
+			lastSeamHadBreak = false;
 			byte[] seg = healPartialMpegTsPmt(session, rawSeg);
 			int start = findMpegTsSyncOffset(seg, seg.length);
 			if (start < 0) return false;
@@ -1998,20 +2127,23 @@ public final class LocalStreamHealerProxy {
 				}
 			}
 
-			// 3. H.264 Visual Frame Seam Analysis: compute exact video PES skip/trim boundaries
+			// 3. H.264 Visual Frame Seam Analysis (Open-GOP Recovery SEI + Slice Header + frame_num!)
 			int firstKeptVideoOff = -1;
 			int stopVideoAtOff = Integer.MAX_VALUE;
 			boolean needAudFlushBeforeVideo = false;
 			boolean needSpsPpsBeforeVideo = false;
 			long firstKeptVideoPts = -1L;
 			long firstKeptVideoDts = -1L;
+			long genlockAudioFloorPts = -1L;
 			int droppedDupVideoPes = 0;
 			int droppedPreIdrPes = 0;
 			boolean trimmedTailPes = false;
+			boolean frameNumGapDetected = false;
 			long seamDtsGapMs = 0L;
+			long segMediaDurationMs = Math.max(2000L, Math.min(12_000L, targetDurSec * 1000L));
 			int videoUnitCount = 0;
 			String firstKeptNalSummary = "";
-			boolean firstKeptStartsIdr = false;
+			boolean firstKeptCleanRefresh = false;
 
 			if (primaryVideoPid >= 0) {
 				List<VideoPesUnit> units = scanVideoPesUnits(rawSeg, start, rawSeg.length, primaryVideoPid, primaryVideoIsH264);
@@ -2019,6 +2151,16 @@ public final class LocalStreamHealerProxy {
 				if (!units.isEmpty()) {
 					int firstIdx = 0;
 					int lastIdx = units.size() - 1;
+
+					// Measure actual segment media duration for accurate PCR Leaky-Bucket pacing
+					long tFirst = units.get(0).sortTime();
+					long tLast = units.get(lastIdx).sortTime();
+					if (tFirst >= 0L && tLast >= 0L) {
+						long spanMs = signedPtsDiff(tLast, tFirst) / 90L;
+						if (spanMs >= 1500L && spanMs <= 15_000L) {
+							segMediaDurationMs = spanMs;
+						}
+					}
 
 					// 3a. Tail guard: drop incomplete/dangling last video PES (truncated or 0 VCL slices)
 					if (lastIdx > 0) {
@@ -2032,9 +2174,8 @@ public final class LocalStreamHealerProxy {
 						}
 					}
 
-					// 3b. Head seam alignment on Segment 1+ (dedup overlapping frames & skip pre-IDR RASL/orphans)
+					// 3b. Head seam alignment on Segment 1+ (dedup overlapping frames & Open-GOP/IDR recovery)
 					if (segmentsStitched > 0 && hasLastVideoDts) {
-						// Skip duplicate/overlapping video frames (DTS <= lastEmittedVideoDts within -2s)
 						while (firstIdx <= lastIdx) {
 							VideoPesUnit u = units.get(firstIdx);
 							long t = u.sortTime();
@@ -2057,25 +2198,36 @@ public final class LocalStreamHealerProxy {
 									: 0L;
 							seamDtsGapMs = gapTicks / 90L;
 
-							// Only snap forward to a clean IDR if the seam is ACTUALLY broken (missing frames >100ms
-							// or previous segment had a truncated tail). On a contiguous 33ms seam, keep 100% of frames!
-							boolean seamBroken = (gapTicks > TICKS_90K_100MS) || prevSegmentTrimmedTail;
-							if (!firstU.hasIdr && seamBroken) {
-								int idrIdx = -1;
+							// Check H.264 frame_num continuity (catches silent mid-GOP ref drops!)
+							if (!firstU.hasIdr && spsFrameNumBits >= 4 && spsFrameNumBits <= 16
+									&& lastEmittedFrameNum >= 0 && firstU.frameNum >= 0) {
+								int maxFn = 1 << spsFrameNumBits;
+								int fnDelta = (firstU.frameNum - lastEmittedFrameNum) & (maxFn - 1);
+								if (fnDelta > 2 && fnDelta < (maxFn - 2)) {
+									frameNumGapDetected = true;
+								}
+							}
+
+							// Snap forward ONLY when seam is genuinely broken AND a clean refresh frame
+							// (IDR, Recovery Point SEI, or non-IDR I-slice) arrives within 750ms!
+							boolean seamBroken = (gapTicks > TICKS_90K_100MS) || prevSegmentTrimmedTail || frameNumGapDetected;
+							if (seamBroken) lastSeamHadBreak = true;
+							if (!firstU.isCleanRefresh() && seamBroken) {
+								int refreshIdx = -1;
 								for (int k = firstIdx + 1; k <= lastIdx; k++) {
 									VideoPesUnit cand = units.get(k);
 									if (firstT >= 0L && cand.sortTime() >= 0L) {
 										long span = signedPtsDiff(cand.sortTime(), firstT);
-										if (span > TICKS_90K_4500MS) break;
+										if (span > TICKS_90K_750MS) break;
 									}
-									if (cand.hasIdr) {
-										idrIdx = k;
+									if (cand.isCleanRefresh()) {
+										refreshIdx = k;
 										break;
 									}
 								}
-								if (idrIdx > firstIdx) {
-									droppedPreIdrPes = idrIdx - firstIdx;
-									firstIdx = idrIdx;
+								if (refreshIdx > firstIdx) {
+									droppedPreIdrPes = refreshIdx - firstIdx;
+									firstIdx = refreshIdx;
 								}
 							}
 						}
@@ -2083,18 +2235,24 @@ public final class LocalStreamHealerProxy {
 
 					if (firstIdx <= lastIdx) {
 						VideoPesUnit kept = units.get(firstIdx);
+						VideoPesUnit lastKept = units.get(lastIdx);
+						if (lastKept.frameNum >= 0) {
+							lastEmittedFrameNum = lastKept.frameNum;
+						}
 						firstKeptVideoOff = kept.startOff;
 						firstKeptNalSummary = kept.nalSummary;
-						firstKeptStartsIdr = kept.hasIdr;
+						firstKeptCleanRefresh = kept.isCleanRefresh();
+						firstKeptVideoPts = (kept.rawPts >= 0L) ? ((kept.rawPts + activeTimestampOffset) & PTS_MASK) : -1L;
+						firstKeptVideoDts = (kept.rawDts >= 0L) ? ((kept.rawDts + activeTimestampOffset) & PTS_MASK) : -1L;
+						// A/V Genlock: when video snaps forward across droppedPreIdrPes frames, align audio trim floor!
+						if (droppedPreIdrPes > 0 && firstKeptVideoPts >= 0L) {
+							genlockAudioFloorPts = (firstKeptVideoPts - 4_500L) & PTS_MASK;
+						}
 						if (segmentsStitched > 0 && primaryVideoIsH264) {
-							// Ensure clean H.264 AUD access-unit flush between Segment N and Segment N+1!
 							needAudFlushBeforeVideo = !kept.startsWithAud;
-							// Ensure IDR keyframe has SPS+PPS available if upstream omitted them
-							if (kept.hasIdr && (!kept.hasSps || !kept.hasPps)
+							if (kept.isCleanRefresh() && (!kept.hasSps || !kept.hasPps)
 									&& cachedH264Sps != null && cachedH264Pps != null) {
 								needSpsPpsBeforeVideo = true;
-								firstKeptVideoPts = (kept.rawPts >= 0L) ? ((kept.rawPts + activeTimestampOffset) & PTS_MASK) : -1L;
-								firstKeptVideoDts = (kept.rawDts >= 0L) ? ((kept.rawDts + activeTimestampOffset) & PTS_MASK) : -1L;
 							}
 						}
 					} else {
@@ -2113,12 +2271,24 @@ public final class LocalStreamHealerProxy {
 				emitSinglePacketWithCc(canonicalPmtPacket.clone(), out);
 			}
 
+			// PCR-Paced Adaptive Leaky-Bucket target delivery duration:
+			// - Startup burst (seg 0 & 1): 0ms pacing (full wire speed for instant lock-on!)
+			// - Steady state: ~1.6x real-time (8s chunk paced smoothly over ~5.0s, leaving 3s headroom)
+			// - Catch-up (backlogged): 3.0x real-time
+			long totalSegBytes = Math.max(188L, rawSeg.length - start);
+			long targetDeliveryMs = (segmentsStitched < 2)
+					? 0L
+					: (backlogged ? (segMediaDurationMs / 3L) : ((segMediaDurationMs * 5L) / 8L));
+			long pacerStartMs = SystemClock.elapsedRealtime();
+
 			byte[] pkt = new byte[188];
 			int emitted = 0;
 			int droppedOrphanPusi0 = 0;
 			int droppedDupAudioPes = 0;
+			int silentAacInjected = 0;
 			int ccResetsHealed = 0;
 			boolean skippingAudioPes = false;
+			boolean checkedAudioGapInSeg = false;
 			boolean emittedSeamInjections = false;
 
 			for (int off = start; off + 188 <= rawSeg.length; off += 188) {
@@ -2144,7 +2314,6 @@ public final class LocalStreamHealerProxy {
 				boolean hasAdapt = (afc == 2 || afc == 3);
 				boolean isPatOrPmt = (pid == 0x0000 || pmtPids.contains(pid));
 
-				// Cache canonical PAT/PMT on Segment 0; suppress raw conflicting PAT/PMT on Segment 1+
 				if (isPatOrPmt) {
 					if (segmentsStitched == 0) {
 						if (pid == 0x0000 && pusi && canonicalPatPacket == null) {
@@ -2153,12 +2322,10 @@ public final class LocalStreamHealerProxy {
 							canonicalPmtPacket = pkt.clone();
 						}
 					} else if (canonicalPatPacket != null && canonicalPmtPacket != null) {
-						// Skip redundant/inconsistent raw PAT/PMT on Segment 1+ (canonical already emitted!)
 						continue;
 					}
 				}
 
-				// Video seam frame gating (drop overlapping/pre-IDR/truncated tail video PES cleanly)
 				if (pid == primaryVideoPid) {
 					if (firstKeptVideoOff >= 0 && off < firstKeptVideoOff) {
 						continue;
@@ -2178,7 +2345,6 @@ public final class LocalStreamHealerProxy {
 					}
 				}
 
-				// Orphan PUSI=0 drop at every segment boundary (never glue stray continuation bytes!)
 				if (segmentsStitched > 0 && !isPatOrPmt && hasPayload) {
 					if (pusi) {
 						seenFirstPusiInSeg[pid] = true;
@@ -2193,7 +2359,7 @@ public final class LocalStreamHealerProxy {
 					int adaptLen = pkt[4] & 0xFF;
 					if (adaptLen >= 1 && 5 < 188) {
 						if (segmentsStitched > 0) {
-							pkt[5] = (byte) (pkt[5] & 0x7F); // clear discontinuity_indicator
+							pkt[5] = (byte) (pkt[5] & 0x7F);
 						}
 						if (activeTimestampOffset != 0L && adaptLen >= 7 && (pkt[5] & 0x10) != 0) {
 							long pcr = decodePcrBase(pkt, 6);
@@ -2203,34 +2369,53 @@ public final class LocalStreamHealerProxy {
 					pOff = 5 + adaptLen;
 				}
 
-				// Audio seam deduplication: skip overlapping audio PES at segment boundary
-				if (segmentsStitched > 0 && audioPids.contains(pid) && hasPayload) {
-					if (pusi) {
+				// Audio A/V Genlock trim + overlapping audio dedup + silent AAC-ADTS gap cushioning
+				if (audioPids.contains(pid) && hasPayload) {
+					if (pusi && pOff + 14 <= 188 && pkt[pOff] == 0x00 && pkt[pOff + 1] == 0x00
+							&& pkt[pOff + 2] == 0x01 && (pkt[pOff + 6] & 0xC0) == 0x80) {
+						learnAdtsConfigIfPresent(pid, pkt, pOff);
 						skippingAudioPes = false;
-						if (hasLastAudioPts && pOff + 14 <= 188
-								&& pkt[pOff] == 0x00 && pkt[pOff + 1] == 0x00 && pkt[pOff + 2] == 0x01
-								&& (pkt[pOff + 6] & 0xC0) == 0x80) {
+						if (segmentsStitched > 0) {
 							int flags = (pkt[pOff + 7] >>> 6) & 0x03;
 							int hdrLen = pkt[pOff + 8] & 0xFF;
 							if ((flags == 0x02 || flags == 0x03) && hdrLen >= 5 && hasValidPtsMarkers(pkt, pOff + 9)) {
 								long outPts = (decodePts(pkt, pOff + 9) + activeTimestampOffset) & PTS_MASK;
-								long diff = signedPtsDiff(outPts, lastEmittedAudioPts);
-								if (diff <= 0L && diff > -TICKS_90K_2S) {
-									skippingAudioPes = true;
-									droppedDupAudioPes++;
-									continue;
+								// 1) A/V Genlock: drop audio predating the video keyframe snap point
+								if (genlockAudioFloorPts >= 0L) {
+									long gDiff = signedPtsDiff(outPts, genlockAudioFloorPts);
+									if (gDiff < 0L && gDiff > -TICKS_90K_2S) {
+										skippingAudioPes = true;
+										droppedDupAudioPes++;
+										continue;
+									}
+								}
+								// 2) Dedup overlapping audio PES at segment boundary
+								if (hasLastAudioPts) {
+									long diff = signedPtsDiff(outPts, lastEmittedAudioPts);
+									if (diff <= 0L && diff > -TICKS_90K_2S) {
+										skippingAudioPes = true;
+										droppedDupAudioPes++;
+										continue;
+									}
+									// 3) Silent AAC-ADTS gap cushion (85ms..500ms missing audio gap)
+									if (!checkedAudioGapInSeg && genlockAudioFloorPts < 0L
+											&& pid == primaryAudioPid
+											&& diff > TICKS_90K_85MS && diff <= TICKS_90K_500MS) {
+										checkedAudioGapInSeg = true;
+										silentAacInjected += emitSilentAacGapBridge(
+												pid, lastEmittedAudioPts, outPts, out);
+									} else {
+										checkedAudioGapInSeg = true;
+									}
 								}
 							}
 						}
-					} else if (skippingAudioPes) {
+					} else if (segmentsStitched > 0 && skippingAudioPes) {
 						continue;
 					}
 				}
 
-				// TRUE ISO/IEC 13818-1 Continuity Counter management:
-				// Only repeat CC if BOTH rawCc AND packet body bytes are identical (true duplicate)!
-				// If rawCc repeated due to an upstream encoder CC=0 reset with DIFFERENT payload bytes,
-				// increment CC normally so ExoPlayer TsExtractor NEVER drops a real video packet!
+				// TRUE ISO/IEC 13818-1 Continuity Counter management (FNV-1a body verify)
 				long bodyHash = hasPayload ? fnv1a64(pkt, 4, 184) : 0L;
 				int cc;
 				if (!seenPid[pid]) {
@@ -2240,10 +2425,10 @@ public final class LocalStreamHealerProxy {
 				} else if (hasPayload) {
 					if (prevRawCcInSeg[pid] == rawCc) {
 						if (prevRawHashInSeg[pid] == bodyHash) {
-							cc = (nextCc[pid] - 1) & 0x0F; // True identical duplicate packet
+							cc = (nextCc[pid] - 1) & 0x0F;
 						} else {
 							ccResetsHealed++;
-							cc = nextCc[pid];              // Encoder CC reset -> preserve packet!
+							cc = nextCc[pid];
 							nextCc[pid] = (cc + 1) & 0x0F;
 						}
 					} else {
@@ -2306,37 +2491,133 @@ public final class LocalStreamHealerProxy {
 
 				out.write(pkt, 0, 188);
 				emitted++;
-				if (segmentsStitched >= 2 && (emitted % 512) == 0) {
+
+				// Adaptive Leaky-Bucket Shaper: smooth 1.6x delivery (no 4MB burst/idle swings),
+				// interruptible in <=40ms slices so channel zaps remain instantaneous!
+				if (targetDeliveryMs > 0L && (emitted & 0xFF) == 0) {
 					out.flush();
 					if (session.closed) break;
-					try { Thread.sleep(15L); } catch (InterruptedException ie) {
-						Thread.currentThread().interrupt();
-						break;
+					long bytesDone = (long) emitted * 188L;
+					long idealElapsed = (targetDeliveryMs * bytesDone) / totalSegBytes;
+					long actualElapsed = SystemClock.elapsedRealtime() - pacerStartMs;
+					long sleepBudget = idealElapsed - actualElapsed;
+					while (sleepBudget > 4L && !session.closed) {
+						long step = Math.min(40L, sleepBudget);
+						try {
+							Thread.sleep(step);
+						} catch (InterruptedException ie) {
+							Thread.currentThread().interrupt();
+							break;
+						}
+						sleepBudget = idealElapsed - (SystemClock.elapsedRealtime() - pacerStartMs);
 					}
 				}
 			}
 			out.flush();
+			lastWriteElapsedMs = SystemClock.elapsedRealtime() - writeStartMs;
 
 			int tailRem = (rawSeg.length - start) % 188;
+			if (tailRem != 0) lastSeamHadBreak = true;
 			if (segmentsStitched > 0 && (seamLogsEmitted < 3
-					|| seamDtsGapMs > 100L || tailRem != 0
+					|| seamDtsGapMs > 100L || tailRem != 0 || frameNumGapDetected || silentAacInjected > 0
 					|| droppedDupVideoPes > 0 || droppedPreIdrPes > 0 || droppedOrphanPusi0 > 0
 					|| trimmedTailPes || ccResetsHealed > 0 || needAudFlushBeforeVideo || needSpsPpsBeforeVideo)) {
 				seamLogsEmitted++;
 				Log.i("[PHOENIX_TS_SEAM] seg#", segmentsStitched,
-						" | segLen=", rawSeg.length, "B(rem=", tailRem, "), units=", videoUnitCount,
+						" | segLen=", rawSeg.length, "B(rem=", tailRem, "), dur=", segMediaDurationMs, "ms",
+						", pace=", lastWriteElapsedMs, "ms, units=", videoUnitCount,
 						", vPid=0x", Integer.toHexString(Math.max(0, primaryVideoPid)),
-						", dtsGap=", seamDtsGapMs, "ms, idr=", firstKeptStartsIdr,
-						", nals=[", firstKeptNalSummary, "]",
-						", audInject=", needAudFlushBeforeVideo, ", spsInject=", needSpsPpsBeforeVideo,
-						", dropDupV=", droppedDupVideoPes, ", dropPreIdr=", droppedPreIdrPes,
-						", dropPusi0=", droppedOrphanPusi0, ", dropDupA=", droppedDupAudioPes,
-						", trimTail=", trimmedTailPes, ", ccResets=", ccResetsHealed);
+						", dtsGap=", seamDtsGapMs, "ms, fnGap=", frameNumGapDetected,
+						", refresh=", firstKeptCleanRefresh, ", nals=[", firstKeptNalSummary, "]",
+						", audInj=", needAudFlushBeforeVideo, ", spsInj=", needSpsPpsBeforeVideo,
+						", silAac=", silentAacInjected, ", dropPreIdr=", droppedPreIdrPes,
+						", dropDupA=", droppedDupAudioPes, ", ccResets=", ccResetsHealed);
 			}
 
 			prevSegmentTrimmedTail = trimmedTailPes;
 			if (emitted > 0) segmentsStitched++;
 			return emitted > 0;
+		}
+
+		private void learnAdtsConfigIfPresent(int pid, @NonNull byte[] pkt, int pOff) {
+			int hdrLen = pkt[pOff + 8] & 0xFF;
+			int esStart = pOff + 9 + hdrLen;
+			if (esStart + 7 > 188) return;
+			if ((pkt[esStart] & 0xFF) == 0xFF && (pkt[esStart + 1] & 0xF6) == 0xF0) {
+				int profile = (pkt[esStart + 2] >>> 6) & 0x03; // 1 == AAC-LC
+				int freqIdx = (pkt[esStart + 2] >>> 2) & 0x0F;
+				int chanCfg = ((pkt[esStart + 2] & 0x01) << 2) | ((pkt[esStart + 3] >>> 6) & 0x03);
+				if (profile == 1 && freqIdx < ADTS_SAMPLE_RATES.length && (chanCfg == 1 || chanCfg == 2)) {
+					primaryAudioPid = pid;
+					learnedAacFreqIdx = freqIdx;
+					learnedAacChanCfg = chanCfg;
+				}
+			}
+		}
+
+		private int emitSilentAacGapBridge(int audioPid, long prevAudioPts, long nextAudioPts,
+										   @NonNull OutputStream out) throws IOException {
+			if (learnedAacFreqIdx < 0 || learnedAacFreqIdx >= ADTS_SAMPLE_RATES.length
+					|| (learnedAacChanCfg != 1 && learnedAacChanCfg != 2)) {
+				return 0;
+			}
+			int sr = ADTS_SAMPLE_RATES[learnedAacFreqIdx];
+			long frameTicks = (1024L * 90_000L) / sr;
+			if (frameTicks < 900L) return 0;
+			long gapTicks = signedPtsDiff(nextAudioPts, prevAudioPts);
+			int framesToEmit = (int) ((gapTicks / frameTicks) - 1L);
+			if (framesToEmit <= 0) return 0;
+			if (framesToEmit > 16) framesToEmit = 16;
+
+			byte[] rawBlock = (learnedAacChanCfg == 1) ? AAC_LC_SILENT_MONO : AAC_LC_SILENT_STEREO;
+			int frameLen = 7 + rawBlock.length;
+			byte[] adts = new byte[frameLen];
+			adts[0] = (byte) 0xFF;
+			adts[1] = (byte) 0xF1; // MPEG-4, Layer 0, no CRC
+			adts[2] = (byte) ((1 << 6) | ((learnedAacFreqIdx & 0x0F) << 2) | ((learnedAacChanCfg >>> 2) & 0x01));
+			adts[3] = (byte) (((learnedAacChanCfg & 0x03) << 6) | ((frameLen >>> 11) & 0x03));
+			adts[4] = (byte) ((frameLen >>> 3) & 0xFF);
+			adts[5] = (byte) (((frameLen & 0x07) << 5) | 0x1F);
+			adts[6] = (byte) 0xFC;
+			System.arraycopy(rawBlock, 0, adts, 7, rawBlock.length);
+
+			int emittedFrames = 0;
+			long curPts = (prevAudioPts + frameTicks) & PTS_MASK;
+			for (int i = 0; i < framesToEmit; i++) {
+				if (signedPtsDiff(nextAudioPts, curPts) < (frameTicks / 2L)) break;
+				emitSingleAudioPesPacket(audioPid, adts, curPts, out);
+				lastEmittedAudioPts = curPts;
+				curPts = (curPts + frameTicks) & PTS_MASK;
+				emittedFrames++;
+			}
+			return emittedFrames;
+		}
+
+		private void emitSingleAudioPesPacket(int audioPid, @NonNull byte[] adtsFrame, long pts,
+											  @NonNull OutputStream out) throws IOException {
+			int totalPayload = 14 + adtsFrame.length; // 9B PES hdr + 5B PTS + ADTS
+			int padTotal = 184 - totalPayload;
+			if (padTotal < 2) return;
+			byte[] pkt = new byte[188];
+			pkt[0] = 0x47;
+			pkt[1] = (byte) (0x40 | ((audioPid >>> 8) & 0x1F)); // PUSI = 1
+			pkt[2] = (byte) (audioPid & 0xFF);
+			pkt[3] = 0x30;
+			pkt[4] = (byte) (padTotal - 1);
+			pkt[5] = 0x00;
+			for (int k = 6; k < 4 + padTotal; k++) pkt[k] = (byte) 0xFF;
+			int pOff = 4 + padTotal;
+			pkt[pOff] = 0x00; pkt[pOff + 1] = 0x00; pkt[pOff + 2] = 0x01; pkt[pOff + 3] = (byte) 0xC0;
+			int pesLen = 8 + adtsFrame.length;
+			pkt[pOff + 4] = (byte) ((pesLen >>> 8) & 0xFF);
+			pkt[pOff + 5] = (byte) (pesLen & 0xFF);
+			pkt[pOff + 6] = (byte) 0x80;
+			pkt[pOff + 7] = (byte) 0x80; // PTS only
+			pkt[pOff + 8] = 0x05;
+			pkt[pOff + 9] = 0x21;
+			encodePts(pkt, pOff + 9, pts);
+			System.arraycopy(adtsFrame, 0, pkt, pOff + 14, adtsFrame.length);
+			emitSinglePacketWithCc(pkt, out);
 		}
 
 		private void emitSinglePacketWithCc(@NonNull byte[] pkt, @NonNull OutputStream out) throws IOException {
@@ -2359,15 +2640,13 @@ public final class LocalStreamHealerProxy {
 		}
 
 		private void emitAudFlushPacket(int videoPid, @NonNull OutputStream out) throws IOException {
-			// 188-byte TS packet (PUSI=0, AFC=3, 177B stuffing adaptation + 6B H.264 AUD 00 00 00 01 09 F0)
-			// Cleanly closes Segment N's final access unit inside Media3 H264Reader before Segment N+1's PES!
 			byte[] pkt = new byte[188];
 			pkt[0] = 0x47;
 			pkt[1] = (byte) ((videoPid >>> 8) & 0x1F); // PUSI = 0
 			pkt[2] = (byte) (videoPid & 0xFF);
-			pkt[3] = 0x30;                             // AFC = 3 (adaptation + payload)
-			pkt[4] = (byte) 177;                       // adaptation_field_length = 177
-			pkt[5] = 0x00;                             // flags = 0
+			pkt[3] = 0x30;
+			pkt[4] = (byte) 177;
+			pkt[5] = 0x00;
 			for (int k = 6; k < 182; k++) pkt[k] = (byte) 0xFF;
 			pkt[182] = 0x00; pkt[183] = 0x00; pkt[184] = 0x00;
 			pkt[185] = 0x01; pkt[186] = 0x09; pkt[187] = (byte) 0xF0;
@@ -2380,7 +2659,7 @@ public final class LocalStreamHealerProxy {
 			boolean hasDts = hasPts && (dts >= 0L);
 			int pesHdrLen = 9 + (hasPts ? (hasDts ? 10 : 5) : 0);
 			int totalPayload = pesHdrLen + sps.length + pps.length;
-			if (totalPayload > 182) return; // Exceeds single TS packet; skip safely
+			if (totalPayload > 182) return;
 
 			byte[] pkt = new byte[188];
 			pkt[0] = 0x47;
@@ -2402,7 +2681,6 @@ public final class LocalStreamHealerProxy {
 				for (int k = 6; k < 4 + padTotal; k++) pkt[k] = (byte) 0xFF;
 				pOff = 4 + padTotal;
 			}
-			// Build minimal PES header (stream_id = 0xE0)
 			pkt[pOff] = 0x00; pkt[pOff + 1] = 0x00; pkt[pOff + 2] = 0x01; pkt[pOff + 3] = (byte) 0xE0;
 			int pesLenField = (pesHdrLen - 6) + sps.length + pps.length;
 			pkt[pOff + 4] = (byte) ((pesLenField >>> 8) & 0xFF);
@@ -2471,6 +2749,7 @@ public final class LocalStreamHealerProxy {
 								}
 							} else if (esStreamCategory(st) == 1) {
 								audioPids.add(esPid);
+								if (primaryAudioPid < 0) primaryAudioPid = esPid;
 							}
 							pos += 5 + esInfoLen;
 						}
@@ -2564,22 +2843,30 @@ public final class LocalStreamHealerProxy {
 					i++;
 					continue;
 				}
-				int nalType = es[i + scLen] & 0x1F;
-				int nalEnd = findNextStartCode(es, i + scLen + 1, n);
+				int nalHdrIdx = i + scLen;
+				int nalType = es[nalHdrIdx] & 0x1F;
+				int nalEnd = findNextStartCode(es, nalHdrIdx + 1, n);
 				if (sb.length() > 0) sb.append(',');
 				sb.append(nalType);
 				if (firstNal) {
 					firstNal = false;
 					if (nalType == 9) u.startsWithAud = true;
 				}
-				if (nalType == 9) u.hasAud = true;
-				else if (nalType == 7) {
+				if (nalType == 9) {
+					u.hasAud = true;
+				} else if (nalType == 6) {
+					if (hasH264RecoveryPointSei(es, nalHdrIdx + 1, nalEnd)) {
+						u.hasRecoveryPointSei = true;
+					}
+				} else if (nalType == 7) {
 					u.hasSps = true;
 					int nalLen = nalEnd - i;
 					if (nalLen >= 6 && nalLen <= 128) {
 						byte[] copy = new byte[nalLen];
 						System.arraycopy(es, i, copy, 0, nalLen);
 						cachedH264Sps = copy;
+						int fnBits = parseH264SpsFrameNumBits(es, nalHdrIdx + 1, nalEnd);
+						if (fnBits >= 4 && fnBits <= 16) spsFrameNumBits = fnBits;
 					}
 				} else if (nalType == 8) {
 					u.hasPps = true;
@@ -2591,12 +2878,173 @@ public final class LocalStreamHealerProxy {
 					}
 				} else if (nalType == 5) {
 					u.hasIdr = true;
+					parseH264SliceHeader(u, es, nalHdrIdx + 1, nalEnd);
 				} else if (nalType == 1) {
 					u.hasNonIdrSlice = true;
+					parseH264SliceHeader(u, es, nalHdrIdx + 1, nalEnd);
 				}
 				i = nalEnd;
 			}
 			u.nalSummary = sb.toString();
+		}
+
+		private static final class ExpGolombReader {
+			private final byte[] rbsp;
+			private final int totalBits;
+			private int bitPos = 0;
+
+			ExpGolombReader(@NonNull byte[] rbsp, int len) {
+				this.rbsp = rbsp;
+				this.totalBits = len * 8;
+			}
+
+			int readBit() {
+				if (bitPos >= totalBits) return -1;
+				int v = (rbsp[bitPos >>> 3] >>> (7 - (bitPos & 7))) & 1;
+				bitPos++;
+				return v;
+			}
+
+			int readBits(int n) {
+				int v = 0;
+				for (int i = 0; i < n; i++) {
+					int b = readBit();
+					if (b < 0) return -1;
+					v = (v << 1) | b;
+				}
+				return v;
+			}
+
+			int readUe() {
+				int zeros = 0;
+				while (true) {
+					int b = readBit();
+					if (b < 0) return -1;
+					if (b == 0) {
+						zeros++;
+						if (zeros > 20) return -1;
+					} else {
+						break;
+					}
+				}
+				if (zeros == 0) return 0;
+				int suffix = readBits(zeros);
+				return (suffix < 0) ? -1 : ((1 << zeros) - 1 + suffix);
+			}
+
+			int readSe() {
+				int ue = readUe();
+				if (ue < 0) return Integer.MIN_VALUE;
+				int mag = (ue + 1) >>> 1;
+				return ((ue & 1) == 0) ? -mag : mag;
+			}
+
+			boolean skipScalingList(int size) {
+				int lastScale = 8;
+				int nextScale = 8;
+				for (int j = 0; j < size; j++) {
+					if (nextScale != 0) {
+						int delta = readSe();
+						if (delta == Integer.MIN_VALUE) return false;
+						nextScale = (lastScale + delta + 256) & 0xFF;
+					}
+					lastScale = (nextScale == 0) ? lastScale : nextScale;
+				}
+				return true;
+			}
+		}
+
+		private static int unescapeRbsp(@NonNull byte[] src, int from, int to, @NonNull byte[] dst) {
+			int out = 0;
+			int zeros = 0;
+			for (int i = from; i < to && out < dst.length; i++) {
+				int b = src[i] & 0xFF;
+				if (zeros == 2 && b == 0x03) {
+					zeros = 0;
+					continue;
+				}
+				dst[out++] = (byte) b;
+				zeros = (b == 0) ? (zeros + 1) : 0;
+			}
+			return out;
+		}
+
+		private static boolean hasH264RecoveryPointSei(@NonNull byte[] es, int from, int to) {
+			byte[] rbsp = new byte[Math.min(128, Math.max(0, to - from))];
+			int len = unescapeRbsp(es, from, to, rbsp);
+			int pos = 0;
+			while (pos < len) {
+				if ((rbsp[pos] & 0xFF) == 0x80) break; // RBSP trailing bits
+				int payloadType = 0;
+				while (pos < len && (rbsp[pos] & 0xFF) == 0xFF) {
+					payloadType += 255;
+					pos++;
+				}
+				if (pos >= len) break;
+				payloadType += (rbsp[pos++] & 0xFF);
+
+				int payloadSize = 0;
+				while (pos < len && (rbsp[pos] & 0xFF) == 0xFF) {
+					payloadSize += 255;
+					pos++;
+				}
+				if (pos >= len) break;
+				payloadSize += (rbsp[pos++] & 0xFF);
+
+				if (payloadType == 6) return true; // ISO/IEC 14496-10 Recovery Point SEI!
+				if (payloadSize < 0 || pos + payloadSize > len) break;
+				pos += payloadSize;
+			}
+			return false;
+		}
+
+		private static int parseH264SpsFrameNumBits(@NonNull byte[] es, int from, int to) {
+			byte[] rbsp = new byte[Math.min(128, Math.max(0, to - from))];
+			int len = unescapeRbsp(es, from, to, rbsp);
+			if (len < 4) return 0;
+			int profileIdc = rbsp[0] & 0xFF;
+			ExpGolombReader br = new ExpGolombReader(rbsp, len);
+			if (br.readBits(24) < 0) return 0; // profile_idc, constraints, level_idc
+			if (br.readUe() < 0) return 0;     // seq_parameter_set_id
+			if (profileIdc == 100 || profileIdc == 110 || profileIdc == 122 || profileIdc == 244
+					|| profileIdc == 44 || profileIdc == 83 || profileIdc == 86 || profileIdc == 118
+					|| profileIdc == 128 || profileIdc == 138 || profileIdc == 139 || profileIdc == 134) {
+				int chromaFmt = br.readUe();
+				if (chromaFmt < 0) return 0;
+				if (chromaFmt == 3 && br.readBit() < 0) return 0; // separate_colour_plane_flag
+				if (br.readUe() < 0 || br.readUe() < 0 || br.readBit() < 0) return 0;
+				int scalingPresent = br.readBit();
+				if (scalingPresent < 0) return 0;
+				if (scalingPresent == 1) {
+					int listCount = (chromaFmt != 3) ? 8 : 12;
+					for (int idx = 0; idx < listCount; idx++) {
+						int flag = br.readBit();
+						if (flag < 0) return 0;
+						if (flag == 1 && !br.skipScalingList(idx < 6 ? 16 : 64)) return 0;
+					}
+				}
+			}
+			int log2Minus4 = br.readUe();
+			return (log2Minus4 >= 0 && log2Minus4 <= 12) ? (log2Minus4 + 4) : 0;
+		}
+
+		private void parseH264SliceHeader(@NonNull VideoPesUnit u, @NonNull byte[] es, int from, int to) {
+			byte[] rbsp = new byte[Math.min(16, Math.max(0, to - from))];
+			int len = unescapeRbsp(es, from, to, rbsp);
+			if (len < 2) return;
+			ExpGolombReader br = new ExpGolombReader(rbsp, len);
+			int firstMb = br.readUe();
+			int sliceType = br.readUe();
+			int ppsId = br.readUe();
+			if (firstMb < 0 || sliceType < 0 || ppsId < 0) return;
+			int stMod = sliceType % 5;
+			if (stMod == 2 || stMod == 4) {
+				u.isISlice = true; // Intra-coded I/SI slice (clean Open-GOP refresh!)
+			}
+			if (spsFrameNumBits >= 4 && spsFrameNumBits <= 16 && u.frameNum < 0) {
+				int fn = br.readBits(spsFrameNumBits);
+				if (fn >= 0) u.frameNum = fn;
+			}
 		}
 
 		private static int findNextStartCode(@NonNull byte[] es, int from, int len) {
@@ -2619,7 +3067,7 @@ public final class LocalStreamHealerProxy {
 			return h;
 		}
 
-		private static boolean hasValidPtsMarkers(@NonNull byte[] b, int off) {
+		static boolean hasValidPtsMarkers(@NonNull byte[] b, int off) {
 			return ((b[off] & 0x01) == 0x01)
 					&& ((b[off + 2] & 0x01) == 0x01)
 					&& ((b[off + 4] & 0x01) == 0x01);
@@ -2663,7 +3111,7 @@ public final class LocalStreamHealerProxy {
 			return -1L;
 		}
 
-		private static long signedPtsDiff(long a, long b) {
+		static long signedPtsDiff(long a, long b) {
 			long d = (a - b) & PTS_MASK;
 			return (d >= (1L << 32)) ? (d - (1L << 33)) : d;
 		}
@@ -2683,7 +3131,7 @@ public final class LocalStreamHealerProxy {
 			b[off + 4] = (byte) (((m & 1L) << 7) | (b[off + 4] & 0x7F));
 		}
 
-		private static long decodePts(@NonNull byte[] b, int off) {
+		static long decodePts(@NonNull byte[] b, int off) {
 			return (((b[off] & 0x0EL) << 29) | ((b[off + 1] & 0xFFL) << 22)
 					| ((b[off + 2] & 0xFEL) << 14) | ((b[off + 3] & 0xFFL) << 7)
 					| ((b[off + 4] & 0xFEL) >>> 1));
@@ -2754,7 +3202,7 @@ public final class LocalStreamHealerProxy {
 		for (int i = startIdx + 1; i < snap.segments.size(); i++) {
 			schedulePrefetch(session, snap.segments.get(i));
 		}
-		if (stitcher.writeSegment(session, firstSegBytes, out)) {
+		if (stitcher.writeSegment(session, firstSegBytes, snap.targetDurSec, false, out)) {
 			emitted.put(segmentIdentityKey(firstSegUrl), Boolean.TRUE);
 			if (snap.mediaSequence >= 0L) highestEmittedSeq = Math.max(highestEmittedSeq, snap.mediaSequence + startIdx);
 			session.lastAccessMs = SystemClock.elapsedRealtime();
@@ -2765,7 +3213,7 @@ public final class LocalStreamHealerProxy {
 			String segKey = segmentIdentityKey(segUrl);
 			if (emitted.containsKey(segKey)) continue;
 			byte[] segBytes = fetchOrWaitSegmentBytes(session, segUrl);
-			if (segBytes != null && stitcher.writeSegment(session, segBytes, out)) {
+			if (segBytes != null && stitcher.writeSegment(session, segBytes, snap.targetDurSec, false, out)) {
 				emitted.put(segKey, Boolean.TRUE);
 				if (snap.mediaSequence >= 0L) highestEmittedSeq = Math.max(highestEmittedSeq, snap.mediaSequence + i);
 				session.lastAccessMs = SystemClock.elapsedRealtime();
@@ -2776,14 +3224,21 @@ public final class LocalStreamHealerProxy {
 
 		long pollIntervalMs = Math.max(1500L, Math.min(3000L, snap.targetDurSec * 400L));
 		long lastNewSegmentMs = SystemClock.elapsedRealtime();
+		long lastCycleWriteMs = 0L;
 		int consecutiveRefreshFails = 0;
+		int consecutiveBrokenSeams = 0;
+		int backupVariantCursor = 0;
 
 		while (!session.closed) {
-			// Interruptible 250ms-sliced wait so old stitch threads exit immediately on channel zap
+			// Deduct leaky-bucket pacing time already elapsed so we never double-sleep past the live edge!
+			long waitMs = (lastCycleWriteMs > 0L)
+					? Math.max(400L, pollIntervalMs - lastCycleWriteMs)
+					: pollIntervalMs;
+			lastCycleWriteMs = 0L;
 			long slept = 0L;
-			while (slept < pollIntervalMs && !session.closed) {
+			while (slept < waitMs && !session.closed) {
 				try {
-					long step = Math.min(250L, pollIntervalMs - slept);
+					long step = Math.min(250L, waitMs - slept);
 					Thread.sleep(step);
 					slept += step;
 				} catch (InterruptedException ie) {
@@ -2836,17 +3291,40 @@ public final class LocalStreamHealerProxy {
 			for (int idx : unseenIndices) {
 				schedulePrefetch(session, nextSnap.segments.get(idx));
 			}
+			boolean backlogged = unseenIndices.size() > 1;
 			for (int idx : unseenIndices) {
 				if (session.closed) break;
 				String segUrl = nextSnap.segments.get(idx);
 				byte[] segBytes = fetchOrWaitSegmentBytes(session, segUrl);
-				if (segBytes != null && stitcher.writeSegment(session, segBytes, out)) {
+				if (segBytes != null && stitcher.writeSegment(session, segBytes, nextSnap.targetDurSec, backlogged, out)) {
 					emitted.put(segmentIdentityKey(segUrl), Boolean.TRUE);
 					if (nextSnap.mediaSequence >= 0L) {
 						highestEmittedSeq = Math.max(highestEmittedSeq, nextSnap.mediaSequence + idx);
 					}
 					lastNewSegmentMs = SystemClock.elapsedRealtime();
 					session.lastAccessMs = SystemClock.elapsedRealtime();
+					lastCycleWriteMs += stitcher.lastWriteElapsedMs;
+					if (stitcher.lastSeamHadBreak) {
+						consecutiveBrokenSeams++;
+					} else {
+						consecutiveBrokenSeams = 0;
+					}
+				} else {
+					consecutiveBrokenSeams++;
+				}
+			}
+
+			// Sibling-Variant Shadow Failover: if primary encoder drops 3+ consecutive broken chunks,
+			// seamlessly switch to a healthy backup A/V variant from the same master playlist!
+			if (consecutiveBrokenSeams >= 3 && !session.closed) {
+				VerifiedChildEntry cached = verifiedAvChildCache.get(session.originalUrl);
+				if (cached != null && backupVariantCursor < cached.backupChildUrls.size()) {
+					String backupUrl = cached.backupChildUrls.get(backupVariantCursor++);
+					Log.w("[PHOENIX_TS_FAILOVER] Primary variant had ", consecutiveBrokenSeams,
+							" consecutive broken seams; failing over to sibling variant -> ", backupUrl);
+					mediaPlaylistUrl = backupUrl;
+					highestEmittedSeq = -1L; // Sibling variant may use an independent media sequence
+					consecutiveBrokenSeams = 0;
 				}
 			}
 		}
@@ -2909,8 +3387,9 @@ public final class LocalStreamHealerProxy {
 								? variants.get(0)
 								: selectBestAvVariantBinary(session, open.finalUrl, variants);
 						if (best != null) {
+							List<String> backups = collectBackupVariantUrls(variants, best);
 							verifiedAvChildCache.put(session.originalUrl,
-									new VerifiedChildEntry(best.resolvedUrl, SystemClock.elapsedRealtime()));
+									new VerifiedChildEntry(best.resolvedUrl, backups, SystemClock.elapsedRealtime()));
 							return best.resolvedUrl;
 						}
 						return null;
@@ -3012,22 +3491,45 @@ public final class LocalStreamHealerProxy {
 						if (bestPartial == null || data.length > bestPartial.length) {
 							bestPartial = data;
 						}
+						if (attempt == 0) tryRotateEdgeIpForSegment(session, segUrl);
 						continue;
 					}
 					if (data.length > 0) {
 						byte[] healed = healPartialMpegTsPmt(session, data);
+						recordSegmentClockInfo(session, segUrl, healed);
 						String ct = (open.contentType != null) ? open.contentType : "video/mp2t";
 						putCachedSegment(segUrl, healed, ct);
 						return healed;
 					}
+				} else if (attempt == 0 && open.statusCode >= 500) {
+					tryRotateEdgeIpForSegment(session, segUrl);
 				}
-			} catch (Throwable ignored) {
+			} catch (Throwable ex) {
+				if (attempt == 0) tryRotateEdgeIpForSegment(session, segUrl);
 			} finally {
 				if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
 			}
 		}
 		return (bestPartial != null && bestPartial.length > 0)
 				? healPartialMpegTsPmt(session, bestPartial) : null;
+	}
+
+	private void tryRotateEdgeIpForSegment(@NonNull ProxySession session, @NonNull String segUrl) {
+		try {
+			String host = new URL(segUrl).getHost();
+			if (host == null || GlobalMirrorResolver.isIpLiteral(host)) return;
+			String prevIp = session.hostPinnedIp.remove(host.toLowerCase(Locale.ROOT));
+			if (prevIp != null) session.failedPinnedIps.add(prevIp);
+			List<String> altIps = GlobalMirrorResolver.resolveAlternateIpsViaDoH(host, prevIp);
+			for (String altIp : altIps) {
+				if (!session.failedPinnedIps.contains(altIp)) {
+					session.hostPinnedIp.put(host.toLowerCase(Locale.ROOT), altIp);
+					Log.i("[PHOENIX_TS_EDGE] Rotated segment edge IP for ", host, " -> ", altIp);
+					return;
+				}
+			}
+		} catch (Throwable ignored) {
+		}
 	}
 
 	@NonNull
@@ -3052,12 +3554,37 @@ public final class LocalStreamHealerProxy {
 		boolean skipNextVariantUri = false;
 		int keptVariants = 0;
 		int droppedAudioVariants = 0;
+		boolean sawDiscontinuityBeforeNextSeg = false;
+		SegmentClockInfo prevKnownClock = null;
 
 		for (int idx = 0; idx < lines.length; idx++) {
 			String line = lines[idx].trim();
 			if (line.isEmpty()) continue;
 
 			if (line.startsWith("#")) {
+				if (isMediaPlaylist && line.startsWith("#EXT-X-DISCONTINUITY")) {
+					sawDiscontinuityBeforeNextSeg = true;
+				}
+				// Virtual Healed HLS: auto-inject #EXT-X-DISCONTINUITY before #EXTINF when prefetched
+				// segment telemetry reveals a genuine upstream PTS reset (< -2s or > +15s) or PMT flip!
+				if (isMediaPlaylist && line.startsWith("#EXTINF:") && !sawDiscontinuityBeforeNextSeg && prevKnownClock != null) {
+					String upcomingUri = findNextNonCommentLine(lines, idx + 1);
+					String upcomingAbs = (upcomingUri != null) ? resolveUrl(baseUrl, upcomingUri) : null;
+					if (upcomingAbs != null) {
+						SegmentClockInfo curClock = session.segmentClockCache.get(segmentIdentityKey(upcomingAbs));
+						if (curClock != null) {
+							long delta = TsPacketStitcher.signedPtsDiff(curClock.firstPts, prevKnownClock.lastPts);
+							boolean clockReset = (delta < -(2L * 90_000L)) || (delta > (15L * 90_000L));
+							boolean pmtFlip = (curClock.pmtSig != prevKnownClock.pmtSig);
+							if (clockReset || pmtFlip) {
+								sb.append("#EXT-X-DISCONTINUITY\n");
+								sawDiscontinuityBeforeNextSeg = true;
+								Log.i("[PHOENIX_HLS_HEAL] Auto-injected #EXT-X-DISCONTINUITY (clockReset=",
+										clockReset, ", pmtFlip=", pmtFlip, ", deltaMs=", (delta / 90L), ")");
+							}
+						}
+					}
+				}
 				if (isMasterPlaylist && line.startsWith("#EXT-X-STREAM-INF:")) {
 					String nextUriLine = findNextNonCommentLine(lines, idx + 1);
 					// Drop audio-only variants from video master playlists BEFORE optional sanitization,
@@ -3098,6 +3625,8 @@ public final class LocalStreamHealerProxy {
 					segmentUpstreamUrls.add(absUrl);
 					if (session.hlsSegmentUrls.size() > 256) session.hlsSegmentUrls.clear();
 					session.hlsSegmentUrls.add(absUrl);
+					prevKnownClock = session.segmentClockCache.get(segmentIdentityKey(absUrl));
+					sawDiscontinuityBeforeNextSeg = false;
 				}
 			}
 		}
@@ -3159,6 +3688,7 @@ public final class LocalStreamHealerProxy {
 					}
 					if (data.length > 0 && !session.closed) {
 						byte[] healed = healPartialMpegTsPmt(session, data);
+						recordSegmentClockInfo(session, segUrl, healed);
 						String ct = (open.contentType != null) ? open.contentType : "video/mp2t";
 						CachedPayload payload = new CachedPayload(healed, ct, SystemClock.elapsedRealtime());
 						putCachedSegment(segUrl, healed, ct);
