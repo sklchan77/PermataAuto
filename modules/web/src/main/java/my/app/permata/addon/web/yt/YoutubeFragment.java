@@ -1,6 +1,8 @@
 package my.app.permata.addon.web.yt;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,7 +14,9 @@ import androidx.annotation.Nullable;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import my.app.permata.PermataApplication;
 import my.app.permata.addon.AddonManager;
 import my.app.permata.addon.web.PermataChromeClient;
 import my.app.permata.addon.web.PermataWebView;
@@ -45,7 +49,18 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 	private static final String PROFILE_URL = "https://m.youtube.com/feed/you";
 	private static final Set<String> DEFAULT_URLS = new HashSet<>(Arrays.asList(DEFAULT_URL, DEFAULT_URL + '/'));
 	private static final Pref<LongSupplier> RESUME_POS = Pref.l("YT_RESUME_POS", 0L);
+	private static final String PAUSE_YT_MEDIA_JS =
+			"(function() { " +
+			"  try { " +
+			"    document.querySelectorAll('video, audio').forEach(function(media) { " +
+			"      if (!media.paused) media.pause(); " +
+			"    }); " +
+			"  } catch(e) {} " +
+			"})();";
+	private final Handler ytHandler = new Handler(Looper.getMainLooper());
 	private boolean playOnResume;
+	private boolean ytWebViewPaused;
+	private int ytStateGen;
 
 	@Override
 	public int getFragmentId() {
@@ -121,6 +136,9 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 
 	@Override
 	public void onDestroyView() {
+		ytStateGen++;
+		ytWebViewPaused = false;
+		ytHandler.removeCallbacksAndMessages(null);
 		exitFullScreenIfNeeded();
 		MainActivityDelegate a = peekActivityDelegate();
 		if (a != null) {
@@ -151,7 +169,9 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 			if (chrome != null) {
 				chrome.forceExitFullScreen();
 			}
-			v.setVisibility(View.VISIBLE);
+			if (!isHidden() && !ytWebViewPaused) {
+				v.setVisibility(View.VISIBLE);
+			}
 		}
 		View root = getView();
 		if (root != null) {
@@ -170,13 +190,56 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		}
 	}
 
-	private void restoreWebViewSurface() {
+	private void suspendYoutubeWebView() {
 		YoutubeWebView v = getWebView();
 		if (v == null) return;
+		if (ytWebViewPaused) {
+			if (isHidden() && v.getVisibility() != View.GONE) {
+				v.setVisibility(View.GONE);
+			}
+			return;
+		}
+
+		final int gen = ++ytStateGen;
+		final AtomicBoolean done = new AtomicBoolean(false);
+		Runnable pauseAction = () -> {
+			if (!done.compareAndSet(false, true)) return;
+			if (ytStateGen != gen || getWebView() != v) return;
+			if (!ytWebViewPaused) {
+				v.onPause();
+				ytWebViewPaused = true;
+				if (isHidden() && v.getVisibility() != View.GONE) {
+					v.setVisibility(View.GONE);
+				}
+				Log.i("YoutubeFragment: YoutubeWebView PAUSED (renderer/GPU suspended)");
+			}
+		};
+
+		ytHandler.postDelayed(pauseAction, 150L);
+		try {
+			v.evaluateJavascript(PAUSE_YT_MEDIA_JS, value -> {
+				ytHandler.removeCallbacks(pauseAction);
+				pauseAction.run();
+			});
+		} catch (Exception ignored) {
+			ytHandler.removeCallbacks(pauseAction);
+			pauseAction.run();
+		}
+	}
+
+	private void restoreWebViewSurface() {
+		ytStateGen++;
+		YoutubeWebView v = getWebView();
+		if (v == null) return;
+		boolean wasPaused = ytWebViewPaused;
+		ytWebViewPaused = false;
 		v.onResume();
+		if (wasPaused) {
+			Log.i("YoutubeFragment: YoutubeWebView RESUMED");
+		}
 		PermataChromeClient chrome = v.getWebChromeClient();
 		if (chrome == null || !chrome.isFullScreen()) {
-			v.setVisibility(View.VISIBLE);
+			if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
 			View root = getView();
 			if (root != null) {
 				View videoView = root.findViewById(R.id.ytVideoView);
@@ -217,18 +280,9 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 			});
 		}
 
-		// Pause all active HTML5 media tags before Chromium suspends to release audio focus cleanly.
-		PermataWebView v = getWebView();
-		if (v != null) {
-			v.evaluateJavascript(
-				"(function() { " +
-				"  document.querySelectorAll('video, audio').forEach(function(media) { " +
-				"    if (!media.paused) media.pause(); " +
-				"  }); " +
-				"})();", null);
-		}
-
 		exitFullScreenIfNeeded();
+		// Pause HTML5 media first, then suspend YoutubeWebView renderer/GPU cleanly.
+		suspendYoutubeWebView();
 		super.onPause();
 	}
 
@@ -253,7 +307,8 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		super.onHiddenChanged(hidden);
 		if (hidden) {
 			exitFullScreenIfNeeded();
-			if ((getAddon() instanceof YoutubeAddon addon) && addon.pauseOnLeave()) {
+			boolean pauseOnLeave = (getAddon() instanceof YoutubeAddon addon) && addon.pauseOnLeave();
+			if (pauseOnLeave) {
 				MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> {
 					PermataServiceUiBinder b = a.getMediaServiceBinder();
 					if (YoutubeMediaEngine.isYoutubeItem(b.getCurrentItem()) && b.isPlaying()) {
@@ -263,14 +318,18 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 						playOnResume = false;
 					}
 				});
-				PermataWebView v = getWebView();
-				if (v != null) {
-					v.evaluateJavascript(
-						"(function() { " +
-						"  document.querySelectorAll('video, audio').forEach(function(media) { " +
-						"    if (!media.paused) media.pause(); " +
-						"  }); " +
-						"})();", null);
+				suspendYoutubeWebView();
+			} else {
+				// Preserve intentional background YouTube audio only when actively playing;
+				// otherwise suspend hidden YoutubeWebView to stop renderer/autoplay overhead.
+				MainActivityDelegate a = peekActivityDelegate();
+				PermataServiceUiBinder b = (a != null) ? a.getMediaServiceBinder() : null;
+				boolean ytPlayingInBg = (b != null)
+						&& YoutubeMediaEngine.isYoutubeItem(b.getCurrentItem())
+						&& b.isPlaying()
+						&& (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB);
+				if (!ytPlayingInBg) {
+					suspendYoutubeWebView();
 				}
 			}
 		} else {
@@ -319,9 +378,17 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 	public void onPlayableChanged(MediaLib.PlayableItem oldItem, MediaLib.PlayableItem newItem) {
 		if (YoutubeMediaEngine.isYoutubeItem(oldItem) && !YoutubeMediaEngine.isYoutubeItem(newItem)) {
 			exitFullScreenIfNeeded();
+			if (isHidden()) {
+				suspendYoutubeWebView();
+			}
 			return;
 		}
-		if (isHidden()) return;
+		if (isHidden()) {
+			if (!YoutubeMediaEngine.isYoutubeItem(newItem)) {
+				suspendYoutubeWebView();
+			}
+			return;
+		}
 
 		if (YoutubeMediaEngine.isYoutubeItem(newItem)) {
 			PermataWebView v = getWebView();
