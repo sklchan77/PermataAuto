@@ -138,12 +138,13 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		String safeUrl = (url == null) ? "" : url;
 		if (safeUrl.startsWith("blob:")) safeUrl = safeUrl.substring(5);
 		current = new Current(safeUrl);
-		if (!web.getAddon().autoHighestQuality()) {
+		if (!web.getAddon().hasPreferredQuality()) {
 			qualityUrl = null;
 		} else if (!safeUrl.isEmpty() && !safeUrl.equals(qualityUrl)) {
 			qualityUrl = safeUrl;
-			web.setHighestVideoQuality();
+			web.applyPreferredVideoQuality();
 		}
+		web.applyDisplayPreferences();
 
 		PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
 		cb.setEngine(this);
