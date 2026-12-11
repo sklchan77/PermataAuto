@@ -91,33 +91,41 @@ public class PermataWebClient extends WebViewClientCompat {
                 "  var activeVideo = null; " +
                 "  var playDebounce = null; " +
                 "  var pauseDebounce = null; " +
+                "  var scanTimer = null; " +
                 "  " +
                 "  function onPlayHandler() { " +
                 "      if (playDebounce) clearTimeout(playDebounce); " +
                 "      playDebounce = setTimeout(function() { " +
-                "          if(window.AndroidMediaBridge) window.AndroidMediaBridge.onMediaPlay(); " +
+                "          if (window.AndroidMediaBridge) window.AndroidMediaBridge.onMediaPlay(); " +
                 "      }, 150); " +
                 "  } " +
                 "  function onPauseHandler() { " +
+                "      var target = this; " +
                 "      if (pauseDebounce) clearTimeout(pauseDebounce); " +
                 "      pauseDebounce = setTimeout(function() { " +
-                "          if (this === activeVideo && window.AndroidMediaBridge) { " +
+                "          if (target === activeVideo && target.paused && window.AndroidMediaBridge) { " +
                 "              window.AndroidMediaBridge.onMediaPause(); " +
                 "          } " +
                 "      }, 150); " +
                 "  } " +
                 "  " +
-                "  var intObserver = new IntersectionObserver((entries) => { " +
-                "    entries.forEach(entry => { " +
+                "  var intObserver = new IntersectionObserver(function(entries) { " +
+                "    for (var i = 0; i < entries.length; i++) { " +
+                "      var entry = entries[i]; " +
                 "      var v = entry.target; " +
                 "      var isValidIntersect = (entry.isIntersecting && entry.intersectionRatio > 0.5); " +
                 "      if (isValidIntersect) { " +
                 "        var isNewMedia = (activeVideo !== v); " +
                 "        activeVideo = v; " +
                 "        if (isNewMedia) { " +
-                "            v.muted = false; " +
-                "            v.volume = 1.0; " +
-                "            v.play().catch(function(e){}); " +
+                "            if (v.muted) v.muted = false; " +
+                "            if (v.volume < 1.0) v.volume = 1.0; " +
+                "            if (v.paused) { " +
+                "                var p = v.play(); " +
+                "                if (p && p.catch) p.catch(function(e){}); " +
+                "            } else { " +
+                "                onPlayHandler(); " +
+                "            } " +
                 "        } " +
                 "        v.addEventListener('play', onPlayHandler); " +
                 "        v.addEventListener('playing', onPlayHandler); " +
@@ -128,31 +136,37 @@ public class PermataWebClient extends WebViewClientCompat {
                 "        v.removeEventListener('playing', onPlayHandler); " +
                 "        v.removeEventListener('pause', onPauseHandler); " +
                 "      } " +
-                "    }); " +
+                "    } " +
                 "  }, { threshold: [0.0, 0.5] }); " +
                 "  " +
-                "  function scanAndBind(node) { " +
-                "    if (node.tagName && node.tagName.toLowerCase() === 'video' && !node.__permataObserved) { " +
-                "      node.__permataObserved = true; " +
-                "      intObserver.observe(node); " +
-                "    } " +
-                "    if (node.querySelectorAll) { " +
-                "      var vids = node.querySelectorAll('video'); " +
-                "      for (var i = 0; i < vids.length; i++) { " +
-                "        if (!vids[i].__permataObserved) { " +
-                "          vids[i].__permataObserved = true; " +
-                "          intObserver.observe(vids[i]); " +
-                "        } " +
+                "  function scanVideos() { " +
+                "    scanTimer = null; " +
+                "    var vids = document.getElementsByTagName('video'); " +
+                "    for (var i = 0; i < vids.length; i++) { " +
+                "      var v = vids[i]; " +
+                "      if (!v.__permataObserved) { " +
+                "        v.__permataObserved = true; " +
+                "        intObserver.observe(v); " +
                 "      } " +
                 "    } " +
                 "  } " +
-                "  scanAndBind(document); " +
+                "  function scheduleScan() { " +
+                "    if (!scanTimer) scanTimer = setTimeout(scanVideos, 250); " +
+                "  } " +
+                "  scanVideos(); " +
                 "  var mutObserver = new MutationObserver(function(mutations) { " +
-                "    mutations.forEach(function(mut) { " +
-                "      if (mut.addedNodes) { " +
-                "        for (var j = 0; j < mut.addedNodes.length; j++) scanAndBind(mut.addedNodes[j]); " +
+                "    if (scanTimer) return; " +
+                "    for (var i = 0; i < mutations.length; i++) { " +
+                "      var added = mutations[i].addedNodes; " +
+                "      if (added && added.length > 0) { " +
+                "        for (var j = 0; j < added.length; j++) { " +
+                "          if (added[j].nodeType === 1) { " +
+                "            scheduleScan(); " +
+                "            return; " +
+                "          } " +
+                "        } " +
                 "      } " +
-                "    }); " +
+                "    } " +
                 "  }); " +
                 "  if (document.body) mutObserver.observe(document.body, { childList: true, subtree: true }); " +
                 "})();";
