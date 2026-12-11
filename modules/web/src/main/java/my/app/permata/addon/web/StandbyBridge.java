@@ -120,12 +120,15 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			"if(!document.getElementById(id)){" +
 			"var st=document.createElement('style');" +
 			"st.id=id;" +
-			"st.textContent='html.permata-cockpit-paused *,html.permata-cockpit-paused *::before,html.permata-cockpit-paused *::after{animation-play-state:paused !important;transition:none !important;}';" +
+			"st.textContent='html.permata-cockpit-paused body{content-visibility:hidden !important;}" +
+			"html.permata-cockpit-paused *,html.permata-cockpit-paused *::before,html.permata-cockpit-paused *::after{" +
+			"animation-play-state:paused !important;transition:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;}';" +
 			"(document.head||document.documentElement).appendChild(st);" +
 			"}" +
 			"document.documentElement.classList.toggle('permata-cockpit-paused',!v);" +
 			"if(window.PermataCockpit&&window.PermataCockpit.onVisibility){window.PermataCockpit.onVisibility(v);}" +
-			"}catch(e){}" +
+			"return 'OK';" +
+			"}catch(e){return 'ERR:'+String(e);}" +
 			"})(";
 
 	private static volatile boolean bundledReconciled;
@@ -237,11 +240,18 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 				};
 				mainHandler.postDelayed(finish, 150L);
 				view.evaluateJavascript(js, value -> {
+					if (value != null && value.contains("ERR:")) {
+						Log.w("StandbyBridge: onVisibility(false) JS error: " + value);
+					}
 					mainHandler.removeCallbacks(finish);
 					finish.run();
 				});
 			} else {
-				view.evaluateJavascript(js, null);
+				view.evaluateJavascript(js, value -> {
+					if (value != null && value.contains("ERR:")) {
+						Log.w("StandbyBridge: onVisibility(" + isVis + ") JS error: " + value);
+					}
+				});
 				if (isVis) {
 					pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
 					pushFastSensorsToWebView(telemetryEngine.buildFastSensorArgs());
