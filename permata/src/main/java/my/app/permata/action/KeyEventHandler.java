@@ -123,12 +123,24 @@ public class KeyEventHandler {
     private static final String JS_UNIVERSAL_PAYLOAD = "(function(){" +
             "let res = 'Discovery [Layer 2]: JS Registry Miss (No custom formatting applied)'; " +
             "const observeDom = function(fn, delay) { " +
-            "  let t = null; " +
-            "  const run = function() { t = null; if (document.hidden) return; try { fn(); } catch(e){} }; " +
-            "  const schedule = function() { if (!t && !document.hidden) t = setTimeout(run, delay); }; " +
+            "  let t = null; let lastRun = 0; const minGap = Math.max(delay || 500, 1000); " +
+            "  const run = function() { t = null; if (document.hidden) return; lastRun = Date.now(); try { fn(); } catch(e){} }; " +
+            "  const schedule = function() { " +
+            "    if (t || document.hidden) return; " +
+            "    const wait = Math.max(delay || 500, minGap - (Date.now() - lastRun)); " +
+            "    t = setTimeout(run, wait); " +
+            "  }; " +
             "  run(); " +
             "  if (document.body) { " +
-            "    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true }); " +
+            "    new MutationObserver(function(muts) { " +
+            "      if (t || document.hidden) return; " +
+            "      for (var i = 0; i < muts.length; i++) { " +
+            "        var added = muts[i].addedNodes; " +
+            "        for (var j = 0; added && j < added.length; j++) { " +
+            "          if (added[j].nodeType === 1 && added[j].childElementCount > 0) { schedule(); return; } " +
+            "        } " +
+            "      } " +
+            "    }).observe(document.body, { childList: true, subtree: true }); " +
             "  } " +
             "  window.addEventListener('scroll', schedule, { passive: true }); " +
             "  return schedule; " +
@@ -267,12 +279,15 @@ public class KeyEventHandler {
             "          for (var m = 0; m < els.length; m++) { " +
             "            var e = els[m]; " +
             "            if (e.__permataHidden || e.childElementCount > 1) continue; " +
+            "            var isDirAuto = (e.getAttribute('dir') === 'auto'); " +
             "            var t = e.textContent ? e.textContent.trim() : ''; " +
             "            if (!t) continue; " +
+            "            var isTargetTxt = (t === 'Follow' || t === 'Sponsored' || t.indexOf('Original audio') !== -1); " +
+            "            if (!isTargetTxt && !isDirAuto) continue; " +
             "            var er = e.getBoundingClientRect(); " +
             "            if (er.width <= 0 || er.height <= 0 || er.width > ww * 0.3 || er.height > wh * 0.3) continue; " +
-            "            if (((t === 'Follow' || t.indexOf('Original audio') !== -1 || t === 'Sponsored') && er.left < ww * 0.5 && er.top > wh * 0.3) " +
-            "                || (e.getAttribute('dir') === 'auto' && er.left >= 0 && er.left < ww * 0.4 && er.top > wh * 0.5)) { " +
+            "            if ((isTargetTxt && er.left < ww * 0.5 && er.top > wh * 0.3) " +
+            "                || (isDirAuto && er.left >= 0 && er.left < ww * 0.4 && er.top > wh * 0.5)) { " +
             "              toFade.push(e); " +
             "            } " +
             "          } " +
@@ -317,10 +332,12 @@ public class KeyEventHandler {
             "  if (window.__permataActive) { " +
             "    res = 'Discovery [Layer 2]: Match -> ' + window.__permataActive.name; " +
             "    try { res += ' || ' + window.__permataActive.execute(); } catch(e){} " +
+            "    if (window.__permataActive.name !== 'youtube') window.__permataWipeHost = window.location.hostname; " +
             "  } else { " +
             "    res = 'Discovery [Layer 2]: Generic Host'; " +
             "    var commonCss = ' header, footer, nav, aside, #cookie-notice, .cookie-banner, [id*=\"cookie\"], [class*=\"cookie\"], [id*=\"popup\"], [class*=\"popup\"], .floating-action-button { display: none !important; } '; " +
             "    try { let execRes = injectSpecificWipe(commonCss, 'permata-common-css'); res += ' || COMMON: ' + execRes; } catch(e){} " +
+            "    window.__permataWipeHost = window.location.hostname; " +
             "  } " +
             "  return res;" +
             "})();";
@@ -1139,57 +1156,60 @@ public class KeyEventHandler {
         if (wv.getSettings().getJavaScriptEnabled()) {
 
             if (isDouyin) {
-                String expDouyinFsJs = "(function() {" +
-                        "  try {" +
-                        "    if (document.getElementById('permata-douyin-fs')) {" +
-                        "      return 'TELEMETRY_CHECK: FullScreen State ALREADY_ACTIVE. Skipping injection.';" +
-                        "    }" +
-                        "    var style = document.createElement('style');" +
-                        "    style.id = 'permata-douyin-fs';" +
-                        "    style.innerHTML = `" +
-                        "      [data-e2e=\"douyin-header\"], #douyin-header, .douyin-header, " +
-                        "      [data-e2e=\"douyin-navigation\"], .douyin-navigation, #douyin-navigation {" +
-                        "        display: none !important; width: 0 !important; height: 0 !important;" +
-                        "        opacity: 0 !important; pointer-events: none !important; position: absolute !important;" +
-                        "      }" +
-                        "      body, html, #root, #app, [data-e2e=\"main-content\"], .douyin-right-container, [id*=\"right-container\"] {" +
-                        "        margin: 0 !important; padding: 0 !important;" +
-                        "        width: 100vw !important; max-width: 100vw !important;" +
-                        "        min-width: 0 !important; " +
-                        "        left: 0 !important; right: 0 !important;" +
-                        "      }" +
-                        "      .playerContainer, .xgplayer, .xg-video-container, [data-e2e=\"feed-active-video\"], .xgplayer-video-wrap {" +
-                        "        height: 100vh !important; width: 100vw !important;" +
-                        "        max-height: 100vh !important; max-width: 100vw !important;" +
-                        "        background-color: #000000 !important;" +
-                        "        pointer-events: none !important; touch-action: pan-y !important;" +
-                        "        border-radius: 0 !important; margin: 0 !important;" +
-                        "      }" +
-                        "      .xgplayer video, video {" +
-                        "        height: 100% !important; width: 100% !important;" +
-                        "        object-fit: contain !important; background-color: transparent !important;" +
-                        "        pointer-events: none !important;" +
-                        "      }" +
-                        "      .xgplayer-poster, .poster-bg {" +
-                        "        display: none !important; opacity: 0 !important;" +
-                        "      }" +
-                        "    `;" +
-                        "    document.head.appendChild(style);" +
-                        "    return 'TELEMETRY_CHECK: FullScreen State ARMED_SUCCESS. Precision CSS Injected.';" +
-                        "  } catch(e) { return 'TELEMETRY_ERROR: ' + e.message; }" +
-                        "})();";
-
-                wv.evaluateJavascript(expDouyinFsJs, value -> {
-                    if (value != null && !value.equals("null")) {
-                        Log.i(hostTag + "[EXP_FS] " + value.replace("\"", ""));
-                    }
+                wv.evaluateJavascript("!!document.getElementById('permata-douyin-fs')", armed -> {
+                    if ("true".equals(armed) || !wv.isAttachedToWindow()) return;
+                    String expDouyinFsJs = "(function() {" +
+                            "  try {" +
+                            "    if (document.getElementById('permata-douyin-fs')) return null;" +
+                            "    var style = document.createElement('style');" +
+                            "    style.id = 'permata-douyin-fs';" +
+                            "    style.innerHTML = `" +
+                            "      [data-e2e=\"douyin-header\"], #douyin-header, .douyin-header, " +
+                            "      [data-e2e=\"douyin-navigation\"], .douyin-navigation, #douyin-navigation {" +
+                            "        display: none !important; width: 0 !important; height: 0 !important;" +
+                            "        opacity: 0 !important; pointer-events: none !important; position: absolute !important;" +
+                            "      }" +
+                            "      body, html, #root, #app, [data-e2e=\"main-content\"], .douyin-right-container, [id*=\"right-container\"] {" +
+                            "        margin: 0 !important; padding: 0 !important;" +
+                            "        width: 100vw !important; max-width: 100vw !important;" +
+                            "        min-width: 0 !important; " +
+                            "        left: 0 !important; right: 0 !important;" +
+                            "      }" +
+                            "      .playerContainer, .xgplayer, .xg-video-container, [data-e2e=\"feed-active-video\"], .xgplayer-video-wrap {" +
+                            "        height: 100vh !important; width: 100vw !important;" +
+                            "        max-height: 100vh !important; max-width: 100vw !important;" +
+                            "        background-color: #000000 !important;" +
+                            "        pointer-events: none !important; touch-action: pan-y !important;" +
+                            "        border-radius: 0 !important; margin: 0 !important;" +
+                            "      }" +
+                            "      .xgplayer video, video {" +
+                            "        height: 100% !important; width: 100% !important;" +
+                            "        object-fit: contain !important; background-color: transparent !important;" +
+                            "        pointer-events: none !important;" +
+                            "      }" +
+                            "      .xgplayer-poster, .poster-bg {" +
+                            "        display: none !important; opacity: 0 !important;" +
+                            "      }" +
+                            "    `;" +
+                            "    document.head.appendChild(style);" +
+                            "    return 'TELEMETRY_CHECK: FullScreen State ARMED_SUCCESS. Precision CSS Injected.';" +
+                            "  } catch(e) { return 'TELEMETRY_ERROR: ' + e.message; }" +
+                            "})();";
+                    wv.evaluateJavascript(expDouyinFsJs, value -> {
+                        if (value != null && !value.equals("null")) {
+                            Log.i(hostTag + "[EXP_FS] " + value.replace("\"", ""));
+                        }
+                    });
                 });
             }
 
             wv.postDelayed(() -> {
                 if (!wv.isAttachedToWindow()) return;
-                wv.evaluateJavascript(JS_UNIVERSAL_PAYLOAD, value -> {
-                    if (value != null && !value.equals("null")) Log.i(hostTag + "[REACTION] " + value.replace("\"", ""));
+                wv.evaluateJavascript("window.__permataWipeHost===window.location.hostname", already -> {
+                    if ("true".equals(already) || !wv.isAttachedToWindow()) return;
+                    wv.evaluateJavascript(JS_UNIVERSAL_PAYLOAD, value -> {
+                        if (value != null && !value.equals("null")) Log.i(hostTag + "[REACTION] " + value.replace("\"", ""));
+                    });
                 });
             }, 220); 
 
