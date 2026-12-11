@@ -106,6 +106,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	private boolean stallCheckScheduled = false;
 	private boolean layoutPumpScheduled = false;
 	private boolean loggedCurrentStall = false;
+	private boolean loggedPumpIdle = false;
 	private int stallConfirmFrames = 0;
 	private int pumpCleanFrames = 0;
 	@Nullable private View hookedDecorView;
@@ -161,6 +162,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		}
 		// Still dirty after native unstick attempt -> engage fallback DecorView layout pump
 		viewRootLayoutStalled = true;
+		loggedPumpIdle = false;
 		stallConfirmFrames = 0;
 		forceFullWindowLayout(decor);
 		View afterDirty = findFirstDirtyVisibleView(decor);
@@ -189,7 +191,12 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 				scheduleNextLayoutPumpFrame();
 			} else {
 				pumpCleanFrames = 0;
-				Log.i("[CAR][UI_DIAG] Fallback DecorView layout pump idled (tree CLEAN)");
+				if (!loggedPumpIdle) {
+					loggedPumpIdle = true;
+					Log.i("[CAR][UI_DIAG] Fallback DecorView layout pump idled (tree CLEAN)");
+				} else {
+					Log.d("[CAR][UI_DIAG] Fallback DecorView layout pump idled (tree CLEAN)");
+				}
 			}
 		}
 	};
