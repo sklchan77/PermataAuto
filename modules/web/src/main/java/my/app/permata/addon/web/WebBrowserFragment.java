@@ -82,6 +82,8 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Nullable
 	private StandbyBridge cockpitBridge;
 	private boolean showingCockpit;
+	private boolean cockpitWebViewPaused;
+	private int cockpitStateGen;
 	private boolean browserHasLoadedUrl;
 
 	// State for restoring URL bar constraints & watching ToolBarView rebuilds
@@ -189,6 +191,7 @@ public class WebBrowserFragment extends MainActivityFragment
 
 			this.cockpitWebView = cWv;
 			this.cockpitBridge = bridge;
+			this.cockpitWebViewPaused = false;
 
 			boolean carAutoStartCockpit = false;
 			if (pendingUrl == null && cWv.isCar() && MainActivityPrefs.get().getCockpitAutoStartAaPref()) {
@@ -233,6 +236,61 @@ public class WebBrowserFragment extends MainActivityFragment
 		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(this::registerListeners);
 	}
 
+	private void resumeCockpitWebView(@NonNull PermataWebView cWv) {
+		cockpitStateGen++;
+		if (cWv.getVisibility() != View.VISIBLE) cWv.setVisibility(View.VISIBLE);
+		boolean wasPaused = cockpitWebViewPaused;
+		cockpitWebViewPaused = false;
+		cWv.onResume();
+		cWv.invalidate();
+		cWv.requestLayout();
+		if (wasPaused) {
+			Log.i("WebBrowserFragment: Cockpit PermataWebView RESUMED");
+		}
+	}
+
+	private void suspendCockpitWebView(boolean flushTrip) {
+		if (this instanceof YoutubeFragment) return;
+		PermataWebView cWv = this.cockpitWebView;
+		StandbyBridge sb = this.cockpitBridge;
+		if (cWv == null) return;
+
+		if (cockpitWebViewPaused) {
+			if (flushTrip && sb != null) sb.flushActiveTripOnly();
+			return;
+		}
+
+		final int gen = ++cockpitStateGen;
+		Runnable pauseAction = () -> {
+			if (cockpitStateGen != gen || this.cockpitWebView != cWv) return;
+			if (!cockpitWebViewPaused) {
+				cWv.onPause();
+				cockpitWebViewPaused = true;
+				Log.i("WebBrowserFragment: Cockpit PermataWebView PAUSED (renderer/GPU suspended)");
+			}
+		};
+
+		if (sb != null) {
+			if (flushTrip) {
+				sb.stopLocationUpdates(pauseAction);
+			} else {
+				sb.onCockpitVisibilityChanged(false, pauseAction);
+			}
+		} else {
+			pauseAction.run();
+		}
+	}
+
+	void suspendCockpitWebViewIfHidden() {
+		if (!showingCockpit || isHidden() || !isResumed()) {
+			PermataWebView cWv = this.cockpitWebView;
+			if (cWv != null && cWv.getVisibility() != View.GONE) {
+				cWv.setVisibility(View.GONE);
+			}
+			suspendCockpitWebView(false);
+		}
+	}
+
 	private void showCockpitLayer() {
 		if (this instanceof YoutubeFragment) return;
 		PermataWebView cWv = this.cockpitWebView;
@@ -247,10 +305,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			if (bWv.getVisibility() != View.GONE) bWv.setVisibility(View.GONE);
 		}
 
-		if (cWv.getVisibility() != View.VISIBLE) cWv.setVisibility(View.VISIBLE);
-		cWv.onResume();
-		cWv.invalidate();
-		cWv.requestLayout();
+		resumeCockpitWebView(cWv);
 
 		StandbyBridge sb = this.cockpitBridge;
 		if (sb != null) {
@@ -278,13 +333,13 @@ public class WebBrowserFragment extends MainActivityFragment
 		showingCockpit = false;
 
 		if (cockpitBridge != null) {
-			// Pause heavy Cockpit canvas rAF loops while external page is front, keeping DOM/RAM alive
-			cockpitBridge.onCockpitVisibilityChanged(false);
 			cockpitBridge.syncCockpitFullScreenToActivity(false);
 		}
 		if (cWv != null && cWv.getVisibility() != View.GONE) {
 			cWv.setVisibility(View.GONE);
 		}
+		// Pause Cockpit JS/CSS loops first, then call per-WebView cWv.onPause() via callback
+		suspendCockpitWebView(false);
 
 		if (bWv.getVisibility() != View.VISIBLE) bWv.setVisibility(View.VISIBLE);
 		bWv.onResume();
@@ -360,6 +415,8 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void onDestroyView() {
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
+		cockpitStateGen++;
+		cockpitWebViewPaused = false;
 
 		if (!(this instanceof YoutubeFragment)) {
 			updateUrlBarHomeButton(false);
@@ -426,10 +483,8 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (isHidden()) return;
 
 		if (!(this instanceof YoutubeFragment)) {
-			// Option #3: Never stop native GPS; flush active trip & pause Cockpit GPU canvas only.
-			if (cockpitBridge != null) {
-				cockpitBridge.stopLocationUpdates();
-			}
+			// Option #3: Never stop native GPS; flush active trip & suspend Cockpit WebView cleanly.
+			suspendCockpitWebView(true);
 		}
 
 		PermataWebView bWv = getBrowserWebView();
@@ -450,8 +505,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		if (showingCockpit && cockpitWebView != null) {
-			if (cockpitWebView.getVisibility() != View.VISIBLE) cockpitWebView.setVisibility(View.VISIBLE);
-			cockpitWebView.onResume();
+			resumeCockpitWebView(cockpitWebView);
 			if (cockpitBridge != null) {
 				if (cockpitBridge.consumePendingReload()) {
 					cockpitWebView.clearCache(false);
@@ -470,6 +524,10 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (cockpitBridge != null) {
 			cockpitBridge.syncCockpitFullScreenToActivity(false);
 		}
+		if (cockpitWebView != null && cockpitWebView.getVisibility() != View.GONE) {
+			cockpitWebView.setVisibility(View.GONE);
+		}
+		suspendCockpitWebView(false);
 		updateUrlBarHomeButton(true);
 
 		PermataWebView bWv = getBrowserWebView();
@@ -496,15 +554,15 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		if (hidden) {
 			// Option #3: Keep CockpitTelemetryEngine running in background & cockpitWebView alive in RAM;
-			// flush active trip checkpoint and pause GPU animations / external media overlays cleanly.
+			// flush active trip checkpoint and suspend Cockpit WebView cleanly.
 			updateUrlBarHomeButton(false);
 			if (cockpitBridge != null) {
 				cockpitBridge.syncCockpitFullScreenToActivity(false);
-				cockpitBridge.stopLocationUpdates();
 			}
 			if (cWv != null && cWv.getVisibility() != View.GONE) {
 				cWv.setVisibility(View.GONE);
 			}
+			suspendCockpitWebView(true);
 			if (bWv != null) {
 				pauseWebMediaAndExitFullScreen(bWv, !showingCockpit);
 				bWv.onPause();
@@ -520,6 +578,10 @@ public class WebBrowserFragment extends MainActivityFragment
 				showCockpitLayer();
 				return;
 			}
+			if (cWv != null && cWv.getVisibility() != View.GONE) {
+				cWv.setVisibility(View.GONE);
+			}
+			suspendCockpitWebView(false);
 			if (bWv == null) return;
 			if (bWv.getVisibility() != View.VISIBLE) {
 				bWv.setVisibility(View.VISIBLE);
