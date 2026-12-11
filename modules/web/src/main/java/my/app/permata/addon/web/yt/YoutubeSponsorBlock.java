@@ -26,6 +26,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
@@ -51,6 +54,11 @@ final class YoutubeSponsorBlock {
 	private static final long FAILURE_BACKOFF_MS = 20_000L;
 	private static volatile int consecutiveFailures = 0;
 	private static volatile long backoffUntilMs = 0L;
+	private static final ExecutorService SB_EXECUTOR = Executors.newFixedThreadPool(2, r -> {
+		Thread t = new Thread(r, "Permata-SponsorBlock");
+		t.setDaemon(true);
+		return t;
+	});
 
 	private static final Pref<BooleanSupplier> ENABLED = Pref.b("YT_SPONSOR_BLOCK", true);
 	private static final Category[] CATEGORIES = {
@@ -157,6 +165,43 @@ final class YoutubeSponsorBlock {
 	}
 
 	/**
+	 * Direct async lookup invoked via YoutubeJsInterface (completely bypasses m.youtube.com
+	 * Service Workers, CSP connect-src, and Chromium's IO thread pool).
+	 */
+	static void fetchSegmentsAsync(@Nullable String videoId,
+								   @NonNull PreferenceStore ps,
+								   @NonNull Consumer<String> callback) {
+		if (!ps.getBooleanPref(ENABLED) || videoId == null || !VIDEO_ID_PATTERN.matcher(videoId).matches()) {
+			callback.accept("[]");
+			return;
+		}
+		String categoriesJson = getCategoriesJson(ps);
+		if ("[]".equals(categoriesJson)) {
+			callback.accept("[]");
+			return;
+		}
+
+		String cacheKey = videoId + "|" + categoriesJson;
+		long now = System.currentTimeMillis();
+		synchronized (SEGMENT_CACHE) {
+			CacheEntry cached = SEGMENT_CACHE.get(cacheKey);
+			if (cached != null && now < cached.expiresAtMs) {
+				callback.accept(cached.segmentsJson);
+				return;
+			}
+		}
+		if (now < backoffUntilMs) {
+			callback.accept("[]");
+			return;
+		}
+
+		SB_EXECUTOR.execute(() -> {
+			String json = fetchSegmentsFromApi(videoId, categoriesJson, cacheKey);
+			callback.accept(json);
+		});
+	}
+
+	/**
 	 * Same-origin native proxy for SponsorBlock segments invoked from YoutubeWebClient.shouldInterceptRequest
 	 * on Chromium's background IO thread. Completely bypasses YouTube CSP/CORS restrictions, uses the
 	 * privacy-preserving 4-char SHA-256 hash-prefix API, and caches results in an 80-video LRU cache.
@@ -241,6 +286,8 @@ final class YoutubeSponsorBlock {
 			putCache(cacheKey, matchedSegments, ttl);
 			if (!"[]".equals(matchedSegments)) {
 				Log.i("[YT][SB] Loaded segments for " + videoId);
+			} else {
+				Log.d("[YT][SB] Checked " + videoId + " -> 0 matching segments");
 			}
 			return matchedSegments;
 		} catch (Exception ex) {
