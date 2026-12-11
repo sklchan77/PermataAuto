@@ -23,16 +23,20 @@
   var currentSegments = [];
   var fetchingVideoId = '';
   var fetchToken = 0;
+  var fetchResetTimer = null;
+  var lastConfigLog = '';
+  var checkedLogged = Object.create(null);
   var segmentCache = Object.create(null);
 
   var boundaryTimer = null;
+  var armedTargetTime = Infinity;
+  var armedVideoId = '';
   var toastTimer = null;
   var skippedKeys = Object.create(null);
   var undoneKeys = Object.create(null);
   var sbMuted = false;
   var sbMutedEnd = 0;
   var boundVideo = null;
-  var urlPollTimer = null;
   var lastHref = location.href;
 
   function log(msg) {
@@ -93,6 +97,8 @@
       clearTimeout(boundaryTimer);
       boundaryTimer = null;
     }
+    armedTargetTime = Infinity;
+    armedVideoId = '';
   }
 
   function restoreSbMute(v) {
@@ -319,7 +325,41 @@
     if (!v.paused && !v.ended && !document.hidden && Number.isFinite(nextStart)) {
       var rate = (Number.isFinite(v.playbackRate) && v.playbackRate > 0.1) ? v.playbackRate : 1.0;
       var delayMs = Math.max(25, Math.min(15000, Math.floor(((nextStart - t) / rate) * 1000) - 20));
+      armedTargetTime = nextStart;
+      armedVideoId = currentVideoId;
       boundaryTimer = setTimeout(checkAndSchedule, delayMs);
+    }
+  }
+
+  function onTimeUpdateFast() {
+    if (!cfg.enabled || !currentSegments.length || document.hidden) return;
+    if (boundaryTimer && !sbMuted && armedVideoId === currentVideoId) {
+      var v = boundVideo || getVideo();
+      if (v && Number.isFinite(v.currentTime) && v.currentTime < armedTargetTime - 1.2) {
+        return;
+      }
+    }
+    checkAndSchedule();
+  }
+
+  function applyFetchedSegments(videoId, raw) {
+    if (fetchResetTimer) {
+      clearTimeout(fetchResetTimer);
+      fetchResetTimer = null;
+    }
+    var cacheKey = videoId + '|' + cfg.categories.join(',');
+    var norm = normalizeSegments(raw);
+    segmentCache[cacheKey] = norm;
+    if (fetchingVideoId === cacheKey) fetchingVideoId = '';
+    if (videoId !== currentVideoId) return;
+    currentSegments = norm;
+    renderProgressMarkers();
+    if (norm.length > 0) {
+      log('[YT][SB] Armed ' + norm.length + ' segment(s) for ' + videoId);
+      checkAndSchedule();
+    } else if (!checkedLogged[cacheKey]) {
+      checkedLogged[cacheKey] = 1;
+      log('[YT][SB] Checked ' + videoId + ' (0 segments)');
     }
   }
 
@@ -343,21 +383,22 @@
     fetchingVideoId = cacheKey;
     var myToken = ++fetchToken;
 
+    if (fetchResetTimer) clearTimeout(fetchResetTimer);
+    fetchResetTimer = setTimeout(function() {
+      fetchResetTimer = null;
+      if (fetchingVideoId === cacheKey) fetchingVideoId = '';
+    }, 5500);
+
+    // Primary path: direct Java bridge (completely immune to m.youtube.com Service Worker & CSP)
+    if (typeof window.__permataFetchSb === 'function') {
+      try {
+        window.__permataFetchSb(videoId);
+        return;
+      } catch (e) {}
+    }
+
     var proxyUrl = '/__permata_sb?vid=' + encodeURIComponent(videoId)
         + '&cats=' + encodeURIComponent(JSON.stringify(cfg.categories));
-
-    function applyRaw(raw) {
-      if (myToken !== fetchToken || videoId !== currentVideoId) return;
-      fetchingVideoId = '';
-      var norm = normalizeSegments(raw);
-      segmentCache[cacheKey] = norm;
-      currentSegments = norm;
-      renderProgressMarkers();
-      if (norm.length > 0) {
-        log('[YT][SB] Armed ' + norm.length + ' segment(s) for ' + videoId);
-        checkAndSchedule();
-      }
-    }
 
     function fallbackDirect() {
       var directUrl = 'https://sponsor.ajay.app/api/skipSegments?videoID='
@@ -366,7 +407,10 @@
           + '&actionTypes=' + encodeURIComponent(JSON.stringify(cfg.actionTypes));
       fetch(directUrl, { mode: 'cors' })
           .then(function(r) { return r.ok ? r.json() : []; })
-          .then(applyRaw)
+          .then(function(raw) {
+            if (myToken !== fetchToken || videoId !== currentVideoId) return;
+            applyFetchedSegments(videoId, raw);
+          })
           .catch(function() {
             if (myToken === fetchToken) fetchingVideoId = '';
           });
@@ -377,7 +421,10 @@
           if (!r.ok) throw new Error('proxy_' + r.status);
           return r.json();
         })
-        .then(applyRaw)
+        .then(function(raw) {
+          if (myToken !== fetchToken || videoId !== currentVideoId) return;
+          applyFetchedSegments(videoId, raw);
+        })
         .catch(function() {
           if (myToken !== fetchToken || videoId !== currentVideoId) return;
           fallbackDirect();
@@ -388,7 +435,7 @@
     var v = getVideo();
     if (!v || v === boundVideo) return;
     boundVideo = v;
-    v.addEventListener('timeupdate', checkAndSchedule);
+    v.addEventListener('timeupdate', onTimeUpdateFast);
     v.addEventListener('playing', function() {
       syncVideoId(location.href);
       renderProgressMarkers();
@@ -459,21 +506,18 @@
     document.addEventListener('yt-navigate-finish', function() { syncVideoId(location.href); });
     document.addEventListener('yt-page-data-updated', function() { syncVideoId(location.href); });
     document.addEventListener('visibilitychange', function() {
-      if (document.hidden) clearBoundaryTimer();
-      else checkAndSchedule();
-    });
-
-    if (!urlPollTimer) {
-      urlPollTimer = setInterval(function() {
-        if (document.hidden || !cfg.enabled) return;
+      if (document.hidden) {
+        clearBoundaryTimer();
+      } else if (cfg.enabled) {
         if (location.href !== lastHref) {
           lastHref = location.href;
           syncVideoId(lastHref);
         } else {
           bindVideoEvents();
+          checkAndSchedule();
         }
-      }, 1500);
-    }
+      }
+    });
   }
 
   hookSpaNavigation();
@@ -500,8 +544,18 @@
         currentSegments = [];
         skippedKeys = Object.create(null);
       }
+      var cfgKey = (cfg.enabled ? '1' : '0') + '|' + cfg.categories.join(',');
+      if (cfgKey !== lastConfigLog) {
+        lastConfigLog = cfgKey;
+        log('[YT][SB] Configured (enabled=true, cats=' + cfg.categories.length + ', bridge='
+            + (typeof window.__permataFetchSb === 'function') + ')');
+      }
       syncVideoId(location.href);
       if (currentVideoId) fetchSegmentsForVideo(currentVideoId);
+    },
+    onSegmentsLoaded: function(videoId, rawSegments) {
+      if (!videoId) return;
+      applyFetchedSegments(String(videoId), Array.isArray(rawSegments) ? rawSegments : []);
     },
     onUrlChanged: function(url) {
       lastHref = url || location.href;
