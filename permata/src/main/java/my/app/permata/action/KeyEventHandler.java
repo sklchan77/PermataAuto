@@ -124,8 +124,8 @@ public class KeyEventHandler {
             "let res = 'Discovery [Layer 2]: JS Registry Miss (No custom formatting applied)'; " +
             "const observeDom = function(fn, delay) { " +
             "  let t = null; " +
-            "  const run = function() { t = null; try { fn(); } catch(e){} }; " +
-            "  const schedule = function() { if (!t) t = setTimeout(run, delay); }; " +
+            "  const run = function() { t = null; if (document.hidden) return; try { fn(); } catch(e){} }; " +
+            "  const schedule = function() { if (!t && !document.hidden) t = setTimeout(run, delay); }; " +
             "  run(); " +
             "  if (document.body) { " +
             "    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true }); " +
@@ -179,16 +179,26 @@ public class KeyEventHandler {
             "      return 'DOUYIN: Standard media UI wipe executed.'; " +
             "    }}," +
             "    {name:\"tiktok\",match:/tiktok/,execute:function(){" +
-            "      var ttCss = ' [data-e2e=\"video-author-avatar\"], [data-e2e=\"nav-login\"], [data-e2e=\"video-desc\"], [data-e2e=\"video-music\"], [data-e2e=\"sponsored-label\"], [class*=\"DivHeaderContainer\"], [class*=\"DivSideNavContainer\"], [class*=\"DivVideoInfoContainer\"], [class*=\"DivTextInfoContainer\"], [class*=\"DivVideoAuthorInfo\"], [class*=\"DivBottomContainer\"] { display: none !important; opacity: 0 !important; pointer-events: none !important; width: 0 !important; height: 0 !important; } [class*=\"DivMediaCardOverlay\"], [class*=\"DivOverlayBottomContent\"], [class*=\"DivCreatorInfoContainer\"], [class*=\"BasePlayerContainer\"]::after { pointer-events: none !important; } '; " +
+            "      var ttCss = ' [data-e2e=\"video-author-avatar\"], [data-e2e=\"nav-login\"], [data-e2e=\"video-desc\"], [data-e2e=\"video-music\"], [data-e2e=\"sponsored-label\"], [data-e2e=\"follow-button\"], [class*=\"DivHeaderContainer\"], [class*=\"DivSideNavContainer\"], [class*=\"DivVideoInfoContainer\"], [class*=\"DivTextInfoContainer\"], [class*=\"DivVideoAuthorInfo\"], [class*=\"DivBottomContainer\"] { display: none !important; opacity: 0 !important; pointer-events: none !important; width: 0 !important; height: 0 !important; } [class*=\"DivMediaCardOverlay\"], [class*=\"DivOverlayBottomContent\"], [class*=\"DivCreatorInfoContainer\"], [class*=\"BasePlayerContainer\"]::after { pointer-events: none !important; } '; " +
             "      if (!window.__ttUISurgery) { " +
             "        window.__ttUISurgery = true; " +
             "        observeDom(function(){ " +
-            "          var els = document.querySelectorAll('span, div, button'); " +
-            "          els.forEach(function(e){ " +
-            "            var t = e.innerText ? e.innerText.trim() : ''; " +
-            "            if((t === 'Follow' || t === 'Sponsored') && e.getBoundingClientRect().left < window.innerWidth / 2) { e.style.display = 'none'; } " +
-            "          }); " +
-            "        }, 300); " +
+            "          var halfW = window.innerWidth * 0.5; " +
+            "          var els = document.querySelectorAll('button, [role=\"button\"], span[data-e2e]'); " +
+            "          var toHide = []; " +
+            "          for (var i = 0; i < els.length; i++) { " +
+            "            var e = els[i]; " +
+            "            if (e.__permataHidden || e.childElementCount > 1) continue; " +
+            "            var t = e.textContent ? e.textContent.trim() : ''; " +
+            "            if ((t === 'Follow' || t === 'Sponsored') && e.getBoundingClientRect().left < halfW) { " +
+            "              toHide.push(e); " +
+            "            } " +
+            "          } " +
+            "          for (var j = 0; j < toHide.length; j++) { " +
+            "            toHide[j].__permataHidden = true; " +
+            "            toHide[j].style.display = 'none'; " +
+            "          } " +
+            "        }, 500); " +
             "      } " +
             "      return 'TIKTOK: ' + injectGlobalWipe() + ' | ' + injectSpecificWipe(ttCss, 'permata-tt-css'); " +
             "    }}," +
@@ -197,32 +207,43 @@ public class KeyEventHandler {
             "      if (!window.__igAudioFix) { " +
             "        window.__igAudioFix = true; " +
             "        var igRun = function(){ " +
-            "          var wh = window.innerHeight; " +
-            "          var vids = document.querySelectorAll('video'); " +
+            "          var wh = window.innerHeight; var halfW = window.innerWidth * 0.5; " +
+            "          var vids = document.getElementsByTagName('video'); " +
             "          var maxH = 0; var primary = null; " +
-            "          vids.forEach(function(v){ " +
+            "          for (var i = 0; i < vids.length; i++) { " +
+            "            var v = vids[i]; " +
             "            var r = v.getBoundingClientRect(); " +
             "            var vis = Math.max(0, Math.min(r.bottom, wh) - Math.max(r.top, 0)); " +
-            "            if(vis > maxH) { maxH = vis; primary = v; } " +
-            "          }); " +
-            "          vids.forEach(function(v){ " +
-            "            if(v !== primary && !v.paused) { v.pause(); v.muted = true; } " +
-            "          }); " +
-            "          if(primary && primary.muted) { primary.muted = false; primary.volume = 1.0; } " +
-            "          var els = document.querySelectorAll('span, div, button, a'); " +
-            "          els.forEach(function(e){ " +
-            "            var t = e.innerText ? e.innerText.trim() : ''; " +
-            "            if(t === 'Follow' && e.getBoundingClientRect().left < window.innerWidth / 2) { e.style.display = 'none'; } " +
-            "          }); " +
-            "          var imgs = document.querySelectorAll('img, image'); " +
-            "          imgs.forEach(function(img){ " +
-            "            var r = img.getBoundingClientRect(); " +
-            "            if(r.width >= 20 && r.width <= 60 && r.left < 100 && r.top > wh * 0.2) { " +
-            "              var p = img.closest('a') || img; p.style.display = 'none'; " +
+            "            if (vis > maxH) { maxH = vis; primary = v; } " +
+            "          } " +
+            "          for (var k = 0; k < vids.length; k++) { " +
+            "            var v2 = vids[k]; " +
+            "            if (v2 !== primary && !v2.paused) { v2.pause(); v2.muted = true; } " +
+            "          } " +
+            "          if (primary && primary.muted) { primary.muted = false; primary.volume = 1.0; } " +
+            "          var toHide = []; " +
+            "          var els = document.querySelectorAll('button, [role=\"button\"], a'); " +
+            "          for (var m = 0; m < els.length; m++) { " +
+            "            var e = els[m]; " +
+            "            if (e.__permataHidden || e.childElementCount > 1) continue; " +
+            "            var t = e.textContent ? e.textContent.trim() : ''; " +
+            "            if (t === 'Follow' && e.getBoundingClientRect().left < halfW) toHide.push(e); " +
+            "          } " +
+            "          var imgs = document.querySelectorAll('img'); " +
+            "          for (var n = 0; n < imgs.length; n++) { " +
+            "            var img = imgs[n]; " +
+            "            if (img.__permataHidden) continue; " +
+            "            var ir = img.getBoundingClientRect(); " +
+            "            if (ir.width >= 20 && ir.width <= 60 && ir.left < 100 && ir.top > wh * 0.2) { " +
+            "              toHide.push(img.closest('a') || img); " +
             "            } " +
-            "          }); " +
+            "          } " +
+            "          for (var j = 0; j < toHide.length; j++) { " +
+            "            toHide[j].__permataHidden = true; " +
+            "            toHide[j].style.display = 'none'; " +
+            "          } " +
             "        }; " +
-            "        var igSchedule = observeDom(igRun, 300); " +
+            "        var igSchedule = observeDom(igRun, 500); " +
             "        document.addEventListener('play', igSchedule, true); " +
             "      } " +
             "      return 'INSTAGRAM: ' + injectSpecificWipe(igCss, 'permata-ig-css') + ' | Spatial Audio, Auto-Unmute & UI Surgery Armed.'; " +
@@ -232,41 +253,43 @@ public class KeyEventHandler {
             "        window.__fbUISurgery = true; " +
             "        var fbRun = function(){ " +
             "          var wh = window.innerHeight; var ww = window.innerWidth; " +
-            "          var vids = document.querySelectorAll('video'); " +
+            "          var vids = document.getElementsByTagName('video'); " +
             "          var maxH = 0; var primary = null; " +
-            "          vids.forEach(function(v){ " +
+            "          for (var i = 0; i < vids.length; i++) { " +
+            "            var v = vids[i]; " +
             "            var r = v.getBoundingClientRect(); " +
             "            var vis = Math.max(0, Math.min(r.bottom, wh) - Math.max(r.top, 0)); " +
-            "            if(vis > maxH) { maxH = vis; primary = v; } " +
-            "          }); " +
-            "          if(primary && primary.muted) { primary.muted = false; primary.volume = 1.0; } " +
-            "          var els = document.querySelectorAll('span, div, a, button'); " +
-            "          els.forEach(function(e){ " +
-            "            var r = e.getBoundingClientRect(); " +
-            "            if(r.width > ww * 0.3 || r.height > wh * 0.3) return; " +
-            "            var t = e.innerText ? e.innerText.trim() : ''; " +
-            "            if((t === 'Follow' || t.includes('Original audio') || t === 'Sponsored') && r.left < ww / 2 && r.top > wh * 0.3) { " +
-            "              e.style.opacity = '0'; e.style.pointerEvents = 'none'; " +
+            "            if (vis > maxH) { maxH = vis; primary = v; } " +
+            "          } " +
+            "          if (primary && primary.muted) { primary.muted = false; primary.volume = 1.0; } " +
+            "          var toFade = []; " +
+            "          var els = document.querySelectorAll('button, [role=\"button\"], a, span[dir=\"auto\"], div[dir=\"auto\"]'); " +
+            "          for (var m = 0; m < els.length; m++) { " +
+            "            var e = els[m]; " +
+            "            if (e.__permataHidden || e.childElementCount > 1) continue; " +
+            "            var t = e.textContent ? e.textContent.trim() : ''; " +
+            "            if (!t) continue; " +
+            "            var er = e.getBoundingClientRect(); " +
+            "            if (er.width <= 0 || er.height <= 0 || er.width > ww * 0.3 || er.height > wh * 0.3) continue; " +
+            "            if (((t === 'Follow' || t.indexOf('Original audio') !== -1 || t === 'Sponsored') && er.left < ww * 0.5 && er.top > wh * 0.3) " +
+            "                || (e.getAttribute('dir') === 'auto' && er.left >= 0 && er.left < ww * 0.4 && er.top > wh * 0.5)) { " +
+            "              toFade.push(e); " +
             "            } " +
-            "          }); " +
-            "          var texts = document.querySelectorAll('div[dir=\"auto\"], span[dir=\"auto\"]'); " +
-            "          texts.forEach(function(txt){ " +
-            "            var r = txt.getBoundingClientRect(); " +
-            "            if (r.width > ww * 0.3 || r.height > wh * 0.3) return; " +
-            "            if(r.left >= 0 && r.left < ww * 0.6 && r.top > wh * 0.5 && r.width > 0 && r.height > 0) { " +
-            "              var t = txt.innerText ? txt.innerText.trim() : ''; " +
-            "              if(t.length > 0 && r.left < ww * 0.4) { txt.style.opacity = '0'; txt.style.pointerEvents = 'none'; } " +
-            "            } " +
-            "          }); " +
+            "          } " +
             "          var imgs = document.querySelectorAll('image, img'); " +
-            "          imgs.forEach(function(img){ " +
-            "            var r = img.getBoundingClientRect(); " +
-            "            if(r.width >= 20 && r.width <= 60 && r.left < 100 && r.top > wh * 0.5) { " +
-            "              img.style.opacity = '0'; img.style.pointerEvents = 'none'; " +
-            "            } " +
-            "          }); " +
+            "          for (var n = 0; n < imgs.length; n++) { " +
+            "            var img = imgs[n]; " +
+            "            if (img.__permataHidden) continue; " +
+            "            var ir = img.getBoundingClientRect(); " +
+            "            if (ir.width >= 20 && ir.width <= 60 && ir.left < 100 && ir.top > wh * 0.5) toFade.push(img); " +
+            "          } " +
+            "          for (var j = 0; j < toFade.length; j++) { " +
+            "            toFade[j].__permataHidden = true; " +
+            "            toFade[j].style.opacity = '0'; " +
+            "            toFade[j].style.pointerEvents = 'none'; " +
+            "          } " +
             "        }; " +
-            "        var fbSchedule = observeDom(fbRun, 300); " +
+            "        var fbSchedule = observeDom(fbRun, 500); " +
             "        document.addEventListener('play', fbSchedule, true); " +
             "      } " +
             "      return 'FACEBOOK: Surgery precision UI wipe & Auto-Unmute armed.'; " +
