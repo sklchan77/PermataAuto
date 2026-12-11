@@ -809,7 +809,7 @@ public class YoutubeWebView extends PermataWebView {
 				(function() {
 				  window.__permataSkipSeq = %d;
 				  const isNext = %s;
-				  const isShorts = /^\/shorts\//.test(location.pathname);
+				  const isShorts = /^\\/shorts\\//.test(location.pathname);
 				  const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
 				  const v = document.querySelector('video');
 				  function getVid() {
@@ -933,7 +933,7 @@ public class YoutubeWebView extends PermataWebView {
 				(function() {
 				  if (window.__permataSkipSeq !== %d) return 'STALE';
 				  const isNext = %s;
-				  const isShorts = /^\/shorts\//.test(location.pathname);
+				  const isShorts = /^\\/shorts\\//.test(location.pathname);
 				  if (isShorts) {
 				    const scroller = document.querySelector('ytd-shorts, #shorts-container, ytm-shorts-lockup-view-model') || window;
 				    try {
