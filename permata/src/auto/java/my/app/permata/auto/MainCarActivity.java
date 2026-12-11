@@ -98,6 +98,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 
 	// CarActivity ViewRootImpl layout-stall watchdog & fallback DecorView layout pump
 	private static final long WATCHDOG_POLL_MS = 200L;
+	private static final int PUMP_IDLE_CLEAN_FRAMES = 6;
 	private final Handler layoutGuardHandler = new Handler(Looper.getMainLooper());
 	private boolean resumed = false;
 	private boolean viewRootLayoutStalled = false;
@@ -106,6 +107,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	private boolean layoutPumpScheduled = false;
 	private boolean loggedCurrentStall = false;
 	private int stallConfirmFrames = 0;
+	private int pumpCleanFrames = 0;
 	@Nullable private View hookedDecorView;
 	@Nullable private ViewTreeObserver.OnPreDrawListener preDrawLayoutGuard;
 
@@ -173,12 +175,23 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		layoutPumpScheduled = false;
 		if (!resumed || !viewRootLayoutStalled) return;
 		View decor = getDecorViewSafe();
-		if (decor != null && decor.isAttachedToWindow() && decor.getWidth() > 0 && decor.getHeight() > 0) {
-			if (findFirstDirtyVisibleView(decor) != null) {
-				forceFullWindowLayout(decor);
+		if (decor == null || !decor.isAttachedToWindow() || decor.getWidth() <= 0 || decor.getHeight() <= 0) {
+			pumpCleanFrames = 0;
+			return;
+		}
+		if (findFirstDirtyVisibleView(decor) != null) {
+			pumpCleanFrames = 0;
+			forceFullWindowLayout(decor);
+			scheduleNextLayoutPumpFrame();
+		} else {
+			pumpCleanFrames++;
+			if (pumpCleanFrames < PUMP_IDLE_CLEAN_FRAMES) {
+				scheduleNextLayoutPumpFrame();
+			} else {
+				pumpCleanFrames = 0;
+				Log.i("[CAR][UI_DIAG] Fallback DecorView layout pump idled (tree CLEAN)");
 			}
 		}
-		startLayoutPump();
 	};
 
 	@NonNull
@@ -310,7 +323,10 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		layoutGuardHandler.removeCallbacks(watchdogPollRunnable);
 		layoutGuardHandler.postDelayed(watchdogPollRunnable, WATCHDOG_POLL_MS);
 		if (viewRootLayoutStalled) {
-			startLayoutPump();
+			View decor = getDecorViewSafe();
+			if (decor != null && findFirstDirtyVisibleView(decor) != null) {
+				startLayoutPump();
+			}
 		} else {
 			stallConfirmFrames = 0;
 			scheduleStallCheck();
@@ -396,6 +412,12 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	}
 
 	private void startLayoutPump() {
+		if (!resumed || !viewRootLayoutStalled) return;
+		pumpCleanFrames = 0;
+		scheduleNextLayoutPumpFrame();
+	}
+
+	private void scheduleNextLayoutPumpFrame() {
 		if (!resumed || !viewRootLayoutStalled || layoutPumpScheduled) return;
 		layoutPumpScheduled = true;
 		Choreographer.getInstance().postFrameCallback(layoutPumpCallback);
@@ -412,6 +434,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 			layoutPumpScheduled = false;
 		}
 		stallConfirmFrames = 0;
+		pumpCleanFrames = 0;
 	}
 
 	@Nullable
