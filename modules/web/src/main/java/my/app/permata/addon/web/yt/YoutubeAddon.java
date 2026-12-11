@@ -36,6 +36,25 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	public static final int YT_DARK_MODE_DISABLED = 0;
 	public static final int YT_DARK_MODE_ENABLED = 1;
 	public static final int YT_DARK_MODE_AUTO = 2;
+
+	public static final int YT_RES_AUTO = 0;
+	public static final int YT_RES_HIGHEST = 1;
+	public static final int YT_RES_4320P = 2;
+	public static final int YT_RES_2160P = 3;
+	public static final int YT_RES_1440P = 4;
+	public static final int YT_RES_1080P = 5;
+	public static final int YT_RES_720P = 6;
+	public static final int YT_RES_480P = 7;
+
+	public static final int YT_RATIO_AUTO = 0;
+	public static final int YT_RATIO_16_9 = 1;
+	public static final int YT_RATIO_4_3 = 2;
+	public static final int YT_RATIO_1_1 = 3;
+
+	public static final int YT_LAYOUT_BEST_FIT = 0;
+	public static final int YT_LAYOUT_FULL_FILLED = 1;
+	public static final int YT_LAYOUT_ZOOM_STRETCHED = 2;
+
 	private static final Pref<IntSupplier> YT_DARK_MODE = Pref.i("YT_DARK_MODE", YT_DARK_MODE_AUTO);
 	private static final Pref<BooleanSupplier> YT_DESKTOP_VERSION = Pref.b("YT_DESKTOP_VERSION", false);
 	private static final Pref<Supplier<String[]>> YT_BOOKMARKS = Pref.sa("YT_BOOKMARKS");
@@ -43,6 +62,9 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	private static final Pref<BooleanSupplier> YT_OPEN_ON_START = Pref.b("YT_OPEN_ON_START", false);
 	private static final Pref<BooleanSupplier> YT_AUTO_HIGHEST_QUALITY =
 			Pref.b("YT_AUTO_HIGHEST_QUALITY", false);
+	private static final Pref<IntSupplier> YT_PREF_RESOLUTION = Pref.i("YT_PREF_RESOLUTION", YT_RES_AUTO);
+	private static final Pref<IntSupplier> YT_PREF_RATIO = Pref.i("YT_PREF_RATIO", YT_RATIO_AUTO);
+	private static final Pref<IntSupplier> YT_PREF_LAYOUT = Pref.i("YT_PREF_LAYOUT", YT_LAYOUT_BEST_FIT);
 	private static final Pref<BooleanSupplier> YT_SKIP_ADD = AUTO ? Pref.b("YT_SKIP_ADD", true) : null;
 	private static final Pref<BooleanSupplier> YT_RESUME_LAST = Pref.b("YT_RESUME_LAST", true);
 	private static final Pref<Supplier<String>> YT_LAST_VIDEO_URL = Pref.s("YT_LAST_VIDEO_URL", (String) null);
@@ -115,11 +137,52 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 			o.subtitle = R.string.resume_last_video_sub;
 			o.visibility = visibility;
 		});
-		set.addBooleanPref(o -> {
+		migrateDisplayAndQualityPrefs();
+
+		set.addListPref(o -> {
 			o.store = getPreferenceStore();
-			o.pref = YT_AUTO_HIGHEST_QUALITY;
-			o.title = R.string.auto_highest_video_quality;
+			o.pref = YT_PREF_RESOLUTION;
+			o.title = R.string.youtube_pref_resolution;
+			o.subtitle = R.string.youtube_pref_resolution_sub;
 			o.visibility = visibility;
+			o.formatSubtitle = true;
+			o.values = new int[]{
+					R.string.youtube_res_auto,
+					R.string.youtube_res_highest,
+					R.string.youtube_res_4320p,
+					R.string.youtube_res_2160p,
+					R.string.youtube_res_1440p,
+					R.string.youtube_res_1080p,
+					R.string.youtube_res_720p,
+					R.string.youtube_res_480p
+			};
+		});
+		set.addListPref(o -> {
+			o.store = getPreferenceStore();
+			o.pref = YT_PREF_RATIO;
+			o.title = R.string.youtube_pref_ratio;
+			o.subtitle = R.string.youtube_pref_ratio_sub;
+			o.visibility = visibility;
+			o.formatSubtitle = true;
+			o.values = new int[]{
+					R.string.youtube_ratio_auto,
+					R.string.youtube_ratio_16_9,
+					R.string.youtube_ratio_4_3,
+					R.string.youtube_ratio_1_1
+			};
+		});
+		set.addListPref(o -> {
+			o.store = getPreferenceStore();
+			o.pref = YT_PREF_LAYOUT;
+			o.title = R.string.youtube_pref_layout;
+			o.subtitle = R.string.youtube_pref_layout_sub;
+			o.visibility = visibility;
+			o.formatSubtitle = true;
+			o.values = new int[]{
+					R.string.youtube_layout_best_fit,
+					R.string.youtube_layout_full_filled,
+					R.string.youtube_layout_zoom_stretched
+			};
 		});
 		set.addBooleanPref(o -> {
 			o.store = getPreferenceStore();
@@ -178,9 +241,49 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 		} else if (prefs.contains(MainActivityPrefs.SHOW_ADDON_ON_START)) {
 			getPreferenceStore().applyBooleanPref(YT_OPEN_ON_START,
 					getInfo().className.equals(MainActivityPrefs.get().getShowAddonOnStartPref()));
+		} else if (prefs.contains(YT_PREF_RESOLUTION)) {
+			getPreferenceStore().applyBooleanPref(YT_AUTO_HIGHEST_QUALITY,
+					getPreferredResolutionPref() == YT_RES_HIGHEST);
+		} else if (prefs.contains(YT_PREF_LAYOUT)) {
+			getPreferenceStore().applyStringPref(VIDEO_SCALE, layoutToScale(getPreferredLayoutPref()).prefName());
+		} else if (prefs.contains(VIDEO_SCALE)) {
+			getPreferenceStore().applyIntPref(YT_PREF_LAYOUT, scaleToLayout(getScale()));
 		}
 
 		ignorePrefChange = false;
+	}
+
+	private void migrateDisplayAndQualityPrefs() {
+		PreferenceStore ps = getPreferenceStore();
+		boolean prevIgnore = ignorePrefChange;
+		ignorePrefChange = true;
+		try {
+			if (!ps.hasPref(YT_PREF_RESOLUTION) && ps.getBooleanPref(YT_AUTO_HIGHEST_QUALITY)) {
+				ps.applyIntPref(YT_PREF_RESOLUTION, YT_RES_HIGHEST);
+			}
+			if (!ps.hasPref(YT_PREF_LAYOUT) && ps.hasPref(VIDEO_SCALE)) {
+				ps.applyIntPref(YT_PREF_LAYOUT, scaleToLayout(getScale()));
+			}
+		} finally {
+			ignorePrefChange = prevIgnore;
+		}
+	}
+
+	private static VideoScale layoutToScale(int layout) {
+		switch (layout) {
+			case YT_LAYOUT_FULL_FILLED:
+				return VideoScale.COVER;
+			case YT_LAYOUT_ZOOM_STRETCHED:
+				return VideoScale.FILL;
+			default:
+				return VideoScale.CONTAIN;
+		}
+	}
+
+	private static int scaleToLayout(VideoScale scale) {
+		if (scale == VideoScale.COVER) return YT_LAYOUT_FULL_FILLED;
+		if (scale == VideoScale.FILL) return YT_LAYOUT_ZOOM_STRETCHED;
+		return YT_LAYOUT_BEST_FIT;
 	}
 
 	@Override
@@ -204,15 +307,78 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	}
 
 	void setScale(VideoScale scale) {
-		getPreferenceStore().applyStringPref(VIDEO_SCALE, scale.prefName());
+		try (PreferenceStore.Edit e = getPreferenceStore().editPreferenceStore()) {
+			e.setStringPref(VIDEO_SCALE, scale.prefName());
+			e.setIntPref(YT_PREF_LAYOUT, scaleToLayout(scale));
+		}
 	}
 
 	boolean pauseOnLeave() {
 		return getPreferenceStore().getBooleanPref(YT_PAUSE_ON_LEAVE);
 	}
 
+	int getPreferredResolutionPref() {
+		PreferenceStore ps = getPreferenceStore();
+		if (!ps.hasPref(YT_PREF_RESOLUTION) && ps.getBooleanPref(YT_AUTO_HIGHEST_QUALITY)) {
+			return YT_RES_HIGHEST;
+		}
+		return ps.getIntPref(YT_PREF_RESOLUTION);
+	}
+
+	@Nullable
+	String getPreferredQualityId() {
+		switch (getPreferredResolutionPref()) {
+			case YT_RES_HIGHEST:
+				return "highest";
+			case YT_RES_4320P:
+				return "highres";
+			case YT_RES_2160P:
+				return "hd2160";
+			case YT_RES_1440P:
+				return "hd1440";
+			case YT_RES_1080P:
+				return "hd1080";
+			case YT_RES_720P:
+				return "hd720";
+			case YT_RES_480P:
+				return "large";
+			default:
+				return null;
+		}
+	}
+
+	boolean hasPreferredQuality() {
+		return getPreferredQualityId() != null;
+	}
+
 	boolean autoHighestQuality() {
-		return getPreferenceStore().getBooleanPref(YT_AUTO_HIGHEST_QUALITY);
+		return getPreferredResolutionPref() == YT_RES_HIGHEST;
+	}
+
+	int getPreferredRatioPref() {
+		return getPreferenceStore().getIntPref(YT_PREF_RATIO);
+	}
+
+	@NonNull
+	String getPreferredRatioCode() {
+		switch (getPreferredRatioPref()) {
+			case YT_RATIO_16_9:
+				return "16:9";
+			case YT_RATIO_4_3:
+				return "4:3";
+			case YT_RATIO_1_1:
+				return "1:1";
+			default:
+				return "auto";
+		}
+	}
+
+	int getPreferredLayoutPref() {
+		PreferenceStore ps = getPreferenceStore();
+		if (!ps.hasPref(YT_PREF_LAYOUT) && ps.hasPref(VIDEO_SCALE)) {
+			return scaleToLayout(getScale());
+		}
+		return ps.getIntPref(YT_PREF_LAYOUT);
 	}
 
 	boolean youtubePlayerControls() {
@@ -224,8 +390,12 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 		return AUTO ? getPreferenceStore().getIntPref(YT_REOPEN_VIDEO_MIN) : 0;
 	}
 
-	boolean autoHighestQualityChanged(List<Pref<?>> prefs) {
-		return prefs.contains(YT_AUTO_HIGHEST_QUALITY);
+	boolean preferredQualityChanged(List<Pref<?>> prefs) {
+		return prefs.contains(YT_PREF_RESOLUTION) || prefs.contains(YT_AUTO_HIGHEST_QUALITY);
+	}
+
+	boolean displayPrefsChanged(List<Pref<?>> prefs) {
+		return prefs.contains(YT_PREF_RATIO) || prefs.contains(YT_PREF_LAYOUT) || prefs.contains(VIDEO_SCALE);
 	}
 
 	/**
