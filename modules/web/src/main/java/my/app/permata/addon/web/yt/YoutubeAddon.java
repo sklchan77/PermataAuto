@@ -87,7 +87,11 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	}
 
 	boolean skipAd() {
-		return AUTO && getPreferenceStore().getBooleanPref(YT_SKIP_ADD);
+		return AUTO && (YT_SKIP_ADD != null) && getPreferenceStore().getBooleanPref(YT_SKIP_ADD);
+	}
+
+	boolean skipAdChanged(List<Pref<?>> prefs) {
+		return AUTO && (YT_SKIP_ADD != null) && prefs.contains(YT_SKIP_ADD);
 	}
 
 	@Override
