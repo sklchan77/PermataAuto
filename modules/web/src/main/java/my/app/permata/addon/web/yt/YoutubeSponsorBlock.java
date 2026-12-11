@@ -46,8 +46,11 @@ final class YoutubeSponsorBlock {
 	private static final int CACHE_MAX_ENTRIES = 80;
 	private static final long CACHE_TTL_HIT_MS = 30L * 60_000L;
 	private static final long CACHE_TTL_MISS_MS = 15L * 60_000L;
-	private static final int CONNECT_TIMEOUT_MS = 3000;
-	private static final int READ_TIMEOUT_MS = 3500;
+	private static final int CONNECT_TIMEOUT_MS = 1800;
+	private static final int READ_TIMEOUT_MS = 2000;
+	private static final long FAILURE_BACKOFF_MS = 20_000L;
+	private static volatile int consecutiveFailures = 0;
+	private static volatile long backoffUntilMs = 0L;
 
 	private static final Pref<BooleanSupplier> ENABLED = Pref.b("YT_SPONSOR_BLOCK", true);
 	private static final Category[] CATEGORIES = {
@@ -182,6 +185,10 @@ final class YoutubeSponsorBlock {
 			}
 		}
 
+		if (now < backoffUntilMs) {
+			return jsonResponse("[]");
+		}
+
 		String segmentsJson = fetchSegmentsFromApi(videoId, categoriesJson, cacheKey);
 		return jsonResponse(segmentsJson);
 	}
@@ -207,13 +214,16 @@ final class YoutubeSponsorBlock {
 
 			int code = conn.getResponseCode();
 			if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+				consecutiveFailures = 0;
 				putCache(cacheKey, "[]", CACHE_TTL_MISS_MS);
 				return "[]";
 			}
 			if (code != HttpURLConnection.HTTP_OK) {
+				recordNetworkFailure();
 				Log.d("[YT][SB] API returned HTTP " + code + " for " + videoId);
 				return "[]";
 			}
+			consecutiveFailures = 0;
 
 			String body = readResponseBody(conn);
 			JSONArray bucket = new JSONArray(body);
@@ -234,12 +244,20 @@ final class YoutubeSponsorBlock {
 			}
 			return matchedSegments;
 		} catch (Exception ex) {
+			recordNetworkFailure();
 			Log.d(ex, "[YT][SB] Segment lookup failed for " + videoId);
 			return "[]";
 		} finally {
 			if (conn != null) {
 				try { conn.disconnect(); } catch (Exception ignored) {}
 			}
+		}
+	}
+
+	private static void recordNetworkFailure() {
+		if (++consecutiveFailures >= 2) {
+			backoffUntilMs = System.currentTimeMillis() + FAILURE_BACKOFF_MS;
+			consecutiveFailures = 0;
 		}
 	}
 
