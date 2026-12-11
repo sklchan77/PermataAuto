@@ -3,6 +3,7 @@ package my.app.permata.addon.web.yt;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -49,18 +50,36 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 	private static final String PROFILE_URL = "https://m.youtube.com/feed/you";
 	private static final Set<String> DEFAULT_URLS = new HashSet<>(Arrays.asList(DEFAULT_URL, DEFAULT_URL + '/'));
 	private static final Pref<LongSupplier> RESUME_POS = Pref.l("YT_RESUME_POS", 0L);
-	private static final String PAUSE_YT_MEDIA_JS =
+	private static final long YT_HEARTBEAT_TIMEOUT_MS = 1500L;
+	private static final long YT_HEAL_COOLDOWN_MS = 15_000L;
+	private static final String SUSPEND_YT_JS =
 			"(function() { " +
 			"  try { " +
+			"    var id = 'permata-yt-pause-css'; " +
+			"    if (!document.getElementById(id)) { " +
+			"      var st = document.createElement('style'); " +
+			"      st.id = id; " +
+			"      st.textContent = 'html.permata-yt-suspended *, html.permata-yt-suspended *::before, html.permata-yt-suspended *::after { animation-play-state: paused !important; transition: none !important; }'; " +
+			"      (document.head || document.documentElement).appendChild(st); " +
+			"    } " +
+			"    document.documentElement.classList.add('permata-yt-suspended'); " +
+			"    var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player'); " +
+			"    if (p && typeof p.pauseVideo === 'function') { try { p.pauseVideo(); } catch(e) {} } " +
 			"    document.querySelectorAll('video, audio').forEach(function(media) { " +
 			"      if (!media.paused) media.pause(); " +
 			"    }); " +
 			"  } catch(e) {} " +
 			"})();";
+	private static final String RESUME_YT_JS =
+			"(function() { " +
+			"  try { document.documentElement.classList.remove('permata-yt-suspended'); } catch(e) {} " +
+			"  return 'ALIVE'; " +
+			"})();";
 	private final Handler ytHandler = new Handler(Looper.getMainLooper());
 	private boolean playOnResume;
 	private boolean ytWebViewPaused;
 	private int ytStateGen;
+	private long lastYtHealMs;
 
 	@Override
 	public int getFragmentId() {
@@ -193,50 +212,61 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 	private void suspendYoutubeWebView() {
 		YoutubeWebView v = getWebView();
 		if (v == null) return;
-		if (ytWebViewPaused) {
-			if (isHidden() && v.getVisibility() != View.GONE) {
-				v.setVisibility(View.GONE);
-			}
-			return;
+		// Never invoke mid-session v.onPause() on Android Auto CarActivity (prevents Chromium
+		// compositor/input freeze). Pause player + media tags + CSS animations while keeping
+		// the WebView responsive across long multi-tab car sessions.
+		if (isHidden() && v.getVisibility() != View.GONE) {
+			v.setVisibility(View.GONE);
 		}
-
-		final int gen = ++ytStateGen;
-		final AtomicBoolean done = new AtomicBoolean(false);
-		Runnable pauseAction = () -> {
-			if (!done.compareAndSet(false, true)) return;
-			if (ytStateGen != gen || getWebView() != v) return;
-			if (!ytWebViewPaused) {
-				v.onPause();
-				ytWebViewPaused = true;
-				if (isHidden() && v.getVisibility() != View.GONE) {
-					v.setVisibility(View.GONE);
-				}
-				Log.i("YoutubeFragment: YoutubeWebView PAUSED (renderer/GPU suspended)");
-			}
-		};
-
-		ytHandler.postDelayed(pauseAction, 150L);
+		boolean wasAlreadySuspended = ytWebViewPaused;
+		ytStateGen++;
+		ytWebViewPaused = true;
 		try {
-			v.evaluateJavascript(PAUSE_YT_MEDIA_JS, value -> {
-				ytHandler.removeCallbacks(pauseAction);
-				pauseAction.run();
+			v.evaluateJavascript(SUSPEND_YT_JS, null);
+		} catch (Exception ignored) {}
+		if (!wasAlreadySuspended) {
+			Log.i("YoutubeFragment: YoutubeWebView SUSPENDED (media/CSS paused, WebView warm)");
+		}
+	}
+
+	private void verifyYoutubeResponsive(@NonNull YoutubeWebView v, int expectedGen) {
+		if (!v.isAttachedToWindow()) return;
+		final AtomicBoolean responded = new AtomicBoolean(false);
+		Runnable timeout = () -> {
+			if (!responded.compareAndSet(false, true)) return;
+			if (ytStateGen != expectedGen || getWebView() != v || isHidden() || !v.isAttachedToWindow()) {
+				return;
+			}
+			long now = SystemClock.uptimeMillis();
+			if ((now - lastYtHealMs) < YT_HEAL_COOLDOWN_MS) return;
+			lastYtHealMs = now;
+			String curUrl = v.getUrl();
+			String target = (curUrl != null && curUrl.startsWith("http")) ? curUrl : DEFAULT_URL;
+			Log.w("YoutubeFragment: YoutubeWebView unresponsive (>1.5s) -> auto-recovering: " + target);
+			v.stopLoading();
+			v.loadUrl(target);
+		};
+		ytHandler.postDelayed(timeout, YT_HEARTBEAT_TIMEOUT_MS);
+		try {
+			v.evaluateJavascript(RESUME_YT_JS, value -> {
+				if (responded.compareAndSet(false, true)) {
+					ytHandler.removeCallbacks(timeout);
+				}
 			});
 		} catch (Exception ignored) {
-			ytHandler.removeCallbacks(pauseAction);
-			pauseAction.run();
+			if (responded.compareAndSet(false, true)) {
+				ytHandler.removeCallbacks(timeout);
+			}
 		}
 	}
 
 	private void restoreWebViewSurface() {
-		ytStateGen++;
+		final int gen = ++ytStateGen;
 		YoutubeWebView v = getWebView();
 		if (v == null) return;
-		boolean wasPaused = ytWebViewPaused;
+		boolean wasSuspended = ytWebViewPaused;
 		ytWebViewPaused = false;
-		v.onResume();
-		if (wasPaused) {
-			Log.i("YoutubeFragment: YoutubeWebView RESUMED");
-		}
+
 		PermataChromeClient chrome = v.getWebChromeClient();
 		if (chrome == null || !chrome.isFullScreen()) {
 			if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
@@ -250,6 +280,10 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 			v.invalidate();
 			v.requestLayout();
 		}
+		if (wasSuspended) {
+			Log.i("YoutubeFragment: YoutubeWebView RESUMED");
+		}
+		verifyYoutubeResponsive(v, gen);
 	}
 
 	@Override
