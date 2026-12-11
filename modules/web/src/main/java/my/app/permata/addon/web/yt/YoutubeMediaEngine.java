@@ -60,6 +60,8 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	private YoutubeItem current;
 	private String qualityUrl;
 	private boolean ignorePause;
+	private boolean hiddenSuspended;
+	private boolean backgroundPlayAllowed = true;
 
 	public YoutubeMediaEngine(YoutubeWebView web, MainActivityDelegate a) {
 		this.web = web;
@@ -106,6 +108,11 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		};
 	}
 
+	void setHiddenSuspended(boolean suspended) {
+		this.hiddenSuspended = suspended;
+		this.backgroundPlayAllowed = !suspended;
+	}
+
 	private boolean isYoutubeVisibleInCar() {
 		return (MainCarActivity.activeInstance != null) && web.isVideoUiVisible();
 	}
@@ -127,6 +134,12 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 		if (!visibleUi && (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB)) {
 			Log.i("[YT][DECISION] Hidden YouTube PLAY blocked while CROWN_WEB active -> pausing WebView");
+			web.pause();
+			return;
+		}
+
+		if (!visibleUi && hiddenSuspended && !backgroundPlayAllowed) {
+			Log.i("[YT][DECISION] Hidden YouTube auto-resume blocked while suspended -> pausing WebView");
 			web.pause();
 			return;
 		}
@@ -185,8 +198,10 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	@Override
 	public void prepare(PlayableItem source) {
 		if (source == next) {
+			backgroundPlayAllowed = true;
 			web.next();
 		} else if (source == prev) {
+			backgroundPlayAllowed = true;
 			web.prev();
 		} else {
 			cb.onEnginePrepared(this);
@@ -195,6 +210,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 	@Override
 	public void start() {
+		backgroundPlayAllowed = true;
 		web.play();
 	}
 
