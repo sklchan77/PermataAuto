@@ -59,7 +59,7 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 			"    if (!document.getElementById(id)) { " +
 			"      var st = document.createElement('style'); " +
 			"      st.id = id; " +
-			"      st.textContent = 'html.permata-yt-suspended *, html.permata-yt-suspended *::before, html.permata-yt-suspended *::after { animation-play-state: paused !important; transition: none !important; }'; " +
+			"      st.textContent = 'html.permata-yt-suspended body { content-visibility: hidden !important; } html.permata-yt-suspended *, html.permata-yt-suspended *::before, html.permata-yt-suspended *::after { animation-play-state: paused !important; transition: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }'; " +
 			"      (document.head || document.documentElement).appendChild(st); " +
 			"    } " +
 			"    document.documentElement.classList.add('permata-yt-suspended'); " +
@@ -200,10 +200,13 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 			}
 		}
 		MainActivityDelegate a = peekActivityDelegate();
-		if (a != null && a.isVideoMode()) {
+		if (a != null) {
 			BodyLayout body = a.getBody();
-			if (body == null || (!body.isVideoMode() && !body.isBothMode())) {
-				a.setVideoMode(false, null);
+			boolean nativeVideoActive = (body != null) && (body.isVideoMode() || body.isBothMode());
+			if (!nativeVideoActive) {
+				if (a.isVideoMode()) {
+					a.setVideoMode(false, null);
+				}
 				a.setBarsHidden(false);
 			}
 		}
@@ -221,6 +224,7 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		boolean wasAlreadySuspended = ytWebViewPaused;
 		ytStateGen++;
 		ytWebViewPaused = true;
+		v.setHiddenSuspended(true);
 		try {
 			v.evaluateJavascript(SUSPEND_YT_JS, null);
 		} catch (Exception ignored) {}
@@ -266,6 +270,7 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		if (v == null) return;
 		boolean wasSuspended = ytWebViewPaused;
 		ytWebViewPaused = false;
+		v.setHiddenSuspended(false);
 
 		PermataChromeClient chrome = v.getWebChromeClient();
 		if (chrome == null || !chrome.isFullScreen()) {
