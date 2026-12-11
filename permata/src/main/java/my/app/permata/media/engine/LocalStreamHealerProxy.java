@@ -3,6 +3,8 @@ package my.app.permata.media.engine;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
 import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
@@ -221,6 +223,7 @@ public final class LocalStreamHealerProxy {
 					}
 				});
 		volatile boolean loggedPmtHeal;
+		volatile int loggedDiscontinuityCount;
 
 		ProxySession(@NonNull String id, @NonNull Uri proxyUri, @NonNull Uri stitchUri, @NonNull String originalUrl,
 					 @NonNull String initialUpstreamUrl,
@@ -492,6 +495,10 @@ public final class LocalStreamHealerProxy {
 		prewarmExecutor.execute(() -> {
 			try {
 				boolean isMetered = isNetworkMeteredSafe();
+				boolean isCharging = isDeviceChargingSafe();
+				// Battery-aware standby pre-warm: always pre-resolve DNS/TLS/manifests (<4 KB) for instant zap;
+				// only download multi-MB standby video segments when plugged in on unmetered Wi-Fi.
+				boolean allowStandbySegPrefetch = !isMetered && isCharging;
 				IptvStreamProfile.MirrorResolution learned = IptvStreamProfile.getLearnedMirror(cleanOrigin);
 				String upstreamUrl = (learned != null) ? learned.mirrorUrl : cleanOrigin;
 				Map<String, String> hdrs = (learned != null)
@@ -508,7 +515,7 @@ public final class LocalStreamHealerProxy {
 				// Match Rung #1 (sanitizeManifest=false) so claimPrewarmedSession() gets instant HITs!
 				ProxySession warm = new ProxySession(
 						id, proxyUri, stitchUri, cleanOrigin, upstreamUrl, channelName, itemUserAgent,
-						hdrs, prof, siblingMirrors, false, !isMetered);
+						hdrs, prof, siblingMirrors, false, allowStandbySegPrefetch);
 				warm.isPrewarmStandby = true;
 
 				// Perform 1-shot master fetch + heal + manifest rewrite (no continuous poller until claimed)
@@ -556,7 +563,7 @@ public final class LocalStreamHealerProxy {
 								}
 								storePrewarmedSession(warm);
 								Log.i("[PHOENIX_PREWARM] Ready for instant zap -> ", channelName != null ? channelName : cleanOrigin,
-										" (wifiSegPrefetch=", !isMetered, ")");
+										" (wifiSegPrefetch=", allowStandbySegPrefetch, ", charging=", isCharging, ")");
 								return;
 							} else if (isDashManifestText(trimmed)) {
 								byte[] rewrittenMpd = rewriteDashMpd(warm, open.finalUrl, trimmed);
@@ -627,6 +634,28 @@ public final class LocalStreamHealerProxy {
 		if (old != null && old.isPrewarmStandby) {
 			closeSession(old);
 		}
+	}
+
+	private static volatile long lastChargingCheckMs = 0L;
+	private static volatile boolean cachedDeviceCharging = false;
+
+	private static boolean isDeviceChargingSafe() {
+		long now = SystemClock.elapsedRealtime();
+		if (lastChargingCheckMs > 0L && (now - lastChargingCheckMs) < 15_000L) {
+			return cachedDeviceCharging;
+		}
+		boolean charging = false;
+		try {
+			Context app = PermataApplication.get();
+			if (app != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+				BatteryManager bm = (BatteryManager) app.getSystemService(Context.BATTERY_SERVICE);
+				if (bm != null) charging = bm.isCharging();
+			}
+		} catch (Throwable ignored) {
+		}
+		cachedDeviceCharging = charging;
+		lastChargingCheckMs = now;
+		return charging;
 	}
 
 	private static boolean isNetworkMeteredSafe() {
@@ -1206,8 +1235,11 @@ public final class LocalStreamHealerProxy {
 				try { targetSec = Math.max(2L, Math.min(12L, Long.parseLong(m.group(1)))); }
 				catch (NumberFormatException ignored) {}
 			}
-			// Poll at ~half target duration (2.0s–3.5s) independently per rendition (video + audio)
-			long periodMs = Math.max(2000L, Math.min(3500L, (targetSec * 1000L) / 2L));
+			// Poll at ~half target duration independently per rendition (2.0s–3.5s charging, 2.5s–4.5s on battery)
+			boolean charging = isDeviceChargingSafe();
+			long minPollMs = charging ? 2000L : 2500L;
+			long maxPollMs = charging ? 3500L : 4500L;
+			long periodMs = Math.max(minPollMs, Math.min(maxPollMs, (targetSec * 1000L) / 2L));
 			track.pollerFuture = pollerScheduler.scheduleWithFixedDelay(
 					() -> pollLiveMediaPlaylistOnce(session, track, myGen),
 					periodMs, periodMs, TimeUnit.MILLISECONDS);
@@ -3579,8 +3611,11 @@ public final class LocalStreamHealerProxy {
 							if (clockReset || pmtFlip) {
 								sb.append("#EXT-X-DISCONTINUITY\n");
 								sawDiscontinuityBeforeNextSeg = true;
-								Log.i("[PHOENIX_HLS_HEAL] Auto-injected #EXT-X-DISCONTINUITY (clockReset=",
-										clockReset, ", pmtFlip=", pmtFlip, ", deltaMs=", (delta / 90L), ")");
+								if (session.loggedDiscontinuityCount < 2) {
+									session.loggedDiscontinuityCount++;
+									Log.i("[PHOENIX_HLS_HEAL] Auto-injected #EXT-X-DISCONTINUITY (clockReset=",
+											clockReset, ", pmtFlip=", pmtFlip, ", deltaMs=", (delta / 90L), ")");
+								}
 							}
 						}
 					}
@@ -3640,8 +3675,10 @@ public final class LocalStreamHealerProxy {
 					schedulePrefetch(session, segmentUpstreamUrls.get(i));
 				}
 			} else {
-				// Live HLS: prefetch the last 4 segments into RAM for seamless zero-pause playback
-				int start = Math.max(0, count - 4);
+				// Live HLS: 2 segments on battery/metered or standby pre-warm (matches live edge, halves wasted radio);
+				// 4 segments when plugged in on unmetered Wi-Fi.
+				int prefetchDepth = (session.isPrewarmStandby || !isDeviceChargingSafe() || isNetworkMeteredSafe()) ? 2 : 4;
+				int start = Math.max(0, count - prefetchDepth);
 				for (int i = start; i < count; i++) {
 					schedulePrefetch(session, segmentUpstreamUrls.get(i));
 				}
