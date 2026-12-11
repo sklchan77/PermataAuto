@@ -10,7 +10,10 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.LocaleList;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -34,6 +37,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import my.app.permata.BuildConfig;
 import my.app.permata.PermataApplication;
@@ -81,9 +85,13 @@ public class WebBrowserFragment extends MainActivityFragment
 	private PermataWebView cockpitWebView;
 	@Nullable
 	private StandbyBridge cockpitBridge;
+	private static final long COCKPIT_HEARTBEAT_TIMEOUT_MS = 1500L;
+	private static final long COCKPIT_HEAL_COOLDOWN_MS = 15_000L;
+	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private boolean showingCockpit;
 	private boolean cockpitWebViewPaused;
 	private int cockpitStateGen;
+	private long lastCockpitHealMs;
 	private boolean browserHasLoadedUrl;
 
 	// State for restoring URL bar constraints & watching ToolBarView rebuilds
@@ -236,16 +244,46 @@ public class WebBrowserFragment extends MainActivityFragment
 		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(this::registerListeners);
 	}
 
+	private void verifyCockpitResponsive(@NonNull PermataWebView cWv, int expectedGen) {
+		if (!cWv.isAttachedToWindow()) return;
+		final AtomicBoolean responded = new AtomicBoolean(false);
+		Runnable timeout = () -> {
+			if (!responded.compareAndSet(false, true)) return;
+			if (cockpitStateGen != expectedGen || this.cockpitWebView != cWv
+					|| !showingCockpit || isHidden() || !cWv.isAttachedToWindow()) {
+				return;
+			}
+			long now = SystemClock.uptimeMillis();
+			if ((now - lastCockpitHealMs) < COCKPIT_HEAL_COOLDOWN_MS) return;
+			lastCockpitHealMs = now;
+			Log.w("WebBrowserFragment: Cockpit PermataWebView unresponsive (>1.5s) -> auto-recovering via reload");
+			cWv.stopLoading();
+			cWv.loadUrl(StandbyBridge.STANDBY_URL);
+		};
+		mainHandler.postDelayed(timeout, COCKPIT_HEARTBEAT_TIMEOUT_MS);
+		try {
+			cWv.evaluateJavascript("'ALIVE'", value -> {
+				if (responded.compareAndSet(false, true)) {
+					mainHandler.removeCallbacks(timeout);
+				}
+			});
+		} catch (Exception ex) {
+			if (responded.compareAndSet(false, true)) {
+				mainHandler.removeCallbacks(timeout);
+			}
+		}
+	}
+
 	private void resumeCockpitWebView(@NonNull PermataWebView cWv) {
-		cockpitStateGen++;
+		final int gen = ++cockpitStateGen;
 		if (cWv.getVisibility() != View.VISIBLE) cWv.setVisibility(View.VISIBLE);
-		boolean wasPaused = cockpitWebViewPaused;
+		boolean wasSuspended = cockpitWebViewPaused;
 		cockpitWebViewPaused = false;
-		cWv.onResume();
 		cWv.invalidate();
 		cWv.requestLayout();
-		if (wasPaused) {
+		if (wasSuspended) {
 			Log.i("WebBrowserFragment: Cockpit PermataWebView RESUMED");
+			verifyCockpitResponsive(cWv, gen);
 		}
 	}
 
@@ -255,30 +293,24 @@ public class WebBrowserFragment extends MainActivityFragment
 		StandbyBridge sb = this.cockpitBridge;
 		if (cWv == null) return;
 
+		// Never invoke mid-session cWv.onPause() on Android Auto CarActivity (prevents Chromium
+		// compositor/input freeze). Instead pause JS loops, CSS animations, content-visibility,
+		// and 20 Hz telemetry IPC immediately while keeping the WebView warm & freeze-proof.
 		if (cockpitWebViewPaused) {
 			if (flushTrip && sb != null) sb.flushActiveTripOnly();
 			return;
 		}
 
-		final int gen = ++cockpitStateGen;
-		Runnable pauseAction = () -> {
-			if (cockpitStateGen != gen || this.cockpitWebView != cWv) return;
-			if (!cockpitWebViewPaused) {
-				cWv.onPause();
-				cockpitWebViewPaused = true;
-				Log.i("WebBrowserFragment: Cockpit PermataWebView PAUSED (renderer/GPU suspended)");
-			}
-		};
-
+		cockpitStateGen++;
+		cockpitWebViewPaused = true;
 		if (sb != null) {
 			if (flushTrip) {
-				sb.stopLocationUpdates(pauseAction);
+				sb.stopLocationUpdates();
 			} else {
-				sb.onCockpitVisibilityChanged(false, pauseAction);
+				sb.onCockpitVisibilityChanged(false);
 			}
-		} else {
-			pauseAction.run();
 		}
+		Log.i("WebBrowserFragment: Cockpit PermataWebView SUSPENDED (DOM/CSS/telemetry paused, WebView warm)");
 	}
 
 	void suspendCockpitWebViewIfHidden() {
@@ -417,6 +449,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
 		cockpitStateGen++;
 		cockpitWebViewPaused = false;
+		mainHandler.removeCallbacksAndMessages(null);
 
 		if (!(this instanceof YoutubeFragment)) {
 			updateUrlBarHomeButton(false);
@@ -451,10 +484,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (v != null) {
 			PermataWebClient c = v.getWebViewClient();
 			if (c != null) {
-				c.loading = refreshing;
-				v.reload();
+				c.startRefresh(v, refreshing);
+				return;
 			}
 		}
+		if (refreshing != null) refreshing.accept(false);
 	}
 
 	@Override
