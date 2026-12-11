@@ -4,6 +4,8 @@ import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED
 
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.webkit.WebResourceRequest;
@@ -23,17 +25,77 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
+    private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
+    private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     BooleanConsumer loading;
     private Promise<Void> pageLoadPromise;
+    @Nullable private Runnable pageLoadTimeoutRunnable;
+    @Nullable private Runnable refreshTimeoutRunnable;
+    @Nullable private Runnable refreshFallbackRunnable;
 
     private void finishPageLoadPromise() {
+        if (pageLoadTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(pageLoadTimeoutRunnable);
+            pageLoadTimeoutRunnable = null;
+        }
         Promise<Void> p = pageLoadPromise;
         pageLoadPromise = null;
         if (p != null) p.complete(null);
     }
 
+    private void finishRefreshSpinner() {
+        if (refreshTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(refreshTimeoutRunnable);
+            refreshTimeoutRunnable = null;
+        }
+        if (refreshFallbackRunnable != null) {
+            mainHandler.removeCallbacks(refreshFallbackRunnable);
+            refreshFallbackRunnable = null;
+        }
+        BooleanConsumer cb = loading;
+        loading = null;
+        if (cb != null) cb.accept(false);
+    }
+
+    public void startRefresh(@NonNull WebView view, @Nullable BooleanConsumer refreshing) {
+        finishRefreshSpinner();
+        loading = refreshing;
+        if (refreshing != null) refreshing.accept(true);
+
+        final String fallbackUrl = view.getUrl();
+        Runnable fallback = () -> {
+            refreshFallbackRunnable = null;
+            if (loading == null || !view.isAttachedToWindow()) return;
+            if (fallbackUrl != null && fallbackUrl.startsWith("http")) {
+                Log.w("PermataWebClient: reload() stalled (>2.5s) -> forcing loadUrl fallback: " + fallbackUrl);
+                view.stopLoading();
+                view.loadUrl(fallbackUrl);
+            }
+        };
+        refreshFallbackRunnable = fallback;
+        mainHandler.postDelayed(fallback, REFRESH_STALL_FALLBACK_MS);
+
+        Runnable timeout = () -> {
+            refreshTimeoutRunnable = null;
+            if (loading != null) {
+                Log.w("PermataWebClient: refresh spinner failsafe timeout (15s) -> clearing spinner");
+                finishRefreshSpinner();
+            }
+        };
+        refreshTimeoutRunnable = timeout;
+        mainHandler.postDelayed(timeout, LOAD_SPINNER_TIMEOUT_MS);
+
+        view.reload();
+    }
+
     @Override
     public void onPageStarted(WebView view, String url, Bitmap favicon) {
+        if (refreshFallbackRunnable != null) {
+            mainHandler.removeCallbacks(refreshFallbackRunnable);
+            refreshFallbackRunnable = null;
+        }
         if (view instanceof PermataWebView pv && pv.getStandbyBridge() != null) {
             pv.getStandbyBridge().onUrlUpdated(url);
         }
@@ -43,6 +105,13 @@ public class PermataWebClient extends WebViewClientCompat {
             finishPageLoadPromise();
             Promise<Void> p = new Promise<>();
             pageLoadPromise = p;
+            Runnable loadTimeout = () -> {
+                if (pageLoadPromise == p) {
+                    finishPageLoadPromise();
+                }
+            };
+            pageLoadTimeoutRunnable = loadTimeout;
+            mainHandler.postDelayed(loadTimeout, LOAD_SPINNER_TIMEOUT_MS);
             MainActivityDelegate.getActivityDelegate(view.getContext())
                     .onSuccess(a -> {
                         if ((pageLoadPromise == p) && view.isShown()) {
@@ -59,11 +128,7 @@ public class PermataWebClient extends WebViewClientCompat {
         FutureSupplier<MainActivityDelegate> f =
                 MainActivityDelegate.getActivityDelegate(v.getContext());
         finishPageLoadPromise();
-
-        if (loading != null) {
-            loading.accept(false);
-            loading = null;
-        }
+        finishRefreshSpinner();
 
         super.onPageFinished(view, url);
         ((PermataWebView) view).hideKeyboard();
@@ -253,6 +318,7 @@ public class PermataWebClient extends WebViewClientCompat {
                                 @NonNull WebResourceErrorCompat error) {
         if (request.isForMainFrame()) {
             finishPageLoadPromise();
+            finishRefreshSpinner();
         }
         super.onReceivedError(view, request, error);
     }
