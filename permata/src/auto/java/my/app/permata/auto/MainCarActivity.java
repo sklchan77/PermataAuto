@@ -97,7 +97,12 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	private TextWatcher textWatcher;
 
 	// CarActivity ViewRootImpl layout-stall watchdog & fallback DecorView layout pump
-	private static final long WATCHDOG_POLL_MS = 200L;
+	// Adaptive power-saving cadence: 0 ms reaction via O(1) PreDraw fast-path +
+	// exponential idle backoff (300ms -> 1000ms -> 3000ms) when UI tree stays clean.
+	private static final long WATCHDOG_ACTIVE_MS = 300L;
+	private static final long WATCHDOG_WARM_MS = 1000L;
+	private static final long WATCHDOG_IDLE_MS = 3000L;
+	private static final long PREDRAW_DEEP_SCAN_MIN_MS = 250L;
 	private static final int PUMP_IDLE_CLEAN_FRAMES = 6;
 	private final Handler layoutGuardHandler = new Handler(Looper.getMainLooper());
 	private boolean resumed = false;
@@ -109,6 +114,8 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	private boolean loggedPumpIdle = false;
 	private int stallConfirmFrames = 0;
 	private int pumpCleanFrames = 0;
+	private int watchdogCleanPolls = 0;
+	private long lastPreDrawDeepScanMs = 0L;
 	@Nullable private View hookedDecorView;
 	@Nullable private ViewTreeObserver.OnPreDrawListener preDrawLayoutGuard;
 
@@ -116,10 +123,13 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		@Override
 		public void run() {
 			if (!resumed) return;
+			boolean dirty = false;
 			View decor = getDecorViewSafe();
 			if (decor != null && decor.isAttachedToWindow()
 					&& decor.getWidth() > 0 && decor.getHeight() > 0) {
-				if (findFirstDirtyVisibleView(decor) != null) {
+				if (decor.isLayoutRequested() || findFirstDirtyVisibleView(decor) != null) {
+					dirty = true;
+					watchdogCleanPolls = 0;
 					if (viewRootLayoutStalled) {
 						startLayoutPump();
 					} else {
@@ -127,7 +137,12 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 					}
 				}
 			}
-			layoutGuardHandler.postDelayed(this, WATCHDOG_POLL_MS);
+			if (!dirty && watchdogCleanPolls < 10) {
+				watchdogCleanPolls++;
+			}
+			long nextDelay = (watchdogCleanPolls < 3) ? WATCHDOG_ACTIVE_MS
+					: (watchdogCleanPolls < 8 ? WATCHDOG_WARM_MS : WATCHDOG_IDLE_MS);
+			layoutGuardHandler.postDelayed(this, nextDelay);
 		}
 	};
 
@@ -327,8 +342,10 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		Log.i("[CAR][LIFECYCLE] MainCarActivity.onResume");
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
 		ensurePreDrawLayoutGuard();
+		watchdogCleanPolls = 0;
+		lastPreDrawDeepScanMs = 0L;
 		layoutGuardHandler.removeCallbacks(watchdogPollRunnable);
-		layoutGuardHandler.postDelayed(watchdogPollRunnable, WATCHDOG_POLL_MS);
+		layoutGuardHandler.postDelayed(watchdogPollRunnable, WATCHDOG_ACTIVE_MS);
 		if (viewRootLayoutStalled) {
 			View decor = getDecorViewSafe();
 			if (decor != null && findFirstDirtyVisibleView(decor) != null) {
@@ -389,11 +406,21 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		removePreDrawLayoutGuard();
 		hookedDecorView = decor;
 		preDrawLayoutGuard = () -> {
-			if (!resumed || forcingLayout) return true;
-			if (findFirstDirtyVisibleView(decor) == null) return true;
+			if (!resumed || forcingLayout || layoutPumpScheduled || stallCheckScheduled) return true;
+			// O(1) instant fast-path: any real View.requestLayout() marks DecorView dirty immediately.
+			// Skip expensive 60 Hz recursive tree walks during steady video playback when DecorView is clean.
+			boolean dirty = decor.isLayoutRequested();
+			if (!dirty) {
+				long now = SystemClock.uptimeMillis();
+				if ((now - lastPreDrawDeepScanMs) < PREDRAW_DEEP_SCAN_MIN_MS) return true;
+				lastPreDrawDeepScanMs = now;
+				dirty = (findFirstDirtyVisibleView(decor) != null);
+			}
+			if (!dirty) return true;
+			watchdogCleanPolls = 0;
 			if (viewRootLayoutStalled) {
 				startLayoutPump();
-			} else if (!stallCheckScheduled) {
+			} else {
 				scheduleStallCheck();
 			}
 			return true;
@@ -442,6 +469,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		}
 		stallConfirmFrames = 0;
 		pumpCleanFrames = 0;
+		watchdogCleanPolls = 0;
 	}
 
 	@Nullable
