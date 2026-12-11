@@ -167,9 +167,12 @@ public class YoutubeWebView extends PermataWebView {
 	public void onPreferenceChanged(PreferenceStore store, List<PreferenceStore.Pref<?>> prefs) {
 		super.onPreferenceChanged(store, prefs);
 
-		if (getAddon().autoHighestQualityChanged(prefs)) {
-			if (getAddon().autoHighestQuality()) setHighestVideoQuality();
-			else clearHighestVideoQuality();
+		if (getAddon().preferredQualityChanged(prefs)) {
+			applyPreferredVideoQuality();
+		}
+
+		if (getAddon().displayPrefsChanged(prefs)) {
+			applyDisplayPreferences();
 		}
 
 		if (getAddon().skipAdChanged(prefs)) {
@@ -315,7 +318,8 @@ public class YoutubeWebView extends PermataWebView {
 			String qUrl = JSONObject.quote(url);
 			evaluateJavascript(
 					"if (window.PermataSponsorBlock) window.PermataSponsorBlock.onUrlChanged(" + qUrl + ");" +
-					"if (window.PermataAdSkip) window.PermataAdSkip.checkNow();", null);
+					"if (window.PermataAdSkip) window.PermataAdSkip.checkNow();" +
+					"if (window.PermataYtDisplay) window.PermataYtDisplay.refresh();", null);
 		}
 		if (YoutubeUrls.isVideoUrl(url)) {
 			String vid = YoutubeUrls.videoId(url);
@@ -339,6 +343,8 @@ public class YoutubeWebView extends PermataWebView {
 	@Override
 	protected void pageLoaded(String uri) {
 		attachListeners();
+		applyDisplayPreferences();
+		applyPreferredVideoQuality();
 		injectAdBlocker();
 		injectSponsorBlock();
 		addFocusHighlight();
@@ -876,53 +882,141 @@ public class YoutubeWebView extends PermataWebView {
 				"setVideoQuality(" + idx + ", 0, true);");
 	}
 
+	void applyPreferredVideoQuality() {
+		YoutubeAddon a = getAddon();
+		String targetQuality = (a != null) ? a.getPreferredQualityId() : null;
+		if (targetQuality == null) {
+			clearHighestVideoQuality();
+			return;
+		}
+		evaluateJavascript("""
+				(function() {
+				  %s
+				  clearPermataQ();
+				  var TARGET = %s;
+				  var QUALITY_ORDER = ['highres', 'hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+				  var state = window.__permataQ = { player: null, handler: null, timeout: null, attempts: 0, lastLogKey: '' };
+
+				  function getPlayer() {
+				    return document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+				  }
+
+				  function isAdNow(p) {
+				    if (window.PermataAdSkip && window.PermataAdSkip.isAdActive && window.PermataAdSkip.isAdActive()) return true;
+				    return !!(p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));
+				  }
+
+				  function resolveTarget(levels) {
+				    var avail = [];
+				    for (var i = 0; i < levels.length; i++) {
+				      var lv = levels[i];
+				      if (lv && lv !== 'auto' && avail.indexOf(lv) === -1) avail.push(lv);
+				    }
+				    if (!avail.length) return null;
+				    if (TARGET === 'highest') return avail[0];
+				    if (avail.indexOf(TARGET) !== -1) return TARGET;
+
+				    var reqRank = QUALITY_ORDER.indexOf(TARGET);
+				    if (reqRank === -1) return avail[0];
+
+				    var bestLower = null;
+				    var bestLowerRank = 999;
+				    var lowestHigher = null;
+				    var lowestHigherRank = -1;
+				    for (var j = 0; j < avail.length; j++) {
+				      var r = QUALITY_ORDER.indexOf(avail[j]);
+				      if (r === -1) continue;
+				      if (r >= reqRank && r < bestLowerRank) {
+				        bestLowerRank = r;
+				        bestLower = avail[j];
+				      } else if (r < reqRank && r > lowestHigherRank) {
+				        lowestHigherRank = r;
+				        lowestHigher = avail[j];
+				      }
+				    }
+				    return bestLower || lowestHigher || avail[0];
+				  }
+
+				  function applyQuality(p) {
+				    if (!p || isAdNow(p)) return false;
+				    var levels = null;
+				    try {
+				      if (typeof p.getAvailableQualityData === 'function') {
+				        var qd = p.getAvailableQualityData();
+				        if (Array.isArray(qd) && qd.length) {
+				          levels = [];
+				          for (var i = 0; i < qd.length; i++) {
+				            if (qd[i] && qd[i].quality && qd[i].isPlayable !== false) {
+				              levels.push(qd[i].quality);
+				            }
+				          }
+				        }
+				      }
+				    } catch (e) {}
+				    if ((!levels || !levels.length) && typeof p.getAvailableQualityLevels === 'function') {
+				      levels = p.getAvailableQualityLevels();
+				    }
+				    if (!levels || !levels.length) return false;
+
+				    var chosen = resolveTarget(levels);
+				    if (!chosen) return false;
+
+				    var curQ = (typeof p.getPlaybackQuality === 'function') ? p.getPlaybackQuality() : '';
+				    if (curQ !== chosen) {
+				      try {
+				        if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange(chosen, chosen);
+				      } catch (e) {}
+				      try {
+				        if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality(chosen);
+				      } catch (e) {}
+				    }
+
+				    var vid = '';
+				    try { var d = p.getVideoData && p.getVideoData(); vid = (d && d.video_id) || ''; } catch (e) {}
+				    var logKey = vid + '|' + TARGET + '|' + chosen;
+				    if (state.lastLogKey !== logKey) {
+				      state.lastLogKey = logKey;
+				      if (typeof window.__permataYtLog === 'function') {
+				        window.__permataYtLog('[YT][QUALITY] Preferred=' + TARGET + ' -> applied=' + chosen + ' (avail=' + levels.join(',') + ')');
+				      }
+				    }
+				    return true;
+				  }
+
+				  function install() {
+				    if (window.__permataQ !== state) return;
+				    var p = getPlayer();
+				    if (!p || typeof p.addEventListener !== 'function') {
+				      if (++state.attempts < 50) state.timeout = setTimeout(install, 200);
+				      return;
+				    }
+				    state.player = p;
+				    state.handler = function(s) {
+				      if (s === 1 || s === 3 || s === 5) applyQuality(getPlayer() || p);
+				    };
+				    p.addEventListener('onStateChange', state.handler);
+				    applyQuality(p);
+				  }
+				  install();
+				})();
+				""".formatted(CLEAR_HIGHEST_VIDEO_QUALITY_JS, JSONObject.quote(targetQuality)), null);
+	}
+
 	void setHighestVideoQuality() {
-		loadUrl("javascript:\n" +
-				"(function() {\n" +
-				CLEAR_HIGHEST_VIDEO_QUALITY_JS +
-				"  clearPermataQ();\n" +
-				"  var state = window.__permataQ = { player: null, handler: null, timeout: null, attempts: 0 };\n" +
-				"  function getPlayer() {\n" +
-				"    return document.querySelector('#movie_player') || document.querySelector('.html5-video-player');\n" +
-				"  }\n" +
-				"  function applyHighest(p) {\n" +
-				"    if (!p || typeof p.getAvailableQualityLevels !== 'function') return false;\n" +
-				"    var levels = p.getAvailableQualityLevels();\n" +
-				"    if (!levels || levels.length === 0) return false;\n" +
-				"    var best = null;\n" +
-				"    for (var i = 0; i < levels.length; i++) {\n" +
-				"      if (levels[i] !== 'auto') { best = levels[i]; break; }\n" +
-				"    }\n" +
-				"    if (!best) return false;\n" +
-				"    if (p.getPlaybackQuality && p.getPlaybackQuality() === best) return true;\n" +
-				"    if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange(best, best);\n" +
-				"    else if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality(best);\n" +
-				"    else return false;\n" +
-				"    return true;\n" +
-				"  }\n" +
-				"  function install() {\n" +
-				"    var p = getPlayer();\n" +
-				"    if (!p || typeof p.addEventListener !== 'function') {\n" +
-				"      if (++state.attempts < 50) state.timeout = setTimeout(install, 200);\n" +
-				"      return;\n" +
-				"    }\n" +
-				"    state.player = p;\n" +
-				"    state.handler = function(s) {\n" +
-				"      if ((s === 1) || (s === 3)) applyHighest(getPlayer() || p);\n" +
-				"    };\n" +
-				"    p.addEventListener('onStateChange', state.handler);\n" +
-				"    applyHighest(p);\n" +
-				"  }\n" +
-				"  install();\n" +
-				"})();");
+		applyPreferredVideoQuality();
 	}
 
 	void clearHighestVideoQuality() {
-		loadUrl("javascript:\n" +
-				"(function() {\n" +
-				CLEAR_HIGHEST_VIDEO_QUALITY_JS +
-				"  clearPermataQ();\n" +
-				"})();");
+		evaluateJavascript("""
+				(function() {
+				  %s
+				  clearPermataQ();
+				  var p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+				  try {
+				    if (p && typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange('tiny', 'highres');
+				  } catch (e) {}
+				})();
+				""".formatted(CLEAR_HIGHEST_VIDEO_QUALITY_JS), null);
 	}
 
 	private FutureSupplier<Long> getMilliseconds(String value) {
@@ -1001,11 +1095,157 @@ public class YoutubeWebView extends PermataWebView {
 		return p;
 	}
 
+	void applyDisplayPreferences() {
+		YoutubeAddon a = getAddon();
+		if (a == null) return;
+		String ratio = a.getPreferredRatioCode();
+		String scale = a.getScale().prefName();
+		evaluateJavascript("""
+				(function() {
+				  var RATIO = %s;
+				  var SCALE = %s;
+				  var STYLE_ID = 'permata-yt-display-css';
+
+				  if (!window.PermataYtDisplay) {
+				    var state = {
+				      ratio: 'auto',
+				      scale: 'contain',
+				      observedEl: null,
+				      resizeObs: null,
+				      lastRule: ''
+				    };
+
+				    function parseRatio(code) {
+				      if (code === '16:9') return 16 / 9;
+				      if (code === '4:3') return 4 / 3;
+				      if (code === '1:1') return 1;
+				      return 0;
+				    }
+
+				    function getPlayerBox() {
+				      var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+				      if (fsEl && fsEl.tagName === 'VIDEO') {
+				        return { el: fsEl, w: window.innerWidth || fsEl.clientWidth, h: window.innerHeight || fsEl.clientHeight, isVideoFs: true };
+				      }
+				      var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+				      if (p) {
+				        var r = p.getBoundingClientRect();
+				        if (r.width > 0 && r.height > 0) {
+				          return { el: p, w: r.width, h: r.height, isVideoFs: false };
+				        }
+				      }
+				      return null;
+				    }
+
+				    function ensureObserver(el) {
+				      if (!el || el === state.observedEl || typeof ResizeObserver !== 'function') return;
+				      if (state.resizeObs) {
+				        try { state.resizeObs.disconnect(); } catch (e) {}
+				      }
+				      state.observedEl = el;
+				      state.resizeObs = new ResizeObserver(function() { applyNow(); });
+				      try { state.resizeObs.observe(el); } catch (e) {}
+				    }
+
+				    function setStyleText(cssText) {
+				      if (cssText === state.lastRule) return;
+				      state.lastRule = cssText;
+				      var st = document.getElementById(STYLE_ID);
+				      if (!st) {
+				        st = document.createElement('style');
+				        st.id = STYLE_ID;
+				        (document.head || document.documentElement).appendChild(st);
+				      }
+				      st.textContent = cssText;
+				    }
+
+				    function applyNow() {
+				      var isShorts = /^\\/shorts\\//.test(location.pathname);
+				      var ratioNum = isShorts ? 0 : parseRatio(state.ratio);
+				      var fit = state.scale || 'contain';
+
+				      if (!ratioNum) {
+				        var cssAuto =
+				            '#movie_player .html5-video-container, .html5-video-player .html5-video-container {' +
+				            '  width: 100%% !important; height: 100%% !important; overflow: hidden !important; background: #000 !important;' +
+				            '}' +
+				            '#movie_player video, .html5-video-player video, video:fullscreen {' +
+				            '  width: 100%% !important; height: 100%% !important; left: 0 !important; top: 0 !important;' +
+				            '  max-width: none !important; max-height: none !important; transform: none !important;' +
+				            '  object-fit: ' + fit + ' !important; object-position: center center !important;' +
+				            '}';
+				        setStyleText(cssAuto);
+				        return;
+				      }
+
+				      var box = getPlayerBox();
+				      if (!box) {
+				        var cssFallback =
+				            '#movie_player video, .html5-video-player video {' +
+				            '  object-fit: ' + fit + ' !important; object-position: center center !important;' +
+				            '}';
+				        setStyleText(cssFallback);
+				        return;
+				      }
+				      if (!box.isVideoFs) ensureObserver(box.el);
+
+				      var cw = box.w;
+				      var ch = box.h;
+				      var boxRatio = cw / Math.max(1, ch);
+				      var w, h;
+				      var zoomFactor = 1;
+
+				      if (fit === 'cover') {
+				        if (boxRatio > ratioNum) { w = cw; h = cw / ratioNum; }
+				        else { h = ch; w = ch * ratioNum; }
+				      } else if (fit === 'fill') {
+				        if (boxRatio > ratioNum) { w = cw; h = cw / ratioNum; }
+				        else { h = ch; w = ch * ratioNum; }
+				        zoomFactor = 1.12;
+				      } else {
+				        if (boxRatio > ratioNum) { h = ch; w = ch * ratioNum; }
+				        else { w = cw; h = cw / ratioNum; }
+				      }
+
+				      var tf = (zoomFactor > 1)
+				          ? 'translate(-50%%, -50%%) scale(' + zoomFactor + ')'
+				          : 'translate(-50%%, -50%%)';
+
+				      var cssRatio =
+				          '#movie_player .html5-video-container, .html5-video-player .html5-video-container {' +
+				          '  position: relative !important; width: 100%% !important; height: 100%% !important;' +
+				          '  overflow: hidden !important; background: #000 !important;' +
+				          '}' +
+				          '#movie_player video, .html5-video-player video, video:fullscreen {' +
+				          '  position: absolute !important; left: 50%% !important; top: 50%% !important;' +
+				          '  width: ' + Math.round(w) + 'px !important; height: ' + Math.round(h) + 'px !important;' +
+				          '  max-width: none !important; max-height: none !important; margin: 0 !important;' +
+				          '  transform: ' + tf + ' !important; object-fit: fill !important; object-position: center center !important;' +
+				          '}';
+				      setStyleText(cssRatio);
+				    }
+
+				    document.addEventListener('fullscreenchange', function() { setTimeout(applyNow, 60); });
+				    document.addEventListener('yt-navigate-finish', function() { setTimeout(applyNow, 80); });
+				    window.addEventListener('resize', function() { applyNow(); }, { passive: true });
+
+				    window.PermataYtDisplay = {
+				      configure: function(r, s) {
+				        state.ratio = r || 'auto';
+				        state.scale = s || 'contain';
+				        applyNow();
+				      },
+				      refresh: function() { applyNow(); }
+				    };
+				  }
+
+				  window.PermataYtDisplay.configure(RATIO, SCALE);
+				})();
+				""".formatted(JSONObject.quote(ratio), JSONObject.quote(scale)), null);
+	}
+
 	void setScale(YoutubeAddon.VideoScale scale) {
 		getAddon().setScale(scale);
-		String p = scale.prefName();
-		loadUrl("javascript:" +
-				"document.querySelectorAll('video')" +
-				".forEach(v=> v.style.objectFit = '" + p + "');");
+		applyDisplayPreferences();
 	}
 }
