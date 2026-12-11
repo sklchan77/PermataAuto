@@ -305,13 +305,18 @@ final class YoutubeAdBlock {
 				        xhr.addEventListener('readystatechange', function() {
 				          if (xhr.readyState === 4 && xhr.status === 200) {
 				            try {
-				              var txt = xhr.responseText;
-				              if (txt && (txt.indexOf('adPlacements') !== -1 || txt.indexOf('playerAds') !== -1 || txt.indexOf('adSlots') !== -1)) {
-				                var parsed = JSON.parse(txt);
-				                stripPlayerAds(parsed);
-				                var clean = JSON.stringify(parsed);
-				                Object.defineProperty(xhr, 'responseText', { configurable: true, get: function() { return clean; } });
-				                Object.defineProperty(xhr, 'response', { configurable: true, get: function() { return clean; } });
+				              var rt = xhr.responseType || '';
+				              if (rt === '' || rt === 'text') {
+				                var txt = xhr.responseText;
+				                if (txt && (txt.indexOf('adPlacements') !== -1 || txt.indexOf('playerAds') !== -1 || txt.indexOf('adSlots') !== -1)) {
+				                  var parsed = JSON.parse(txt);
+				                  stripPlayerAds(parsed);
+				                  var clean = JSON.stringify(parsed);
+				                  Object.defineProperty(xhr, 'responseText', { configurable: true, get: function() { return clean; } });
+				                  Object.defineProperty(xhr, 'response', { configurable: true, get: function() { return clean; } });
+				                }
+				              } else if (rt === 'json' && xhr.response && typeof xhr.response === 'object') {
+				                stripPlayerAds(xhr.response);
 				              }
 				            } catch (e) {}
 				          }
