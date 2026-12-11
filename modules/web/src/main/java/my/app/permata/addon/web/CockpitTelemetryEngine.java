@@ -17,7 +17,8 @@ import android.location.LocationManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.Looper;
+import android.os.HandlerThread;
+import android.os.Process;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
@@ -104,12 +105,13 @@ public final class CockpitTelemetryEngine {
 
 	private final Context appCtx;
 	private final SharedPreferences prefs;
-	private final Handler mainHandler = new Handler(Looper.getMainLooper());
+	private final HandlerThread sensorThread;
+	private final Handler sensorHandler;
 
 	private final Object lock = new Object();
 	private final Set<Integer> activeActivityTokens = new HashSet<>();
 	private volatile boolean carMode;
-	private boolean locationUpdatesActive;
+	private volatile boolean locationUpdatesActive;
 	private boolean bootRecovered;
 
 	@Nullable
@@ -374,7 +376,7 @@ public final class CockpitTelemetryEngine {
 		public void run() {
 			onOneSecondTick();
 			if (locationUpdatesActive) {
-				mainHandler.postDelayed(this, 1000L);
+				sensorHandler.postDelayed(this, 1000L);
 			}
 		}
 	};
@@ -421,7 +423,7 @@ public final class CockpitTelemetryEngine {
 				pushFastSensorFrameIfVisible();
 			}
 			if (cockpitVisible) {
-				mainHandler.postDelayed(this, nextDelayMs);
+				sensorHandler.postDelayed(this, nextDelayMs);
 			}
 		}
 	};
@@ -446,6 +448,10 @@ public final class CockpitTelemetryEngine {
 	private CockpitTelemetryEngine(@NonNull Context ctx) {
 		this.appCtx = ctx.getApplicationContext();
 		this.prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+		this.sensorThread = new HandlerThread("PermataTelemetrySensor", Process.THREAD_PRIORITY_BACKGROUND);
+		this.sensorThread.setDaemon(true);
+		this.sensorThread.start();
+		this.sensorHandler = new Handler(this.sensorThread.getLooper());
 		this.imuEnabled = prefs.getBoolean(KEY_IMU_ENABLED, true);
 		this.mountYawLocked = prefs.getBoolean(KEY_IMU_YAW_LOCKED, false);
 		if (this.mountYawLocked) {
@@ -489,7 +495,7 @@ public final class CockpitTelemetryEngine {
 				}
 			}
 			if (profileChanged && locationUpdatesActive) {
-				mainHandler.post(() -> {
+				sensorHandler.post(() -> {
 					updateAdaptiveLocationRateInternal();
 					syncSensorRegistrationInternal();
 				});
@@ -533,7 +539,7 @@ public final class CockpitTelemetryEngine {
 	}
 
 	private void onActivityActiveInternal(int activityToken, boolean isCarMode) {
-		mainHandler.post(() -> {
+		sensorHandler.post(() -> {
 			synchronized (lock) {
 				activeActivityTokens.add(activityToken);
 				if (isCarMode) this.carMode = true;
@@ -545,7 +551,7 @@ public final class CockpitTelemetryEngine {
 
 	private void onActivityDestroyedInternal(int activityToken) {
 		flushActiveTripNow();
-		mainHandler.post(() -> {
+		sensorHandler.post(() -> {
 			boolean shouldStop;
 			synchronized (lock) {
 				activeActivityTokens.remove(activityToken);
@@ -562,8 +568,10 @@ public final class CockpitTelemetryEngine {
 			this.listenerRef = (listener != null) ? new WeakReference<>(listener) : null;
 			if (isCarMode) this.carMode = true;
 		}
-		recoverPersistedTripOnStart();
-		mainHandler.post(this::startLocationUpdatesInternal);
+		sensorHandler.post(() -> {
+			recoverPersistedTripOnStart();
+			startLocationUpdatesInternal();
+		});
 	}
 
 	public void detachListener(@Nullable TelemetryListener listener) {
@@ -577,16 +585,16 @@ public final class CockpitTelemetryEngine {
 
 	public void setCockpitVisible(boolean visible) {
 		this.cockpitVisible = visible;
-		mainHandler.post(() -> {
+		sensorHandler.post(() -> {
 			if (visible) {
 				startLocationUpdatesInternal();
 				syncSensorRegistrationInternal();
 				notifyListenerIfVisible();
 				pushFastSensorFrameIfVisible();
-				mainHandler.removeCallbacks(fastPushLoop);
-				mainHandler.postDelayed(fastPushLoop, FAST_PUSH_INTERVAL_MS);
+				sensorHandler.removeCallbacks(fastPushLoop);
+				sensorHandler.postDelayed(fastPushLoop, FAST_PUSH_INTERVAL_MS);
 			} else {
-				mainHandler.removeCallbacks(fastPushLoop);
+				sensorHandler.removeCallbacks(fastPushLoop);
 				syncSensorRegistrationInternal();
 			}
 		});
@@ -651,7 +659,7 @@ public final class CockpitTelemetryEngine {
 			}
 			fastPushDirty = true;
 		}
-		mainHandler.post(this::syncSensorRegistrationInternal);
+		sensorHandler.post(this::syncSensorRegistrationInternal);
 		pushFastSensorFrameIfVisible();
 	}
 
@@ -711,19 +719,19 @@ public final class CockpitTelemetryEngine {
 		}
 		locationUpdatesActive = registered;
 		if (registered) {
-			mainHandler.removeCallbacks(dwellWatchdog);
-			mainHandler.postDelayed(dwellWatchdog, 1000L);
+			sensorHandler.removeCallbacks(dwellWatchdog);
+			sensorHandler.postDelayed(dwellWatchdog, 1000L);
 			Location seed = getBestLastKnownLocation(lm, fine);
 			if (seed != null) {
 				handleLocationFix(seed, true);
 			}
 			syncSensorRegistrationInternal();
-			Log.i("CockpitTelemetryEngine: native 2 Hz GPS/Fused + IMU sensor engine started");
+			Log.i("CockpitTelemetryEngine: native 2 Hz GPS/Fused + IMU sensor engine started (background HandlerThread)");
 		}
 	}
 
 	private void stopLocationUpdatesInternal() {
-		mainHandler.removeCallbacks(fastPushLoop);
+		sensorHandler.removeCallbacks(fastPushLoop);
 		unregisterSensorsInternal();
 		synchronized (lock) {
 			// v3.9.7 fix (Permata_6.log): allow warm-process singleton to cleanly re-evaluate & finalize
@@ -751,7 +759,7 @@ public final class CockpitTelemetryEngine {
 		}
 		if (!locationUpdatesActive) return;
 		locationUpdatesActive = false;
-		mainHandler.removeCallbacks(dwellWatchdog);
+		sensorHandler.removeCallbacks(dwellWatchdog);
 		try {
 			LocationManager lm = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
 			if (lm != null) {
@@ -843,19 +851,19 @@ public final class CockpitTelemetryEngine {
 		Sensor linAcc = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
 		if (linAcc != null && imuEnabled) {
 			hasHwLinAcc = true;
-			any |= sm.registerListener(sensorListener, linAcc, targetDelay);
+			any |= sm.registerListener(sensorListener, linAcc, targetDelay, sensorHandler);
 		} else {
 			hasHwLinAcc = false;
 			Sensor rawAcc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
 			if (rawAcc != null && imuEnabled) {
-				any |= sm.registerListener(sensorListener, rawAcc, targetDelay);
+				any |= sm.registerListener(sensorListener, rawAcc, targetDelay, sensorHandler);
 			}
 		}
 
 		Sensor gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
 		if (gyro != null && imuEnabled) {
 			hasHwGyro = true;
-			any |= sm.registerListener(sensorListener, gyro, targetDelay);
+			any |= sm.registerListener(sensorListener, gyro, targetDelay, sensorHandler);
 		} else {
 			hasHwGyro = false;
 		}
@@ -863,7 +871,7 @@ public final class CockpitTelemetryEngine {
 		Sensor gameRot = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
 		if (gameRot != null) {
 			hasHwGameRot = true;
-			any |= sm.registerListener(sensorListener, gameRot, targetDelay);
+			any |= sm.registerListener(sensorListener, gameRot, targetDelay, sensorHandler);
 		} else {
 			hasHwGameRot = false;
 		}
@@ -872,14 +880,14 @@ public final class CockpitTelemetryEngine {
 			Sensor rotVec = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
 			if (rotVec != null) {
 				hasHwCompassRot = true;
-				any |= sm.registerListener(sensorListener, rotVec, SensorManager.SENSOR_DELAY_UI);
+				any |= sm.registerListener(sensorListener, rotVec, SensorManager.SENSOR_DELAY_UI, sensorHandler);
 			} else {
 				hasHwCompassRot = false;
 			}
 			Sensor pressure = sm.getDefaultSensor(Sensor.TYPE_PRESSURE);
 			if (pressure != null) {
 				hasBarometer = true;
-				any |= sm.registerListener(sensorListener, pressure, SensorManager.SENSOR_DELAY_NORMAL);
+				any |= sm.registerListener(sensorListener, pressure, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler);
 			} else {
 				hasBarometer = false;
 			}
@@ -1512,7 +1520,7 @@ public final class CockpitTelemetryEngine {
 					intervalMs,
 					GPS_MIN_DISTANCE_M,
 					locationListener,
-					Looper.getMainLooper());
+					sensorThread.getLooper());
 			return true;
 		} catch (SecurityException | IllegalArgumentException ex) {
 			Log.d(ex, "CockpitTelemetryEngine: provider unavailable: ", provider);
@@ -1923,7 +1931,7 @@ public final class CockpitTelemetryEngine {
 
 				if (confirmed) {
 					tripState = "driving";
-					mainHandler.post(this::syncSensorRegistrationInternal);
+					sensorHandler.post(this::syncSensorRegistrationInternal);
 					activeTripId = "tr_" + nowMs;
 					tripStartLat = hasArmStart ? armStartLat : lat;
 					tripStartLon = hasArmStart ? armStartLon : lon;
