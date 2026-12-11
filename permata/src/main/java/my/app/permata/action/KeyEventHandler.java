@@ -745,12 +745,42 @@ public class KeyEventHandler {
         });
     }
 
+    private static boolean isCockpitStandbyFragment(@Nullable ActivityFragment frag) {
+        if (frag == null || frag.getFragmentId() != R.id.web_browser_fragment) return false;
+        try {
+            String key = frag.getClass().getName() + "#isShowingCockpit";
+            Method m = reflectedMethodCache.get(key);
+            if (m == null) {
+                m = frag.getClass().getMethod("isShowingCockpit");
+                reflectedMethodCache.put(key, m);
+            }
+            return Boolean.TRUE.equals(m.invoke(frag));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isCockpitStandbyUrl(@Nullable String url) {
+        return url != null && url.contains("permata.local");
+    }
+
     @Nullable
     private static WebView resolveVisibleWebBrowserView(@Nullable MainActivityDelegate activity) {
         if (activity == null) return null;
-        WebView wv = scanFragmentsForWebView(activity.getActiveFragment());
-        if (wv != null && wv.isShown()) return wv;
-        return findTopVisibleWebView(activity);
+        ActivityFragment activeFrag = activity.getActiveFragment();
+        if (isCockpitStandbyFragment(activeFrag)) return null;
+        WebView wv = scanFragmentsForWebView(activeFrag);
+        if (wv != null && wv.isShown()) {
+            if (Looper.myLooper() == Looper.getMainLooper() && isCockpitStandbyUrl(wv.getUrl())) {
+                return null;
+            }
+            return wv;
+        }
+        WebView top = findTopVisibleWebView(activity);
+        if (top != null && Looper.myLooper() == Looper.getMainLooper() && isCockpitStandbyUrl(top.getUrl())) {
+            return null;
+        }
+        return top;
     }
 
     @Nullable
@@ -1093,6 +1123,7 @@ public class KeyEventHandler {
 
     private static void smartScrollWebView(final WebView wv, final View touchTarget, boolean up, final String hostTag, boolean isMediaHost, boolean isDouyin, boolean isTikTok) {
         if (wv == null || touchTarget == null || !touchTarget.isAttachedToWindow() || touchTarget.getWidth() <= 0 || touchTarget.getHeight() <= 0) return;
+        if ((hostTag != null && hostTag.contains("permata.local")) || isCockpitStandbyUrl(wv.getUrl())) return;
 
         long now = android.os.SystemClock.uptimeMillis();
         Long lastClickTime = scrollTimestamps.get(wv);
