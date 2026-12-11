@@ -4,13 +4,30 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import android.content.Context;
 import android.content.res.Resources;
+import android.net.Uri;
+import android.webkit.WebResourceResponse;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 
 import my.app.permata.addon.web.R;
 import my.app.utils.function.BooleanSupplier;
@@ -22,7 +39,17 @@ import my.app.utils.pref.PreferenceStore;
 import my.app.utils.pref.PreferenceStore.Pref;
 
 final class YoutubeSponsorBlock {
-	private static final Pref<BooleanSupplier> ENABLED = Pref.b("YT_SPONSOR_BLOCK", false);
+	static final String PROXY_PATH = "/__permata_sb";
+	private static final String API_BASE = "https://sponsor.ajay.app/api/skipSegments/";
+	private static final String ACTION_TYPES_JSON = "[\"skip\",\"mute\"]";
+	private static final Pattern VIDEO_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{6,20}$");
+	private static final int CACHE_MAX_ENTRIES = 80;
+	private static final long CACHE_TTL_HIT_MS = 30L * 60_000L;
+	private static final long CACHE_TTL_MISS_MS = 15L * 60_000L;
+	private static final int CONNECT_TIMEOUT_MS = 3000;
+	private static final int READ_TIMEOUT_MS = 3500;
+
+	private static final Pref<BooleanSupplier> ENABLED = Pref.b("YT_SPONSOR_BLOCK", true);
 	private static final Category[] CATEGORIES = {
 			new Category("sponsor", Pref.b("YT_SB_SPONSOR", true), R.string.sponsorblock_cat_sponsor),
 			new Category("selfpromo", Pref.b("YT_SB_SELFPROMO", true), R.string.sponsorblock_cat_selfpromo),
@@ -36,6 +63,25 @@ final class YoutubeSponsorBlock {
 			new Category("filler", Pref.b("YT_SB_FILLER", false), R.string.sponsorblock_cat_filler,
 					R.string.sponsorblock_cat_filler_sub)
 	};
+
+	private static final class CacheEntry {
+		final String segmentsJson;
+		final long expiresAtMs;
+
+		CacheEntry(String segmentsJson, long expiresAtMs) {
+			this.segmentsJson = segmentsJson;
+			this.expiresAtMs = expiresAtMs;
+		}
+	}
+
+	private static final LinkedHashMap<String, CacheEntry> SEGMENT_CACHE =
+			new LinkedHashMap<>(32, 0.75f, true) {
+				@Override
+				protected boolean removeEldestEntry(Map.Entry<String, CacheEntry> eldest) {
+					return size() > CACHE_MAX_ENTRIES;
+				}
+			};
+
 	private static String script;
 
 	private YoutubeSponsorBlock() {
@@ -67,6 +113,10 @@ final class YoutubeSponsorBlock {
 		}
 	}
 
+	static boolean isEnabled(PreferenceStore ps) {
+		return ps.getBooleanPref(ENABLED);
+	}
+
 	static boolean isPreferenceChanged(List<Pref<?>> prefs) {
 		if (prefs.contains(ENABLED)) return true;
 		for (Category c : CATEGORIES) {
@@ -77,7 +127,7 @@ final class YoutubeSponsorBlock {
 
 	static String getConfigJson(PreferenceStore ps) {
 		return "{\"enabled\":" + ps.getBooleanPref(ENABLED) + ",\"categories\":" +
-				getCategoriesJson(ps) + ",\"actionTypes\":[\"skip\"]}";
+				getCategoriesJson(ps) + ",\"actionTypes\":" + ACTION_TYPES_JSON + "}";
 	}
 
 	static String getScript(Context ctx, PreferenceStore ps) {
@@ -97,6 +147,151 @@ final class YoutubeSponsorBlock {
 			Log.e(ex, "Failed to load SponsorBlock script");
 			return script = "";
 		}
+	}
+
+	static boolean isProxyUri(@Nullable Uri uri) {
+		return (uri != null) && PROXY_PATH.equals(uri.getPath());
+	}
+
+	/**
+	 * Same-origin native proxy for SponsorBlock segments invoked from YoutubeWebClient.shouldInterceptRequest
+	 * on Chromium's background IO thread. Completely bypasses YouTube CSP/CORS restrictions, uses the
+	 * privacy-preserving 4-char SHA-256 hash-prefix API, and caches results in an 80-video LRU cache.
+	 */
+	@NonNull
+	static WebResourceResponse handleProxyRequest(@NonNull Uri uri, @NonNull PreferenceStore ps) {
+		if (!ps.getBooleanPref(ENABLED)) {
+			return jsonResponse("[]");
+		}
+		String videoId = uri.getQueryParameter("vid");
+		if (videoId == null || !VIDEO_ID_PATTERN.matcher(videoId).matches()) {
+			return jsonResponse("[]");
+		}
+
+		String categoriesJson = getCategoriesJson(ps);
+		if ("[]".equals(categoriesJson)) {
+			return jsonResponse("[]");
+		}
+
+		String cacheKey = videoId + "|" + categoriesJson;
+		long now = System.currentTimeMillis();
+		synchronized (SEGMENT_CACHE) {
+			CacheEntry cached = SEGMENT_CACHE.get(cacheKey);
+			if (cached != null && now < cached.expiresAtMs) {
+				return jsonResponse(cached.segmentsJson);
+			}
+		}
+
+		String segmentsJson = fetchSegmentsFromApi(videoId, categoriesJson, cacheKey);
+		return jsonResponse(segmentsJson);
+	}
+
+	@NonNull
+	private static String fetchSegmentsFromApi(@NonNull String videoId,
+											   @NonNull String categoriesJson,
+											   @NonNull String cacheKey) {
+		HttpURLConnection conn = null;
+		try {
+			String hashPrefix = sha256Prefix4(videoId);
+			String reqUrl = API_BASE + hashPrefix
+					+ "?categories=" + URLEncoder.encode(categoriesJson, "UTF-8")
+					+ "&actionTypes=" + URLEncoder.encode(ACTION_TYPES_JSON, "UTF-8");
+
+			conn = (HttpURLConnection) new URL(reqUrl).openConnection();
+			conn.setRequestMethod("GET");
+			conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+			conn.setReadTimeout(READ_TIMEOUT_MS);
+			conn.setRequestProperty("Accept", "application/json");
+			conn.setRequestProperty("Accept-Encoding", "gzip");
+			conn.setRequestProperty("User-Agent", "PermataAuto-SponsorBlock/2.0");
+
+			int code = conn.getResponseCode();
+			if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+				putCache(cacheKey, "[]", CACHE_TTL_MISS_MS);
+				return "[]";
+			}
+			if (code != HttpURLConnection.HTTP_OK) {
+				Log.d("[YT][SB] API returned HTTP " + code + " for " + videoId);
+				return "[]";
+			}
+
+			String body = readResponseBody(conn);
+			JSONArray bucket = new JSONArray(body);
+			String matchedSegments = "[]";
+			for (int i = 0; i < bucket.length(); i++) {
+				JSONObject entry = bucket.optJSONObject(i);
+				if (entry != null && videoId.equals(entry.optString("videoID"))) {
+					JSONArray segs = entry.optJSONArray("segments");
+					if (segs != null) matchedSegments = segs.toString();
+					break;
+				}
+			}
+
+			long ttl = "[]".equals(matchedSegments) ? CACHE_TTL_MISS_MS : CACHE_TTL_HIT_MS;
+			putCache(cacheKey, matchedSegments, ttl);
+			if (!"[]".equals(matchedSegments)) {
+				Log.i("[YT][SB] Loaded segments for " + videoId);
+			}
+			return matchedSegments;
+		} catch (Exception ex) {
+			Log.d(ex, "[YT][SB] Segment lookup failed for " + videoId);
+			return "[]";
+		} finally {
+			if (conn != null) {
+				try { conn.disconnect(); } catch (Exception ignored) {}
+			}
+		}
+	}
+
+	private static void putCache(@NonNull String key, @NonNull String json, long ttlMs) {
+		synchronized (SEGMENT_CACHE) {
+			SEGMENT_CACHE.put(key, new CacheEntry(json, System.currentTimeMillis() + ttlMs));
+		}
+	}
+
+	@NonNull
+	private static String readResponseBody(@NonNull HttpURLConnection conn) throws IOException {
+		String encoding = conn.getContentEncoding();
+		InputStream raw = conn.getInputStream();
+		try (InputStream in = (encoding != null && encoding.equalsIgnoreCase("gzip"))
+				? new GZIPInputStream(raw) : raw;
+				 ByteArrayOutputStream out = new ByteArrayOutputStream(4096)) {
+			byte[] buf = new byte[4096];
+			int total = 0;
+			for (int n = in.read(buf); n != -1; n = in.read(buf)) {
+				total += n;
+				if (total > 512 * 1024) break;
+				out.write(buf, 0, n);
+			}
+			return new String(out.toByteArray(), UTF_8);
+		}
+	}
+
+	@NonNull
+	private static String sha256Prefix4(@NonNull String input) throws Exception {
+		MessageDigest md = MessageDigest.getInstance("SHA-256");
+		byte[] digest = md.digest(input.getBytes(UTF_8));
+		final char[] hex = "0123456789abcdef".toCharArray();
+		return new String(new char[]{
+				hex[(digest[0] >>> 4) & 0x0F],
+				hex[digest[0] & 0x0F],
+				hex[(digest[1] >>> 4) & 0x0F],
+				hex[digest[1] & 0x0F]
+		});
+	}
+
+	@NonNull
+	private static WebResourceResponse jsonResponse(@NonNull String json) {
+		Map<String, String> headers = new HashMap<>(2);
+		headers.put("Cache-Control", "no-store");
+		headers.put("Access-Control-Allow-Origin", "*");
+		return new WebResourceResponse(
+				"application/json",
+				"UTF-8",
+				200,
+				"OK",
+				headers,
+				new ByteArrayInputStream(json.getBytes(UTF_8)));
 	}
 
 	private static String getCategoriesJson(PreferenceStore ps) {
