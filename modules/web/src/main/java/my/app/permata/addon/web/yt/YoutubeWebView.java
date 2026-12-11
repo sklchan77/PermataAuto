@@ -8,7 +8,9 @@ import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_FOUND;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PAUSED;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PLAYING;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PROGRESS;
+import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_AD_LOG;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_QUALITIES;
+import static androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT;
 
 import android.content.Context;
 import android.os.SystemClock;
@@ -21,17 +23,24 @@ import android.webkit.WebHistoryItem;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import org.json.JSONException;
+import org.json.JSONObject;
 import org.json.JSONTokener;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import my.app.permata.BuildConfig;
 import my.app.permata.addon.web.PermataChromeClient;
 import my.app.permata.addon.web.PermataJsInterface;
+import my.app.permata.addon.web.PermataWebClient;
 import my.app.permata.addon.web.PermataWebView;
+import my.app.permata.addon.web.WebBrowserAddon;
 import my.app.permata.media.service.MediaSessionCallback;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.utils.async.FutureSupplier;
@@ -56,6 +65,7 @@ public class YoutubeWebView extends PermataWebView {
 					"}\n";
 	private YoutubeJsInterface js;
 	private YoutubeMediaEngine engine;
+	@Nullable private ScriptHandler adBlockScriptHandler;
 	private final AtomicInteger skipSeq = new AtomicInteger(0);
 	@Nullable private Runnable pendingSkipVerifyRunnable;
 	@Nullable private Runnable pendingSkipSettleRunnable;
@@ -88,6 +98,60 @@ public class YoutubeWebView extends PermataWebView {
 	}
 
 	@Override
+	public void init(WebBrowserAddon addon, PermataWebClient webClient, PermataChromeClient chromeClient) {
+		super.init(addon, webClient, chromeClient);
+		syncDocumentStartAdBlock();
+	}
+
+	private void removeAdBlockDocumentStartScript() {
+		if (adBlockScriptHandler != null) {
+			if (WebViewFeature.isFeatureSupported(DOCUMENT_START_SCRIPT)) {
+				try {
+					adBlockScriptHandler.remove();
+				} catch (Throwable ex) {
+					Log.w(ex, "[YT][ADBLOCK] Failed to remove document-start script");
+				}
+			}
+			adBlockScriptHandler = null;
+		}
+	}
+
+	private void syncDocumentStartAdBlock() {
+		removeAdBlockDocumentStartScript();
+		YoutubeAddon a = getAddon();
+		if (a == null || !a.skipAd()) return;
+		if (WebViewFeature.isFeatureSupported(DOCUMENT_START_SCRIPT)) {
+			try {
+				adBlockScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+						this,
+						YoutubeAdBlock.getDocumentStartScript(true),
+						Collections.singleton("*"));
+				Log.i("[YT][ADBLOCK] Document-start player/feed ad stripper armed");
+			} catch (Throwable ex) {
+				Log.w(ex, "[YT][ADBLOCK] Failed to register document-start script");
+			}
+		}
+	}
+
+	private void injectAdBlocker() {
+		YoutubeAddon a = getAddon();
+		boolean enabled = (a != null) && a.skipAd();
+		evaluateJavascript(YoutubeAdBlock.getActiveSkipperScript(enabled), null);
+	}
+
+	void triggerAdSkipCheck() {
+		if (!isAttachedToWindow()) return;
+		evaluateJavascript("if (window.PermataAdSkip) window.PermataAdSkip.checkNow();", null);
+	}
+
+	@Override
+	public void destroy() {
+		removeAdBlockDocumentStartScript();
+		cancelPendingSkipTimers();
+		super.destroy();
+	}
+
+	@Override
 	protected PermataJsInterface createJsInterface() {
 		MainActivityDelegate a = MainActivityDelegate.get(getContext());
 		engine = new YoutubeMediaEngine(this, a);
@@ -106,6 +170,13 @@ public class YoutubeWebView extends PermataWebView {
 		if (getAddon().autoHighestQualityChanged(prefs)) {
 			if (getAddon().autoHighestQuality()) setHighestVideoQuality();
 			else clearHighestVideoQuality();
+		}
+
+		if (getAddon().skipAdChanged(prefs)) {
+			boolean skipOn = getAddon().skipAd();
+			syncDocumentStartAdBlock();
+			evaluateJavascript("window.__permataAdSkipEnabled=" + skipOn
+					+ "; if (window.PermataAdSkip) window.PermataAdSkip.setEnabled(" + skipOn + ");", null);
 		}
 
 		if (YoutubeSponsorBlock.isPreferenceChanged(prefs)) injectSponsorBlock();
@@ -240,6 +311,12 @@ public class YoutubeWebView extends PermataWebView {
 
 	@Override
 	protected void urlChanged(String url) {
+		if (url != null) {
+			String qUrl = JSONObject.quote(url);
+			evaluateJavascript(
+					"if (window.PermataSponsorBlock) window.PermataSponsorBlock.onUrlChanged(" + qUrl + ");" +
+					"if (window.PermataAdSkip) window.PermataAdSkip.checkNow();", null);
+		}
 		if (YoutubeUrls.isVideoUrl(url)) {
 			String vid = YoutubeUrls.videoId(url);
 			if (vid != null && !vid.isEmpty() && !vid.equals(lastObservedVideoId)) {
@@ -262,6 +339,7 @@ public class YoutubeWebView extends PermataWebView {
 	@Override
 	protected void pageLoaded(String uri) {
 		attachListeners();
+		injectAdBlocker();
 		injectSponsorBlock();
 		addFocusHighlight();
 		CookieManager.getInstance().flush();
@@ -281,7 +359,13 @@ public class YoutubeWebView extends PermataWebView {
 	private void attachListeners() {
 		String debug = BuildConfig.D ? JS_EVENT + "(" + JS_VIDEO_FOUND + ", null);\n" : "";
 		String scale = getAddon().getScale().prefName();
-		loadUrl("javascript:\n" +
+		evaluateJavascript(
+				"window.__permataYtLog = function(m) { " + JS_EVENT + "(" + JS_AD_LOG + ", String(m || '')); };\n" +
+				"function isPermataAdPlaying() {\n" +
+				"  if (window.PermataAdSkip && window.PermataAdSkip.isAdActive && window.PermataAdSkip.isAdActive()) return true;\n" +
+				"  var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');\n" +
+				"  return !!(p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));\n" +
+				"}\n" +
 				// Muted autoplay previews in the feeds reuse the player, they are not user playback.
 				// The video pages are the same as in isVideoUrl(): keep the two in sync.
 				"function isPreview(v) {\n" +
@@ -292,6 +376,7 @@ public class YoutubeWebView extends PermataWebView {
 				"    if (!v.permataPlaying) return;\n" +
 				"    e = " + JS_VIDEO_PAUSED + ";\n" +
 				"  }\n" +
+				"  if ((e === " + JS_VIDEO_ENDED + ") && isPermataAdPlaying()) return;\n" +
 				"  v.permataPlaying = (e === " + JS_VIDEO_PLAYING + ");\n" +
 				"  " + JS_EVENT + "(e, (e === " + JS_VIDEO_ENDED + ") ? permataVideoUrl() : v.currentSrc);\n" +
 				"}\n" +
@@ -300,14 +385,17 @@ public class YoutubeWebView extends PermataWebView {
 				"  v.setAttribute('PermataAttached', 'true');\n" +
 				"  v.style.objectFit = '" + scale + "';\n" + debug +
 				"  if ((v.currentTime > 0) && !v.paused && !v.ended) videoEvent(v, " + JS_VIDEO_PLAYING + ");\n" +
-				"  v.addEventListener('playing', function(e) { videoEvent(v, " + JS_VIDEO_PLAYING + "); });\n" +
+				"  v.addEventListener('playing', function(e) {\n" +
+				"    if (window.PermataAdSkip) window.PermataAdSkip.checkNow();\n" +
+				"    videoEvent(v, " + JS_VIDEO_PLAYING + ");\n" +
+				"  });\n" +
 				"  v.addEventListener('pause', function(e) {\n" +
-				"    if (!v.muted && !isPreview(v)) " + JS_EVENT + "(" + JS_VIDEO_PROGRESS +
+				"    if (!v.muted && !isPreview(v) && !isPermataAdPlaying()) " + JS_EVENT + "(" + JS_VIDEO_PROGRESS +
 				", Math.floor(v.currentTime) + '|' + permataVideoUrl());\n" +
 				"    videoEvent(v, " + JS_VIDEO_PAUSED + ");\n" +
 				"  });\n" +
 				"  v.addEventListener('timeupdate', function(e) {\n" +
-				"    if (v.muted || isPreview(v)) return;\n" +
+				"    if (v.muted || isPreview(v) || isPermataAdPlaying()) return;\n" +
 				"    var t = Math.floor(v.currentTime);\n" +
 				"    if ((t % 5 != 0) || (t === v.permataProgress)) return;\n" +
 				"    v.permataProgress = t;\n" +
@@ -337,9 +425,11 @@ public class YoutubeWebView extends PermataWebView {
 				"  return '';\n" +
 				"}\n" +
 				"function findVideo() {\n" +
-				"  var video = document.querySelectorAll('video');" +
-				"  video.forEach(attachVideoListeners);\n" +
-				"   setTimeout(findVideo, 1000);\n" +
+				"  if (!document.hidden) {\n" +
+				"    var video = document.querySelectorAll('video');\n" +
+				"    video.forEach(attachVideoListeners);\n" +
+				"  }\n" +
+				"  setTimeout(findVideo, 1000);\n" +
 				"}\n" +
 				"if (!window.__permataFullScreen) {\n" +
 				"  window.__permataFullScreen = true;\n" +
@@ -348,7 +438,7 @@ public class YoutubeWebView extends PermataWebView {
 				"    " + JS_EVENT + "(" + JS_FULL_SCREEN + ", e ? e.tagName : null);\n" +
 				"  });\n" +
 				"}\n" +
-				"findVideo();");
+				"if (!window.__permataFindVideoStarted) { window.__permataFindVideoStarted = true; findVideo(); } else if (!document.hidden) { document.querySelectorAll('video').forEach(attachVideoListeners); }", null);
 	}
 
 	private void injectSponsorBlock() {
