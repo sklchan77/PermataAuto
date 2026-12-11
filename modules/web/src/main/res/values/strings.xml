@@ -40,4 +40,25 @@
     <string name="youtube_pause_on_leave_sub">Pause when Permata goes off screen and resume when it\'s back. Off: keep playing in the background</string>
 <string name="start_last_visited_url">Start with last visited URL</string>
 <string name="start_last_visited_url_sub">Open last visited page instead of Cockpit Standby Homepage</string>
+    <string name="youtube_pref_resolution">Preferred video resolution</string>
+    <string name="youtube_pref_resolution_sub">%1$s. Automatically falls back to the nearest available lower resolution.</string>
+    <string name="youtube_res_auto">Auto (YouTube default)</string>
+    <string name="youtube_res_highest">Highest available</string>
+    <string name="youtube_res_4320p">4320p (8K Ultra HD)</string>
+    <string name="youtube_res_2160p">2160p (4K Ultra HD)</string>
+    <string name="youtube_res_1440p">1440p (2K Quad HD)</string>
+    <string name="youtube_res_1080p">1080p (Full HD)</string>
+    <string name="youtube_res_720p">720p (HD)</string>
+    <string name="youtube_res_480p">480p (Standard Definition)</string>
+    <string name="youtube_pref_ratio">Preferred ratio</string>
+    <string name="youtube_pref_ratio_sub">%1$s. Frame aspect ratio applied to the YouTube video player.</string>
+    <string name="youtube_ratio_auto">Auto (Original)</string>
+    <string name="youtube_ratio_16_9" translatable="false">16:9</string>
+    <string name="youtube_ratio_4_3" translatable="false">4:3</string>
+    <string name="youtube_ratio_1_1" translatable="false">1:1</string>
+    <string name="youtube_pref_layout">Preferred layout</string>
+    <string name="youtube_pref_layout_sub">%1$s. Controls how the YouTube video fits the screen.</string>
+    <string name="youtube_layout_best_fit">Best-Fit</string>
+    <string name="youtube_layout_full_filled">Full-Filled</string>
+    <string name="youtube_layout_zoom_stretched">Zoom-Stretched</string>
 </resources>
