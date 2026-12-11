@@ -9,6 +9,7 @@ import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PAUSED;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PLAYING;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PROGRESS;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_AD_LOG;
+import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_SB_FETCH;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_QUALITIES;
 import static androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT;
 
@@ -31,9 +32,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 import my.app.permata.BuildConfig;
 import my.app.permata.addon.web.PermataChromeClient;
@@ -54,6 +57,8 @@ import my.app.utils.pref.PreferenceStore;
 public class YoutubeWebView extends PermataWebView {
 	private static final long SKIP_VERIFY_DELAY_MS = 550L;
 	private static final long SKIP_SETTLE_DELAY_MS = 1200L;
+	private static final int MAX_VIDEO_HISTORY = 30;
+	private static final Pattern WATCH_VID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{6,20}$");
 	private static final String CLEAR_HIGHEST_VIDEO_QUALITY_JS =
 			"function clearPermataQ() {\n" +
 					"  if (!window.__permataQ) return;\n" +
@@ -70,6 +75,9 @@ public class YoutubeWebView extends PermataWebView {
 	@Nullable private Runnable pendingSkipVerifyRunnable;
 	@Nullable private Runnable pendingSkipSettleRunnable;
 	@Nullable private String lastObservedVideoId;
+	private final List<String> videoHistory = new ArrayList<>();
+	private int historyIndex = -1;
+	private int pendingHistoryTargetIndex = -1;
 	// Reported by the page: the bare video, which has no YouTube controls, is what's in full screen
 	boolean videoFullScreen;
 	// The video of a page that went with its screen, for the next car screen to open again
@@ -144,10 +152,62 @@ public class YoutubeWebView extends PermataWebView {
 		evaluateJavascript("if (window.PermataAdSkip) window.PermataAdSkip.checkNow();", null);
 	}
 
+	void setHiddenSuspended(boolean suspended) {
+		if (engine != null) engine.setHiddenSuspended(suspended);
+	}
+
+	void fetchSponsorBlockSegments(@Nullable String videoId) {
+		if (videoId == null || videoId.isEmpty() || !isAttachedToWindow()) return;
+		YoutubeAddon a = getAddon();
+		if (a == null) return;
+		final String vid = videoId.trim();
+		YoutubeSponsorBlock.fetchSegmentsAsync(vid, a.getPreferenceStore(), json -> post(() -> {
+			if (!isAttachedToWindow()) return;
+			String safeJson = (json != null && !json.isEmpty()) ? json : "[]";
+			evaluateJavascript(
+					"if (window.PermataSponsorBlock && window.PermataSponsorBlock.onSegmentsLoaded) "
+							+ "window.PermataSponsorBlock.onSegmentsLoaded("
+							+ JSONObject.quote(vid) + ", " + safeJson + ");",
+					null);
+		}));
+	}
+
+	private void recordWatchVideoUrl(@Nullable String url) {
+		if (url == null || url.contains("/shorts/")) return;
+		if (!YoutubeUrls.isVideoUrl(url)) return;
+		String vid = YoutubeUrls.videoId(url);
+		if (vid == null || !WATCH_VID_PATTERN.matcher(vid).matches()) return;
+
+		if (pendingHistoryTargetIndex >= 0 && pendingHistoryTargetIndex < videoHistory.size()
+				&& vid.equals(videoHistory.get(pendingHistoryTargetIndex))) {
+			historyIndex = pendingHistoryTargetIndex;
+			pendingHistoryTargetIndex = -1;
+			return;
+		}
+		pendingHistoryTargetIndex = -1;
+
+		if (historyIndex >= 0 && historyIndex < videoHistory.size()
+				&& vid.equals(videoHistory.get(historyIndex))) {
+			return;
+		}
+
+		while (videoHistory.size() > historyIndex + 1) {
+			videoHistory.remove(videoHistory.size() - 1);
+		}
+		videoHistory.add(vid);
+		while (videoHistory.size() > MAX_VIDEO_HISTORY) {
+			videoHistory.remove(0);
+		}
+		historyIndex = videoHistory.size() - 1;
+	}
+
 	@Override
 	public void destroy() {
 		removeAdBlockDocumentStartScript();
 		cancelPendingSkipTimers();
+		videoHistory.clear();
+		historyIndex = -1;
+		pendingHistoryTargetIndex = -1;
 		super.destroy();
 	}
 
@@ -299,6 +359,7 @@ public class YoutubeWebView extends PermataWebView {
 
 	// Called when this page's video starts playing
 	void videoPlaying() {
+		recordWatchVideoUrl(getUrl());
 		Video v = reopening;
 		if (v == null) return;
 		reopening = null;
@@ -317,11 +378,13 @@ public class YoutubeWebView extends PermataWebView {
 		if (url != null) {
 			String qUrl = JSONObject.quote(url);
 			evaluateJavascript(
+					"if (window.__permataScanVideos) window.__permataScanVideos();" +
 					"if (window.PermataSponsorBlock) window.PermataSponsorBlock.onUrlChanged(" + qUrl + ");" +
 					"if (window.PermataAdSkip) window.PermataAdSkip.checkNow();" +
 					"if (window.PermataYtDisplay) window.PermataYtDisplay.refresh();", null);
 		}
 		if (YoutubeUrls.isVideoUrl(url)) {
+			recordWatchVideoUrl(url);
 			String vid = YoutubeUrls.videoId(url);
 			if (vid != null && !vid.isEmpty() && !vid.equals(lastObservedVideoId)) {
 				lastObservedVideoId = vid;
@@ -367,6 +430,11 @@ public class YoutubeWebView extends PermataWebView {
 		String scale = getAddon().getScale().prefName();
 		evaluateJavascript(
 				"window.__permataYtLog = function(m) { " + JS_EVENT + "(" + JS_AD_LOG + ", String(m || '')); };\n" +
+				"window.__permataFetchSb = function(vid) { " + JS_EVENT + "(" + JS_SB_FETCH + ", String(vid || '')); };\n" +
+				"if (Array.isArray(window.__permataPendingLogs) && window.__permataPendingLogs.length) {\n" +
+				"  var __pl = window.__permataPendingLogs.splice(0);\n" +
+				"  for (var __i = 0; __i < __pl.length; __i++) window.__permataYtLog(__pl[__i]);\n" +
+				"}\n" +
 				"function isPermataAdPlaying() {\n" +
 				"  if (window.PermataAdSkip && window.PermataAdSkip.isAdActive && window.PermataAdSkip.isAdActive()) return true;\n" +
 				"  var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');\n" +
@@ -401,9 +469,10 @@ public class YoutubeWebView extends PermataWebView {
 				"    videoEvent(v, " + JS_VIDEO_PAUSED + ");\n" +
 				"  });\n" +
 				"  v.addEventListener('timeupdate', function(e) {\n" +
-				"    if (v.muted || isPreview(v) || isPermataAdPlaying()) return;\n" +
+				"    if (v.muted) return;\n" +
 				"    var t = Math.floor(v.currentTime);\n" +
-				"    if ((t % 5 != 0) || (t === v.permataProgress)) return;\n" +
+				"    if ((t % 5 !== 0) || (t === v.permataProgress)) return;\n" +
+				"    if (isPreview(v) || isPermataAdPlaying()) return;\n" +
 				"    v.permataProgress = t;\n" +
 				"    " + JS_EVENT + "(" + JS_VIDEO_PROGRESS + ", t + '|' + permataVideoUrl());\n" +
 				"  });\n" +
@@ -430,13 +499,16 @@ public class YoutubeWebView extends PermataWebView {
 				"  } catch (e) {}\n" +
 				"  return '';\n" +
 				"}\n" +
-				"function findVideo() {\n" +
-				"  if (!document.hidden) {\n" +
-				"    var video = document.querySelectorAll('video');\n" +
-				"    video.forEach(attachVideoListeners);\n" +
-				"  }\n" +
-				"  setTimeout(findVideo, 1000);\n" +
+				"function scanVideosOnce() {\n" +
+				"  window.__permataVidScanTimer = null;\n" +
+				"  if (document.hidden) return;\n" +
+				"  var vids = document.getElementsByTagName('video');\n" +
+				"  for (var i = 0; i < vids.length; i++) attachVideoListeners(vids[i]);\n" +
 				"}\n" +
+				"window.__permataScanVideos = function() {\n" +
+				"  if (document.hidden || window.__permataVidScanTimer) return;\n" +
+				"  window.__permataVidScanTimer = setTimeout(scanVideosOnce, 250);\n" +
+				"};\n" +
 				"if (!window.__permataFullScreen) {\n" +
 				"  window.__permataFullScreen = true;\n" +
 				"  document.addEventListener('fullscreenchange', function() {\n" +
@@ -444,13 +516,40 @@ public class YoutubeWebView extends PermataWebView {
 				"    " + JS_EVENT + "(" + JS_FULL_SCREEN + ", e ? e.tagName : null);\n" +
 				"  });\n" +
 				"}\n" +
-				"if (!window.__permataFindVideoStarted) { window.__permataFindVideoStarted = true; findVideo(); } else if (!document.hidden) { document.querySelectorAll('video').forEach(attachVideoListeners); }", null);
+				"if (!window.__permataFindVideoStarted) {\n" +
+				"  window.__permataFindVideoStarted = true;\n" +
+				"  scanVideosOnce();\n" +
+				"  document.addEventListener('yt-navigate-finish', window.__permataScanVideos);\n" +
+				"  document.addEventListener('visibilitychange', function() { if (!document.hidden) window.__permataScanVideos(); });\n" +
+				"  if (document.body && typeof MutationObserver === 'function') {\n" +
+				"    new MutationObserver(function(muts) {\n" +
+				"      if (document.hidden || window.__permataVidScanTimer) return;\n" +
+				"      for (var i = 0; i < muts.length; i++) {\n" +
+				"        var added = muts[i].addedNodes;\n" +
+				"        for (var j = 0; added && j < added.length; j++) {\n" +
+				"          var n = added[j];\n" +
+				"          if (n.nodeType === 1 && (n.tagName === 'VIDEO' || n.childElementCount > 0)) {\n" +
+				"            window.__permataScanVideos();\n" +
+				"            return;\n" +
+				"          }\n" +
+				"        }\n" +
+				"      }\n" +
+				"    }).observe(document.body, { childList: true, subtree: true });\n" +
+				"  }\n" +
+				"} else { scanVideosOnce(); }", null);
 	}
 
 	private void injectSponsorBlock() {
-		String script = YoutubeSponsorBlock.getScript(getContext(), getAddon().getPreferenceStore());
-		if (!script.isEmpty()) evaluateJavascript(script, result -> configureSponsorBlock());
-		else configureSponsorBlock();
+		PreferenceStore ps = getAddon().getPreferenceStore();
+		String script = YoutubeSponsorBlock.getScript(getContext(), ps);
+		if (!script.isEmpty()) {
+			evaluateJavascript(script, result -> configureSponsorBlock());
+		} else {
+			if (YoutubeSponsorBlock.isEnabled(ps)) {
+				Log.w("[YT][SB] SponsorBlock is enabled, but res/raw/youtube_sponsorblock.js is missing or empty");
+			}
+			configureSponsorBlock();
+		}
 	}
 
 	private void configureSponsorBlock() {
@@ -610,6 +709,23 @@ public class YoutubeWebView extends PermataWebView {
 		return s;
 	}
 
+	private void scheduleDirectNavVerify(int seq, @NonNull String targetVid, @NonNull String label) {
+		Runnable verify = () -> {
+			pendingSkipVerifyRunnable = null;
+			if (!isAttachedToWindow() || seq != skipSeq.get()) return;
+			String curVid = YoutubeUrls.videoId(getUrl());
+			if (targetVid.equals(curVid)) {
+				scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
+			} else {
+				Log.i("[YT][SKIP] " + label + " SPA verify unchanged -> loading watch?v=" + targetVid);
+				loadUrl("https://m.youtube.com/watch?v=" + targetVid);
+				scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
+			}
+		};
+		pendingSkipVerifyRunnable = verify;
+		postDelayed(verify, SKIP_VERIFY_DELAY_MS);
+	}
+
 	private void prevNext(boolean next) {
 		if (!isAttachedToWindow()) {
 			restorePlayingStateIfStillSkipping();
@@ -618,11 +734,82 @@ public class YoutubeWebView extends PermataWebView {
 		cancelPendingSkipTimers();
 		final int seq = skipSeq.get();
 
+		String curUrl = getUrl();
+		boolean isShortsUrl = (curUrl != null && curUrl.contains("/shorts/"));
+		if (!isShortsUrl) {
+			recordWatchVideoUrl(curUrl);
+
+			// HARD PREV BOUNDARY CLAMP at Video #1: never call previousVideo() or DOM Prev
+			// past index 0, which corrupts m.youtube.com's internal watchNext queue and
+			// breaks both steering NEXT and YouTube's own on-screen Next button.
+			if (!next && historyIndex <= 0) {
+				evaluateJavascript("""
+						(function() {
+						  const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+						  const v = document.querySelector('video');
+						  if (v && v.currentTime > 3) {
+						    if (p && typeof p.seekTo === 'function') p.seekTo(0, true);
+						    else v.currentTime = 0;
+						    return 'RESTARTED';
+						  }
+						  return 'CLAMPED';
+						})();
+						""", res -> {
+					if (!isAttachedToWindow() || seq != skipSeq.get()) return;
+					Log.i("[YT][SKIP] PREV at first video -> " + unquoteJs(res) + " (queue protected)");
+					restorePlayingStateIfStillSkipping();
+				});
+				return;
+			}
+
+			// Stepping back to a known earlier video in this session's watch stack
+			if (!next && historyIndex > 0) {
+				int prevIdx = historyIndex - 1;
+				String targetVid = videoHistory.get(prevIdx);
+				pendingHistoryTargetIndex = prevIdx;
+				WebBackForwardList bf = copyBackForwardList();
+				if (bf != null && bf.getCurrentIndex() > 0) {
+					WebHistoryItem item = bf.getItemAtIndex(bf.getCurrentIndex() - 1);
+					if (item != null && targetVid.equals(YoutubeUrls.videoId(item.getUrl()))) {
+						Log.i("[YT][SKIP] PREV -> history[" + prevIdx + "] (" + targetVid + ") via SPA goBack");
+						super.goBack();
+						scheduleDirectNavVerify(seq, targetVid, "PREV");
+						return;
+					}
+				}
+				Log.i("[YT][SKIP] PREV -> history[" + prevIdx + "] (" + targetVid + ") via direct watch URL");
+				loadUrl("https://m.youtube.com/watch?v=" + targetVid);
+				scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
+				return;
+			}
+
+			// Forward replay after stepping back: always step cleanly #1 -> #2 -> #3
+			if (next && historyIndex >= 0 && historyIndex < videoHistory.size() - 1) {
+				int nextIdx = historyIndex + 1;
+				String targetVid = videoHistory.get(nextIdx);
+				pendingHistoryTargetIndex = nextIdx;
+				WebBackForwardList bf = copyBackForwardList();
+				if (bf != null && canGoForward() && bf.getCurrentIndex() + 1 < bf.getSize()) {
+					WebHistoryItem item = bf.getItemAtIndex(bf.getCurrentIndex() + 1);
+					if (item != null && targetVid.equals(YoutubeUrls.videoId(item.getUrl()))) {
+						Log.i("[YT][SKIP] NEXT -> history[" + nextIdx + "] (" + targetVid + ") via SPA goForward");
+						super.goForward();
+						scheduleDirectNavVerify(seq, targetVid, "NEXT");
+						return;
+					}
+				}
+				Log.i("[YT][SKIP] NEXT -> history[" + nextIdx + "] (" + targetVid + ") via direct watch URL");
+				loadUrl("https://m.youtube.com/watch?v=" + targetVid);
+				scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
+				return;
+			}
+		}
+
 		evaluateJavascript("""
 				(function() {
 				  window.__permataSkipSeq = %d;
 				  const isNext = %s;
-				  const isShorts = /^\\/shorts\\//.test(location.pathname);
+				  const isShorts = /^\/shorts\//.test(location.pathname);
 				  const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
 				  const v = document.querySelector('video');
 				  function getVid() {
@@ -700,30 +887,53 @@ public class YoutubeWebView extends PermataWebView {
 		});
 	}
 
+	private void forceUpNextRecovery(int seq) {
+		if (!isAttachedToWindow() || seq != skipSeq.get()) return;
+		evaluateJavascript("""
+				(function() {
+				  if (window.__permataSkipSeq !== %d) return 'STALE';
+				  const curVid = window.__permataSkipBeforeVid || '';
+				  const selectors = [
+				    'ytm-compact-video-renderer a[href*="/watch?v="]',
+				    'ytm-video-with-context-renderer a[href*="/watch?v="]',
+				    '.compact-media-item a[href*="/watch?v="]',
+				    'a[href*="/watch?v="]'
+				  ];
+				  for (let s = 0; s < selectors.length; s++) {
+				    const links = document.querySelectorAll(selectors[s]);
+				    for (let i = 0; i < links.length; i++) {
+				      const a = links[i];
+				      const href = a.getAttribute('href') || '';
+				      const m = href.match(/[?&]v=([^&]+)/);
+				      if (m && m[1] && m[1] !== curVid) {
+				        return 'NAV:' + m[1];
+				      }
+				    }
+				  }
+				  return 'NONE';
+				})();
+				""".formatted(seq), r -> {
+			if (!isAttachedToWindow() || seq != skipSeq.get()) return;
+			String res = unquoteJs(r);
+			if (res.startsWith("NAV:")) {
+				String nextVid = res.substring(4);
+				Log.i("[YT][SKIP] NEXT DOM button stuck -> recovering via Up-Next watch?v=" + nextVid);
+				loadUrl("https://m.youtube.com/watch?v=" + nextVid);
+				scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
+			} else {
+				restorePlayingStateIfStillSkipping();
+			}
+		});
+	}
+
 	private void runSkipFallback(boolean next, int seq) {
 		if (!isAttachedToWindow() || seq != skipSeq.get()) return;
-
-		if (!next) {
-			WebBackForwardList bf = copyBackForwardList();
-			if (bf != null) {
-				int prevIdx = bf.getCurrentIndex() - 1;
-				if (prevIdx >= 0) {
-					WebHistoryItem item = bf.getItemAtIndex(prevIdx);
-					if (item != null && YoutubeUrls.isVideoUrl(item.getUrl())) {
-						Log.i("[YT][SKIP] PREV fallback -> WebView history previous video");
-						super.goBack();
-						scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
-						return;
-					}
-				}
-			}
-		}
 
 		evaluateJavascript("""
 				(function() {
 				  if (window.__permataSkipSeq !== %d) return 'STALE';
 				  const isNext = %s;
-				  const isShorts = /^\\/shorts\\//.test(location.pathname);
+				  const isShorts = /^\/shorts\//.test(location.pathname);
 				  if (isShorts) {
 				    const scroller = document.querySelector('ytd-shorts, #shorts-container, ytm-shorts-lockup-view-model') || window;
 				    try {
@@ -779,27 +989,40 @@ public class YoutubeWebView extends PermataWebView {
 				""".formatted(seq, next ? "true" : "false"), fr -> {
 			if (!isAttachedToWindow() || seq != skipSeq.get()) return;
 			String fRes = unquoteJs(fr);
-			if ("NONE".equals(fRes)) {
-				PermataChromeClient chrome = getWebChromeClient();
-				if (chrome != null && videoFullScreen) {
-					chrome.exitFullScreen().thenRun(() -> {
+			if (next && ("DOM_BTN".equals(fRes) || "DIRECT_BTN".equals(fRes) || "UP_NEXT_LINK".equals(fRes))) {
+				// Verify that clicking YouTube's button actually changed the video;
+				// if YouTube's internal queue is stuck, force-load an Up-Next video directly.
+				Runnable verifyDom = () -> {
+					pendingSkipVerifyRunnable = null;
+					if (!isAttachedToWindow() || seq != skipSeq.get()) return;
+					evaluateJavascript("""
+							(function() {
+							  if (window.__permataSkipSeq !== %d) return 'STALE';
+							  const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+							  const v = document.querySelector('video');
+							  let vid = '';
+							  try { const d = p && p.getVideoData && p.getVideoData(); if (d && d.video_id) vid = d.video_id; } catch (e) {}
+							  if (!vid) { try { vid = new URL(location.href).searchParams.get('v') || location.pathname; } catch (e) { vid = ''; } }
+							  const snap = vid + '|' + (v && v.currentSrc ? v.currentSrc : '');
+							  return (snap && snap !== window.__permataSkipBeforeSnap) ? 'CHANGED' : 'UNCHANGED';
+							})();
+							""".formatted(seq), vr -> {
 						if (!isAttachedToWindow() || seq != skipSeq.get()) return;
-						postDelayed(() -> {
-							if (!isAttachedToWindow() || seq != skipSeq.get()) return;
-							evaluateJavascript("""
-									(function() {
-									  const buttons = document.querySelectorAll('button.player-middle-controls-prev-next-button');
-									  const idx = %d;
-									  if (buttons.length > idx && !buttons[idx].disabled) { buttons[idx].click(); return true; }
-									  return false;
-									})();
-									""".formatted(next ? 1 : 0), exitRes -> {
-								if (!isAttachedToWindow() || seq != skipSeq.get()) return;
-								if (!"true".equals(exitRes)) restorePlayingStateIfStillSkipping();
-								else scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
-							});
-						}, 450L);
+						if ("UNCHANGED".equals(unquoteJs(vr))) {
+							forceUpNextRecovery(seq);
+						} else {
+							scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
+						}
 					});
+				};
+				pendingSkipVerifyRunnable = verifyDom;
+				postDelayed(verifyDom, SKIP_VERIFY_DELAY_MS);
+				return;
+			}
+
+			if ("NONE".equals(fRes)) {
+				if (next) {
+					forceUpNextRecovery(seq);
 					return;
 				}
 				restorePlayingStateIfStillSkipping();
@@ -895,7 +1118,7 @@ public class YoutubeWebView extends PermataWebView {
 				  clearPermataQ();
 				  var TARGET = %s;
 				  var QUALITY_ORDER = ['highres', 'hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
-				  var state = window.__permataQ = { player: null, handler: null, timeout: null, attempts: 0, lastLogKey: '' };
+				  var state = window.__permataQ = { player: null, handler: null, timeout: null, attempts: 0 };
 
 				  function getPlayer() {
 				    return document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
@@ -974,8 +1197,8 @@ public class YoutubeWebView extends PermataWebView {
 				    var vid = '';
 				    try { var d = p.getVideoData && p.getVideoData(); vid = (d && d.video_id) || ''; } catch (e) {}
 				    var logKey = vid + '|' + TARGET + '|' + chosen;
-				    if (state.lastLogKey !== logKey) {
-				      state.lastLogKey = logKey;
+				    if (window.__permataLastQualityLogKey !== logKey) {
+				      window.__permataLastQualityLogKey = logKey;
 				      if (typeof window.__permataYtLog === 'function') {
 				        window.__permataYtLog('[YT][QUALITY] Preferred=' + TARGET + ' -> applied=' + chosen + ' (avail=' + levels.join(',') + ')');
 				      }
@@ -1112,8 +1335,17 @@ public class YoutubeWebView extends PermataWebView {
 				      scale: 'contain',
 				      observedEl: null,
 				      resizeObs: null,
+				      rafId: 0,
 				      lastRule: ''
 				    };
+
+				    function scheduleApply() {
+				      if (document.hidden || state.rafId) return;
+				      state.rafId = requestAnimationFrame(function() {
+				        state.rafId = 0;
+				        applyNow();
+				      });
+				    }
 
 				    function parseRatio(code) {
 				      if (code === '16:9') return 16 / 9;
@@ -1143,7 +1375,7 @@ public class YoutubeWebView extends PermataWebView {
 				        try { state.resizeObs.disconnect(); } catch (e) {}
 				      }
 				      state.observedEl = el;
-				      state.resizeObs = new ResizeObserver(function() { applyNow(); });
+				      state.resizeObs = new ResizeObserver(scheduleApply);
 				      try { state.resizeObs.observe(el); } catch (e) {}
 				    }
 
@@ -1227,7 +1459,7 @@ public class YoutubeWebView extends PermataWebView {
 
 				    document.addEventListener('fullscreenchange', function() { setTimeout(applyNow, 60); });
 				    document.addEventListener('yt-navigate-finish', function() { setTimeout(applyNow, 80); });
-				    window.addEventListener('resize', function() { applyNow(); }, { passive: true });
+				    window.addEventListener('resize', scheduleApply, { passive: true });
 
 				    window.PermataYtDisplay = {
 				      configure: function(r, s) {
