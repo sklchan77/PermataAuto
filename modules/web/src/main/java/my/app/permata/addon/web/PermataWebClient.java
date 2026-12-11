@@ -206,6 +206,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 "  " +
                 "  function scanVideos() { " +
                 "    scanTimer = null; " +
+                "    if (document.hidden) return; " +
                 "    var vids = document.getElementsByTagName('video'); " +
                 "    for (var i = 0; i < vids.length; i++) { " +
                 "      var v = vids[i]; " +
@@ -216,16 +217,18 @@ public class PermataWebClient extends WebViewClientCompat {
                 "    } " +
                 "  } " +
                 "  function scheduleScan() { " +
-                "    if (!scanTimer) scanTimer = setTimeout(scanVideos, 250); " +
+                "    if (!scanTimer && !document.hidden) scanTimer = setTimeout(scanVideos, 350); " +
                 "  } " +
                 "  scanVideos(); " +
+                "  document.addEventListener('visibilitychange', function() { if (!document.hidden) scheduleScan(); }); " +
                 "  var mutObserver = new MutationObserver(function(mutations) { " +
-                "    if (scanTimer) return; " +
+                "    if (scanTimer || document.hidden) return; " +
                 "    for (var i = 0; i < mutations.length; i++) { " +
                 "      var added = mutations[i].addedNodes; " +
                 "      if (added && added.length > 0) { " +
                 "        for (var j = 0; j < added.length; j++) { " +
-                "          if (added[j].nodeType === 1) { " +
+                "          var n = added[j]; " +
+                "          if (n.nodeType === 1 && (n.tagName === 'VIDEO' || n.childElementCount > 0)) { " +
                 "            scheduleScan(); " +
                 "            return; " +
                 "          } " +
