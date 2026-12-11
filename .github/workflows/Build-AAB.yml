@@ -17,6 +17,8 @@ jobs:
   build:
     name: Build Permata Auto AAB
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -112,15 +114,28 @@ jobs:
           ARGS=(--build-cache)
           [ -z "$APP_NAME" ] || ARGS+=("-PAPP_NAME=$APP_NAME")
           [ -z "$APP_ID_SFX" ] || ARGS+=("-PAPP_ID_SFX=$APP_ID_SFX")
-          
-          ./gradlew permata:bundleAutoRelease "${ARGS[@]}"
-          
-          mv $out/*.aab dist/
 
-      - name: Upload App Bundle
-        uses: actions/upload-artifact@v4
+          ./gradlew permata:bundleAutoRelease "${ARGS[@]}"
+
+          aab_files=("$out"/*.aab)
+          if [ "${#aab_files[@]}" -eq 1 ]; then
+            mv "${aab_files[0]}" "dist/permata-auto-${APP_VERSION}${ARTIFACT_SFX}-release.aab"
+          else
+            mv "$out"/*.aab dist/
+          fi
+
+      - name: Upload App Bundle (Draft Release)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: softprops/action-gh-release@v2
         with:
-          name: permata-auto-${{ env.APP_VERSION }}${{ env.ARTIFACT_SFX }}-release
-          path: dist/*.aab
-          retention-days: 30
-          if-no-files-found: error
+          tag_name: aab-${{ env.APP_VERSION }}-run-${{ github.run_number }}-${{ github.run_attempt }}
+          name: Permata Auto AAB ${{ env.APP_VERSION }}${{ env.ARTIFACT_SFX }} (#${{ github.run_number }})
+          body: |
+            Automated AAB build from `${{ github.head_ref || github.ref_name }}` (`${{ github.sha }}`).
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          draft: true
+          prerelease: true
+          fail_on_unmatched_files: true
+          files: dist/*.aab
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
