@@ -132,11 +132,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		}
 
 		if (BuildConfig.AUTO && web.getAddon().skipAd()) {
-			web.loadUrl("javascript:\n" +
-					"if (document.querySelectorAll('.ad-showing').length > 0) {\n" +
-					"  var video = document.querySelector('video');\n" +
-					"  if (video != null) video.currentTime = video.duration;\n" +
-					"}");
+			web.triggerAdSkipCheck();
 		}
 
 		String safeUrl = (url == null) ? "" : url;
