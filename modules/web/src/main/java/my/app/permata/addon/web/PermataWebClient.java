@@ -146,11 +146,6 @@ public class PermataWebClient extends WebViewClientCompat {
         String js = """
             (function() {
               try {
-                if (!window.__permataFrame) {
-                  window.__permataFrame = document.createElement('iframe');
-                  window.__permataFrame.style.display = 'none';
-                  if (document.body) document.body.appendChild(window.__permataFrame);
-                }
                 if (navigator.mediaSession) {
                   navigator.mediaSession.setActionHandler('nexttrack', function() {
                     if (window.__permataFrame) window.__permataFrame.src = 'permata://scroll/next';
@@ -161,21 +156,9 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               } catch(e) {}
 
-              if (window.__permataMediaEngineV2) {
-                if (window.__permataMediaEngineV2.rescan) window.__permataMediaEngineV2.rescan();
+              if (window.__permataMediaEngineV3) {
+                window.__permataMediaEngineV3.ensureAttached();
                 return;
-              }
-
-              // 1. GPU Compositor Fast-Path & Ultra-Smooth Overlay CSS
-              if (!document.getElementById('permata-video-smooth-css')) {
-                var st = document.createElement('style');
-                st.id = 'permata-video-smooth-css';
-                st.textContent =
-                  'video { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; will-change: transform; contain: layout style paint; }' +
-                  'html.permata-video-playing * { scroll-behavior: auto !important; }' +
-                  'html.permata-video-playing *:not(video) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
-                  'html.permata-ultra-smooth *:not(video) { box-shadow: none !important; text-shadow: none !important; transition-duration: 0.05s !important; }';
-                (document.head || document.documentElement).appendChild(st);
               }
 
               var bridge = window.AndroidMediaBridge || null;
@@ -192,40 +175,43 @@ public class PermataWebClient extends WebViewClientCompat {
               var scanTimer = null;
               var qualityTimer = null;
               var rateResetTimer = null;
+              var startupSyncTimer = null;
+              var mutObserverAttached = false;
+
               var lastMacroSyncMs = 0;
               var lastDroppedCount = 0;
               var lastTotalCount = 0;
               var stallSinceMs = 0;
-              var lastMediaTime = -1;
-              var lastWallMs = 0;
-              var driftStreak = 0;
-              var frozenFrameStreak = 0;
+              var lastCheckWallMs = 0;
               var lastPresentedFrames = -1;
+              var lastCheckedMediaTime = -1;
+              var skewStreak = 0;
+              var frozenFrameStreak = 0;
               var rvfcHandle = 0;
-              var ultraSmoothActive = false;
 
-              function setSmoothClasses(playing, ultra) {
-                var root = document.documentElement;
-                if (!root) return;
-                if (playing) root.classList.add('permata-video-playing');
-                else root.classList.remove('permata-video-playing');
-                if (ultra) root.classList.add('permata-ultra-smooth');
-                else root.classList.remove('permata-ultra-smooth');
-              }
-
-              function logSync(action, driftMs, dropped) {
+              function ensureFrame() {
                 try {
-                  if (bridge && bridge.onAvSyncEvent) {
-                    bridge.onAvSyncEvent(action, Math.round(driftMs || 0), Math.round(dropped || 0));
+                  if (!window.__permataFrame && document.body) {
+                    window.__permataFrame = document.createElement('iframe');
+                    window.__permataFrame.style.display = 'none';
+                    document.body.appendChild(window.__permataFrame);
                   }
                 } catch(e) {}
               }
 
-              function enforceSingleProducer(keepVideo) {
+              function logSync(action, skewMs, dropped) {
+                try {
+                  if (bridge && bridge.onAvSyncEvent) {
+                    bridge.onAvSyncEvent(action, Math.round(skewMs || 0), Math.round(dropped || 0));
+                  }
+                } catch(e) {}
+              }
+
+              function enforceSingleProducer(keepMedia) {
                 var all = document.querySelectorAll('video, audio');
                 for (var i = 0; i < all.length; i++) {
                   var m = all[i];
-                  if (m !== keepVideo) {
+                  if (m !== keepMedia) {
                     try {
                       if (!m.paused) m.pause();
                       if (m.tagName === 'VIDEO' && !m.muted) m.muted = true;
@@ -234,16 +220,36 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }
 
-              function applyElasticRateSync(v, driftMs) {
+              function isLiveStream(v) {
+                try {
+                  return (!isFinite(v.duration) || v.duration === Infinity);
+                } catch(e) { return false; }
+              }
+
+              function hasBufferedAhead(v, minSec) {
+                try {
+                  if (!v.buffered || v.buffered.length === 0) return false;
+                  var ct = v.currentTime;
+                  for (var i = 0; i < v.buffered.length; i++) {
+                    if (v.buffered.start(i) <= ct + 0.1 && v.buffered.end(i) >= ct + minSec) {
+                      return true;
+                    }
+                  }
+                } catch(e) {}
+                return false;
+              }
+
+              function applyElasticRateSync(v, skewMs) {
                 if (!v || v.paused || Math.abs(v.playbackRate - 1.0) > 0.04) return;
                 if (rateResetTimer) clearTimeout(rateResetTimer);
-                // Positive driftMs => video behind wall/audio clock => nudge slightly faster (1.025x)
-                // Negative driftMs => video ahead => nudge slightly slower (0.975x)
-                var rate = (driftMs > 0) ? 1.025 : 0.975;
-                var holdMs = Math.max(350, Math.min(750, Math.abs(driftMs) * 4));
+                // skewMs = (audioClock currentTime - videoFrame mediaTime) * 1000
+                // Positive skewMs => audio ahead / video lagging => briefly slow audio clock (0.965x) so video catches up
+                // Negative skewMs => video ahead / audio lagging => briefly speed audio clock (1.035x)
+                var rate = (skewMs > 0) ? 0.965 : 1.035;
+                var holdMs = Math.max(350, Math.min(800, Math.abs(skewMs) * 4));
                 try {
                   v.playbackRate = rate;
-                  logSync('elastic_rate_' + rate, driftMs, 0);
+                  logSync('elastic_' + rate, skewMs, 0);
                   rateResetTimer = setTimeout(function() {
                     rateResetTimer = null;
                     try {
@@ -253,40 +259,61 @@ public class PermataWebClient extends WebViewClientCompat {
                 } catch(e) {}
               }
 
-              function applyMacroSyncSnap(v, reason, driftMs) {
+              function applyPipelineFlushSync(v, reason, skewMs) {
                 var now = Date.now();
-                if (!v || v.paused || v.readyState < 2 || (now - lastMacroSyncMs) < 4500) return;
+                if (!v || v.paused || v.readyState < 3 || (now - lastMacroSyncMs) < 4000) return;
                 lastMacroSyncMs = now;
                 try {
                   if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
                   if (Math.abs(v.playbackRate - 1.0) <= 0.04) v.playbackRate = 1.0;
-                  var isLive = (!isFinite(v.duration) || v.duration === Infinity);
-                  if (isLive && v.seekable && v.seekable.length > 0) {
-                    var edge = v.seekable.end(v.seekable.length - 1);
-                    if (isFinite(edge) && (edge - v.currentTime) > 1.2) {
-                      v.currentTime = Math.max(0, edge - 0.6);
-                      logSync(reason + '_live_edge', driftMs, 0);
-                      return;
+                  if (isLiveStream(v)) {
+                    if (v.seekable && v.seekable.length > 0) {
+                      var edge = v.seekable.end(v.seekable.length - 1);
+                      if (isFinite(edge) && (edge - v.currentTime) > 1.2) {
+                        v.currentTime = Math.max(0, edge - 0.5);
+                        logSync(reason + '_live', skewMs, 0);
+                      }
                     }
+                    return;
                   }
-                  if (v.buffered && v.buffered.length > 0) {
-                    var ct = v.currentTime;
-                    var endBuf = v.buffered.end(v.buffered.length - 1);
-                    if (endBuf > ct + 0.15) {
-                      v.currentTime = ct + 0.04;
-                      logSync(reason + '_snap', driftMs, 0);
-                    }
+                  if (hasBufferedAhead(v, 0.20)) {
+                    // Small forward seek flushes Chromium AudioRenderer & VideoRenderer onto exact same PTS
+                    v.currentTime = v.currentTime + 0.02;
+                    logSync(reason + '_flush', skewMs, 0);
                   }
                 } catch(e) {}
               }
 
+              function scheduleStartupPipelineSync(v) {
+                if (startupSyncTimer) clearTimeout(startupSyncTimer);
+                if (!v || v.tagName !== 'VIDEO') return;
+                var srcKey = (v.currentSrc || v.src || '') + '#' + Math.floor(v.duration || 0);
+                if (v.__permataSyncedSrc === srcKey) return;
+                startupSyncTimer = setTimeout(function() {
+                  startupSyncTimer = null;
+                  if (v !== activeVideo || v.paused || document.hidden) return;
+                  if (v.readyState < 3 || v.currentTime < 0.08) return;
+                  if (v.__permataSyncedSrc === srcKey) return;
+                  v.__permataSyncedSrc = srcKey;
+                  // On Android Auto, Chromium often starts decoding video frames before the AA audio route
+                  // stabilizes; one clean 20ms pipeline flush locks AudioTrack & MediaCodec to the same PTS.
+                  if (isCar && !isLiveStream(v) && hasBufferedAhead(v, 0.25)) {
+                    try {
+                      v.currentTime = v.currentTime + 0.02;
+                      lastMacroSyncMs = Date.now();
+                      logSync('startup_flush', routeLatencyMs, 0);
+                    } catch(e) {}
+                  }
+                }, 260);
+              }
+
               function resetVideoTelemetry(v) {
-                lastMediaTime = -1;
-                lastWallMs = 0;
-                driftStreak = 0;
+                lastCheckWallMs = 0;
+                lastPresentedFrames = -1;
+                lastCheckedMediaTime = -1;
+                skewStreak = 0;
                 frozenFrameStreak = 0;
                 stallSinceMs = 0;
-                lastPresentedFrames = -1;
                 lastDroppedCount = 0;
                 lastTotalCount = 0;
                 if (v && v.getVideoPlaybackQuality) {
@@ -298,63 +325,59 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }
 
+              function stopFrameClockMonitor(v) {
+                if (rvfcHandle && v && typeof v.cancelVideoFrameCallback === 'function') {
+                  try { v.cancelVideoFrameCallback(rvfcHandle); } catch(e) {}
+                }
+                rvfcHandle = 0;
+              }
+
               function armFrameClockMonitor(v) {
                 if (!v || v !== activeVideo || v.paused || document.hidden) return;
-                if (typeof v.requestVideoFrameCallback === 'function') {
-                  if (rvfcHandle) {
-                    try { v.cancelVideoFrameCallback(rvfcHandle); } catch(e) {}
-                    rvfcHandle = 0;
-                  }
-                  var onFrame = function(nowMs, meta) {
-                    rvfcHandle = 0;
-                    if (v !== activeVideo || v.paused || document.hidden) return;
-                    if (meta && typeof meta.mediaTime === 'number') {
-                      if (lastWallMs > 0 && lastMediaTime >= 0 && v.readyState >= 3 && Math.abs(v.playbackRate - 1.0) <= 0.04) {
-                        var wallDt = nowMs - lastWallMs;
-                        if (wallDt >= 480) {
-                          var mediaDt = (meta.mediaTime - lastMediaTime) * 1000.0;
-                          var driftMs = wallDt - mediaDt;
-                          var presented = meta.presentedFrames || 0;
-                          if (presented === lastPresentedFrames && mediaDt > 300) {
-                            frozenFrameStreak++;
-                          } else {
-                            frozenFrameStreak = 0;
-                          }
-                          lastPresentedFrames = presented;
-                          lastWallMs = nowMs;
-                          lastMediaTime = meta.mediaTime;
-
-                          // Ignore large jumps (manual seeks / ad cuts / loop restarts)
-                          if (Math.abs(driftMs) < 1200) {
-                            var microThresh = isCar ? 55 : 45;
-                            if (Math.abs(driftMs) >= 230 || frozenFrameStreak >= 2) {
-                              driftStreak++;
-                              if (driftStreak >= 2 || frozenFrameStreak >= 2) {
-                                driftStreak = 0;
-                                frozenFrameStreak = 0;
-                                applyMacroSyncSnap(v, 'av_macro', driftMs);
-                              }
-                            } else if (Math.abs(driftMs) >= microThresh && Math.abs(driftMs) < 230) {
-                              driftStreak++;
-                              if (driftStreak >= 2) {
-                                driftStreak = 0;
-                                applyElasticRateSync(v, driftMs);
-                              }
-                            } else {
-                              driftStreak = 0;
-                            }
-                          }
-                        }
+                if (typeof v.requestVideoFrameCallback !== 'function') return;
+                stopFrameClockMonitor(v);
+                var onFrame = function(nowMs, meta) {
+                  rvfcHandle = 0;
+                  if (v !== activeVideo || v.paused || document.hidden) return;
+                  if (meta && typeof meta.mediaTime === 'number') {
+                    if (lastCheckWallMs === 0 || (nowMs - lastCheckWallMs) >= 500) {
+                      var wallDt = lastCheckWallMs > 0 ? (nowMs - lastCheckWallMs) : 0;
+                      lastCheckWallMs = nowMs;
+                      var presented = meta.presentedFrames || 0;
+                      // True Audio-to-Video skew: v.currentTime (Audio clock) minus meta.mediaTime (Presented Video PTS)
+                      var skewMs = (v.currentTime - meta.mediaTime) * 1000.0;
+                      var mediaAdvanced = (lastCheckedMediaTime >= 0) ? ((v.currentTime - lastCheckedMediaTime) * 1000.0) : 0;
+                      if (wallDt >= 480 && mediaAdvanced > 250 && presented === lastPresentedFrames) {
+                        frozenFrameStreak++;
                       } else {
-                        lastWallMs = nowMs;
-                        lastMediaTime = meta.mediaTime;
-                        lastPresentedFrames = meta.presentedFrames || 0;
+                        frozenFrameStreak = 0;
+                      }
+                      lastPresentedFrames = presented;
+                      lastCheckedMediaTime = v.currentTime;
+
+                      if (v.readyState >= 3 && Math.abs(v.playbackRate - 1.0) <= 0.04 && Math.abs(skewMs) < 2500) {
+                        if (Math.abs(skewMs) >= 180 || frozenFrameStreak >= 2) {
+                          skewStreak++;
+                          if (skewStreak >= 2 || frozenFrameStreak >= 2) {
+                            skewStreak = 0;
+                            frozenFrameStreak = 0;
+                            applyPipelineFlushSync(v, 'av_skew', skewMs);
+                          }
+                        } else if (Math.abs(skewMs) >= 55) {
+                          skewStreak++;
+                          if (skewStreak >= 2) {
+                            skewStreak = 0;
+                            applyElasticRateSync(v, skewMs);
+                          }
+                        } else {
+                          skewStreak = 0;
+                        }
                       }
                     }
-                    rvfcHandle = v.requestVideoFrameCallback(onFrame);
-                  };
+                  }
                   rvfcHandle = v.requestVideoFrameCallback(onFrame);
-                }
+                };
+                rvfcHandle = v.requestVideoFrameCallback(onFrame);
               }
 
               function startQualityMonitor() {
@@ -366,26 +389,15 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   var v = activeVideo;
                   var now = Date.now();
-                  try {
-                    if (bridge && bridge.isThermalOrJankConstrained && bridge.isThermalOrJankConstrained()) {
-                      if (!ultraSmoothActive) {
-                        ultraSmoothActive = true;
-                        setSmoothClasses(true, true);
-                      }
-                    }
-                  } catch(e) {}
-
-                  // Detect stalled playback when buffer already exists ahead
                   if (v.readyState < 3) {
                     if (!stallSinceMs) stallSinceMs = now;
-                    else if ((now - stallSinceMs) >= 1800) {
+                    else if ((now - stallSinceMs) >= 2000) {
                       stallSinceMs = 0;
-                      applyMacroSyncSnap(v, 'stall_recover', 0);
+                      applyPipelineFlushSync(v, 'stall_recover', 0);
                     }
                   } else {
                     stallSinceMs = 0;
                   }
-
                   if (v.getVideoPlaybackQuality) {
                     try {
                       var q = v.getVideoPlaybackQuality();
@@ -393,12 +405,8 @@ public class PermataWebClient extends WebViewClientCompat {
                       var dTotal = (q.totalVideoFrames || 0) - lastTotalCount;
                       lastDroppedCount = q.droppedVideoFrames || 0;
                       lastTotalCount = q.totalVideoFrames || 0;
-                      if (dTotal >= 30 && dDrop >= 10 && (dDrop / dTotal) >= 0.18) {
-                        if (!ultraSmoothActive) {
-                          ultraSmoothActive = true;
-                          setSmoothClasses(true, true);
-                          logSync('ultra_smooth_on', 0, dDrop);
-                        }
+                      if (dTotal >= 40 && dDrop >= 12 && (dDrop / dTotal) >= 0.25) {
+                        logSync('high_drop', 0, dDrop);
                       }
                     } catch(e) {}
                   }
@@ -408,19 +416,28 @@ public class PermataWebClient extends WebViewClientCompat {
               function stopQualityMonitor() {
                 if (qualityTimer) { clearInterval(qualityTimer); qualityTimer = null; }
                 if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
+                if (startupSyncTimer) { clearTimeout(startupSyncTimer); startupSyncTimer = null; }
               }
 
-              function onPlayHandler() {
-                var target = this;
-                if (target && target.tagName === 'VIDEO') {
-                  if (activeVideo !== target) {
+              function activateMedia(target, isPlayingEvent) {
+                if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
+                if (target.tagName === 'VIDEO') {
+                  var switched = (activeVideo !== target);
+                  if (switched) {
+                    if (activeVideo) stopFrameClockMonitor(activeVideo);
                     activeVideo = target;
                     resetVideoTelemetry(target);
                   }
                   enforceSingleProducer(target);
-                  setSmoothClasses(true, ultraSmoothActive);
-                  armFrameClockMonitor(target);
-                  startQualityMonitor();
+                  try {
+                    if (target.muted && !target.__permataUserMuted) target.muted = false;
+                    if (target.volume < 1.0) target.volume = 1.0;
+                  } catch(e) {}
+                  if (isPlayingEvent) {
+                    scheduleStartupPipelineSync(target);
+                    armFrameClockMonitor(target);
+                    startQualityMonitor();
+                  }
                   try { if (bridge && bridge.onVideoSmoothState) bridge.onVideoSmoothState(true); } catch(e) {}
                 }
                 if (playDebounce) clearTimeout(playDebounce);
@@ -429,85 +446,86 @@ public class PermataWebClient extends WebViewClientCompat {
                 }, 120);
               }
 
-              function onWaitingHandler() {
-                var target = this;
-                if (target === activeVideo) {
-                  stallSinceMs = Date.now();
-                }
-              }
+              // Document-level capture listeners: catches 100% of videos instantaneously (even Douyin/TikTok
+              // React/xgplayer dynamic mounts) without waiting for MutationObserver or document.body!
+              document.addEventListener('play', function(e) {
+                activateMedia(e.target, false);
+              }, true);
 
-              function onSeekedHandler() {
-                var target = this;
-                if (target === activeVideo) {
-                  lastWallMs = 0;
-                  lastMediaTime = -1;
-                  driftStreak = 0;
+              document.addEventListener('playing', function(e) {
+                activateMedia(e.target, true);
+              }, true);
+
+              document.addEventListener('waiting', function(e) {
+                if (e.target === activeVideo) stallSinceMs = Date.now();
+              }, true);
+
+              document.addEventListener('stalled', function(e) {
+                if (e.target === activeVideo) stallSinceMs = Date.now();
+              }, true);
+
+              document.addEventListener('seeked', function(e) {
+                if (e.target === activeVideo) {
+                  lastCheckWallMs = 0;
+                  lastCheckedMediaTime = -1;
+                  skewStreak = 0;
                   frozenFrameStreak = 0;
                 }
-              }
+              }, true);
 
-              function onPauseHandler() {
-                var target = this;
+              document.addEventListener('pause', function(e) {
+                var target = e.target;
+                if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
                 if (pauseDebounce) clearTimeout(pauseDebounce);
                 pauseDebounce = setTimeout(function() {
                   if (target === activeVideo && target.paused) {
-                    setSmoothClasses(false, false);
+                    stopFrameClockMonitor(target);
                     stopQualityMonitor();
                     try { if (bridge && bridge.onVideoSmoothState) bridge.onVideoSmoothState(false); } catch(e) {}
                     if (bridge && bridge.onMediaPause) bridge.onMediaPause();
                   }
-                }, 150);
-              }
+                }, 160);
+              }, true);
 
-              function attachVideoListeners(v) {
-                if (v.__permataListenersBound) return;
-                v.__permataListenersBound = true;
-                v.addEventListener('play', onPlayHandler);
-                v.addEventListener('playing', onPlayHandler);
-                v.addEventListener('pause', onPauseHandler);
-                v.addEventListener('ended', onPauseHandler);
-                v.addEventListener('waiting', onWaitingHandler);
-                v.addEventListener('stalled', onWaitingHandler);
-                v.addEventListener('seeked', onSeekedHandler);
-              }
+              document.addEventListener('ended', function(e) {
+                if (e.target === activeVideo) {
+                  stopFrameClockMonitor(activeVideo);
+                  stopQualityMonitor();
+                  try { if (bridge && bridge.onVideoSmoothState) bridge.onVideoSmoothState(false); } catch(e) {}
+                }
+              }, true);
 
+              // Viewport IntersectionObserver: auto-play visible swipe clip & pause off-screen decoders
+              // (never clears preload so Douyin's circular pool stays instant)
               var intObserver = new IntersectionObserver(function(entries) {
-                var vh = window.innerHeight || 900;
                 for (var i = 0; i < entries.length; i++) {
                   var entry = entries[i];
                   var v = entry.target;
-                  var isValidIntersect = (entry.isIntersecting && entry.intersectionRatio > 0.5);
-                  if (isValidIntersect) {
-                    var isNewMedia = (activeVideo !== v);
-                    activeVideo = v;
-                    attachVideoListeners(v);
-                    if (isNewMedia) {
+                  var isValid = (entry.isIntersecting && entry.intersectionRatio > 0.5);
+                  if (isValid) {
+                    if (activeVideo !== v) {
+                      if (activeVideo) stopFrameClockMonitor(activeVideo);
+                      activeVideo = v;
                       enforceSingleProducer(v);
                       resetVideoTelemetry(v);
                       try {
                         if (v.muted && !v.__permataUserMuted) v.muted = false;
                         if (v.volume < 1.0) v.volume = 1.0;
-                        if (v.preload === 'none') v.preload = 'auto';
                       } catch(e) {}
                       if (v.paused) {
                         var p = v.play();
                         if (p && p.catch) p.catch(function(){});
                       } else {
-                        onPlayHandler.call(v);
+                        activateMedia(v, true);
                       }
                     }
                   } else if (!entry.isIntersecting) {
-                    // Single-Hardware-Decoder Guard: pause off-screen feed clips immediately
                     try {
                       if (!v.paused) v.pause();
-                      var rect = v.getBoundingClientRect();
-                      if (Math.abs(rect.top) > vh * 1.8) {
-                        v.preload = 'none';
-                      }
                     } catch(e) {}
                     if (activeVideo === v) {
+                      stopFrameClockMonitor(v);
                       activeVideo = null;
-                      setSmoothClasses(false, false);
                       stopQualityMonitor();
                       try { if (bridge && bridge.onVideoSmoothState) bridge.onVideoSmoothState(false); } catch(e) {}
                     }
@@ -518,35 +536,23 @@ public class PermataWebClient extends WebViewClientCompat {
               function scanVideos() {
                 scanTimer = null;
                 if (document.hidden) return;
+                ensureFrame();
                 var vids = document.getElementsByTagName('video');
                 for (var i = 0; i < vids.length; i++) {
                   var v = vids[i];
                   if (!v.__permataObserved) {
                     v.__permataObserved = true;
-                    attachVideoListeners(v);
                     intObserver.observe(v);
+                    if (!v.paused && v.readyState >= 2) {
+                      activateMedia(v, true);
+                    }
                   }
                 }
               }
 
               function scheduleScan() {
-                if (!scanTimer && !document.hidden) scanTimer = setTimeout(scanVideos, 320);
+                if (!scanTimer && !document.hidden) scanTimer = setTimeout(scanVideos, 280);
               }
-
-              scanVideos();
-              document.addEventListener('visibilitychange', function() {
-                if (document.hidden) {
-                  stopQualityMonitor();
-                  setSmoothClasses(false, false);
-                } else {
-                  scheduleScan();
-                  if (activeVideo && !activeVideo.paused) {
-                    setSmoothClasses(true, ultraSmoothActive);
-                    armFrameClockMonitor(activeVideo);
-                    startQualityMonitor();
-                  }
-                }
-              });
 
               var mutObserver = new MutationObserver(function(mutations) {
                 if (scanTimer || document.hidden) return;
@@ -563,9 +569,35 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                 }
               });
-              if (document.body) mutObserver.observe(document.body, { childList: true, subtree: true });
 
-              window.__permataMediaEngineV2 = { rescan: scheduleScan };
+              function ensureAttached() {
+                ensureFrame();
+                if (!mutObserverAttached && document.body) {
+                  mutObserverAttached = true;
+                  mutObserver.observe(document.body, { childList: true, subtree: true });
+                }
+                scheduleScan();
+              }
+
+              if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', ensureAttached, { once: true });
+              }
+              ensureAttached();
+
+              document.addEventListener('visibilitychange', function() {
+                if (document.hidden) {
+                  if (activeVideo) stopFrameClockMonitor(activeVideo);
+                  stopQualityMonitor();
+                } else {
+                  ensureAttached();
+                  if (activeVideo && !activeVideo.paused) {
+                    armFrameClockMonitor(activeVideo);
+                    startQualityMonitor();
+                  }
+                }
+              });
+
+              window.__permataMediaEngineV3 = { ensureAttached: ensureAttached };
             })();
             """;
         view.evaluateJavascript(js, null);
