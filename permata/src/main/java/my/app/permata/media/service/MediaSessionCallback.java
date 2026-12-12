@@ -331,6 +331,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		queryCarConnection();
 	}
 
+	void onUiClientAttached() {
+		service.onUiClientAttached();
+	}
+
 	void cancelPendingPrepare() {
 		startupPrepareAborted = true;
 		startupPrepareTask.cancel();
@@ -751,6 +755,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onPlay() {
+		service.onUiClientAttached();
 		resetStreamRetryState();
 		cancelPendingPrepare();
 		playOnAudioFocus = false;
@@ -830,6 +835,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onPlayFromMediaId(String mediaId, Bundle extras) {
+		service.onUiClientAttached();
 		resetStreamRetryState();
 		cancelPendingPrepare();
 		playOnAudioFocus = false;
@@ -1642,6 +1648,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	private void playItemInternal(PlayableItem i, long pos, boolean isAutoRetry) {
+		service.onUiClientAttached();
 		if (!isAutoRetry) resetStreamRetryState();
 		else cancelPendingStreamRetry();
 		cancelPendingPrepare();
