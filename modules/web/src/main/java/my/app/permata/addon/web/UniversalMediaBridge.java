@@ -2,6 +2,9 @@ package my.app.permata.addon.web;
 
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -16,12 +19,14 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import my.app.permata.PermataApplication;
 import my.app.permata.media.service.PermataMediaService;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.utils.log.Log;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class UniversalMediaBridge {
     private static final String TAG = "UniversalMediaBridge";
+    private static final long METRIC_LOG_COOLDOWN_MS = 3_000L;
 
     private static final String PAUSE_HIDDEN_MEDIA_JS =
             "(function() { " +
@@ -37,6 +42,7 @@ public class UniversalMediaBridge {
     private final Handler mainHandler;
 
     private final AtomicLong lastBridgePlayTime = new AtomicLong(0L);
+    private final AtomicLong lastMetricLogTime = new AtomicLong(0L);
 
     private final Runnable handlePlayRunnable = this::handleMediaPlayOnMain;
     private final Runnable handlePauseRunnable = this::handleMediaPauseOnMain;
@@ -46,37 +52,6 @@ public class UniversalMediaBridge {
         this.contextRef = new WeakReference<>(context);
         this.webViewRef = new WeakReference<>(webView);
         this.mainHandler = new Handler(Looper.getMainLooper());
-
-        // Inject the 10ms micro-seek payload to fix audio latency/drift on car head units
-        injectAudioSyncScript(webView);
-    }
-
-    private void injectAudioSyncScript(WebView webView) {
-        if (webView == null || webView.getClass() != PermataWebView.class) return;
-
-        String microSeekPayload = "(function() {" +
-            "  if (window.__permataAudioSyncInjected) return;" +
-            "  window.__permataAudioSyncInjected = true;" +
-            "  document.addEventListener('playing', function(e) {" +
-            "      const media = e.target;" +
-            "      if (media && (media.tagName === 'VIDEO' || media.tagName === 'AUDIO')) {" +
-            "          setTimeout(() => {" +
-            "              if (!media.paused && media.readyState >= 2) {" +
-            "                  media.currentTime = media.currentTime + 0.01;" +
-            "                  console.log('[JavaBridge] Audio pipeline flushed and re-synced via 10ms micro-seek.');" +
-            "              }" +
-            "          }, 250);" +
-            "      }" +
-            "  }, true);" +
-            "})();";
-
-        mainHandler.post(() -> {
-            try {
-                webView.evaluateJavascript(microSeekPayload, null);
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to inject audio sync script.");
-            }
-        });
     }
 
     private boolean isActiveWebBrowserView(@Nullable WebView wv) {
@@ -110,10 +85,94 @@ public class UniversalMediaBridge {
         mainHandler.post(handlePauseRunnable);
     }
 
+    @JavascriptInterface
+    public boolean isCarSession() {
+        PermataApplication app = PermataApplication.get();
+        return (app != null && (app.isConnectedToAuto() || app.isMirroringMode()))
+                || CarSmartRenderEngine.get().isCarSessionActive();
+    }
+
+    @JavascriptInterface
+    public boolean isThermalOrJankConstrained() {
+        return CarSmartRenderEngine.get().isUltraSmoothRecommended();
+    }
+
+    /**
+     * Estimates active audio route output latency (ms) so the WebBrowser A/V Auto-Sync Engine
+     * adapts its tolerance and drift recovery cleanly across Android Auto, BT A2DP, USB, and Speaker.
+     */
+    @JavascriptInterface
+    public int getAudioRouteLatencyMs() {
+        Context ctx = contextRef.get();
+        if (ctx == null) return 80;
+        int baseMs = 45;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int hwBufMs = 20;
+                try {
+                    String sr = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE);
+                    String fb = am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER);
+                    if (sr != null && fb != null) {
+                        int rate = Integer.parseInt(sr);
+                        int frames = Integer.parseInt(fb);
+                        if (rate > 0 && frames > 0) {
+                            hwBufMs = Math.max(10, Math.min(80, (int) ((frames * 1000L * 2L) / rate)));
+                        }
+                    }
+                } catch (Exception ignored) {}
+
+                boolean hasBtA2dp = false;
+                boolean hasUsb = false;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    AudioDeviceInfo[] outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                    for (AudioDeviceInfo d : outs) {
+                        int t = d.getType();
+                        if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                            hasBtA2dp = true;
+                        } else if (t == AudioDeviceInfo.TYPE_USB_DEVICE || t == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                            hasUsb = true;
+                        }
+                    }
+                }
+                if (isCarSession()) {
+                    baseMs = hasBtA2dp ? 220 : 170;
+                } else if (hasBtA2dp) {
+                    baseMs = 200;
+                } else if (hasUsb) {
+                    baseMs = 60;
+                } else {
+                    baseMs = hwBufMs + 25;
+                }
+            }
+        } catch (Exception ignored) {}
+        return baseMs;
+    }
+
+    @JavascriptInterface
+    public void onVideoSmoothState(boolean activeVideoPlaying) {
+        mainHandler.post(() -> {
+            WebView wv = webViewRef.get();
+            boolean valid = activeVideoPlaying && isActiveWebBrowserView(wv);
+            CarSmartRenderEngine.get().setVideoPlaybackActive(valid, "web_video");
+        });
+    }
+
+    @JavascriptInterface
+    public void onAvSyncEvent(String action, int driftMs, int droppedFrames) {
+        long now = SystemClock.uptimeMillis();
+        long prev = lastMetricLogTime.get();
+        if ((now - prev) < METRIC_LOG_COOLDOWN_MS) return;
+        if (!lastMetricLogTime.compareAndSet(prev, now)) return;
+        Log.i("[WEB_AV_SYNC] action=" + action + ", driftMs=" + driftMs + ", dropped=" + droppedFrames
+                + ", car=" + isCarSession());
+    }
+
     private void handleMediaPlayOnMain() {
         WebView wv = webViewRef.get();
         if (!isActiveWebBrowserView(wv)) {
             mainHandler.removeCallbacks(focusReleaseRunnable);
+            CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
             if (wv != null && wv.isAttachedToWindow() && wv.getClass() == PermataWebView.class) {
                 try {
                     wv.evaluateJavascript(PAUSE_HIDDEN_MEDIA_JS, null);
@@ -121,6 +180,8 @@ public class UniversalMediaBridge {
             }
             return;
         }
+
+        CarSmartRenderEngine.get().setVideoPlaybackActive(true, "web_video");
 
         long now = SystemClock.uptimeMillis();
         if ((now - lastBridgePlayTime.get() < 2000L)
@@ -140,6 +201,7 @@ public class UniversalMediaBridge {
 
     private void handleMediaPauseOnMain() {
         WebView wv = webViewRef.get();
+        CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
         if (!isActiveWebBrowserView(wv)
                 || (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB)) {
             mainHandler.removeCallbacks(focusReleaseRunnable);
