@@ -43,6 +43,7 @@ import my.app.permata.BuildConfig;
 import my.app.permata.PermataApplication;
 import my.app.permata.addon.AddonManager;
 import my.app.permata.addon.web.yt.YoutubeFragment;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.activity.MainActivityListener;
 import my.app.permata.ui.activity.MainActivityPrefs;
@@ -330,13 +331,17 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (cWv == null) return;
 
 		showingCockpit = true;
+		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
+		CarSmartRenderEngine.get().setCockpitVisible(!isHidden() && isResumed());
 
 		if (bWv != null) {
 			pauseWebMediaAndExitFullScreen(bWv, false);
+			bWv.setWebRendererPriority(false);
 			bWv.onPause();
 			if (bWv.getVisibility() != View.GONE) bWv.setVisibility(View.GONE);
 		}
 
+		cWv.setWebRendererPriority(true);
 		resumeCockpitWebView(cWv);
 
 		StandbyBridge sb = this.cockpitBridge;
@@ -363,17 +368,23 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (bWv == null) return;
 
 		showingCockpit = false;
+		CarSmartRenderEngine.get().setCockpitVisible(false);
+		CarSmartRenderEngine.get().notifyUserInteraction("web_layer");
 
 		if (cockpitBridge != null) {
 			cockpitBridge.syncCockpitFullScreenToActivity(false);
 		}
-		if (cWv != null && cWv.getVisibility() != View.GONE) {
-			cWv.setVisibility(View.GONE);
+		if (cWv != null) {
+			cWv.setWebRendererPriority(false);
+			if (cWv.getVisibility() != View.GONE) {
+				cWv.setVisibility(View.GONE);
+			}
 		}
-		// Pause Cockpit JS/CSS loops first, then call per-WebView cWv.onPause() via callback
+		// Pause Cockpit JS/CSS loops first while keeping WebView warm
 		suspendCockpitWebView(false);
 
 		if (bWv.getVisibility() != View.VISIBLE) bWv.setVisibility(View.VISIBLE);
+		bWv.setWebRendererPriority(true);
 		bWv.onResume();
 		bWv.invalidate();
 		bWv.requestLayout();
@@ -589,16 +600,22 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (hidden) {
 			// Option #3: Keep CockpitTelemetryEngine running in background & cockpitWebView alive in RAM;
 			// flush active trip checkpoint and suspend Cockpit WebView cleanly.
+			CarSmartRenderEngine.get().setCockpitVisible(false);
+			CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
 			updateUrlBarHomeButton(false);
 			if (cockpitBridge != null) {
 				cockpitBridge.syncCockpitFullScreenToActivity(false);
 			}
-			if (cWv != null && cWv.getVisibility() != View.GONE) {
-				cWv.setVisibility(View.GONE);
+			if (cWv != null) {
+				cWv.setWebRendererPriority(false);
+				if (cWv.getVisibility() != View.GONE) {
+					cWv.setVisibility(View.GONE);
+				}
 			}
 			suspendCockpitWebView(true);
 			if (bWv != null) {
 				pauseWebMediaAndExitFullScreen(bWv, !showingCockpit);
+				bWv.setWebRendererPriority(false);
 				bWv.onPause();
 				if (bWv.getVisibility() != View.GONE) {
 					bWv.setVisibility(View.GONE);
@@ -612,14 +629,19 @@ public class WebBrowserFragment extends MainActivityFragment
 				showCockpitLayer();
 				return;
 			}
-			if (cWv != null && cWv.getVisibility() != View.GONE) {
-				cWv.setVisibility(View.GONE);
+			CarSmartRenderEngine.get().setCockpitVisible(false);
+			if (cWv != null) {
+				cWv.setWebRendererPriority(false);
+				if (cWv.getVisibility() != View.GONE) {
+					cWv.setVisibility(View.GONE);
+				}
 			}
 			suspendCockpitWebView(false);
 			if (bWv == null) return;
 			if (bWv.getVisibility() != View.VISIBLE) {
 				bWv.setVisibility(View.VISIBLE);
 			}
+			bWv.setWebRendererPriority(true);
 			bWv.onResume();
 			bWv.invalidate();
 			bWv.requestLayout();
