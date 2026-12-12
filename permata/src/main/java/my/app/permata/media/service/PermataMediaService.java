@@ -147,6 +147,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private volatile boolean audioFocusHeldByMirroredApp = false;
 	private volatile boolean isTeardownActive = false;
 	private volatile boolean isForYouBrowseSession = false;
+	private boolean sessionReleased = false;
 
 	private AudioManager.OnAudioFocusChangeListener focusChangeListener;
 	private AudioFocusRequest audioFocusRequestOreo;
@@ -459,67 +460,92 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 	}
 
+	void onUiClientAttached() {
+		isForYouBrowseSession = false;
+		if (isTeardownActive) {
+			Log.i(sessionTag() + "[LIFECYCLE] PermataMediaService revived for UI client | clearing teardown state");
+			isTeardownActive = false;
+		}
+		clearTeardownTimers();
+	}
+
 	// [ABSOLUTE ZERO] The Maximum Destructive Cleanup Protocol
 	private void executeNuclearTeardown() {
-		if (isTeardownActive) return;
-		isTeardownActive = true;
-		wasCarConnected = false;
-		anchorDesired = false;
-		resumeAnchorOnFocusGain = false;
-		audioFocusHeldByMirroredApp = false;
-		anchorGeneration.incrementAndGet();
-		lifecycleHandler.removeCallbacksAndMessages(null);
-		isHardwareDropCountdownActive = false;
-		Log.w(sessionTag() + "[LIFECYCLE] Nuclear Teardown Executing | " + connectionSnapshot());
+		executeNuclearTeardown(false);
+	}
 
-		// 1. Force restore physical phone attributes (Brightness, Orientation, Overlays)
-		try {
-			MirrorDisplay.close();
-		} catch (Exception ignored) {}
+	private void executeNuclearTeardown(boolean fromOnDestroy) {
+		if (!isTeardownActive) {
+			isTeardownActive = true;
+			wasCarConnected = false;
+			anchorDesired = false;
+			resumeAnchorOnFocusGain = false;
+			audioFocusHeldByMirroredApp = false;
+			anchorGeneration.incrementAndGet();
+			lifecycleHandler.removeCallbacksAndMessages(null);
+			isHardwareDropCountdownActive = false;
+			Log.w(sessionTag() + "[LIFECYCLE] Nuclear Teardown Executing | " + connectionSnapshot());
 
-		// 2. Stop any active media engine non-blockingly & release Audio hardware hooks
-		if (callback != null) {
+			// 1. Force restore physical phone attributes (Brightness, Orientation, Overlays)
 			try {
-				callback.stopImmediate();
+				MirrorDisplay.close();
 			} catch (Exception ignored) {}
-		}
-		stopSilentAudioAnchorInternal();
-		releaseAudioFocus();
 
-		// 3. Deactivate Media Session bindings (defer nulling to onDestroy to prevent bound NPEs)
-		if (session != null) {
+			// 2. Stop any active media engine non-blockingly & release Audio hardware hooks
+			if (callback != null) {
+				try {
+					callback.stopImmediate();
+				} catch (Exception ignored) {}
+			}
+			stopSilentAudioAnchorInternal();
+			releaseAudioFocus();
+
+			// 3. Deactivate MediaSession while Service may still be bound.
+			// NEVER call session.release() before onDestroy(): releasing a MediaSessionCompat while
+			// a client still holds a bound Service kills MediaControllerCompat callbacks permanently.
+			if (session != null && !sessionReleased) {
+				try {
+					session.setPlaybackState(new PlaybackStateCompat.Builder().setState(PlaybackStateCompat.STATE_NONE, 0, 0.0f).build());
+					session.setActive(false);
+				} catch (Exception ignored) {}
+			}
+
+			// 4. Kill auxiliary child services
 			try {
-				session.setPlaybackState(new PlaybackStateCompat.Builder().setState(PlaybackStateCompat.STATE_NONE, 0, 0.0f).build());
-				session.setActive(false);
+				stopService(new Intent(this, my.app.permata.auto.ProjectionService.class));
+				stopService(new Intent(this, my.app.permata.auto.XposedEventDispatcherService.class));
+			} catch (Exception ignored) {}
 
+			// 5. Purge Foreground State and Notifications
+			try {
+				stopForeground(true);
+			} catch (Exception ignored) {}
+			try {
+				NotificationManagerCompat.from(this).cancel(NOTIF_ID);
+			} catch (Exception ignored) {}
+
+			// 6. Release any stale preserved MainActivity bridge if Phone UI is already destroyed,
+			// so stopSelf() can reach onDestroy() cleanly instead of lingering bound in memory.
+			if (!fromOnDestroy) {
+				MainActivity.releasePreservedServiceBridgeIfInactive();
+				stopSelf();
+			}
+		}
+
+		if (fromOnDestroy && session != null && !sessionReleased) {
+			try {
 				// [SURGICAL FIX]: Ghost Session Bypass
 				// If the car is still physically connected, DO NOT release the session.
 				// This prevents the OS from routing steering wheel clicks into a black hole.
 				if (!isCarOrBluetoothActive()) {
 					session.release();
+					sessionReleased = true;
 				} else {
 					Log.w(sessionTag() + "[DECISION] Ghost Session Bypass | " + connectionSnapshot()
 							+ " -> action=KEEP_MEDIASESSION_ALIVE");
 				}
 			} catch (Exception ignored) {}
 		}
-
-		// 4. Kill auxiliary child services
-		try {
-			stopService(new Intent(this, my.app.permata.auto.ProjectionService.class));
-			stopService(new Intent(this, my.app.permata.auto.XposedEventDispatcherService.class));
-		} catch (Exception ignored) {}
-
-		// 5. Purge Foreground State and Notifications
-		try {
-			stopForeground(true);
-		} catch (Exception ignored) {}
-		try {
-			NotificationManagerCompat.from(this).cancel(NOTIF_ID);
-		} catch (Exception ignored) {}
-
-		// 6. Stop Self (Let the OS gracefully cache the process to keep Accessibility alive)
-		stopSelf();
 	}
 
 	@Override
@@ -544,7 +570,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			disconnectReceiver = null;
 		}
 
-		executeNuclearTeardown();
+		executeNuclearTeardown(true);
 		session = null;
 
 		if (intentReceiver != null) {
