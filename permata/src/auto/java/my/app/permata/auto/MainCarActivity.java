@@ -27,21 +27,16 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
 import android.os.LocaleList;
-import android.os.Looper;
 import android.os.OperationCanceledException;
 import android.os.SystemClock;
 import android.text.TextWatcher;
-import android.view.Choreographer;
 import android.view.ContextThemeWrapper;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
-import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.webkit.WebView;
 import android.widget.EditText;
@@ -59,13 +54,12 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.apps.auto.sdk.CarActivity;
 import com.google.android.apps.auto.sdk.CarUiController;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.Locale;
 
 import my.app.permata.PermataApplication;
 import my.app.permata.R;
 import my.app.permata.media.service.PermataMediaServiceConnection;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivity;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.activity.MainActivityPrefs;
@@ -96,125 +90,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	private CarEditText editText;
 	private TextWatcher textWatcher;
 
-	// CarActivity ViewRootImpl layout-stall watchdog & fallback DecorView layout pump
-	// Adaptive power-saving cadence: 0 ms reaction via O(1) PreDraw fast-path +
-	// exponential idle backoff (300ms -> 1000ms -> 3000ms) when UI tree stays clean.
-	private static final long WATCHDOG_ACTIVE_MS = 300L;
-	private static final long WATCHDOG_WARM_MS = 1000L;
-	private static final long WATCHDOG_IDLE_MS = 3000L;
-	private static final long PREDRAW_DEEP_SCAN_MIN_MS = 250L;
-	private static final int PUMP_IDLE_CLEAN_FRAMES = 6;
-	private final Handler layoutGuardHandler = new Handler(Looper.getMainLooper());
-	private boolean resumed = false;
-	private boolean viewRootLayoutStalled = false;
-	private boolean forcingLayout = false;
-	private boolean stallCheckScheduled = false;
-	private boolean layoutPumpScheduled = false;
-	private boolean loggedCurrentStall = false;
-	private boolean loggedPumpIdle = false;
-	private int stallConfirmFrames = 0;
-	private int pumpCleanFrames = 0;
-	private int watchdogCleanPolls = 0;
-	private long lastPreDrawDeepScanMs = 0L;
-	@Nullable private View hookedDecorView;
-	@Nullable private ViewTreeObserver.OnPreDrawListener preDrawLayoutGuard;
-
-	private final Runnable watchdogPollRunnable = new Runnable() {
-		@Override
-		public void run() {
-			if (!resumed) return;
-			boolean dirty = false;
-			View decor = getDecorViewSafe();
-			if (decor != null && decor.isAttachedToWindow()
-					&& decor.getWidth() > 0 && decor.getHeight() > 0) {
-				if (decor.isLayoutRequested() || findFirstDirtyVisibleView(decor) != null) {
-					dirty = true;
-					watchdogCleanPolls = 0;
-					if (viewRootLayoutStalled) {
-						startLayoutPump();
-					} else {
-						scheduleStallCheck();
-					}
-				}
-			}
-			if (!dirty && watchdogCleanPolls < 10) {
-				watchdogCleanPolls++;
-			}
-			long nextDelay = (watchdogCleanPolls < 3) ? WATCHDOG_ACTIVE_MS
-					: (watchdogCleanPolls < 8 ? WATCHDOG_WARM_MS : WATCHDOG_IDLE_MS);
-			layoutGuardHandler.postDelayed(this, nextDelay);
-		}
-	};
-
-	private final Choreographer.FrameCallback stallCheckCallback = frameTimeNanos -> {
-		stallCheckScheduled = false;
-		if (!resumed) return;
-		View decor = getDecorViewSafe();
-		if (decor == null || !decor.isAttachedToWindow() || decor.getWidth() <= 0 || decor.getHeight() <= 0) {
-			return;
-		}
-		View dirty = findFirstDirtyVisibleView(decor);
-		if (dirty == null) {
-			stallConfirmFrames = 0;
-			loggedCurrentStall = false;
-			return;
-		}
-		stallConfirmFrames++;
-		if (stallConfirmFrames == 1) {
-			scheduleStallCheck();
-			return;
-		}
-		if (stallConfirmFrames == 2) {
-			boolean unstickCalled = tryUnstickViewRoot(decor);
-			if (!loggedCurrentStall) {
-				loggedCurrentStall = true;
-				Log.w("[CAR][UI_DIAG] ViewRootImpl layout stalled | unstickCalled="
-						+ unstickCalled + ", firstDirty=" + dirty.getClass().getSimpleName()
-						+ ", " + describeViewRootState(decor));
-			}
-			scheduleStallCheck();
-			return;
-		}
-		// Still dirty after native unstick attempt -> engage fallback DecorView layout pump
-		viewRootLayoutStalled = true;
-		loggedPumpIdle = false;
-		stallConfirmFrames = 0;
-		forceFullWindowLayout(decor);
-		View afterDirty = findFirstDirtyVisibleView(decor);
-		Log.w("[CAR][UI_DIAG] Fallback DecorView layout pump engaged | before="
-				+ dirty.getClass().getSimpleName()
-				+ ", after=" + (afterDirty != null ? afterDirty.getClass().getSimpleName() : "CLEAN")
-				+ ", " + describeViewRootState(decor));
-		startLayoutPump();
-	};
-
-	private final Choreographer.FrameCallback layoutPumpCallback = frameTimeNanos -> {
-		layoutPumpScheduled = false;
-		if (!resumed || !viewRootLayoutStalled) return;
-		View decor = getDecorViewSafe();
-		if (decor == null || !decor.isAttachedToWindow() || decor.getWidth() <= 0 || decor.getHeight() <= 0) {
-			pumpCleanFrames = 0;
-			return;
-		}
-		if (findFirstDirtyVisibleView(decor) != null) {
-			pumpCleanFrames = 0;
-			forceFullWindowLayout(decor);
-			scheduleNextLayoutPumpFrame();
-		} else {
-			pumpCleanFrames++;
-			if (pumpCleanFrames < PUMP_IDLE_CLEAN_FRAMES) {
-				scheduleNextLayoutPumpFrame();
-			} else {
-				pumpCleanFrames = 0;
-				if (!loggedPumpIdle) {
-					loggedPumpIdle = true;
-					Log.i("[CAR][UI_DIAG] Fallback DecorView layout pump idled (tree CLEAN)");
-				} else {
-					Log.d("[CAR][UI_DIAG] Fallback DecorView layout pump idled (tree CLEAN)");
-				}
-			}
-		}
-	};
+	private final CarSmartRenderEngine renderEngine = CarSmartRenderEngine.get();
 
 	@NonNull
 	@Override
@@ -337,24 +213,9 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	public void onResume() {
 		super.onResume();
 		activeInstance = this;
-		resumed = true;
-		loggedCurrentStall = false;
 		Log.i("[CAR][LIFECYCLE] MainCarActivity.onResume");
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
-		ensurePreDrawLayoutGuard();
-		watchdogCleanPolls = 0;
-		lastPreDrawDeepScanMs = 0L;
-		layoutGuardHandler.removeCallbacks(watchdogPollRunnable);
-		layoutGuardHandler.postDelayed(watchdogPollRunnable, WATCHDOG_ACTIVE_MS);
-		if (viewRootLayoutStalled) {
-			View decor = getDecorViewSafe();
-			if (decor != null && findFirstDirtyVisibleView(decor) != null) {
-				startLayoutPump();
-			}
-		} else {
-			stallConfirmFrames = 0;
-			scheduleStallCheck();
-		}
+		renderEngine.onCarResume(this, getDecorViewSafe());
 
 		try {
 			Intent focusIntent = new Intent(this, my.app.permata.media.service.PermataMediaService.class);
@@ -366,8 +227,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	@Override
 	public void onPause() {
 		super.onPause();
-		resumed = false;
-		stopLayoutWatchdogs();
+		renderEngine.onCarPause();
 		Log.i("[CAR][LIFECYCLE] MainCarActivity.onPause");
 		if (activeInstance == this) activeInstance = null;
 	}
@@ -376,10 +236,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	@SuppressWarnings("unchecked")
 	public void onDestroy() {
 		Log.i("[CAR][LIFECYCLE] MainCarActivity.onDestroy");
-		resumed = false;
-		viewRootLayoutStalled = false;
-		stopLayoutWatchdogs();
-		removePreDrawLayoutGuard();
+		renderEngine.detach();
 		super.onDestroy();
 		if (activeInstance == this) activeInstance = null;
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityDestroy)
@@ -400,170 +257,11 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		}
 	}
 
-	private void ensurePreDrawLayoutGuard() {
-		View decor = getDecorViewSafe();
-		if (decor == null || decor == hookedDecorView) return;
-		removePreDrawLayoutGuard();
-		hookedDecorView = decor;
-		preDrawLayoutGuard = () -> {
-			if (!resumed || forcingLayout || layoutPumpScheduled || stallCheckScheduled) return true;
-			// O(1) instant fast-path: any real View.requestLayout() marks DecorView dirty immediately.
-			// Skip expensive 60 Hz recursive tree walks during steady video playback when DecorView is clean.
-			boolean dirty = decor.isLayoutRequested();
-			if (!dirty) {
-				long now = SystemClock.uptimeMillis();
-				if ((now - lastPreDrawDeepScanMs) < PREDRAW_DEEP_SCAN_MIN_MS) return true;
-				lastPreDrawDeepScanMs = now;
-				dirty = (findFirstDirtyVisibleView(decor) != null);
-			}
-			if (!dirty) return true;
-			watchdogCleanPolls = 0;
-			if (viewRootLayoutStalled) {
-				startLayoutPump();
-			} else {
-				scheduleStallCheck();
-			}
-			return true;
-		};
-		decor.getViewTreeObserver().addOnPreDrawListener(preDrawLayoutGuard);
-	}
-
-	private void removePreDrawLayoutGuard() {
-		if (hookedDecorView != null && preDrawLayoutGuard != null) {
-			try {
-				ViewTreeObserver vto = hookedDecorView.getViewTreeObserver();
-				if (vto.isAlive()) vto.removeOnPreDrawListener(preDrawLayoutGuard);
-			} catch (Throwable ignored) {}
-		}
-		hookedDecorView = null;
-		preDrawLayoutGuard = null;
-	}
-
-	private void scheduleStallCheck() {
-		if (!resumed || stallCheckScheduled) return;
-		stallCheckScheduled = true;
-		Choreographer.getInstance().postFrameCallback(stallCheckCallback);
-	}
-
-	private void startLayoutPump() {
-		if (!resumed || !viewRootLayoutStalled) return;
-		pumpCleanFrames = 0;
-		scheduleNextLayoutPumpFrame();
-	}
-
-	private void scheduleNextLayoutPumpFrame() {
-		if (!resumed || !viewRootLayoutStalled || layoutPumpScheduled) return;
-		layoutPumpScheduled = true;
-		Choreographer.getInstance().postFrameCallback(layoutPumpCallback);
-	}
-
-	private void stopLayoutWatchdogs() {
-		layoutGuardHandler.removeCallbacksAndMessages(null);
-		if (stallCheckScheduled) {
-			Choreographer.getInstance().removeFrameCallback(stallCheckCallback);
-			stallCheckScheduled = false;
-		}
-		if (layoutPumpScheduled) {
-			Choreographer.getInstance().removeFrameCallback(layoutPumpCallback);
-			layoutPumpScheduled = false;
-		}
-		stallConfirmFrames = 0;
-		pumpCleanFrames = 0;
-		watchdogCleanPolls = 0;
-	}
-
-	@Nullable
-	private static View findFirstDirtyVisibleView(@NonNull View v) {
-		if (v.getVisibility() != View.VISIBLE) return null;
-		if (v.isLayoutRequested()) return v;
-		if (v instanceof ViewGroup vg) {
-			for (int i = 0, n = vg.getChildCount(); i < n; i++) {
-				View dirty = findFirstDirtyVisibleView(vg.getChildAt(i));
-				if (dirty != null) return dirty;
-			}
-		}
-		return null;
-	}
-
-	private static boolean markDirtyPathsForForceLayout(@NonNull View v) {
-		if (v.getVisibility() != View.VISIBLE) return false;
-		boolean dirty = v.isLayoutRequested();
-		if (v instanceof ViewGroup vg) {
-			for (int i = 0, n = vg.getChildCount(); i < n; i++) {
-				if (markDirtyPathsForForceLayout(vg.getChildAt(i))) {
-					dirty = true;
-				}
-			}
-		}
-		if (dirty) {
-			v.forceLayout();
-		}
-		return dirty;
-	}
-
-	private boolean tryUnstickViewRoot(@NonNull View decor) {
-		ViewParent vp = decor.getParent();
-		if (vp == null) return false;
-		boolean unstopped = false;
-		try {
-			Method m = vp.getClass().getDeclaredMethod("setWindowStopped", boolean.class);
-			m.setAccessible(true);
-			m.invoke(vp, false);
-			unstopped = true;
-		} catch (Throwable ignored) {}
-		try {
-			vp.requestLayout();
-		} catch (Throwable ignored) {}
-		return unstopped;
-	}
-
-	private String describeViewRootState(@NonNull View decor) {
-		ViewParent vp = decor.getParent();
-		String mStopped = "n/a";
-		if (vp != null) {
-			try {
-				Field f = vp.getClass().getDeclaredField("mStopped");
-				f.setAccessible(true);
-				mStopped = String.valueOf(f.get(vp));
-			} catch (Throwable t) {
-				mStopped = "blocked";
-			}
-		}
-		View root = findViewById(R.id.main_activity);
-		return "decor=" + decor.getWidth() + "x" + decor.getHeight()
-				+ "(vis=" + decor.getVisibility()
-				+ ",req=" + decor.isLayoutRequested()
-				+ ",inLayout=" + decor.isInLayout() + ")"
-				+ ", rootReq=" + (root != null && root.isLayoutRequested())
-				+ ", vp=" + (vp != null ? vp.getClass().getSimpleName() : "null")
-				+ "(req=" + (vp != null && vp.isLayoutRequested())
-				+ ",mStopped=" + mStopped + ")";
-	}
-
-	private void forceFullWindowLayout(@NonNull View decor) {
-		if (forcingLayout) return;
-		int w = decor.getWidth();
-		int h = decor.getHeight();
-		if (w <= 0 || h <= 0) return;
-		if (!markDirtyPathsForForceLayout(decor)) return;
-		forcingLayout = true;
-		try {
-			int wSpec = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY);
-			int hSpec = View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY);
-			decor.measure(wSpec, hSpec);
-			decor.layout(decor.getLeft(), decor.getTop(), decor.getRight(), decor.getBottom());
-			decor.invalidate();
-		} catch (Throwable t) {
-			Log.w(t, "[CAR][UI_DIAG] forceFullWindowLayout failed");
-		} finally {
-			forcingLayout = false;
-		}
-	}
-
 	@Override
 	public void onConfigurationChanged(Configuration configuration) {
 		super.onConfigurationChanged(configuration);
 		applyCarThemeAndWindowBg();
+		renderEngine.notifyUserInteraction("config_change");
 	}
 
 	@Override
@@ -571,6 +269,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		Context themedCtx = new ContextThemeWrapper(this, MainActivityDelegate.getThemeRes(this, true));
 		View view = LayoutInflater.from(themedCtx).inflate(layoutResID, null);
 		super.setContentView(view);
+		renderEngine.attach(this, getDecorViewSafe());
 	}
 
 	@Override
@@ -682,6 +381,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 
 	@Override
 	public boolean onKeyUp(int keyCode, KeyEvent keyEvent) {
+		renderEngine.notifyUserInteraction("key_up");
 		MainActivityDelegate d = delegate.peek();
 		if (d == null) return super.onKeyUp(keyCode, keyEvent);
 
@@ -712,6 +412,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 
 	@Override
 	public boolean onKeyDown(int keyCode, KeyEvent keyEvent) {
+		renderEngine.notifyUserInteraction("key_down");
 		MainActivityDelegate d = delegate.peek();
 		if (d == null) return super.onKeyDown(keyCode, keyEvent);
 		if (!d.getPrefs().useDpadCursor(d)) return d.onKeyDown(keyCode, keyEvent, super::onKeyDown);
