@@ -2,39 +2,168 @@
 #PLAYLIST:Permata Auto Default TV
 #EXT-X-MEDIA:TYPE=VIDEO
 
-#EXTINF:-1 tvg-id="TV1.my" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/malaysia/tv1-my.png" group-title="IPTV - Malaysia",RTM TV1
-https://d25tgymtnqzu8s.cloudfront.net/smil:tv1/playlist.m3u8?id=1
-#EXTINF:-1 tvg-id="TV2.my" tvg-logo="https://tv2.rtm.gov.my/assets/img/TV2.png" group-title="IPTV - Malaysia",RTM TV2
+#EXTINF:-1 tvg-logo="https://i.imgur.com/wSyPmiY.png",TV1 (Malaysia) (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://d25tgymtnqzu8s.cloudfront.net/smil:tv1/manifest.mpd
+#EXTINF:-1 tvg-logo="https://i.imgur.com/LGEdeyJ.png",TV2 (Malaysia) (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
 https://d25tgymtnqzu8s.cloudfront.net/smil:tv2/playlist.m3u8?id=2
-#EXTINF:-1 tvg-id="Okey.my" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/malaysia/okey-my.png" group-title="IPTV - Malaysia",RTM Okey
+#EXTINF:-1 tvg-logo="https://i.imgur.com/Jkx9W88.png",8TV 八度空间 (Malaysia)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://api.dani-dev.co.za/v1/stream/tonton/live/8tv
+#EXTINF:-1 tvg-logo="https://i.imgur.com/V2jREQ5.png",Okey (Malaysia) (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
 https://d25tgymtnqzu8s.cloudfront.net/smil:okey/playlist.m3u8?id=3
-#EXTINF:-1 tvg-id="BeritaRTM.my" tvg-logo="https://berita.rtm.gov.my/images/01-homepage/logo-berita.png" group-title="IPTV - Malaysia",Berita RTM
-https://d25tgymtnqzu8s.cloudfront.net/smil:berita/playlist.m3u8?id=5
-#EXTINF:-1 tvg-id="CNA.sg" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/singapore/cna-sg.png" group-title="IPTV - Asia-Pacific",CNA (Channel NewsAsia)
-https://d2e1asnsl7br7b.cloudfront.net/7782e205e72f43aeb4a48ec97f66ebbe/index_5.m3u8
-#EXTINF:-1 tvg-id="NHKWorldJapan.jp" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/7/7b/NHK_World.svg/424px-NHK_World.svg.png" group-title="IPTV - Asia-Pacific",NHK World-Japan
-https://nhkwlive-ojp.akamaized.net/hls/live/2003459/nhkwlive-ojp-en/index_4M.m3u8
-#EXTINF:-1 tvg-id="Arirang.kr" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/arirang-int.png" group-title="IPTV - Asia-Pacific",Arirang TV (Korea)
-https://amdlive-ch01-ctnd-com.akamaized.net/arirang_1ch/smil:arirang_1ch.smil/playlist.m3u8
-#EXTINF:-1 tvg-id="RTHKTV31.hk" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/hong-kong/rthk-tv-31-hk.png" group-title="IPTV - Asia-Pacific",RTHK TV 31 (Hong Kong)
-https://rthktv31-live.akamaized.net/hls/live/2036818/RTHKTV31/master.m3u8
-#EXTINF:-1 tvg-id="RTHKTV32.hk" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/hong-kong/rthk-tv-32-hk.png" group-title="IPTV - Asia-Pacific",RTHK TV 32 (Hong Kong)
-https://rthktv32-live.akamaized.net/hls/live/2036819/RTHKTV32/master.m3u8
-#EXTINF:-1 tvg-id="ABCNews.au" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/abc-news-au.png" group-title="IPTV - Asia-Pacific",ABC News Australia
-https://abc-iview-mediapackagestreams-2.akamaized.net/out/v1/6e1cc6d25ec0480ea099a5399d73bc4b/index.m3u8
-#EXTINF:-1 tvg-id="AlJazeera.qa@English" tvg-logo="https://commons.wikimedia.org/wiki/Special:FilePath/Al_Jazeera_Media_Network_Logo_design.png" group-title="IPTV - Global News",Al Jazeera English
-https://live-hls-web-aje.getaj.net/AJE/index.m3u8
-#EXTINF:-1 tvg-id="DWEnglish.de" tvg-logo="https://commons.wikimedia.org/wiki/Special:FilePath/DW_Logo_2012.png?width=320" group-title="IPTV - Global News",DW English
-https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8
-#EXTINF:-1 tvg-id="France24.fr@English" tvg-logo="https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/france-24-fr.png" group-title="IPTV - Global News",France 24 English
-https://france24-hls-live.akamaized.net/hls/live/2025672/france24_en/master.m3u8
-#EXTINF:-1 tvg-id="TRTWorld.tr" tvg-logo="https://commons.wikimedia.org/wiki/Special:FilePath/TRT_World_logosu.png?width=320" group-title="IPTV - Global News",TRT World
-https://tv-trtworld.live.trt.com.tr/master_1080.m3u8
-#EXTINF:-1 tvg-id="CGTN.cn" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/8/81/CGTN.svg/1200px-CGTN.svg.png" group-title="IPTV - Global News",CGTN English
-https://live.cgtn.com/1000/prog_index.m3u8
-#EXTINF:-1 tvg-id="NASATV.us" tvg-logo="https://commons.wikimedia.org/wiki/Special:FilePath/NASA_TV.png" group-title="IPTV - Documentary & Sports",NASA TV Public HD
-https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
-#EXTINF:-1 tvg-id="CGTNDocumentary.cn" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/8/81/CGTN.svg/1200px-CGTN.svg.png" group-title="IPTV - Documentary & Sports",CGTN Documentary
-https://livedoc.cgtn.com/1000d/prog_index.m3u8
-#EXTINF:-1 tvg-id="RedBullTV.at" tvg-logo="https://tvlogo.org/international/red-bull-tv-int.png" group-title="IPTV - Documentary & Sports",Red Bull TV
-https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master_1660.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/4S1rkhm.png",TVBS-Asia (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.64.72.148/hls/modn/list/4005/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/MbJUmZS.png",Zhejiang Children's Channel
+#EXT-X-MEDIA:TYPE=VIDEO
+rtmp://splay-qukan.cztv.com/live/1792055184232041?auth_key=1886663369-8067bfcb3c684fe98dc7e8ab4b018582-0-3adb461e15e39f56e7a75b9b7f80377d
+#EXTINF:-1 tvg-logo="https://i.imgur.com/k28Kc3o.png",GOOD TV 好消息綜合台
+#EXT-X-MEDIA:TYPE=VIDEO
+https://live.streamingfast.net/osmflivech1.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/YxFRoft.png",GOOD TV 二台(真理台)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://live.streamingfast.net/osmflivech2.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/XsvbAWR.png",One Piece 海贼王
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-62e94ec74823db0007277a8f.m3u8
+#EXTINF:-1 tvg-logo="https://static.wikia.nocookie.net/logopedia/images/2/25/Mr._Bean_Animated_Series_stacked_logo.png",Mr Bean Animated (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://amg00627-amg00627c31-rakuten-fr-3991.playouts.now.amagi.tv/playlist/amg00627-banijayfast-mrbeanfrcc-rakutenfr/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://tvguide.myjcom.jp/monomedia/ch_logo/jcom/logo-65406-145-400x400.png",Fishing Vision (釣りビジョン)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://cdns.jp-primehome.com:8000/zhongying/live/playlist.m3u8?cid=bs25&isp=10
+#EXTINF:-1 tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/f/f1/2019_Discovery_logo.svg/960px-2019_Discovery_logo.svg.png",Discovery Channel Southeast Asia (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://antm.dynu.net:14285/rtp/232.84.1.47:8262
+#EXTINF:-1 tvg-logo="https://i.imgur.com/UKfimFD.png",Outdoor America (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://d1e354daam8g5r.cloudfront.net/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/RBcD49X.png",Love The Planet (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://amg01821-lovetvchannels-lovetheplanetuksamsung-samsunguk-apopw.amagi.tv/playlist/amg01821-lovetvchannels-lovetheplanetuksamsung-samsunguk/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://tv.lovenature.com/wp-content/uploads/2024/10/LoveNature2024_Logo_full_colour-copy.png",Love Nature HD (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://mumbai-edge.smartplaytv.in/LoveNature/index.m3u8
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/660c209e19ca71000846cf38/colorLogoPNG.png",Now 90s00s (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://amg01076-amg01076c19-rakuten-gb-8653.playouts.now.amagi.tv/playlist/amg01076-lightning-now90s00s-rakutengb/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/GuM4GnX.png",NOW Rock (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://lightning-now90s-samsungnz.amagi.tv/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://tvomix.com/Logos/Kpopmix.png",Kpop Mix (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://cloud.tvomix.com/KPOPMIX/index.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/lRy231d.png",K-Content by CJ ENM (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://d2q0mzb9bm4w5z.cloudfront.net/68fee8e1_605a_437b_b968_244c3c0d5f24/hls/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/QpPteBO.png",Power Dance (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://livetv.powerapp.com.tr/dance/dance.smil/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/ZM4PSyq.png",Number 1 Dance (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://b01c02nl.mediatriple.net/videoonlylive/mtkgeuihrlfwlive/u_stream_5c9e2aa8acf44_1/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://pbs.twimg.com/profile_images/1268129322730127364/OJlQBZpS_400x400.jpg",Dance Television (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://m1b2.worldcast.tv/dancetelevisionone/2/dancetelevisionone.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/HjVEVMJ.png",Just for Laughs Gags (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://streams2.sofast.tv/ptnr-yupptv/title-JUST_FOR_LAUGHS_GAGS_YUPPTV/v1/master/611d79b11b77e2f571934fd80ca1413453772ac7/2790d143-5874-4146-bf91-9063c52b2f15/manifest.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/iFlkIuw.png",CCTV-3 (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://74.91.26.218:82/live/cctv3hd.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/sSSO7UD.png",CCTV-10 (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://74.91.26.218:82/live/cctv10hd.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/V2ncOXi.png",CCTV-World Geography SD (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.75.136.137:98/gslb/dsdqpub/sjdl.m3u8?auth=testpub
+#EXTINF:-1 tvg-logo="https://i.imgur.com/IiiRmrf.png",CCTV-Storm Music (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.75.136.137:98/gslb/dsdqpub/fyyy.m3u8?auth=testpub
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/62e91c3add66e00007eeb24c/colorLogoPNG_1759310317971.png",More Pluto TV Comedy
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-62e91c3add66e00007eeb24c.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/JHv0WxM.png",CGTN Documentary (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://amg00405-rakutentv-cgtndocumentary-rakuten-0ql8j.amagi.tv/master.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/3yTuiOM.png",CCTV-12 (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://74.91.26.218:82/live/cctv12hd.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/CjOWx7L.png",CCTV-11 (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://74.91.26.218:82/live/cctv11hd.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/c5SXW7i.png",CCTV-14 HD (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://74.91.26.218:82/live/cctv14hd.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/AzpRtCz.png",CCTV-Health (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.75.136.137:98/gslb/dsdqpub/wsjk.m3u8?auth=testpub
+#EXTINF:-1 tvg-logo="https://i.imgur.com/QlF96eS.png",CCTV-Weapon & Technology (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.75.136.137:98/gslb/dsdqpub/gfjs.m3u8?auth=testpub
+#EXTINF:-1 tvg-logo="https://i.imgur.com/FVbP0aP.png",CCTV-Women's Fashion SD (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.75.136.137:98/gslb/dsdqpub/nxss.m3u8?auth=testpub
+#EXTINF:-1 tvg-logo="https://i.imgur.com/Fy6HkX0.png",CCTV-Storm Football (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.75.136.137:98/gslb/dsdqpub/fyzq.m3u8?auth=testpub
+#EXTINF:-1 tvg-logo="https://i.imgur.com/iqJJTmH.png",CCTV-Golf & Tennis (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.75.136.137:98/gslb/dsdqpub/gefwq.m3u8?auth=testpub
+#EXTINF:-1 tvg-logo="https://i.imgur.com/WK3keM9.png",CCTV-Billiards (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://38.75.136.137:98/gslb/dsdqpub/ystq.m3u8?auth=testpub
+#EXTINF:-1 tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/9/9c/FIFA%2B_(2025).svg/960px-FIFA%2B_(2025).svg.png",FIFA+ United States (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://d2w9q46ikgrcwx.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-of5cbk3sav3w5/v1/sysdata_s_p_a_fifa_7/samsungheadend_us/latest/main/hls/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/65c096d23ba51e0008305a75/colorLogoPNG.png",The Daily Show NO
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-65c0973311ced7000808d255.m3u8
+#EXTINF:-1 tvg-logo="https://image.roku.com/developer_channels/prod/b2a80f0a20fc338f22a8289f23d20d19d958470ff1b8df3845c57cbc54ec1245.png",Duck Hunting TV (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://main.duckhunting.playout.vju.tv/duckhuntingtv/main.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/qrn6tUO.png",Italian Fishing TV (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://fms.premio.link/fishingtv/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/VIpQJxL.png",FailArmy (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://failarmy-international-au.samsung.wurl.tv/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/5f12136385bccc00070142ed/colorLogoPNG_1777595293242.png",Pluto TV Anime
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-68d25b620a0f3829b116bb6f.m3u8
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/67ed8f7e443f0671bc2b2368/colorLogoPNG.png",Pluto TV Anime Movies
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-67ed8f7e443f0671bc2b2368.m3u8
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/62bdb1c5e25122000798ac79/colorLogoPNG.png",South Park
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-62bdb1c5e25122000798ac79.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/aSjhZK7.png",Toonami Aftermath (480p)
+#EXT-X-MEDIA:TYPE=VIDEO
+http://api.toonamiaftermath.com:3000/est/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/Tl6aW2u.png",Yu-Gi-Oh! (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://amg01796-amg01796c19-rakuten-gb-7486.playouts.now.amagi.tv/playlist/amg01796-fastmediafast-yugioh2en-rakutengb/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/M40b4YI.png",RetroCrush (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://linear-899.frequency.stream/dist/cineverse/899/hls/master/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/612f761008a9e50007984ba0/colorLogoPNG.png",Pluto TV Animation
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-612f761008a9e50007984ba0.m3u8
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/5ca673e0d0bd6c2689c94ce3/colorLogoPNG.png",Nickelodeon Pluto TV (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-5ca673e0d0bd6c2689c94ce3.m3u8
+#EXTINF:-1 tvg-logo="https://images.pluto.tv/channels/611e6a9b4bb5790007a6f0f8/colorLogoPNG.png",Pluto TV Retro Toons GB
+#EXT-X-MEDIA:TYPE=VIDEO
+https://jmp2.uk/plu-5c5c2b9d8002db3c3e0b1c6d.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/bjcpeVH.png",Timeless TV
+#EXT-X-MEDIA:TYPE=VIDEO
+https://timelesstv1.b-cdn.net/hls/TimelessTV.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/a40chFI.png",InTrouble (1080p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://amg00861-amg00861c6-stirr-us-8229.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 tvg-logo="https://i.imgur.com/U6cu5Ms.png",Choppertown (720p)
+#EXT-X-MEDIA:TYPE=VIDEO
+https://linear-11.frequency.stream/dist/glewedtv/11/hls/master/playlist.m3u8
