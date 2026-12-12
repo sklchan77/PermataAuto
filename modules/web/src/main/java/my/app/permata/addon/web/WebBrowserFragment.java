@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import my.app.permata.BuildConfig;
 import my.app.permata.PermataApplication;
 import my.app.permata.addon.AddonManager;
+import my.app.permata.media.service.PermataMediaService;
 import my.app.permata.addon.web.yt.YoutubeFragment;
 import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
@@ -280,6 +281,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (cWv.getVisibility() != View.VISIBLE) cWv.setVisibility(View.VISIBLE);
 		boolean wasSuspended = cockpitWebViewPaused;
 		cockpitWebViewPaused = false;
+		try {
+			cWv.evaluateJavascript("if(document.documentElement){document.documentElement.style.contentVisibility='visible';}", null);
+		} catch (Exception ignored) {}
 		cWv.invalidate();
 		cWv.requestLayout();
 		if (wasSuspended) {
@@ -304,6 +308,11 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		cockpitStateGen++;
 		cockpitWebViewPaused = true;
+		// Freeze Cockpit DOM/GPU tile rasterization inside the shared Chromium renderer process
+		// so external browser video (Douyin/TikTok) gets 100% of the compositor & VPU budget.
+		try {
+			cWv.evaluateJavascript("if(document.documentElement){document.documentElement.style.contentVisibility='hidden';}", null);
+		} catch (Exception ignored) {}
 		if (sb != null) {
 			if (flushTrip) {
 				sb.stopLocationUpdates();
@@ -380,8 +389,12 @@ public class WebBrowserFragment extends MainActivityFragment
 				cWv.setVisibility(View.GONE);
 			}
 		}
-		// Pause Cockpit JS/CSS loops first while keeping WebView warm
-		suspendCockpitWebView(false);
+		// Fully suspend Cockpit telemetry/compositor (matching fragment switch depth)
+		// and yield any pre-Web Cockpit Silent AudioTrack & AUDIOFOCUS_GAIN BEFORE Douyin opens its audio sink.
+		suspendCockpitWebView(true);
+		if (bWv.isCar()) {
+			PermataMediaService.prepareWebMediaAudio(bWv.getContext());
+		}
 
 		if (bWv.getVisibility() != View.VISIBLE) bWv.setVisibility(View.VISIBLE);
 		bWv.setWebRendererPriority(true);
