@@ -44,8 +44,11 @@ import my.app.utils.ui.fragment.ActivityFragment;
 public class BodyLayout extends SplitLayout
 		implements SwipeRefreshLayout.OnRefreshListener, SwipeRefreshLayout.OnChildScrollUpCallback,
 		MainActivityListener, PermataServiceUiBinder.Listener, MediaSessionCallback.Listener {
+	private static final long STARTING_PLAYBACK_TIMEOUT_MS = 12_000L;
 	private Mode mode;
 	private FutureSupplier<?> startingPlayback = completedVoid();
+	@Nullable private Runnable startingPlaybackTimeout;
+	private boolean inPlayItemDispatch;
 	private long pendingPlaySeq;
 
 	@Nullable private Mode pendingAudioEffectsRestoreMode;
@@ -78,6 +81,32 @@ public class BodyLayout extends SplitLayout
 		pendingAudioEffectsRestoreMode = null;
 		pendingAudioEffectsRestoreItem = null;
 		audioEffectsReturnArmed = false;
+	}
+
+	private void clearStartingPlayback() {
+		if (startingPlaybackTimeout != null) {
+			App.get().getHandler().removeCallbacks(startingPlaybackTimeout);
+			startingPlaybackTimeout = null;
+		}
+		FutureSupplier<?> sp = startingPlayback;
+		startingPlayback = completedVoid();
+		if (sp != null && !sp.isDone()) {
+			sp.cancel();
+		}
+	}
+
+	private void armStartingPlaybackTimeout(@NonNull FutureSupplier<?> token) {
+		if (startingPlaybackTimeout != null) {
+			App.get().getHandler().removeCallbacks(startingPlaybackTimeout);
+		}
+		Runnable r = () -> {
+			startingPlaybackTimeout = null;
+			if (startingPlayback == token) {
+				clearStartingPlayback();
+			}
+		};
+		startingPlaybackTimeout = r;
+		App.get().getHandler().postDelayed(r, STARTING_PLAYBACK_TIMEOUT_MS);
 	}
 
 	private static boolean isPlaybackActive(@Nullable MediaSessionCallback cb) {
@@ -143,7 +172,10 @@ public class BodyLayout extends SplitLayout
 		}
 
 		this.mode = mode;
-		if (mode == Mode.FRAME) pendingPlaySeq++;
+		if (mode == Mode.FRAME) {
+			pendingPlaySeq++;
+			clearStartingPlayback();
+		}
 		Guideline gl = getGuideline();
 		ConstraintLayout.LayoutParams lp = (ConstraintLayout.LayoutParams) gl.getLayoutParams();
 		VideoView vv = getVideoView();
@@ -162,10 +194,12 @@ public class BodyLayout extends SplitLayout
 				a.setVideoMode(false, vv);
 			}
 			case VIDEO -> {
+				SwipeRefreshLayout srl = getSwipeRefresh();
+				if (srl.isRefreshing()) srl.setRefreshing(false);
 				vv.setVisibility(VISIBLE);
 				getSplitLine().setVisibility(GONE);
 				getSplitHandle().setVisibility(GONE);
-				getSwipeRefresh().setVisibility(GONE);
+				srl.setVisibility(GONE);
 				lp.guidePercent = isPortrait() ? 1f : 0f;
 				vv.showVideo(true);
 				a.setVideoMode(true, vv);
@@ -180,6 +214,7 @@ public class BodyLayout extends SplitLayout
 				lp.guidePercent = Math.max(0.1f, Math.min(0.9f, split));
 				vv.showVideo(true);
 				a.setVideoMode(true, vv);
+				a.setBarsHidden(false);
 				MediaItemListView.focusActive(getContext(), vv);
 			}
 		}
@@ -207,7 +242,7 @@ public class BodyLayout extends SplitLayout
 		if (handleActivityDestroyEvent(a, e)) {
 			clearAudioEffectsRestoreState();
 			pendingPlaySeq++;
-			startingPlayback.cancel();
+			clearStartingPlayback();
 			PermataServiceUiBinder b = a.getMediaServiceBinder();
 			b.removeBroadcastListener(this);
 			b.getMediaSessionCallback().removeBroadcastListener(this);
@@ -263,7 +298,7 @@ public class BodyLayout extends SplitLayout
 	public void playItem(MediaLib.PlayableItem i) {
 		clearAudioEffectsRestoreState();
 		final long seq = ++pendingPlaySeq;
-		startingPlayback.cancel();
+		clearStartingPlayback();
 		MainActivityDelegate a = getActivity();
 
 		if (i.isVideo() && !getVideoView().isSurfaceCreated() &&
@@ -278,18 +313,40 @@ public class BodyLayout extends SplitLayout
 
 		PermataServiceUiBinder b = a.getMediaServiceBinder();
 		MediaLib.PlayableItem cur = b.getCurrentItem();
-		startingPlayback = new Promise<Void>().thenRun(() -> startingPlayback = completedVoid());
-		a.setContentLoading(startingPlayback);
-		b.playItem(i);
+		Promise<Void> p = new Promise<>();
+		startingPlayback = p;
+		armStartingPlaybackTimeout(p);
+		a.setContentLoading(p);
+		inPlayItemDispatch = true;
+		try {
+			b.playItem(i);
+		} finally {
+			inPlayItemDispatch = false;
+		}
 		MediaEngine eng = b.getCurrentEngine();
 		if (i.equals(cur) && (eng != null) && eng.isVideoModeRequired())
 			setMode(BodyLayout.Mode.VIDEO);
 	}
 
 	@Override
+	public void onPlaybackStateChanged(MediaSessionCallback cb, PlaybackStateCompat state) {
+		if (state == null || startingPlayback.isDone()) return;
+		int st = state.getState();
+		boolean hasRealActions = state.getCustomActions() != null && !state.getCustomActions().isEmpty();
+		boolean realPlaying = (st == PlaybackStateCompat.STATE_PLAYING) && (!inPlayItemDispatch || hasRealActions);
+		if (realPlaying
+				|| st == PlaybackStateCompat.STATE_PAUSED
+				|| st == PlaybackStateCompat.STATE_STOPPED
+				|| st == PlaybackStateCompat.STATE_ERROR
+				|| st == PlaybackStateCompat.STATE_NONE) {
+			clearStartingPlayback();
+		}
+	}
+
+	@Override
 	public void onPlayableChanged(MediaLib.PlayableItem oldItem, MediaLib.PlayableItem newItem) {
 		pendingPlaySeq++;
-		startingPlayback.cancel();
+		clearStartingPlayback();
 		MainActivityDelegate a = getActivity();
 		if (!(a.getActiveFragment() instanceof MainActivityFragment f)) return;
 
@@ -359,7 +416,7 @@ public class BodyLayout extends SplitLayout
 	public void onPlaybackStopped() {
 		clearAudioEffectsRestoreState();
 		pendingPlaySeq++;
-		startingPlayback.cancel();
+		clearStartingPlayback();
 		var a = getActivity();
 		if (a.getActiveFragment() instanceof SubtitlesFragment) a.goToCurrent();
 	}
