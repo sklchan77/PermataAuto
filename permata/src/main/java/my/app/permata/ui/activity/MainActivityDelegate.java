@@ -173,6 +173,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	private FloatingButton floatingButton;
 	private ContentLoadingProgressBar progressBar;
 	private FutureSupplier<?> contentLoading;
+	@Nullable private Runnable progressHideGuard;
 	private boolean barsHidden;
 	private boolean cockpitFullScreen;
 	private boolean pendingCockpitAutoStart;
@@ -900,22 +901,48 @@ public class MainActivityDelegate extends ActivityDelegate
 		return videoMode;
 	}
 
+	private void hideContentLoadingBar() {
+		if (progressBar == null) return;
+		if (progressHideGuard != null) {
+			progressBar.removeCallbacks(progressHideGuard);
+			progressHideGuard = null;
+		}
+		progressBar.hide();
+		// Guard against AndroidX ContentLoadingProgressBar's delayed show/hide race leaving the spinner visible
+		Runnable guard = () -> {
+			progressHideGuard = null;
+			if (this.contentLoading == null && progressBar != null && progressBar.getVisibility() != GONE) {
+				progressBar.setVisibility(GONE);
+			}
+		};
+		progressHideGuard = guard;
+		progressBar.postDelayed(guard, 600L);
+	}
+
 	public void setContentLoading(FutureSupplier<?> contentLoading) {
 		if (this.contentLoading != null) {
 			this.contentLoading.cancel();
 			this.contentLoading = null;
 		}
 
-		progressBar.hide();
-		if (contentLoading.isDone()) return;
-		progressBar.show();
+		if (progressHideGuard != null && progressBar != null) {
+			progressBar.removeCallbacks(progressHideGuard);
+			progressHideGuard = null;
+		}
+		if (contentLoading == null || contentLoading.isDone()) {
+			hideContentLoadingBar();
+			return;
+		}
+		if (progressBar != null) {
+			progressBar.show();
+		}
 
 		var cl = this.contentLoading = contentLoading.main();
 		cl.onCompletion((r, f) -> {
 			if ((f != null) && !isCancellation(f)) Log.d(f);
 			if (this.contentLoading == cl) {
 				this.contentLoading = null;
-				progressBar.hide();
+				hideContentLoadingBar();
 			}
 		});
 	}
