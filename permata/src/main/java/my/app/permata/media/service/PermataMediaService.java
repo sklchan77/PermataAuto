@@ -1016,8 +1016,22 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				}
 			}
 
-			int sampleRate = 16000;
-			int bufferSize = sampleRate * 2; // 16-bit mono = 2 bytes/frame (32 KB)
+			// Match Chromium WebView & Android Auto native mixer rate (48kHz Stereo)
+			// to eliminate AudioFlinger resampling jitter and A/V sync drift.
+			int sampleRate = 48000;
+			try {
+				AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+				if (am != null) {
+					String rateProp = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE);
+					if (rateProp != null) {
+						int parsed = Integer.parseInt(rateProp);
+						if (parsed >= 16000 && parsed <= 48000) sampleRate = parsed;
+					}
+				}
+			} catch (Exception ignored) {}
+
+			int frameCount = sampleRate / 2; // 500ms static silent loop
+			int bufferSize = frameCount * 4; // 16-bit stereo = 4 bytes/frame (96 KB @ 48kHz)
 
 			AudioAttributes attrs = new AudioAttributes.Builder()
 					.setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1025,7 +1039,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					.build();
 			AudioFormat format = new AudioFormat.Builder()
 					.setSampleRate(sampleRate)
-					.setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+					.setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
 					.setEncoding(AudioFormat.ENCODING_PCM_16BIT)
 					.build();
 
@@ -1039,7 +1053,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 			byte[] silentBuffer = new byte[bufferSize];
 			newTrack.write(silentBuffer, 0, silentBuffer.length);
-			newTrack.setLoopPoints(0, sampleRate, -1);
+			newTrack.setLoopPoints(0, frameCount, -1);
 
 			synchronized (audioLock) {
 				if (isTeardownActive || !anchorDesired || anchorGeneration.get() != expectedGen) {
@@ -1059,7 +1073,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					try { oldTrack.stop(); } catch (Exception ignored) {}
 					try { oldTrack.release(); } catch (Exception ignored) {}
 				}
-				Log.i(sessionTag() + "[AUDIO] Silent AudioTrack Started (16kHz Mono USAGE_MEDIA)");
+				Log.i(sessionTag() + "[AUDIO] Silent AudioTrack Started (" + (sampleRate / 1000) + "kHz Stereo USAGE_MEDIA)");
 			}
 		} catch (Exception ignored) {}
 	}
@@ -1151,6 +1165,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		String action = intent != null ? intent.getAction() : null;
 		String tag = SERVICE_INTERFACE.equals(action) ? "[FOR_YOU]" : sessionTag();
 		Log.i(tag + "[LIFECYCLE] PermataMediaService.onUnbind | action=" + action);
+		if (SERVICE_INTERFACE.equals(action)) {
+			isForYouBrowseSession = false;
+		}
 		if (BuildConfig.D || (intent != null && !intent.hasExtra(INTENT_ATTR_NOTIF_COLOR))) {
 			var poi = PermataApplication.get().getAddonManager().getAddon("poi");
 			if (poi != null) poi.stop();
