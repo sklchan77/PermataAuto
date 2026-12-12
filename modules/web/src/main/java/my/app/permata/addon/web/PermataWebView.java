@@ -403,9 +403,9 @@ public class PermataWebView extends WebView
 	}
 
 	/**
-	 * Dynamically promotes the visible foreground WebView to RENDERER_PRIORITY_IMPORTANT
-	 * and demotes hidden/suspended WebViews to RENDERER_PRIORITY_WAIVED so active video
-	 * playback and Android Auto projection never compete with background WebViews.
+	 * Keeps the shared Chromium renderer process pinned to foreground CPU priority
+	 * (waivedWhenNotVisible=false) so video decoding never gets throttled onto efficiency
+	 * cores when Android Auto runs with the phone screen off.
 	 */
 	public void setWebRendererPriority(boolean foregroundActive) {
 		if (VERSION.SDK_INT < VERSION_CODES.O) return;
@@ -413,7 +413,9 @@ public class PermataWebView extends WebView
 			if (foregroundActive) {
 				setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false);
 			} else {
-				setRendererPriorityPolicy(RENDERER_PRIORITY_WAIVED, true);
+				// Never pass waivedWhenNotVisible=true on Android Auto: all WebViews share one
+				// renderer process, and waiving it while phone screen is off causes video stutter.
+				setRendererPriorityPolicy(isCar() ? RENDERER_PRIORITY_BOUND : RENDERER_PRIORITY_WAIVED, !isCar());
 			}
 		} catch (Throwable ignored) {}
 	}
