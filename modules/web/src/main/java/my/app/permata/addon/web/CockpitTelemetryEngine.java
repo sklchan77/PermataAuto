@@ -67,6 +67,9 @@ public final class CockpitTelemetryEngine {
 	private static final long FAST_PUSH_INTERVAL_MS = 50L; // 20 Hz silky-smooth linear push
 	private static final float GPS_MIN_DISTANCE_M = 0f;
 	private static final long GPS_STALE_MS = 5_000L;
+	private static final long TRIP_RESUME_MAX_GAP_MS = 45_000L;
+	private static final long TRIP_RESUME_LOW_SPEED_CAR_GAP_MS = 35_000L;
+	private static final long TRIP_RESUME_LOW_SPEED_PHONE_GAP_MS = 10_000L;
 	private static final long GEOCODE_MIN_INTERVAL_MS = 60_000L;
 	private static final float GEOCODE_MIN_DISTANCE_M = 3_000f;
 	private static final int MAX_COMPLETED_QUEUE = 30;
@@ -559,7 +562,7 @@ public final class CockpitTelemetryEngine {
 				activeActivityTokens.add(activityToken);
 				if (isCarMode) this.carMode = true;
 			}
-			recoverPersistedTripOnStart();
+			recoverPersistedTripOnStart(isCarMode);
 			startLocationUpdatesInternal();
 		});
 	}
@@ -584,7 +587,7 @@ public final class CockpitTelemetryEngine {
 			if (isCarMode) this.carMode = true;
 		}
 		sensorHandler.post(() -> {
-			recoverPersistedTripOnStart();
+			recoverPersistedTripOnStart(isCarMode);
 			startLocationUpdatesInternal();
 		});
 	}
@@ -2323,24 +2326,34 @@ public final class CockpitTelemetryEngine {
 		}
 	}
 
-	private void recoverPersistedTripOnStart() {
+	private void recoverPersistedTripOnStart(boolean resumingInCarMode) {
 		synchronized (lock) {
 			if (bootRecovered) return;
 			bootRecovered = true;
 
-			// v3.9.7 fix (Permata_6.log): if the singleton stayed alive in RAM across a car->phone
-			// or car->park->car session gap, finalize stale in-RAM driving trip immediately!
+			// Brief 10-35s Wireless AA reconnects at traffic lights stay stitched into the same trip
+			// when resuming in Car mode; opening Phone UI after parking still auto-finalizes after 10s.
+			long lowSpeedCutoffMs = resumingInCarMode
+					? TRIP_RESUME_LOW_SPEED_CAR_GAP_MS
+					: TRIP_RESUME_LOW_SPEED_PHONE_GAP_MS;
+
 			if ("driving".equals(tripState)) {
 				long inRamAgeMs = (lastFixWallMs > 0L) ? (System.currentTimeMillis() - lastFixWallMs) : 0L;
-				boolean inRamStale = inRamAgeMs >= 45_000L || (lastSpeedKmh < 5.0 && inRamAgeMs >= 10_000L);
+				boolean inRamStale = inRamAgeMs >= TRIP_RESUME_MAX_GAP_MS
+						|| (lastSpeedKmh < 5.0 && inRamAgeMs >= lowSpeedCutoffMs);
 				if (inRamStale) {
 					if (tripKm >= 0.15 && tripSec >= 15.0) {
-						Log.i("CockpitTelemetryEngine: [TRIP] warm-resume auto-finalizing stale in-RAM trip " + activeTripId + " (age=" + (inRamAgeMs / 1000L) + "s)");
+						Log.i("CockpitTelemetryEngine: [TRIP] warm-resume auto-finalizing stale in-RAM trip "
+								+ activeTripId + " (age=" + (inRamAgeMs / 1000L) + "s, carMode=" + resumingInCarMode + ")");
 						finalizeActiveTripLocked(true);
 					} else {
 						resetTripLocked(lastLat, lastLon, cachedPlaceName);
 					}
 					return;
+				}
+				if (inRamAgeMs >= 5_000L) {
+					Log.i("CockpitTelemetryEngine: [TRIP] stitched active in-RAM trip " + activeTripId
+							+ " across " + (inRamAgeMs / 1000L) + "s reconnect (carMode=" + resumingInCarMode + ")");
 				}
 				return; // Recent active trip still valid in RAM
 			}
@@ -2357,14 +2370,16 @@ public final class CockpitTelemetryEngine {
 				long lastUpd = rec.optLong("lastUpdateMs", 0L);
 				double lastSpd = rec.optDouble("lastSpeedKmh", 0.0);
 				long ageMs = System.currentTimeMillis() - lastUpd;
-				boolean shouldFinalize = ageMs >= 45_000L || (lastSpd < 5.0 && ageMs >= 10_000L);
+				boolean shouldFinalize = ageMs >= TRIP_RESUME_MAX_GAP_MS
+						|| (lastSpd < 5.0 && ageMs >= lowSpeedCutoffMs);
 
 				if (shouldFinalize) {
 					rec.put("inProgress", false);
 					rec.put("autoSaved", true);
 					enqueueCompletedTripLocked(rec);
 					prefs.edit().remove(KEY_NATIVE_ACTIVE_TRIP).apply();
-					Log.i("CockpitTelemetryEngine: recovered & finalized pre-saved trip " + id);
+					Log.i("CockpitTelemetryEngine: recovered & finalized pre-saved trip " + id
+							+ " (age=" + (ageMs / 1000L) + "s, carMode=" + resumingInCarMode + ")");
 				} else {
 					tripState = "driving";
 					activeTripId = id;
@@ -2387,7 +2402,8 @@ public final class CockpitTelemetryEngine {
 					}
 					lastCheckpointMs = lastUpd;
 					lastCheckpointKm = tripKm;
-					Log.i("CockpitTelemetryEngine: seamlessly resumed active trip " + id);
+					Log.i("CockpitTelemetryEngine: seamlessly resumed active trip " + id
+							+ " (age=" + (ageMs / 1000L) + "s, carMode=" + resumingInCarMode + ")");
 				}
 			} catch (Exception ex) {
 				Log.w(ex, "CockpitTelemetryEngine: failed recovering persisted trip");
