@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Choreographer;
+import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -59,8 +60,8 @@ public final class CarSmartRenderEngine {
 	private static final int STALL_RECOVERY_CLEAN_FRAMES = 12;
 
 	private static final long FRAME_BUDGET_DEFERRED_NS = 8_000_000L;
-	private static final double JANK_FRAME_MS = 24.0;
-	private static final int JANK_SHIELD_TRIGGER_COUNT = 3;
+	private static final double MIN_JANK_FRAME_MS = 25.0;
+	private static final int JANK_SHIELD_TRIGGER_COUNT = 4;
 	private static final long JANK_SHIELD_DURATION_MS = 6_000L;
 	private static final int PACER_IDLE_STOP_FRAMES = 22;
 
@@ -87,6 +88,10 @@ public final class CarSmartRenderEngine {
 	// Thermal & Jank Shield state
 	private int thermalLevel; // 0=normal, 1=elevated(moderate), 2=critical(severe+)
 	private long lastThermalCheckMs;
+	private double displayRefreshHz = 60.0;
+	private double targetFrameMs = 16.67;
+	private double jankThresholdMs = 25.0;
+	private int pacing30HzSamples;
 	private double ewmaFrameMs = 16.6;
 	private long lastPacerFrameNs;
 	private int pacerCleanFrames;
@@ -158,8 +163,18 @@ public final class CarSmartRenderEngine {
 			if (lastPacerFrameNs > 0L) {
 				double dtMs = (frameTimeNanos - lastPacerFrameNs) / 1_000_000.0;
 				if (dtMs > 4.0 && dtMs < 250.0) {
+					// Auto-detect 30 Hz Android Auto projection cadence (33.3ms VSync) so smooth 30fps
+					// projection is never misclassified as jank.
+					if (displayRefreshHz > 40.0 && dtMs >= 31.0 && dtMs <= 36.0) {
+						pacing30HzSamples++;
+						if (pacing30HzSamples >= 3) {
+							applyDisplayRefreshHz(30.0, "auto_30hz_vsync");
+						}
+					} else if (dtMs < 22.0) {
+						pacing30HzSamples = 0;
+					}
 					ewmaFrameMs = (ewmaFrameMs * 0.82) + (dtMs * 0.18);
-					if (dtMs >= JANK_FRAME_MS) {
+					if (dtMs >= jankThresholdMs) {
 						recentJankBurst++;
 						pacerCleanFrames = 0;
 						if (recentJankBurst >= JANK_SHIELD_TRIGGER_COUNT) {
@@ -170,6 +185,7 @@ public final class CarSmartRenderEngine {
 								Log.w("[CAR][SMART_RENDER] Jank Shield engaged | ewma="
 										+ String.format(java.util.Locale.US, "%.1f", ewmaFrameMs)
 										+ "ms, last=" + String.format(java.util.Locale.US, "%.1f", dtMs)
+										+ "ms, thresh=" + String.format(java.util.Locale.US, "%.1f", jankThresholdMs)
 										+ "ms, profile=" + profile);
 							}
 						}
@@ -328,13 +344,45 @@ public final class CarSmartRenderEngine {
 		return attached && (thermalLevel >= 1 || isJankShieldActive());
 	}
 
+	private void detectDisplayRefreshRate(@Nullable View decorView) {
+		if (decorView == null) return;
+		try {
+			Display d = decorView.getDisplay();
+			if (d != null) {
+				float hz = d.getRefreshRate();
+				if (hz >= 24f && hz <= 144f) {
+					applyDisplayRefreshHz(hz, "display");
+				}
+			}
+		} catch (Throwable ignored) {}
+	}
+
+	private void applyDisplayRefreshHz(double hz, @NonNull String src) {
+		double clamped = Math.max(24.0, Math.min(120.0, hz));
+		double prev = this.displayRefreshHz;
+		this.displayRefreshHz = clamped;
+		this.targetFrameMs = 1000.0 / clamped;
+		this.jankThresholdMs = Math.max(MIN_JANK_FRAME_MS, this.targetFrameMs * 1.48);
+		if (Math.abs(prev - clamped) >= 5.0) {
+			this.ewmaFrameMs = this.targetFrameMs;
+			this.recentJankBurst = 0;
+			Log.i("[CAR][SMART_RENDER] Display cadence synced | hz="
+					+ Math.round(clamped) + ", jankThresh="
+					+ String.format(java.util.Locale.US, "%.1f", jankThresholdMs) + "ms (" + src + ")");
+		}
+	}
+
 	public void attach(@NonNull Context ctx, @Nullable View decorView) {
 		appCtxRef = new WeakReference<>(ctx.getApplicationContext());
 		attached = true;
+		pacing30HzSamples = 0;
 		lastActivityMs = SystemClock.uptimeMillis();
 		attachDecorView(decorView);
+		detectDisplayRefreshRate(decorView);
 		sampleThermalStatus();
-		Log.i("[CAR][SMART_RENDER] Engine attached | thermal=" + thermalLevel);
+		Log.i("[CAR][SMART_RENDER] Engine attached | hz=" + Math.round(displayRefreshHz)
+				+ ", jankThresh=" + String.format(java.util.Locale.US, "%.1f", jankThresholdMs)
+				+ "ms, thermal=" + thermalLevel);
 	}
 
 	public void attachDecorView(@Nullable View decorView) {
@@ -377,6 +425,7 @@ public final class CarSmartRenderEngine {
 		loggedCurrentStall = false;
 		lastPreDrawDeepScanMs = 0L;
 		attachDecorView(decorView);
+		detectDisplayRefreshRate(decorView);
 		notifyUserInteraction("car_resume");
 		sampleThermalStatus();
 
