@@ -550,6 +550,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		if (showingCockpit && cockpitWebView != null) {
+			cockpitWebView.setWebRendererPriority(true);
 			resumeCockpitWebView(cockpitWebView);
 			if (cockpitBridge != null) {
 				if (cockpitBridge.consumePendingReload()) {
@@ -578,6 +579,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		PermataWebView bWv = getBrowserWebView();
 		if (bWv == null) return;
 		if (bWv.getVisibility() != View.VISIBLE) bWv.setVisibility(View.VISIBLE);
+		bWv.setWebRendererPriority(true);
 		bWv.onResume();
 
 		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
