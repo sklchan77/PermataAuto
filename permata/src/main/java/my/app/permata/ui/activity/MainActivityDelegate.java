@@ -583,6 +583,12 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	@Override
 	public boolean interceptTouchEvent(MotionEvent e, Function<MotionEvent, Boolean> view) {
+		if (isCarActivity() && e != null) {
+			int act = e.getActionMasked();
+			if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+				CarSmartRenderEngine.get().notifyUserInteraction("car_touch");
+			}
+		}
 		if (AUTO && (e.getAction() == MotionEvent.ACTION_DOWN)) {
 			PermataActivity a = getAppActivity();
 
@@ -707,6 +713,9 @@ public class MainActivityDelegate extends ActivityDelegate
 	private void applyCockpitFullScreenImmediate(boolean fullScreen, boolean broadcast) {
 		if (this.cockpitFullScreen == fullScreen) return;
 		this.cockpitFullScreen = fullScreen;
+		if (isCarActivity()) {
+			CarSmartRenderEngine.get().setCockpitVisible(fullScreen);
+		}
 		Log.i(sessionTag() + "[DECISION] CockpitFullScreen Changed | enabled=" + fullScreen);
 
 		ControlPanelView cp = getControlPanel();
@@ -824,6 +833,9 @@ public class MainActivityDelegate extends ActivityDelegate
 	public void setVideoMode(boolean videoMode, @Nullable VideoView v) {
 		if (videoMode == this.videoMode) return;
 		Log.i(sessionTag() + "[DECISION] VideoMode Changed | enabled=" + videoMode);
+		if (isCarActivity()) {
+			CarSmartRenderEngine.get().setVideoPlaybackActive(videoMode, "video_mode");
+		}
 		ControlPanelView cp = getControlPanel();
 
 		if (videoMode) {
@@ -984,11 +996,19 @@ public class MainActivityDelegate extends ActivityDelegate
 			if (isVideoMode()) setVideoMode(false, null);
 			setBarsHidden(false);
 		}
+		if (isCarActivity()) {
+			CarSmartRenderEngine.get().notifyUserInteraction("tab_switch");
+		}
 		ActivityFragment frag = super.showFragment(id, input);
 		if (frag != null) {
 			final int targetId = id;
-			post(() -> CustomThemeManager.applyIfCustom(this));
-			postDelayed(() -> logTabRenderSnapshot(targetId), 250L);
+			if (isCarActivity()) {
+				CarSmartRenderEngine.get().postDeferredUiWork("theme_apply", () -> CustomThemeManager.applyIfCustom(this));
+				postDelayed(() -> CarSmartRenderEngine.get().postDeferredUiWork("tab_diag", () -> logTabRenderSnapshot(targetId)), 280L);
+			} else {
+				post(() -> CustomThemeManager.applyIfCustom(this));
+				postDelayed(() -> logTabRenderSnapshot(targetId), 250L);
+			}
 		}
 		return frag;
 	}
