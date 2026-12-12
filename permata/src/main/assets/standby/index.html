@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.20","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.20: Rescaled G-Force Indicator Climb/Descent range from ±60 m/m to ±90 m/m across G-Force Dial CLB/DSC wing arcs, HUD CLB/DSC bar, standalone Baro/Climb mini-card, GPS+IMU climb clamping, and G-Force Details modal (builds on v3.9.19 ±0.5G Accel/Brake scaling)."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.22","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.22: Fixed 5-6Hz screen blinking in Phone Car-Screen Mirror Fit mode on Android WebView — eliminated nested Skia backdrop-filter/will-change render-pass thrashing inside downscaled bezel, disabled redundant offscreen drop-shadow/ambient repaints on Phone Mirror, added on-demand gesture compositing & static-frame throttling (Car Screen remains 100% full-effect untouched)."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -256,9 +256,9 @@
       box-shadow: 0 30px 84px rgba(0,0,0,0.82), 0 0 0 1px rgba(255,255,255,0.12);
     }
     .stage.mode-full .device-scaler,
-    body.in-android-bridge .device-scaler,
+    body.in-android-bridge:not(.phone-car-mirror) .device-scaler,
     .stage.mode-full .device-bezel,
-    body.in-android-bridge .device-bezel {
+    body.in-android-bridge:not(.phone-car-mirror) .device-bezel {
       width: 100% !important;
       height: 100% !important;
       transform: none !important;
@@ -529,19 +529,19 @@
     .stage.mode-phone .theme-badge { display: none; }
 
     @media (max-width: 820px) {
-      .stage.mode-full .matrix-grid,
-      body.in-android-bridge .matrix-grid {
+      body:not(.phone-car-mirror) .stage.mode-full .matrix-grid,
+      body.in-android-bridge:not(.phone-car-mirror) .matrix-grid {
         display: flex;
         flex-direction: column;
         overflow-y: auto;
       }
-      .stage.mode-full .widget-card,
-      body.in-android-bridge .widget-card {
+      body:not(.phone-car-mirror) .stage.mode-full .widget-card,
+      body.in-android-bridge:not(.phone-car-mirror) .widget-card {
         min-height: 255px;
         flex-shrink: 0;
       }
-      .stage.mode-full .theme-badge,
-      body.in-android-bridge .theme-badge {
+      body:not(.phone-car-mirror) .stage.mode-full .theme-badge,
+      body.in-android-bridge:not(.phone-car-mirror) .theme-badge {
         max-width: 115px;
       }
     }
@@ -5576,6 +5576,281 @@
       box-shadow: none;
     }
 
+
+    /* =========================================================================
+       20. v3.9.21: DUAL-STRATEGY PHONE WYSIWYG CAR-SCREEN MIRROR & AUTO-CAPTURE
+       - Car Screen (Android Auto): Full-bleed 100%x100% + auto-captures resolution
+       - Phone App (Portrait & Landscape): Locked 4:3 default (1152x864) or
+         captured Car-Screen WxH, proportionally scaled with Pinch/Button Zoom & Pan
+       ========================================================================= */
+    body.phone-car-mirror .stage {
+      top: 0;
+      background:
+        radial-gradient(ellipse 75% 60% at 50% 42%, var(--bg-grad-1), transparent 68%),
+        radial-gradient(ellipse 65% 55% at 85% 88%, var(--bg-grad-2), transparent 66%),
+        #03060d;
+      touch-action: none;
+    }
+    body.phone-car-mirror .device-scaler {
+      width: 100% !important;
+      height: 100% !important;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      touch-action: none;
+    }
+    body.phone-car-mirror .device-bezel {
+      position: relative;
+      flex-shrink: 0;
+      transform-origin: center center !important;
+      border-radius: 22px !important;
+      border: 2px solid var(--accent-border) !important;
+      box-shadow:
+        0 18px 46px rgba(0, 0, 0, 0.78),
+        0 0 0 1px rgba(255, 255, 255, 0.14),
+        0 0 24px var(--accent-glow) !important;
+      overflow: hidden !important;
+      isolation: isolate;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      will-change: auto;
+    }
+    body.phone-car-mirror.pm-interacting .device-bezel {
+      will-change: transform;
+    }
+    body.phone-car-mirror .device-bezel.pm-anim-snap {
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* v3.9.22 Anti-Flicker GPU Compositor Stabilization for Phone Mirror Mode (Car Screen 100% untouched):
+       Android Chromium Skia flickers at 5-6Hz when nested backdrop-filter + drop-shadow + 3D/will-change
+       layers repaint inside a small (<0.45x) scaled overflow:hidden bezel. Neutralize those nested GPU
+       readback passes strictly inside Phone Mirror mode while preserving crisp visual fidelity. */
+    body.phone-car-mirror .cockpit-shell,
+    body.phone-car-mirror .cockpit-shell .cockpit-topbar,
+    body.phone-car-mirror .cockpit-shell .topbar-reveal-handle,
+    body.phone-car-mirror .cockpit-shell .widget-card,
+    body.phone-car-mirror .cockpit-shell .gforce-scene-pill,
+    body.phone-car-mirror .cockpit-shell .edit-overlay,
+    body.phone-car-mirror .cockpit-shell .mini-edit-overlay,
+    body.phone-car-mirror .phone-mirror-dock,
+    body.phone-car-mirror .phone-mirror-banner {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    body.phone-car-mirror .cockpit-shell .widget-card {
+      background: rgba(var(--bg-card-rgb), max(0.86, var(--card-alpha)));
+    }
+    body.phone-car-mirror .cockpit-shell .cockpit-topbar {
+      background: rgba(8, 13, 24, 0.88);
+    }
+    body.phone-car-mirror.theme-light .cockpit-shell .cockpit-topbar {
+      background: rgba(248, 250, 252, 0.92);
+    }
+    body.phone-car-mirror .cockpit-backdrop.motion-on .backdrop-art,
+    body.phone-car-mirror .weather-card-aura,
+    body.phone-car-mirror .ethnic-banner::after {
+      animation: none !important;
+    }
+    body.phone-car-mirror .analog-svg-box,
+    body.phone-car-mirror .speed-dial-wrap,
+    body.phone-car-mirror .veh-radar-box svg,
+    body.phone-car-mirror .veh-eco-ring-box,
+    body.phone-car-mirror .half-compass-lubber {
+      filter: none !important;
+    }
+    body.phone-car-mirror .half-compass-viewport {
+      perspective: none !important;
+    }
+    body.phone-car-mirror .half-compass-dome {
+      transform: none !important;
+    }
+    body.phone-car-mirror .half-compass-ring,
+    body.phone-car-mirror .card-panzoom-inner,
+    body.phone-car-mirror .vc-bar-fill {
+      will-change: auto !important;
+    }
+    body.phone-car-mirror.pm-pan-active .cockpit-shell {
+      pointer-events: none !important;
+    }
+    body.phone-car-mirror.pm-pan-active .device-scaler {
+      cursor: grab;
+    }
+    body.phone-car-mirror.pm-pan-active .device-scaler:active {
+      cursor: grabbing;
+    }
+
+    /* Native-sized Floating Phone Mirror Control Dock (never scaled down) */
+    .phone-mirror-dock {
+      position: fixed;
+      left: 50%;
+      bottom: max(10px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 320;
+      display: none;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 9px;
+      max-width: calc(100vw - 16px);
+      border-radius: 999px;
+      background: rgba(8, 13, 25, 0.95);
+      border: 1.5px solid var(--accent-border);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72), 0 0 16px var(--accent-glow);
+      color: #f4f7fc;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .phone-mirror-dock::-webkit-scrollbar { display: none; }
+    body.phone-car-mirror .phone-mirror-dock { display: flex; }
+    body.phone-car-mirror.pm-dock-collapsed .phone-mirror-dock {
+      left: auto;
+      right: 10px;
+      transform: none;
+      padding: 5px 9px;
+    }
+    body.phone-car-mirror.pm-dock-collapsed .phone-mirror-dock .pm-hide-col {
+      display: none !important;
+    }
+    .pm-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 800;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .pm-btn {
+      height: 30px;
+      min-width: 30px;
+      padding: 0 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f4f7fc;
+      font-size: 11.5px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+    }
+    .pm-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .pm-btn:active { transform: scale(0.94); }
+    .pm-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #060911;
+    }
+    .pm-sep {
+      width: 1px;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.16);
+      flex-shrink: 0;
+    }
+
+    /* Portrait top showcase header banner above the locked 4:3 / captured Car Screen frame */
+    .phone-mirror-banner {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 310;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      max-width: calc(100vw - 24px);
+      border-radius: 999px;
+      background: rgba(8, 13, 25, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0.92;
+      transition: opacity 0.2s ease;
+    }
+    body.phone-car-mirror .phone-mirror-banner { display: flex; }
+    body.phone-car-mirror.pm-landscape .phone-mirror-banner,
+    body.phone-car-mirror.pm-zoomed .phone-mirror-banner,
+    body.phone-car-mirror.pm-editing .phone-mirror-banner {
+      display: none !important;
+    }
+
+    /* Native-sized Overlay Host on Phone so Modals, Edit HUD, Typography Dock & Toasts stay 100% readable */
+    #phoneNativeOverlayHost {
+      position: fixed;
+      inset: 0;
+      z-index: 420;
+      pointer-events: none;
+      --ui-scale: 1;
+    }
+    #phoneNativeOverlayHost > .modal-backdrop,
+    #phoneNativeOverlayHost > .matrix-edit-hud,
+    #phoneNativeOverlayHost > .inline-typo-dock,
+    #phoneNativeOverlayHost > .toast {
+      pointer-events: auto;
+    }
+    #phoneNativeOverlayHost > .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      padding: 10px;
+    }
+    #phoneNativeOverlayHost > .modal-backdrop .modal-box {
+      max-height: 92vh;
+      border-radius: 18px;
+    }
+    #phoneNativeOverlayHost > .matrix-edit-hud {
+      position: fixed;
+      top: max(8px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: calc(100vw - 16px);
+      padding: 5px 8px;
+      gap: 5px;
+      border-radius: 16px;
+    }
+    #phoneNativeOverlayHost > .inline-typo-dock {
+      position: fixed;
+      left: 8px;
+      right: 8px;
+      bottom: max(56px, calc(env(safe-area-inset-bottom) + 52px));
+      max-height: 46vh;
+    }
+    #phoneNativeOverlayHost > .inline-typo-dock.dock-top {
+      top: max(8px, env(safe-area-inset-top));
+      bottom: auto;
+    }
+    #phoneNativeOverlayHost > .toast {
+      position: fixed;
+      bottom: max(58px, calc(env(safe-area-inset-bottom) + 54px));
+      max-width: calc(100vw - 24px);
+    }
+    body.theme-light .phone-mirror-dock,
+    body.theme-light .phone-mirror-banner {
+      background: rgba(248, 250, 252, 0.92);
+      color: #0f172a;
+      border-color: rgba(15, 23, 42, 0.18);
+    }
+    body.theme-light .pm-btn {
+      background: rgba(15, 23, 42, 0.08);
+      border-color: rgba(15, 23, 42, 0.16);
+      color: #0f172a;
+    }
+
   </style>
 </head>
 <body>
@@ -6019,6 +6294,24 @@
       </div>
     </div>
   </div>
+
+  <!-- v3.9.21: Phone Car-Screen Mirror Showcase Banner & Native-Sized Zoom/Pan Setup Dock -->
+  <div class="phone-mirror-banner" id="phoneMirrorBanner" aria-hidden="true">
+    <span>🚗</span>
+    <span id="phoneMirrorBannerTxt">Car Screen WYSIWYG Mirror • 4:3 Default (1152×864)</span>
+  </div>
+  <div class="phone-mirror-dock" id="phoneMirrorDock" role="toolbar" aria-label="Phone Car-Screen Mirror Controls">
+    <span class="pm-badge tabular" id="pmProfileBadge" title="Active locked car screen frame">🚗 4:3</span>
+    <button type="button" class="pm-btn pm-hide-col" id="pmZoomOutBtn" title="Zoom out">−</button>
+    <button type="button" class="pm-btn tabular" id="pmZoomResetBtn" title="Tap to toggle Fit / 160% Setup Zoom">Fit</button>
+    <button type="button" class="pm-btn pm-hide-col" id="pmZoomInBtn" title="Zoom in for easier setup">+</button>
+    <button type="button" class="pm-btn pm-hide-col" id="pmPanToggleBtn" title="Toggle 1-finger Pan mode when zoomed">✋ Pan</button>
+    <span class="pm-sep pm-hide-col"></span>
+    <button type="button" class="pm-btn pm-hide-col" id="pmSetupLayoutBtn" title="Open Matrix Layout & Edit Mode">⊞ Setup</button>
+    <button type="button" class="pm-btn pm-hide-col" id="pmSettingsBtn" title="Open Cockpit Settings">⚙</button>
+    <button type="button" class="pm-btn" id="pmCollapseBtn" title="Minimize/Expand Phone Mirror Bar">▾</button>
+  </div>
+  <div id="phoneNativeOverlayHost"></div>
 
   <script>
     (function () {
@@ -7147,6 +7440,7 @@
 
       const defaultState = {
         vp: 'car',
+        carScreenProfile: { captured: false, w: 1152, h: 864, ratio: 1.333, locked: false, capturedAt: 0 },
         themeId: window.PermataStandbyBridge ? 'permata_app' : 'solar_snow',
         clockMode: 'digital', // 'digital' | 'analog'
         use24h: true,
@@ -7280,6 +7574,7 @@
               layout: Object.assign({}, defaultState.layout, parsed.layout || {}, (parsed.layout && !parsed.layout.vehicle ? { vehicle: { on: false, c: 9, r: 5, w: 4, h: 4 } } : {})),
               fonts: Object.assign({}, defaultState.fonts, parsed.fonts || {}),
               typo: (parsed.typo && typeof parsed.typo === 'object') ? Object.assign({}, parsed.typo) : {},
+              carScreenProfile: Object.assign({}, defaultState.carScreenProfile, (parsed.carScreenProfile && typeof parsed.carScreenProfile === 'object') ? parsed.carScreenProfile : {}),
               autoZero: Object.assign({}, defaultState.autoZero, (parsed.autoZero && typeof parsed.autoZero === 'object') ? parsed.autoZero : {}),
               telemetry: Object.assign({}, defaultState.telemetry, (parsed.telemetry && typeof parsed.telemetry === 'object') ? parsed.telemetry : {}),
               cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {}),
@@ -7604,6 +7899,18 @@
         carAutoStartSession: false,
         carAutoStartFsActive: false,
         carAutoStartTopbarHidden: false,
+        phoneMirrorActive: false,
+        phoneMirrorFitScale: 1,
+        phoneMirrorUserZoom: 1,
+        phoneMirrorScale: 1,
+        phoneMirrorPanX: 0,
+        phoneMirrorPanY: 0,
+        phoneMirrorPanMode: false,
+        phoneMirrorDockCollapsed: false,
+        phoneMirrorBgDrawn: false,
+        phoneMirrorSnapTimer: null,
+        phoneMirrorLastPhysDomMs: 0,
+        carCaptureTimer: null,
         cardHeadHideTimer: null,
         cardAdjustMode: false,
         cardAdjustTarget: 'ALL',
@@ -8212,6 +8519,7 @@
         if (art) {
           art.innerHTML = buildBackdropSvg(effId);
         }
+        if (typeof RT !== 'undefined') RT.phoneMirrorBgDrawn = false;
         if (typeof syncCanvasLoop === 'function') syncCanvasLoop();
       }
 
@@ -15530,7 +15838,7 @@
           const el = document.querySelector('meta[name="permata-cockpit-manifest"]');
           if (el && el.content) return JSON.parse(el.content);
         } catch (e) {}
-        return { app: 'permata_cockpit', htmlVersion: '3.9.20', bridgeApi: 4, hotUpdatable: true, requiresApkUpdate: false, notes: '' };
+        return { app: 'permata_cockpit', htmlVersion: '3.9.22', bridgeApi: 4, hotUpdatable: true, requiresApkUpdate: false, notes: '' };
       }
       const CURRENT_MANIFEST = getCurrentPageManifest();
 
@@ -16326,13 +16634,21 @@
         const physOn = (typeof stepMotionPhysicsFrame === 'function') ? stepMotionPhysicsFrame(nowMs || performance.now()) : false;
         if (!wOpen && !eOpen && !bgOn && !globeOn && !physOn) return;
 
-        // v3.9.10: Adaptive Canvas Throttling (24 fps Balanced/Performance, 12 fps Battery Saver) + Modal Canvas Throttle
+        // v3.9.22: Adaptive Canvas Throttling + Phone Mirror Anti-Flicker Static Backdrop
         const isSaver = S.telemetry && S.telemetry.powerProfile === 'saver';
-        const bgFrameMs = isSaver ? 84 : 42;
+        const inPhoneMirror = !!RT.phoneMirrorActive;
+        const bgFrameMs = (inPhoneMirror && !RT.globeDragging && !wOpen && !eOpen) ? 250 : (isSaver ? 84 : 42);
         const shouldDrawBgOrModal = !nowMs || (nowMs - lastBgDrawMs >= bgFrameMs);
         if (shouldDrawBgOrModal) {
           lastBgDrawMs = nowMs || performance.now();
-          if (bgOn && !isSaver) drawBackdropParticles(lastBgDrawMs);
+          if (bgOn && !isSaver) {
+            if (!inPhoneMirror) {
+              drawBackdropParticles(lastBgDrawMs);
+            } else if (!RT.phoneMirrorBgDrawn) {
+              RT.phoneMirrorBgDrawn = true;
+              drawBackdropParticles(lastBgDrawMs);
+            }
+          }
           if (globeOn) {
             if (!RT.globeDragging) {
               if (Math.abs(RT.globeVelLon) > 0.04 || Math.abs(RT.globeVelLat) > 0.04) {
@@ -17535,15 +17851,192 @@
 
       const cockpitShellEl = document.getElementById('cockpitShell');
 
+      function isRunningOnCarScreen() {
+        try {
+          return !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isCarMode === 'function' && window.PermataStandbyBridge.isCarMode());
+        } catch (e) { return false; }
+      }
+
+      function getEffectiveCarFrameDims() {
+        const cp = (S.carScreenProfile && typeof S.carScreenProfile === 'object') ? S.carScreenProfile : defaultState.carScreenProfile;
+        const w = Math.max(640, Math.min(2560, Math.round(Number(cp.w) || 1152)));
+        const h = Math.max(420, Math.min(1600, Math.round(Number(cp.h) || 864)));
+        return { w, h, ratio: w / Math.max(1, h), captured: !!cp.captured, locked: !!cp.locked, capturedAt: Number(cp.capturedAt || 0) };
+      }
+
+      function formatAspectRatioLabel(w, h) {
+        const r = w / Math.max(1, h);
+        if (Math.abs(r - 4 / 3) < 0.04) return '4:3';
+        if (Math.abs(r - 16 / 10) < 0.04) return '16:10';
+        if (Math.abs(r - 16 / 9) < 0.05) return '16:9';
+        if (Math.abs(r - 3 / 2) < 0.04) return '3:2';
+        return r.toFixed(2) + ':1';
+      }
+
+      function scheduleCaptureCarScreenProfile() {
+        if (!isRunningOnCarScreen() || !cockpitShellEl) return;
+        clearTimeout(RT.carCaptureTimer);
+        RT.carCaptureTimer = setTimeout(() => {
+          RT.carCaptureTimer = null;
+          if (!isRunningOnCarScreen() || !cockpitShellEl) return;
+          const cw = Math.round(cockpitShellEl.clientWidth || window.innerWidth || 0);
+          const ch = Math.round(cockpitShellEl.clientHeight || window.innerHeight || 0);
+          if (cw < 480 || ch < 280) return;
+          if (!S.carScreenProfile || typeof S.carScreenProfile !== 'object') {
+            S.carScreenProfile = Object.assign({}, defaultState.carScreenProfile);
+          }
+          if (S.carScreenProfile.locked && S.carScreenProfile.captured) return;
+          const changed = !S.carScreenProfile.captured || Math.abs(cw - (S.carScreenProfile.w || 0)) >= 8 || Math.abs(ch - (S.carScreenProfile.h || 0)) >= 8;
+          if (changed) {
+            S.carScreenProfile.captured = true;
+            S.carScreenProfile.w = cw;
+            S.carScreenProfile.h = ch;
+            S.carScreenProfile.ratio = Number((cw / Math.max(1, ch)).toFixed(3));
+            S.carScreenProfile.capturedAt = Date.now();
+            saveState();
+          }
+        }, 650);
+      }
+
+      function syncCarScreenProfileFromSharedState() {
+        if (!window.PermataStandbyBridge || isRunningOnCarScreen()) return false;
+        try {
+          if (typeof window.PermataStandbyBridge.loadStateJson !== 'function') return false;
+          const raw = window.PermataStandbyBridge.loadStateJson() || '';
+          if (!raw) return false;
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.carScreenProfile && parsed.carScreenProfile.captured) {
+            const inc = parsed.carScreenProfile;
+            const cur = S.carScreenProfile || defaultState.carScreenProfile;
+            if (!cur.captured || cur.w !== inc.w || cur.h !== inc.h || (inc.capturedAt || 0) > (cur.capturedAt || 0)) {
+              S.carScreenProfile = Object.assign({}, defaultState.carScreenProfile, inc);
+              applyPhoneMirrorTransform(true);
+              if (typeof renderMatrix === 'function') renderMatrix();
+              return true;
+            }
+          }
+        } catch (e) {}
+        return false;
+      }
+
+      function syncPhoneNativeOverlayHost(enable) {
+        const host = document.getElementById('phoneNativeOverlayHost');
+        if (!host || !cockpitShellEl) return;
+        if (enable) {
+          cockpitShellEl.querySelectorAll(':scope > .modal-backdrop, :scope > #matrixEditHud, :scope > #inlineTypoDock, :scope > #toastEl').forEach(el => {
+            host.appendChild(el);
+          });
+        } else {
+          host.querySelectorAll(':scope > .modal-backdrop, :scope > #matrixEditHud, :scope > #inlineTypoDock, :scope > #toastEl').forEach(el => {
+            cockpitShellEl.appendChild(el);
+          });
+        }
+      }
+
+      function updatePhoneMirrorDockUi() {
+        if (!RT.phoneMirrorActive) return;
+        const dims = getEffectiveCarFrameDims();
+        const ratioLbl = formatAspectRatioLabel(dims.w, dims.h);
+        const badge = document.getElementById('pmProfileBadge');
+        if (badge) {
+          badge.textContent = dims.captured ? `🚗 ${dims.w}×${dims.h}` : `🚗 ${ratioLbl} Default`;
+          badge.title = dims.captured ? `Captured Car Screen: ${dims.w}×${dims.h} (${ratioLbl})` : `Default Car Ratio: ${ratioLbl} (${dims.w}×${dims.h}) — auto-captures on first Android Auto connection`;
+        }
+        const bannerTxt = document.getElementById('phoneMirrorBannerTxt');
+        if (bannerTxt) {
+          bannerTxt.textContent = dims.captured
+            ? `Car Screen WYSIWYG Mirror • Captured ${dims.w}×${dims.h} (${ratioLbl})`
+            : `Car Screen WYSIWYG Mirror • ${ratioLbl} Default (${dims.w}×${dims.h})`;
+        }
+        const zBtn = document.getElementById('pmZoomResetBtn');
+        if (zBtn) {
+          const uz = Number(RT.phoneMirrorUserZoom || 1);
+          zBtn.textContent = Math.abs(uz - 1) < 0.03 ? 'Fit' : `${Math.round(uz * 100)}%`;
+          zBtn.classList.toggle('active', uz > 1.03);
+        }
+        const panBtn = document.getElementById('pmPanToggleBtn');
+        if (panBtn) panBtn.classList.toggle('active', !!RT.phoneMirrorPanMode);
+        const colBtn = document.getElementById('pmCollapseBtn');
+        if (colBtn) colBtn.textContent = RT.phoneMirrorDockCollapsed ? '▴' : '▾';
+        document.body.classList.toggle('pm-pan-active', !!RT.phoneMirrorPanMode);
+        document.body.classList.toggle('pm-zoomed', (RT.phoneMirrorUserZoom || 1) > 1.03);
+        document.body.classList.toggle('pm-dock-collapsed', !!RT.phoneMirrorDockCollapsed);
+      }
+
+      function clampPhoneMirrorPan() {
+        const dims = getEffectiveCarFrameDims();
+        const sw = stageEl ? (stageEl.clientWidth || window.innerWidth) : window.innerWidth;
+        const sh = stageEl ? (stageEl.clientHeight || window.innerHeight) : window.innerHeight;
+        const sc = RT.phoneMirrorScale || 1;
+        const scaledW = dims.w * sc;
+        const scaledH = dims.h * sc;
+        const maxX = Math.max(0, (scaledW - sw) * 0.5 + 32);
+        const maxY = Math.max(0, (scaledH - sh) * 0.5 + 56);
+        if ((RT.phoneMirrorUserZoom || 1) <= 1.02) {
+          RT.phoneMirrorPanX = 0;
+          RT.phoneMirrorPanY = 0;
+        } else {
+          RT.phoneMirrorPanX = Math.max(-maxX, Math.min(maxX, RT.phoneMirrorPanX || 0));
+          RT.phoneMirrorPanY = Math.max(-maxY, Math.min(maxY, RT.phoneMirrorPanY || 0));
+        }
+      }
+
+      function applyPhoneMirrorTransform(animate) {
+        if (!RT.phoneMirrorActive || !stageEl || !bezelEl) return;
+        const dims = getEffectiveCarFrameDims();
+        const sw = Math.max(240, stageEl.clientWidth || window.innerWidth || 390);
+        const sh = Math.max(240, stageEl.clientHeight || window.innerHeight || 720);
+        const isLandscape = sw > sh;
+        document.body.classList.toggle('pm-landscape', isLandscape);
+
+        const padX = isLandscape ? 14 : 6;
+        const padTop = isLandscape ? 8 : 38;
+        const padBot = isLandscape ? (RT.phoneMirrorDockCollapsed ? 10 : 50) : (RT.phoneMirrorDockCollapsed ? 14 : 62);
+        const availW = Math.max(180, sw - padX * 2);
+        const availH = Math.max(160, sh - padTop - padBot);
+        const rawFit = Math.min(availW / dims.w, availH / dims.h, 1.0);
+        const fitScale = Math.max(0.15, Math.floor(rawFit * 10000) / 10000);
+        RT.phoneMirrorFitScale = fitScale;
+        RT.phoneMirrorUserZoom = Math.max(1.0, Math.min(3.2, Number(RT.phoneMirrorUserZoom || 1)));
+        const totalScale = fitScale * RT.phoneMirrorUserZoom;
+        RT.phoneMirrorScale = totalScale;
+        clampPhoneMirrorPan();
+
+        // Keep exact vertical visual balance between top banner and bottom dock at Fit zoom
+        const baseOffsetY = (RT.phoneMirrorUserZoom <= 1.02) ? Math.round((padTop - padBot) * 0.5) : 0;
+        const tx = Math.round(RT.phoneMirrorPanX);
+        const ty = Math.round(RT.phoneMirrorPanY + baseOffsetY);
+        const nextW = dims.w + 'px';
+        const nextH = dims.h + 'px';
+        const nextTf = `translate(${tx}px, ${ty}px) scale(${totalScale.toFixed(4)})`;
+
+        if (bezelEl.style.width !== nextW) bezelEl.style.width = nextW;
+        if (bezelEl.style.height !== nextH) bezelEl.style.height = nextH;
+        clearTimeout(RT.phoneMirrorSnapTimer);
+        if (animate) {
+          bezelEl.classList.add('pm-anim-snap');
+          document.body.classList.add('pm-interacting');
+          RT.phoneMirrorSnapTimer = setTimeout(() => {
+            bezelEl.classList.remove('pm-anim-snap');
+            document.body.classList.remove('pm-interacting');
+          }, 250);
+        } else {
+          bezelEl.classList.remove('pm-anim-snap');
+        }
+        if (bezelEl.style.transform !== nextTf) bezelEl.style.transform = nextTf;
+        updatePhoneMirrorDockUi();
+      }
+      window.applyPhoneMirrorTransform = applyPhoneMirrorTransform;
+
       function updateResponsiveScale() {
         if (!cockpitShellEl) return;
-        const w = cockpitShellEl.clientWidth || window.innerWidth || 1153;
-        const h = cockpitShellEl.clientHeight || window.innerHeight || 800;
+        const w = cockpitShellEl.clientWidth || window.innerWidth || 1152;
+        const h = cockpitShellEl.clientHeight || window.innerHeight || 864;
         let sc;
-        if (w >= 820) {
-          // Auto-scale smoothly across 800x480, 1153x886, 1280x720, 1920x720 ultrawide, and 2K IHUs
+        if (w >= 640 || RT.phoneMirrorActive) {
+          // Auto-scale smoothly across 800x480, 1152x864 (4:3), 1153x886, 1280x720, 1920x720 ultrawide, and 2K IHUs
           sc = Math.min(w / 1060, h / 740);
-          sc = Math.max(0.78, Math.min(1.55, sc));
+          sc = Math.max(0.76, Math.min(1.55, sc));
           cockpitShellEl.classList.toggle('ih-compact', w < 940 || h < 560);
           cockpitShellEl.classList.toggle('ih-ultrawide', (w / Math.max(1, h)) > 2.05);
         } else {
@@ -17552,33 +18045,195 @@
         }
         RT.uiScale = sc;
         document.documentElement.style.setProperty('--ui-scale', sc.toFixed(3));
+        if (isRunningOnCarScreen()) scheduleCaptureCarScreenProfile();
       }
 
       function applyViewport(vp) {
         if (window.PermataStandbyBridge) {
-          stageEl.className = 'stage mode-full';
-          updateResponsiveScale();
+          const onCar = isRunningOnCarScreen();
+          RT.phoneMirrorActive = !onCar;
+          document.body.classList.toggle('is-car-screen', onCar);
+          document.body.classList.toggle('phone-car-mirror', !onCar);
+          syncPhoneNativeOverlayHost(!onCar);
+          if (onCar) {
+            RT.phoneMirrorScale = 1;
+            stageEl.className = 'stage mode-full';
+            bezelEl.style.width = '';
+            bezelEl.style.height = '';
+            bezelEl.style.transform = '';
+            updateResponsiveScale();
+            scheduleCaptureCarScreenProfile();
+          } else {
+            stageEl.className = 'stage mode-phone-mirror';
+            applyPhoneMirrorTransform(false);
+            updateResponsiveScale();
+          }
           return;
         }
+        RT.phoneMirrorActive = false;
+        RT.phoneMirrorScale = 1;
+        document.body.classList.remove('phone-car-mirror', 'is-car-screen');
+        syncPhoneNativeOverlayHost(false);
         S.vp = vp; saveState();
         stageEl.className = 'stage mode-' + vp;
         document.querySelectorAll('[data-vp]').forEach(b => b.classList.toggle('active', b.dataset.vp === vp));
         updateScale();
       }
       function updateScale() {
-        if (!window.PermataStandbyBridge) {
-          if (S.vp === 'full') {
-            scalerEl.style.width = '100%'; scalerEl.style.height = '100%'; bezelEl.style.transform = 'none';
+        if (window.PermataStandbyBridge) {
+          if (RT.phoneMirrorActive) {
+            applyPhoneMirrorTransform(false);
           } else {
-            const tw = S.vp === 'car' ? 1153 : 390, th = S.vp === 'car' ? 886 : 844;
-            const sc = Math.min(Math.max(240, stageEl.clientWidth - 20) / tw, Math.max(240, stageEl.clientHeight - 20) / th, 1);
-            scalerEl.style.width = Math.round(tw * sc) + 'px';
-            scalerEl.style.height = Math.round(th * sc) + 'px';
-            bezelEl.style.transform = `scale(${sc.toFixed(4)})`;
+            scheduleCaptureCarScreenProfile();
           }
+          updateResponsiveScale();
+          return;
+        }
+        if (S.vp === 'full') {
+          scalerEl.style.width = '100%'; scalerEl.style.height = '100%'; bezelEl.style.transform = 'none';
+          bezelEl.style.width = ''; bezelEl.style.height = '';
+          RT.phoneMirrorScale = 1;
+        } else {
+          const tw = S.vp === 'car' ? 1153 : 390, th = S.vp === 'car' ? 886 : 844;
+          const sc = Math.min(Math.max(240, stageEl.clientWidth - 20) / tw, Math.max(240, stageEl.clientHeight - 20) / th, 1);
+          scalerEl.style.width = Math.round(tw * sc) + 'px';
+          scalerEl.style.height = Math.round(th * sc) + 'px';
+          bezelEl.style.width = ''; bezelEl.style.height = '';
+          bezelEl.style.transform = `scale(${sc.toFixed(4)})`;
+          RT.phoneMirrorScale = sc;
         }
         updateResponsiveScale();
       }
+
+      // Phone Mirror Dock Controls + 2-Finger Pinch-to-Zoom & Pan on #stage
+      (function bindPhoneMirrorControlsAndGestures() {
+        const setZoom = (nextZoom, animate) => {
+          if (!RT.phoneMirrorActive) return;
+          RT.phoneMirrorUserZoom = Math.max(1.0, Math.min(3.2, Number(nextZoom || 1)));
+          if (RT.phoneMirrorUserZoom <= 1.02) {
+            RT.phoneMirrorUserZoom = 1.0;
+            RT.phoneMirrorPanX = 0;
+            RT.phoneMirrorPanY = 0;
+            RT.phoneMirrorPanMode = false;
+          }
+          applyPhoneMirrorTransform(!!animate);
+        };
+        document.getElementById('pmZoomInBtn')?.addEventListener('click', e => {
+          e.stopPropagation(); setZoom((RT.phoneMirrorUserZoom || 1) + 0.35, true);
+        });
+        document.getElementById('pmZoomOutBtn')?.addEventListener('click', e => {
+          e.stopPropagation(); setZoom((RT.phoneMirrorUserZoom || 1) - 0.35, true);
+        });
+        document.getElementById('pmZoomResetBtn')?.addEventListener('click', e => {
+          e.stopPropagation();
+          if ((RT.phoneMirrorUserZoom || 1) > 1.05) setZoom(1.0, true);
+          else setZoom(1.65, true);
+        });
+        document.getElementById('pmPanToggleBtn')?.addEventListener('click', e => {
+          e.stopPropagation();
+          if ((RT.phoneMirrorUserZoom || 1) <= 1.02) {
+            RT.phoneMirrorUserZoom = 1.65;
+            RT.phoneMirrorPanMode = true;
+            applyPhoneMirrorTransform(true);
+            showToast('✋ Zoomed to 165% — Drag to pan around the Car Screen');
+          } else {
+            RT.phoneMirrorPanMode = !RT.phoneMirrorPanMode;
+            updatePhoneMirrorDockUi();
+            showToast(RT.phoneMirrorPanMode ? '✋ Pan Mode ON — Drag screen to move view' : '👆 Interactive Mode ON — Tap or drag cards');
+          }
+        });
+        document.getElementById('pmSetupLayoutBtn')?.addEventListener('click', e => {
+          e.stopPropagation();
+          RT.phoneMirrorPanMode = false;
+          updatePhoneMirrorDockUi();
+          openModal('matrixModal');
+        });
+        document.getElementById('pmSettingsBtn')?.addEventListener('click', e => {
+          e.stopPropagation();
+          openModal('settingsModal');
+        });
+        document.getElementById('pmCollapseBtn')?.addEventListener('click', e => {
+          e.stopPropagation();
+          RT.phoneMirrorDockCollapsed = !RT.phoneMirrorDockCollapsed;
+          applyPhoneMirrorTransform(true);
+        });
+
+        if (!scalerEl) return;
+        // 1-Finger Pan when Pan Mode is ON (or dragging empty backdrop outside the car bezel)
+        let panDrag = false, pSx = 0, pSy = 0, pOx = 0, pOy = 0;
+        scalerEl.addEventListener('pointerdown', e => {
+          if (!RT.phoneMirrorActive) return;
+          const onEmptyBg = !e.target.closest('#deviceBezel');
+          if (!RT.phoneMirrorPanMode && !onEmptyBg) return;
+          if ((RT.phoneMirrorUserZoom || 1) <= 1.02) return;
+          if (e.pointerType === 'touch' && !e.isPrimary) return;
+          panDrag = true; pSx = e.clientX; pSy = e.clientY;
+          pOx = RT.phoneMirrorPanX || 0; pOy = RT.phoneMirrorPanY || 0;
+          bezelEl.classList.remove('pm-anim-snap');
+          document.body.classList.add('pm-interacting');
+          try { scalerEl.setPointerCapture(e.pointerId); } catch (_) {}
+          e.preventDefault();
+        });
+        scalerEl.addEventListener('pointermove', e => {
+          if (!panDrag || !RT.phoneMirrorActive) return;
+          RT.phoneMirrorPanX = pOx + (e.clientX - pSx);
+          RT.phoneMirrorPanY = pOy + (e.clientY - pSy);
+          applyPhoneMirrorTransform(false);
+          e.preventDefault();
+        });
+        const endPan = e => {
+          if (!panDrag) return;
+          panDrag = false;
+          document.body.classList.remove('pm-interacting');
+          try { scalerEl.releasePointerCapture(e.pointerId); } catch (_) {}
+        };
+        scalerEl.addEventListener('pointerup', endPan);
+        scalerEl.addEventListener('pointercancel', endPan);
+
+        // 2-Finger Pinch-to-Zoom + 2-Finger Drag Pan anywhere on Phone Mirror Stage (works even in Edit Mode!)
+        let pinchActive = false, d0 = 0, z0 = 1, mx0 = 0, my0 = 0, px0 = 0, py0 = 0;
+        scalerEl.addEventListener('touchstart', e => {
+          if (!RT.phoneMirrorActive) return;
+          if (e.touches.length === 2 && !e.target.closest('[data-globe-drag]')) {
+            pinchActive = true;
+            const t0 = e.touches[0], t1 = e.touches[1];
+            d0 = Math.max(12, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+            z0 = RT.phoneMirrorUserZoom || 1;
+            mx0 = (t0.clientX + t1.clientX) * 0.5;
+            my0 = (t0.clientY + t1.clientY) * 0.5;
+            px0 = RT.phoneMirrorPanX || 0;
+            py0 = RT.phoneMirrorPanY || 0;
+            bezelEl.classList.remove('pm-anim-snap');
+            document.body.classList.add('pm-interacting');
+          }
+        }, { passive: true, capture: true });
+        scalerEl.addEventListener('touchmove', e => {
+          if (!pinchActive || !RT.phoneMirrorActive || e.touches.length !== 2) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const t0 = e.touches[0], t1 = e.touches[1];
+          const d = Math.max(12, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+          const mx = (t0.clientX + t1.clientX) * 0.5;
+          const my = (t0.clientY + t1.clientY) * 0.5;
+          const nextZ = Math.max(1.0, Math.min(3.2, z0 * (d / d0)));
+          RT.phoneMirrorUserZoom = nextZ;
+          if (nextZ <= 1.02) {
+            RT.phoneMirrorPanX = 0;
+            RT.phoneMirrorPanY = 0;
+          } else {
+            RT.phoneMirrorPanX = px0 + (mx - mx0);
+            RT.phoneMirrorPanY = py0 + (my - my0);
+          }
+          applyPhoneMirrorTransform(false);
+        }, { passive: false, capture: true });
+        scalerEl.addEventListener('touchend', e => {
+          if (pinchActive && (!e.touches || e.touches.length < 2)) {
+            pinchActive = false;
+            document.body.classList.remove('pm-interacting');
+            if ((RT.phoneMirrorUserZoom || 1) <= 1.03) setZoom(1.0, true);
+          }
+        }, { passive: true, capture: true });
+      })();
       if (typeof ResizeObserver !== 'undefined' && cockpitShellEl) {
         new ResizeObserver(() => updateResponsiveScale()).observe(cockpitShellEl);
       }
@@ -17837,6 +18492,8 @@
           flushTripBeforeBackgroundOrKill();
           stopLoops();
         } else {
+          if (isRunningOnCarScreen()) scheduleCaptureCarScreenProfile();
+          else syncCarScreenProfileFromSharedState();
           updateLiveClock();
           updateLiveEthnicCard();
           refreshStaleWeather(false);
@@ -18202,6 +18859,8 @@
             stopLoops();
           } else {
             syncResumeWebButton();
+            if (isRunningOnCarScreen()) scheduleCaptureCarScreenProfile();
+            else syncCarScreenProfileFromSharedState();
             drainNativeCompletedTrips(false);
             hydrateAndroidLocation();
             updateLiveClock();
@@ -20102,9 +20761,9 @@
           host.querySelectorAll(':scope > .mini-card').forEach(mc => {
             if (mc.classList.contains('mini-auto-hidden')) return;
             const mid = mc.getAttribute('data-mini-id');
-            const rect = mc.getBoundingClientRect();
-            const w = rect.width || 0;
-            const h = rect.height || 0;
+            const frameSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
+            const w = mc.offsetWidth || ((mc.getBoundingClientRect().width || 0) / frameSc);
+            const h = mc.offsetHeight || ((mc.getBoundingClientRect().height || 0) / frameSc);
             if (w < 8 || h < 8) return;
             const meta = metaList.find(x => x.id === mid) || { refW: 180, refH: 90 };
             const sx = w / (meta.refW || 180);
@@ -20363,8 +21022,9 @@
               const cfg = lay[mid];
               if (!cfg) return;
               const hRect = host.getBoundingClientRect();
-              const cw = Math.max(6, hRect.width / 12);
-              const ch = Math.max(6, hRect.height / 12);
+              const cw = Math.max(2, hRect.width / 12);
+              const ch = Math.max(2, hRect.height / 12);
+              const dragSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
               const sx = e.clientX, sy = e.clientY;
               const sc = cfg.c, sr = cfg.r, w = cfg.w, h = cfg.h;
               let nc = sc, nr = sr, swapId = null, movedPx = 0;
@@ -20380,7 +21040,7 @@
                 const dx = ev.clientX - sx, dy = ev.clientY - sy;
                 movedPx = Math.max(movedPx, Math.hypot(dx, dy));
                 if (movedPx < 6) return;
-                mc.style.transform = `translate3d(${dx}px,${dy}px,0) scale(1.03)`;
+                mc.style.transform = `translate3d(${(dx / dragSc).toFixed(1)}px,${(dy / dragSc).toFixed(1)}px,0) scale(1.03)`;
                 nc = Math.max(1, Math.min(13 - w, Math.round(sc + dx / cw)));
                 nr = Math.max(1, Math.min(13 - h, Math.round(sr + dy / ch)));
                 const cand = { c: nc, r: nr, w, h };
@@ -20458,8 +21118,8 @@
                 if (!cfg) return;
                 const lim = getMiniMinGridSize(modId, mid);
                 const hRect = host.getBoundingClientRect();
-                const cw = Math.max(6, hRect.width / 12);
-                const ch = Math.max(6, hRect.height / 12);
+                const cw = Math.max(2, hRect.width / 12);
+                const ch = Math.max(2, hRect.height / 12);
                 const sx = e.clientX, sy = e.clientY;
                 const sw = cfg.w, sh = cfg.h;
                 let nw = sw, nh = sh;
@@ -20609,8 +21269,9 @@
                 if (!dragging || pinchD0 > 0) return;
                 e.preventDefault(); e.stopPropagation();
                 const v = getCardView(mod);
-                v.x = Math.max(-260, Math.min(260, Math.round(ox + (e.clientX - sx))));
-                v.y = Math.max(-260, Math.min(260, Math.round(oy + (e.clientY - sy))));
+                const pzSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
+                v.x = Math.max(-260, Math.min(260, Math.round(ox + (e.clientX - sx) / pzSc)));
+                v.y = Math.max(-260, Math.min(260, Math.round(oy + (e.clientY - sy) / pzSc)));
                 applyCardPanZoomTransform(card, mod);
               });
               const endPzDrag = e => {
@@ -20657,7 +21318,7 @@
               stageEl.__directPinchBound = true;
               let d0 = 0, z0 = 1;
               stageEl.addEventListener('touchstart', e => {
-                if (RT.editMode || RT.cardAdjustMode) return;
+                if (RT.editMode || RT.cardAdjustMode || RT.phoneMirrorActive) return;
                 if (e.touches.length === 2 && !e.target.closest('[data-globe-drag]')) {
                   e.stopPropagation();
                   const t0 = e.touches[0], t1 = e.touches[1];
@@ -20748,7 +21409,9 @@
           if (!gridEl) return;
           gridEl.classList.toggle('matrix-edit-active', !!RT.editMode);
           const hudMiniBtn = document.getElementById('hudMiniEditBtn');
-          if (hudEl) hudEl.classList.toggle('open', !!(RT.editMode || RT.cardAdjustMode || RT.miniEditMode));
+          const anyEdit = !!(RT.editMode || RT.cardAdjustMode || RT.miniEditMode);
+          if (hudEl) hudEl.classList.toggle('open', anyEdit);
+          document.body.classList.toggle('pm-editing', anyEdit);
           if (hudTitle) {
             hudTitle.textContent = RT.miniEditMode
               ? '🧩 Mini-Card Mode • Drag to Move/Swap • ⤡ Resize • 2× Click to Key In Size'
@@ -20834,8 +21497,9 @@
               e.stopPropagation();
 
               const rect = gridEl.getBoundingClientRect();
-              const cellW = Math.max(10, rect.width / GRID_COLS);
-              const cellH = Math.max(10, rect.height / GRID_ROWS);
+              const cellW = Math.max(2, rect.width / GRID_COLS);
+              const cellH = Math.max(2, rect.height / GRID_ROWS);
+              const dragSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
               const startX = e.clientX, startY = e.clientY;
               const startC = cfg.c, startR = cfg.r, w = cfg.w, h = cfg.h;
               let curC = startC, curR = startR;
@@ -20854,7 +21518,7 @@
               const onMove = function (ev) {
                 const dx = ev.clientX - startX;
                 const dy = ev.clientY - startY;
-                card.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0) scale(1.02)';
+                card.style.transform = 'translate3d(' + (dx / dragSc).toFixed(1) + 'px,' + (dy / dragSc).toFixed(1) + 'px,0) scale(1.02)';
                 curC = Math.max(1, Math.min(GRID_COLS + 1 - w, Math.round(startC + dx / cellW)));
                 curR = Math.max(1, Math.min(GRID_ROWS + 1 - h, Math.round(startR + dy / cellH)));
 
@@ -20917,8 +21581,8 @@
                 e.stopPropagation();
 
                 const rect = gridEl.getBoundingClientRect();
-                const cellW = Math.max(10, rect.width / GRID_COLS);
-                const cellH = Math.max(10, rect.height / GRID_ROWS);
+                const cellW = Math.max(2, rect.width / GRID_COLS);
+                const cellH = Math.max(2, rect.height / GRID_ROWS);
                 const startX = e.clientX, startY = e.clientY;
                 const startW = cfg.w, startH = cfg.h;
                 let newW = startW, newH = startH;
@@ -22232,6 +22896,34 @@
 
             body.innerHTML = `
               <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="set-sec-title">🚗 Phone WYSIWYG Car-Screen Mirror Profile</div>
+                ${(() => {
+                  const d = getEffectiveCarFrameDims();
+                  const rLbl = formatAspectRatioLabel(d.w, d.h);
+                  const capStr = d.captured && d.capturedAt ? ('Captured ' + new Date(d.capturedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })) : 'Waiting for first Android Auto car connection';
+                  return `
+                    <div class="set-row">
+                      <div>
+                        <div class="set-row-lbl">Active Locked Car Frame: <strong style="color:var(--accent);" class="tabular">${d.w}×${d.h} (${rLbl})</strong></div>
+                        <div class="set-row-desc">${d.captured ? '✓ Auto-captured from your Android Auto car screen (' + capStr + ')' : 'Default 4:3 car screen ratio — auto-captures your real car resolution on first Android Auto connection'}</div>
+                      </div>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <button type="button" class="${d.locked ? 'btn-primary' : 'btn-ghost'}" data-carprof-act="toggleLock" style="height:32px;padding:0 10px;">${d.locked ? '🔒 Locked' : '🔓 Auto-Capture'}</button>
+                        <button type="button" class="btn-ghost" data-carprof-act="reset43" style="height:32px;padding:0 10px;">↺ 4:3 Default</button>
+                      </div>
+                    </div>
+                    <div class="set-row">
+                      <div><div class="set-row-lbl">Quick Ratio Preview (Before Car Connect)</div><div class="set-row-desc">Or connect to Android Auto once to capture your exact car screen automatically</div></div>
+                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        <button type="button" class="mini-chip ${d.w===1152&&d.h===864?'accent':''}" data-carprof-preset="1152:864" style="cursor:pointer;">4:3 (1152×864)</button>
+                        <button type="button" class="mini-chip ${d.w===1280&&d.h===800?'accent':''}" data-carprof-preset="1280:800" style="cursor:pointer;">16:10 (1280×800)</button>
+                        <button type="button" class="mini-chip ${d.w===1280&&d.h===720?'accent':''}" data-carprof-preset="1280:720" style="cursor:pointer;">16:9 (1280×720)</button>
+                      </div>
+                    </div>`;
+                })()}
+              </div>
+
+              <div class="glass-panel" style="display:flex;flex-direction:column;gap:8px;">
                 <div class="set-sec-title">Global Theme &amp; Display Chrome</div>
                 <div class="set-row">
                   <div>
@@ -22768,6 +23460,34 @@
           if (e.target.closest('#setUse24hToggle')) {
             e.preventDefault(); e.stopPropagation();
             S.use24h = !S.use24h; saveState(); updateLiveClock(); renderSettingsModal(); return;
+          }
+          const cpAct = e.target.closest('[data-carprof-act]')?.getAttribute('data-carprof-act');
+          if (cpAct) {
+            e.preventDefault(); e.stopPropagation();
+            if (!S.carScreenProfile || typeof S.carScreenProfile !== 'object') S.carScreenProfile = Object.assign({}, defaultState.carScreenProfile);
+            if (cpAct === 'toggleLock') {
+              S.carScreenProfile.locked = !S.carScreenProfile.locked;
+              saveState(); renderSettingsModal();
+              showToast(S.carScreenProfile.locked ? '🔒 Car Screen resolution locked' : '🔓 Auto-capture enabled on next car connect');
+            } else if (cpAct === 'reset43') {
+              S.carScreenProfile = { captured: false, w: 1152, h: 864, ratio: 1.333, locked: false, capturedAt: 0 };
+              saveState();
+              if (RT.phoneMirrorActive) { applyPhoneMirrorTransform(true); updateResponsiveScale(); renderMatrix(); }
+              renderSettingsModal();
+              showToast('↺ Reset Phone Mirror to 4:3 Default (1152×864)');
+            }
+            return;
+          }
+          const cpPre = e.target.closest('[data-carprof-preset]')?.getAttribute('data-carprof-preset');
+          if (cpPre) {
+            e.preventDefault(); e.stopPropagation();
+            const [pw, ph] = cpPre.split(':').map(Number);
+            S.carScreenProfile = { captured: true, w: pw, h: ph, ratio: Number((pw / ph).toFixed(3)), locked: true, capturedAt: Date.now() };
+            saveState();
+            if (RT.phoneMirrorActive) { RT.phoneMirrorUserZoom = 1; RT.phoneMirrorPanX = 0; RT.phoneMirrorPanY = 0; applyPhoneMirrorTransform(true); updateResponsiveScale(); renderMatrix(); }
+            renderSettingsModal();
+            showToast(`🚗 Locked Phone Mirror to ${pw}×${ph} (${formatAspectRatioLabel(pw, ph)})`);
+            return;
           }
           if (e.target.closest('#setTopbarToggle')) {
             e.preventDefault(); e.stopPropagation();
@@ -23845,7 +24565,10 @@
           [PHYS.roll,  PHYS.rollVel]  = stepCriticallyDamped(PHYS.roll,  PHYS.rollVel, tgtRoll,         6.4, dt);
           [PHYS.climb, PHYS.climbVel] = stepCriticallyDamped(PHYS.climb, PHYS.climbVel,tgtClimb,        5.2, dt);
 
-          applyPhysicsToCockpitDials();
+          if (!RT.phoneMirrorActive || (nowMs - (RT.phoneMirrorLastPhysDomMs || 0)) >= 66) {
+            RT.phoneMirrorLastPhysDomMs = nowMs;
+            applyPhysicsToCockpitDials();
+          }
           return isMotionPhysicsActive();
         }
         window.stepMotionPhysicsFrame = stepMotionPhysicsFrame;
@@ -25402,7 +26125,7 @@
           const shellEl = document.getElementById('cockpitShell');
           if (cardEl && shellEl) {
             const cr = cardEl.getBoundingClientRect();
-            const sr = shellEl.getBoundingClientRect();
+            const sr = RT.phoneMirrorActive ? { top: 0, bottom: window.innerHeight } : shellEl.getBoundingClientRect();
             const midCardY = (cr.top + cr.bottom) * 0.5;
             const midShellY = (sr.top + sr.bottom) * 0.5;
             INLINE_TYPO.dockTop = midCardY > midShellY;
@@ -25512,10 +26235,12 @@
           if (!altMc || altMc.classList.contains('mini-auto-hidden')) return;
           const holder = altMc.querySelector('.alt-svg-holder');
           if (!holder) return;
-          const hr = holder.getBoundingClientRect();
+          const frameSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
+          const hw = holder.clientWidth || ((holder.getBoundingClientRect().width || 0) / frameSc);
+          const hh = holder.clientHeight || ((holder.getBoundingClientRect().height || 0) / frameSc);
           const svg = holder.querySelector('svg');
-          if (svg && hr.width > 12 && hr.height > 12) {
-            const sz = computeCappedStretchBox(hr.width, hr.height, 1.35);
+          if (svg && hw > 12 && hh > 12) {
+            const sz = computeCappedStretchBox(hw, hh, 1.35);
             svg.classList.add('v3910-stretch-svg');
             svg.setAttribute('preserveAspectRatio', 'none');
             svg.style.setProperty('width', sz.w + 'px', 'important');
