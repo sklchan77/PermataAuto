@@ -248,8 +248,11 @@ public class PermataServiceUiBinder extends BasicEventBroadcaster<PermataService
 	public void bound() {
 		assert !bound;
 		bound = true;
+		sessionCallback.onUiClientAttached();
 		mediaController.registerCallback(callback);
-		callback.onPlaybackStateChanged(mediaController.getPlaybackState());
+		PlaybackStateCompat initialState = mediaController.getPlaybackState();
+		if (initialState == null) initialState = sessionCallback.getPlaybackState();
+		callback.onPlaybackStateChanged(initialState);
 		callback.onMetadataChanged(mediaController.getMetadata());
 		Log.d("UI bound");
 	}
