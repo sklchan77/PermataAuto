@@ -45,6 +45,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import my.app.permata.BuildConfig;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.PermataActivity;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.activity.MainActivityListener;
@@ -108,6 +109,13 @@ public class PermataWebView extends WebView
 		s.setJavaScriptEnabled(true);
 		s.setMediaPlaybackRequiresUserGesture(false);
 		s.setJavaScriptCanOpenWindowsAutomatically(true);
+		s.setCacheMode(WebSettings.LOAD_DEFAULT);
+		if (VERSION.SDK_INT >= VERSION_CODES.M) {
+			s.setOffscreenPreRaster(false);
+		}
+		// Keep zero-copy hardware-accelerated compositing (avoid extra FBO copies of LAYER_TYPE_HARDWARE)
+		setLayerType(View.LAYER_TYPE_NONE, null);
+		setWebRendererPriority(true);
 
 		addJavascriptInterface(createJsInterface(), PermataJsInterface.NAME);
 		CookieManager.getInstance().setAcceptThirdPartyCookies(this, true);
@@ -394,6 +402,22 @@ public class PermataWebView extends WebView
 		return new PermataJsInterface(this);
 	}
 
+	/**
+	 * Dynamically promotes the visible foreground WebView to RENDERER_PRIORITY_IMPORTANT
+	 * and demotes hidden/suspended WebViews to RENDERER_PRIORITY_WAIVED so active video
+	 * playback and Android Auto projection never compete with background WebViews.
+	 */
+	public void setWebRendererPriority(boolean foregroundActive) {
+		if (VERSION.SDK_INT < VERSION_CODES.O) return;
+		try {
+			if (foregroundActive) {
+				setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false);
+			} else {
+				setRendererPriorityPolicy(RENDERER_PRIORITY_WAIVED, true);
+			}
+		} catch (Throwable ignored) {}
+	}
+
 	protected boolean isCar() {
 		return BuildConfig.AUTO && isCar;
 	}
@@ -518,6 +542,12 @@ public class PermataWebView extends WebView
 	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public boolean onTouchEvent(MotionEvent event) {
+		if (isCar() && event != null) {
+			int act = event.getActionMasked();
+			if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+				CarSmartRenderEngine.get().notifyUserInteraction("web_touch");
+			}
+		}
 		if (getClass() == PermataWebView.class && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
 			if (!StandbyBridge.isStandbyUrl(getUrl())) {
 				my.app.permata.action.KeyEventHandler.manualTouchFocus = my.app.permata.action.KeyEventHandler.TARGET_WEB;
