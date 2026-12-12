@@ -89,6 +89,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
+	public static final String ACTION_PREPARE_WEB_MEDIA_AUDIO = "my.app.permata.action.PREPARE_WEB_MEDIA_AUDIO";
 	public static final String ACTION_WEB_MEDIA_PLAYING = "my.app.permata.action.WEB_MEDIA_PLAYING";
 	public static final String ACTION_WEB_MEDIA_PAUSED = "my.app.permata.action.WEB_MEDIA_PAUSED";
 	public static final String ACTION_RECLAIM_SESSION = "my.app.permata.action.RECLAIM_SESSION";
@@ -145,6 +146,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private volatile boolean anchorDesired = false;
 	private volatile boolean resumeAnchorOnFocusGain = false;
 	private volatile boolean audioFocusHeldByMirroredApp = false;
+	private volatile boolean serviceHoldsAudioFocus = false;
+	private volatile boolean webAudioPipelinePrimed = false;
 	private volatile boolean isTeardownActive = false;
 	private volatile boolean isForYouBrowseSession = false;
 	private boolean sessionReleased = false;
@@ -181,6 +184,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private final Runnable unbindRecheckRunnable = () -> {
 		if (!isTeardownActive) {
 			evaluateConnectionState();
+		}
+	};
+
+	private final Runnable delayedWebAnchorRunnable = () -> {
+		if (!isTeardownActive && webAudioPipelinePrimed && isCarOrBluetoothActive()
+				&& !isActiveEnginePlayingForCar() && !isCallOrRingtoneActive()) {
+			ensureSilentAudioAnchorRunning();
 		}
 	};
 	// ================================================
@@ -481,6 +491,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			anchorDesired = false;
 			resumeAnchorOnFocusGain = false;
 			audioFocusHeldByMirroredApp = false;
+			serviceHoldsAudioFocus = false;
+			webAudioPipelinePrimed = false;
 			anchorGeneration.incrementAndGet();
 			lifecycleHandler.removeCallbacksAndMessages(null);
 			isHardwareDropCountdownActive = false;
@@ -675,6 +687,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						}
 						forceAggressiveReclaim();
 					}
+				} else if (ACTION_PREPARE_WEB_MEDIA_AUDIO.equals(action)) {
+					onPrepareWebMediaAudio();
 				} else if (ACTION_WEB_MEDIA_PLAYING.equals(action)) {
 					onWebMediaPlaying();
 				} else if (ACTION_WEB_MEDIA_PAUSED.equals(action)) {
@@ -699,14 +713,32 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	}
 
 	/**
+	 * Releases any pre-existing Cockpit silent AudioTrack & AUDIOFOCUS_GAIN before an external
+	 * web page (e.g. Douyin/TikTok) starts playback, so Chromium opens its 48kHz hardware audio
+	 * sink FIRST without focus-loss collision or Android Auto buffer desync.
+	 */
+	public static void prepareWebMediaAudio(Context context) {
+		try {
+			Intent intent = new Intent(context, PermataMediaService.class);
+			intent.setAction(ACTION_PREPARE_WEB_MEDIA_AUDIO);
+			context.startService(intent);
+		} catch (Exception e) {
+			Log.w(e, "PermataMediaService: Failed static prepareWebMediaAudio.");
+		}
+	}
+
+	/**
 	 * Yields the 16kHz Silent AudioTrack off the main thread while a native PCM engine
 	 * (e.g., ExoPlayerEngine for IPTV/radio/local MP3) streams real audio and owns MediaSessionCompat.
 	 */
 	void pauseSilentAudioAnchorForNativePlayback() {
 		if (isTeardownActive) return;
+		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
 		anchorDesired = false;
 		resumeAnchorOnFocusGain = false;
 		audioFocusHeldByMirroredApp = false;
+		serviceHoldsAudioFocus = false;
+		webAudioPipelinePrimed = true;
 		final long gen = anchorGeneration.incrementAndGet();
 		AudioTrack existing = silentAudioTrackRef.get();
 		if (existing == null) return;
@@ -799,6 +831,28 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				|| activePkg.equals("com.google.android.projection.gearhead"));
 	}
 
+	private void onPrepareWebMediaAudio() {
+		if (isTeardownActive || isCallOrRingtoneActive()) return;
+		if (isActiveEnginePlayingForCar()) return;
+		if (!isCarOrBluetoothActive()) return;
+
+		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+		boolean hadFocusOrTrack = serviceHoldsAudioFocus || (silentAudioTrackRef.get() != null);
+		webAudioPipelinePrimed = true;
+		if (!hadFocusOrTrack) return;
+
+		Log.i(sessionTag() + "[AUDIO] Preparing Clean WebView Audio Sink | " + connectionSnapshot()
+				+ " -> action=YIELD_PRE_WEB_ANCHOR_AND_FOCUS");
+		resumeAnchorOnFocusGain = false;
+		stopSilentAudioAnchorAsync();
+		releaseAudioFocus();
+		if (session != null) {
+			applyAnchorMetadataIfNeeded();
+			session.setActive(true);
+			updatePlaybackState(STATE_PLAYING);
+		}
+	}
+
 	private void onWebMediaPlaying() {
 		if (isTeardownActive || isCallOrRingtoneActive()) return;
 
@@ -827,9 +881,32 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 
 		if (isCarOrBluetoothActive()) {
-			Log.i(sessionTag() + "[AUDIO] WebMedia PLAYING | " + connectionSnapshot()
-					+ " -> action=KEEP_SILENT_ANCHOR_ALIVE");
-			ensureSilentAudioAnchorRunning();
+			lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+			boolean needsCleanReset = serviceHoldsAudioFocus
+					|| (!webAudioPipelinePrimed && silentAudioTrackRef.get() != null);
+			if (needsCleanReset) {
+				// First WebView playback after Cockpit/Hijack: yield stale AUDIOFOCUS_GAIN & pre-Web
+				// AudioTrack so Chromium locks the 48kHz AA hardware clock FIRST, then re-attach
+				// the 48kHz Stereo silent anchor passively 450ms later without stealing focus.
+				webAudioPipelinePrimed = true;
+				resumeAnchorOnFocusGain = false;
+				Log.i(sessionTag() + "[AUDIO] WebMedia PLAYING | " + connectionSnapshot()
+						+ " -> action=RESET_PRE_WEB_ANCHOR_FOR_SYNC");
+				stopSilentAudioAnchorAsync();
+				releaseAudioFocus();
+				lifecycleHandler.postDelayed(delayedWebAnchorRunnable, 450L);
+			} else if (silentAudioTrackRef.get() == null) {
+				// Clean sink already prepared (e.g. after prepareWebMediaAudio or IPTV stop):
+				// attach 48kHz Stereo anchor passively 450ms behind Chromium's newly opened track.
+				webAudioPipelinePrimed = true;
+				Log.i(sessionTag() + "[AUDIO] WebMedia PLAYING | " + connectionSnapshot()
+						+ " -> action=DELAYED_PASSIVE_48KHZ_ANCHOR");
+				lifecycleHandler.postDelayed(delayedWebAnchorRunnable, 450L);
+			} else {
+				Log.i(sessionTag() + "[AUDIO] WebMedia PLAYING | " + connectionSnapshot()
+						+ " -> action=KEEP_SILENT_ANCHOR_ALIVE");
+				ensureSilentAudioAnchorRunning();
+			}
 		} else {
 			Log.i("[PHONE][AUDIO] WebMedia PLAYING | " + connectionSnapshot()
 					+ " -> action=YIELD_AUDIO_FOCUS_TO_WEBVIEW");
@@ -858,6 +935,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			return;
 		}
 
+		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+		webAudioPipelinePrimed = false;
 		Log.i(sessionTag() + "[AUDIO] WebMedia PAUSED | action=REENGAGE_SILENT_ANCHOR");
 		if (session != null) {
 			applyAnchorMetadataIfNeeded();
@@ -913,6 +992,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			return;
 		}
 
+		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+		webAudioPipelinePrimed = false;
 		anchorDesired = true;
 		resumeAnchorOnFocusGain = false;
 		final long gen = anchorGeneration.incrementAndGet();
@@ -926,6 +1007,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						if (focusChangeListener == null) {
 							focusChangeListener = focusChange -> {
 								if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+									serviceHoldsAudioFocus = false;
 									resumeAnchorOnFocusGain = false;
 									PermataApplication currentApp = PermataApplication.get();
 									if (currentApp != null && currentApp.isMirroringMode() && !isCarUiForeground()) {
@@ -983,14 +1065,16 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 										.setOnAudioFocusChangeListener(focusChangeListener)
 										.build();
 							}
-							audioManager.requestAudioFocus(audioFocusRequestOreo);
+							int res = audioManager.requestAudioFocus(audioFocusRequestOreo);
+							serviceHoldsAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
 						} else {
 							//noinspection deprecation
-							audioManager.requestAudioFocus(
+							int res = audioManager.requestAudioFocus(
 									focusChangeListener,
 									AudioManager.STREAM_MUSIC,
 									AudioManager.AUDIOFOCUS_GAIN
 							);
+							serviceHoldsAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
 						}
 					}
 
@@ -1080,6 +1164,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 	private void releaseAudioFocus() {
 		audioFocusHeldByMirroredApp = false;
+		serviceHoldsAudioFocus = false;
 		if (focusChangeListener != null) {
 			try {
 				AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
