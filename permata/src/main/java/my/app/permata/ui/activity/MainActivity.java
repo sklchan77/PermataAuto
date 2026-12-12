@@ -71,10 +71,21 @@ public class MainActivity extends SplitCompatActivityBase
 		implements PermataActivity, AddonManager.Listener {
 	private static PermataMediaServiceConnection service;
 	private static MainActivity activeInstance;
+	private static int liveInstanceCount;
 
 	@Nullable
 	public static MainActivity getActiveInstance() {
 		return activeInstance;
+	}
+
+	public static void releasePreservedServiceBridgeIfInactive() {
+		if (liveInstanceCount > 0 || activeInstance != null) return;
+		PermataMediaServiceConnection s = service;
+		service = null;
+		if (s != null) {
+			Log.i("[PHONE][LIFECYCLE] Releasing stale preserved MainActivity service bridge after teardown");
+			try { s.disconnect(); } catch (Exception ignored) {}
+		}
 	}
 
 	@Override
@@ -133,6 +144,7 @@ public class MainActivity extends SplitCompatActivityBase
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
+		liveInstanceCount++;
 		Log.i("[PHONE][LIFECYCLE] MainActivity.onCreate | state="
 				+ (savedInstanceState == null ? "FRESH" : "RESTORED")
 				+ ", serviceConnected=" + (service != null && service.isConnected()));
@@ -158,6 +170,7 @@ public class MainActivity extends SplitCompatActivityBase
 
 	@Override
 	protected void onDestroy() {
+		liveInstanceCount = Math.max(0, liveInstanceCount - 1);
 		boolean isChangingConfig = isChangingConfigurations();
 		Log.i("[PHONE][LIFECYCLE] MainActivity.onDestroy | isFinishing=" + isFinishing()
 				+ ", changingConfig=" + isChangingConfig);
