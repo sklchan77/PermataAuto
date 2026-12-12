@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 
 import my.app.permata.BuildConfig;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.view.BodyLayout;
 import my.app.utils.app.App;
@@ -144,6 +145,9 @@ public class PermataChromeClient extends WebChromeClient {
 
 		customView = view;
 		customViewCallback = callback;
+		web.setWebRendererPriority(true);
+		CarSmartRenderEngine.get().notifyUserInteraction("web_fs_enter");
+		CarSmartRenderEngine.get().setVideoPlaybackActive(true, "web_fullscreen");
 		addCustomView(view);
 		MainActivityDelegate a = peekDelegate(view.getContext());
 		if (a == null) a = peekDelegate(web.getContext());
@@ -174,6 +178,7 @@ public class PermataChromeClient extends WebChromeClient {
 		getWebView().setVisibility(VISIBLE);
 		getWebView().requestLayout();
 		getWebView().invalidate();
+		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_fullscreen");
 		if (a != null) setFullScreen(a, false);
 		if (cb != null) {
 			try {
@@ -317,6 +322,7 @@ public class PermataChromeClient extends WebChromeClient {
 	protected boolean onTouchEvent(View v, MotionEvent event) {
 		if (!isFullScreen() || (event.getAction() != ACTION_DOWN)) return false;
 
+		CarSmartRenderEngine.get().notifyUserInteraction("web_fs_touch");
 		MainActivityDelegate a = peekDelegate(v.getContext());
 		if (a == null) return false;
 		FloatingButton fb = a.getFloatingButton();
