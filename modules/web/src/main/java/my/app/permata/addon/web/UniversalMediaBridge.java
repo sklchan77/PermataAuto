@@ -1,4 +1,5 @@
 package my.app.permata.addon.web;
+// [PERMATA_VER] UMB-v3.1 | 2026-12-13 | HTML5-to-Android audio route latency, thermal & A/V sync telemetry bridge
 
 import android.content.Context;
 import android.content.Intent;
@@ -25,6 +26,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class UniversalMediaBridge {
+    public static final String MODULE_VER = "UMB-v3.1";
     private static final String TAG = "UniversalMediaBridge";
     private static final long METRIC_LOG_COOLDOWN_MS = 3_000L;
 
@@ -164,7 +166,7 @@ public class UniversalMediaBridge {
         long prev = lastMetricLogTime.get();
         if ((now - prev) < METRIC_LOG_COOLDOWN_MS) return;
         if (!lastMetricLogTime.compareAndSet(prev, now)) return;
-        Log.i("[WEB_AV_SYNC] action=" + action + ", driftMs=" + driftMs + ", dropped=" + droppedFrames
+        Log.i("[WEB_AV_SYNC][" + MODULE_VER + "] action=" + action + ", driftMs=" + driftMs + ", dropped=" + droppedFrames
                 + ", car=" + isCarSession());
     }
 
@@ -190,7 +192,7 @@ public class UniversalMediaBridge {
         }
         lastBridgePlayTime.set(now);
 
-        Log.i("[JavaBridge]", TAG + ": Universal HTML5 Media PLAY detected.");
+        Log.i("[JavaBridge][" + MODULE_VER + "]", TAG + ": Universal HTML5 Media PLAY detected.");
         mainHandler.removeCallbacks(focusReleaseRunnable);
 
         // [FIFO SURGERY] Web Browser takes the Crown
@@ -208,7 +210,7 @@ public class UniversalMediaBridge {
             return;
         }
 
-        Log.i("[JavaBridge]", TAG + ": Universal HTML5 Media PAUSE detected.");
+        Log.i("[JavaBridge][" + MODULE_VER + "]", TAG + ": Universal HTML5 Media PAUSE detected.");
         mainHandler.removeCallbacks(focusReleaseRunnable);
         mainHandler.postDelayed(focusReleaseRunnable, 5000L);
     }
