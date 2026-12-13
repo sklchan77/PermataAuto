@@ -1,4 +1,5 @@
 package my.app.permata.media.service;
+// [PERMATA_VER] PMS-v6.4 | 2026-12-13 | Sole WebView audio stream on Car + clean Cockpit-to-Web sink handoff
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -86,6 +87,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
+    public static final String MODULE_VER = "PMS-v6.4";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -300,7 +302,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			wasCarConnected = true;
 		}
 		isCarOrBluetoothActive();
-		Log.i(sessionTag() + "[LIFECYCLE] PermataMediaService.onCreate | " + connectionSnapshot());
+		Log.i(sessionTag() + "[LIFECYCLE][" + MODULE_VER + "] PermataMediaService.onCreate | " + connectionSnapshot());
 		Context ctx = this;
 		audioHardwareExecutor = Executors.newSingleThreadExecutor();
 
@@ -841,7 +843,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		webAudioPipelinePrimed = true;
 		if (!hadFocusOrTrack) return;
 
-		Log.i(sessionTag() + "[AUDIO] Preparing Clean WebView Audio Sink | " + connectionSnapshot()
+		Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] Preparing Clean WebView Audio Sink | " + connectionSnapshot()
 				+ " -> action=YIELD_PRE_WEB_ANCHOR_AND_FOCUS");
 		resumeAnchorOnFocusGain = false;
 		stopSilentAudioAnchorAsync();
@@ -882,30 +884,22 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		if (isCarOrBluetoothActive()) {
 			lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
-			boolean needsCleanReset = serviceHoldsAudioFocus
-					|| (!webAudioPipelinePrimed && silentAudioTrackRef.get() != null);
-			if (needsCleanReset) {
-				// First WebView playback after Cockpit/Hijack: yield stale AUDIOFOCUS_GAIN & pre-Web
-				// AudioTrack so Chromium locks the 48kHz AA hardware clock FIRST, then re-attach
-				// the 48kHz Stereo silent anchor passively 450ms later without stealing focus.
-				webAudioPipelinePrimed = true;
-				resumeAnchorOnFocusGain = false;
-				Log.i(sessionTag() + "[AUDIO] WebMedia PLAYING | " + connectionSnapshot()
-						+ " -> action=RESET_PRE_WEB_ANCHOR_FOR_SYNC");
+			// Keep Chromium WebView as the SOLE active USAGE_MEDIA AudioTrack during active playback
+			// (same single-producer architecture as ExoPlayerEngine): opening a second Silent AudioTrack
+			// mid-stream triggers AudioFlinger mixer reconfiguration and permanent Douyin A/V desync.
+			// MediaSessionCompat remains active in STATE_PLAYING for steering-wheel routing, and the
+			// silent anchor re-engages automatically on pause or when returning to Cockpit.
+			webAudioPipelinePrimed = true;
+			resumeAnchorOnFocusGain = false;
+			boolean hadStaleAnchor = serviceHoldsAudioFocus || (silentAudioTrackRef.get() != null);
+			if (hadStaleAnchor) {
+				Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PLAYING | " + connectionSnapshot()
+						+ " -> action=YIELD_ANCHOR_TO_WEB_PLAYBACK");
 				stopSilentAudioAnchorAsync();
 				releaseAudioFocus();
-				lifecycleHandler.postDelayed(delayedWebAnchorRunnable, 450L);
-			} else if (silentAudioTrackRef.get() == null) {
-				// Clean sink already prepared (e.g. after prepareWebMediaAudio or IPTV stop):
-				// attach 48kHz Stereo anchor passively 450ms behind Chromium's newly opened track.
-				webAudioPipelinePrimed = true;
-				Log.i(sessionTag() + "[AUDIO] WebMedia PLAYING | " + connectionSnapshot()
-						+ " -> action=DELAYED_PASSIVE_48KHZ_ANCHOR");
-				lifecycleHandler.postDelayed(delayedWebAnchorRunnable, 450L);
 			} else {
-				Log.i(sessionTag() + "[AUDIO] WebMedia PLAYING | " + connectionSnapshot()
-						+ " -> action=KEEP_SILENT_ANCHOR_ALIVE");
-				ensureSilentAudioAnchorRunning();
+				Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PLAYING | " + connectionSnapshot()
+						+ " -> action=SOLE_WEB_AUDIO_STREAM_ACTIVE");
 			}
 		} else {
 			Log.i("[PHONE][AUDIO] WebMedia PLAYING | " + connectionSnapshot()
@@ -937,7 +931,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
 		webAudioPipelinePrimed = false;
-		Log.i(sessionTag() + "[AUDIO] WebMedia PAUSED | action=REENGAGE_SILENT_ANCHOR");
+		Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PAUSED | action=REENGAGE_SILENT_ANCHOR");
 		if (session != null) {
 			applyAnchorMetadataIfNeeded();
 			session.setActive(true);
@@ -1157,7 +1151,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					try { oldTrack.stop(); } catch (Exception ignored) {}
 					try { oldTrack.release(); } catch (Exception ignored) {}
 				}
-				Log.i(sessionTag() + "[AUDIO] Silent AudioTrack Started (" + (sampleRate / 1000) + "kHz Stereo USAGE_MEDIA)");
+				Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] Silent AudioTrack Started (" + (sampleRate / 1000) + "kHz Stereo USAGE_MEDIA)");
 			}
 		} catch (Exception ignored) {}
 	}
