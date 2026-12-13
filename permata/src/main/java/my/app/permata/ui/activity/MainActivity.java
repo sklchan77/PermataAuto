@@ -1,4 +1,5 @@
 package my.app.permata.ui.activity;
+// [PERMATA_VER] MA-v2.1 | 2026-12-13 | Phone Activity Golden Gate lifecycle & preserved service bridge
 
 import static android.media.AudioManager.ADJUST_LOWER;
 import static android.media.AudioManager.ADJUST_RAISE;
@@ -69,6 +70,7 @@ import my.app.utils.ui.activity.SplitCompatActivityBase;
 
 public class MainActivity extends SplitCompatActivityBase
 		implements PermataActivity, AddonManager.Listener {
+	public static final String MODULE_VER = "MA-v2.1";
 	private static PermataMediaServiceConnection service;
 	private static MainActivity activeInstance;
 	private static int liveInstanceCount;
@@ -145,7 +147,7 @@ public class MainActivity extends SplitCompatActivityBase
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 		liveInstanceCount++;
-		Log.i("[PHONE][LIFECYCLE] MainActivity.onCreate | state="
+		Log.i("[PHONE][LIFECYCLE][" + MODULE_VER + "] MainActivity.onCreate | state="
 				+ (savedInstanceState == null ? "FRESH" : "RESTORED")
 				+ ", serviceConnected=" + (service != null && service.isConnected()));
 		MainActivityDelegate.setTheme(this,
@@ -172,7 +174,7 @@ public class MainActivity extends SplitCompatActivityBase
 	protected void onDestroy() {
 		liveInstanceCount = Math.max(0, liveInstanceCount - 1);
 		boolean isChangingConfig = isChangingConfigurations();
-		Log.i("[PHONE][LIFECYCLE] MainActivity.onDestroy | isFinishing=" + isFinishing()
+		Log.i("[PHONE][LIFECYCLE][" + MODULE_VER + "] MainActivity.onDestroy | isFinishing=" + isFinishing()
 				+ ", changingConfig=" + isChangingConfig);
 		AddonManager.get().removeBroadcastListener(this);
 
