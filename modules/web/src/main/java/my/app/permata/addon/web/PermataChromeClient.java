@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PCC-v3.2 | 2026-12-13 | Wake status/control bar alongside FloatingButton on HTML5 fullscreen tap
+// [PERMATA_VER] PCC-v3.3 | 2026-12-13 | Fix compile error by removing invalid ControlPanelView.onTouch(View); wake status/nav bars + FloatingButton
 
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.view.FloatingButton;
  * @author sklchan77
  */
 public class PermataChromeClient extends WebChromeClient {
-	public static final String MODULE_VER = "PCC-v3.2";
+	public static final String MODULE_VER = "PCC-v3.3";
 	private final PermataWebView web;
 	private final ViewGroup fullScreenView;
 	private View customView;
@@ -276,6 +276,7 @@ public class PermataChromeClient extends WebChromeClient {
 
 	protected void setFullScreen(MainActivityDelegate a, boolean fullScreen) {
 		a.setVideoMode(fullScreen, null);
+		if (fullScreen) a.setBarsHidden(true);
 		FloatingButton fb = a.getFloatingButton();
 		if (fb != null) fb.setVisibility(fullScreen ? GONE : VISIBLE);
 	}
@@ -332,9 +333,6 @@ public class PermataChromeClient extends WebChromeClient {
 
 		if (fb != null) fb.setVisibility(VISIBLE);
 		a.setBarsHidden(false);
-		if (a.getControlPanel() != null) {
-			a.getControlPanel().onTouch(v);
-		}
 		App.get().getHandler().postDelayed(() -> {
 			if (st == touchStamp && isFullScreen()) {
 				if (fb != null) fb.setVisibility(GONE);
