@@ -1,4 +1,5 @@
 package my.app.permata.addon.web;
+// [PERMATA_VER] WBF-v5.2 | 2026-12-13 | Dual-WebView Cockpit/Browser host + pre-Web audio sink prep & compositor freeze fix
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -76,6 +77,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
+	public static final String MODULE_VER = "WBF-v5.2";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -287,7 +289,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		cWv.invalidate();
 		cWv.requestLayout();
 		if (wasSuspended) {
-			Log.i("WebBrowserFragment: Cockpit PermataWebView RESUMED");
+			Log.i("[" + MODULE_VER + "] WebBrowserFragment: Cockpit PermataWebView RESUMED");
 			verifyCockpitResponsive(cWv, gen);
 		}
 	}
@@ -320,7 +322,7 @@ public class WebBrowserFragment extends MainActivityFragment
 				sb.onCockpitVisibilityChanged(false);
 			}
 		}
-		Log.i("WebBrowserFragment: Cockpit PermataWebView SUSPENDED (DOM/CSS/telemetry paused, WebView warm)");
+		Log.i("[" + MODULE_VER + "] WebBrowserFragment: Cockpit PermataWebView SUSPENDED (DOM/CSS/telemetry paused, WebView warm)");
 	}
 
 	void suspendCockpitWebViewIfHidden() {
@@ -1204,7 +1206,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		parent.requestLayout();
-		Log.i("WebBrowserFragment: URL bar Cockpit Home button attached | parent="
+		Log.i("[" + MODULE_VER + "] WebBrowserFragment: URL bar Cockpit Home button attached | parent="
 				+ parent.getClass().getSimpleName() + ", anchor=" + urlAnchor.getClass().getSimpleName()
 				+ ", btnSize=" + btnSize);
 	}
