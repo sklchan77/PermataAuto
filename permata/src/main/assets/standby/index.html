@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.22","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.22: Fixed 5-6Hz screen blinking in Phone Car-Screen Mirror Fit mode on Android WebView — eliminated nested Skia backdrop-filter/will-change render-pass thrashing inside downscaled bezel, disabled redundant offscreen drop-shadow/ambient repaints on Phone Mirror, added on-demand gesture compositing & static-frame throttling (Car Screen remains 100% full-effect untouched)."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.24","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.24: Added world-class free-floating Phone Battery Gauge mini-card (4 EV styles, %, Charging/Discharging, USB/Wireless/AC plug type & phone \u00b0C via native BatteryManager + WebView fallback) as an independent ON/OFF floating overlay across all 6 Element Cards with zero rigid-grid conflict; upgraded Drive Speedometer update rate from 1Hz to 2Hz (500ms) with mid-second IMU velocity fusion and crisp 2Hz digital digits + 60fps needle glide."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -1402,10 +1402,11 @@
       display: block;
     }
     .speed-needle-g {
-      transition: transform 0.10s linear;
+      transition: none;
+      will-change: transform;
     }
     .speed-arc-active {
-      transition: stroke-dashoffset 0.10s linear;
+      transition: none;
     }
     .speed-readout {
       position: absolute;
@@ -5851,6 +5852,348 @@
       color: #0f172a;
     }
 
+    /* =========================================================================
+       21. v3.9.24: FREE-FLOATING AUTOMOTIVE EV PHONE BATTERY GAUGE MINI-CARD
+       Lives on an independent overlay layer inside any Element Card (0 grid conflict)
+       ========================================================================= */
+    .mini-card.mini-card-floating {
+      position: absolute !important;
+      grid-column: auto !important;
+      grid-row: auto !important;
+      z-index: 22;
+      pointer-events: auto;
+      overflow: visible !important;
+      border-radius: calc(14px * var(--ui-scale));
+      container-type: size;
+    }
+    .widget-card.mini-edit-mode .mini-card.mini-card-floating {
+      z-index: 44 !important;
+      border: 1.5px dashed #38bdf8 !important;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
+    }
+    .widget-card.mini-edit-mode .mini-card.mini-card-floating.mini-dragging {
+      z-index: 60 !important;
+      border: 2px solid #22d3ee !important;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78), 0 0 24px rgba(34, 211, 238, 0.55) !important;
+    }
+    .mini-card.mini-card-floating .mini-edit-pill {
+      color: #67e8f9;
+      border-color: rgba(34, 211, 238, 0.65);
+    }
+    .mini-card.mini-card-floating .mini-resize-handle {
+      border-color: rgba(34, 211, 238, 0.80);
+      color: #22d3ee;
+    }
+    .mini-card.mini-card-floating .mini-resize-handle:hover {
+      background: #22d3ee;
+      color: #060911;
+    }
+
+    @keyframes batBoltPulse {
+      0%, 100% { opacity: 1; transform: scale(1); filter: drop-shadow(0 0 6px var(--bat-col, #22d3ee)); }
+      50% { opacity: 0.62; transform: scale(1.16); filter: drop-shadow(0 0 12px var(--bat-col, #22d3ee)); }
+    }
+    @keyframes batFlowShimmer {
+      0% { transform: translateX(-120%); }
+      100% { transform: translateX(220%); }
+    }
+    @keyframes batCritPulse {
+      0%, 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 24px rgba(0,0,0,0.52), 0 0 14px rgba(244,63,94,0.34); }
+      50% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 8px 24px rgba(0,0,0,0.52), 0 0 26px rgba(244,63,94,0.72); }
+    }
+
+    .bat-gauge-shell {
+      --bat-col: #10b981;
+      --bat-col2: #34d399;
+      --bat-glow: rgba(16, 185, 129, 0.36);
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      border-radius: calc(14px * var(--ui-scale));
+      background:
+        radial-gradient(circle at 22% 18%, var(--bat-glow), transparent 64%),
+        linear-gradient(155deg, rgba(10, 17, 32, 0.88), rgba(4, 8, 18, 0.94));
+      border: 1.2px solid rgba(255, 255, 255, 0.16);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        0 8px 24px rgba(0, 0, 0, 0.55),
+        0 0 16px var(--bat-glow);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      padding: calc(5px * var(--mc-scale, 1)) calc(7px * var(--mc-scale, 1));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: calc(6px * var(--mc-scale, 1));
+      overflow: hidden;
+      cursor: pointer;
+      user-select: none;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .bat-gauge-shell.is-charging {
+      border-color: rgba(34, 211, 238, 0.58);
+    }
+    .bat-gauge-shell.is-critical {
+      border-color: rgba(244, 63, 94, 0.68);
+      animation: batCritPulse 1.8s ease-in-out infinite;
+    }
+    .bat-gauge-shell::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(110deg, transparent 20%, rgba(255,255,255,0.10) 48%, transparent 76%);
+      transform: translateX(-120%);
+      pointer-events: none;
+      opacity: 0;
+    }
+    .bat-gauge-shell.is-charging::before {
+      opacity: 1;
+      animation: batFlowShimmer 2.8s linear infinite;
+    }
+    .bat-gauge-shell > * { position: relative; z-index: 1; }
+
+    /* Style 0: EV Arc Reactor */
+    .bat-arc-layout {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: calc(6px * var(--mc-scale, 1));
+      min-width: 0;
+      min-height: 0;
+    }
+    .bat-arc-svg-box {
+      position: relative;
+      height: min(94cqh, 94cqw);
+      width: min(94cqh, 94cqw);
+      max-height: 100%;
+      max-width: 100%;
+      aspect-ratio: 1 / 1;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .bat-arc-svg-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .bat-arc-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      pointer-events: none;
+    }
+    .bat-arc-pct {
+      font-size: calc(clamp(10px, min(25cqh, 24cqw), 34px));
+      font-weight: 900;
+      color: var(--text-primary);
+      letter-spacing: -0.03em;
+      text-shadow: 0 0 12px var(--bat-glow);
+    }
+    .bat-arc-bolt {
+      font-size: calc(clamp(8px, min(15cqh, 15cqw), 16px));
+      color: var(--bat-col);
+      margin-top: 1px;
+    }
+    .bat-gauge-shell.is-charging .bat-arc-bolt,
+    .bat-gauge-shell.is-charging .bat-bolt-anim {
+      animation: batBoltPulse 1.35s ease-in-out infinite;
+    }
+    .bat-arc-side {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: calc(2.5px * var(--mc-scale, 1));
+      overflow: hidden;
+    }
+    .bat-status-tag {
+      font-size: calc(clamp(7.5px, 9.5px * var(--mc-scale, 1), 13px));
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--bat-col);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bat-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .bat-pill {
+      padding: 1px 5px;
+      border-radius: 999px;
+      font-size: calc(clamp(7px, 8.6px * var(--mc-scale, 1), 11.5px));
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+    .bat-pill.temp-warm { background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+    .bat-pill.temp-hot  { background: rgba(244, 63, 94, 0.28);  border-color: rgba(251, 113, 133, 0.68); color: #fecdd3; }
+    .bat-sub-txt {
+      font-size: calc(clamp(7px, 8.2px * var(--mc-scale, 1), 11px));
+      font-weight: 700;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Style 1: Supercar Energy Blade */
+    .bat-blade-layout {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: calc(3px * var(--mc-scale, 1));
+      min-width: 0;
+    }
+    .bat-blade-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 5px;
+    }
+    .bat-blade-pct {
+      font-size: calc(clamp(12px, min(34cqh, 20cqw), 34px));
+      font-weight: 900;
+      color: var(--text-primary);
+      line-height: 1;
+      text-shadow: 0 0 12px var(--bat-glow);
+    }
+    .bat-blade-cells {
+      display: grid;
+      grid-template-columns: repeat(10, minmax(0, 1fr));
+      gap: 2.5px;
+      flex: 1;
+      min-height: 8px;
+      max-height: 22px;
+      align-items: stretch;
+    }
+    .bat-cell {
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: background 0.25s ease, box-shadow 0.25s ease;
+    }
+    .bat-cell.lit {
+      background: linear-gradient(180deg, var(--bat-col2), var(--bat-col));
+      border-color: rgba(255, 255, 255, 0.24);
+      box-shadow: 0 0 7px var(--bat-glow);
+    }
+
+    /* Style 2: Aero Floating Capsule */
+    .bat-capsule-shell {
+      border-radius: 999px !important;
+      padding: calc(4px * var(--mc-scale, 1)) calc(10px * var(--mc-scale, 1)) !important;
+    }
+    .bat-cap-layout {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: calc(6px * var(--mc-scale, 1));
+      min-width: 0;
+    }
+    .bat-cap-icon {
+      height: min(64cqh, 24px);
+      width: calc(min(64cqh, 24px) * 1.78);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+    }
+    .bat-cap-icon svg { width: 100%; height: 100%; display: block; }
+    .bat-cap-pct {
+      font-size: calc(clamp(11px, min(42cqh, 22cqw), 28px));
+      font-weight: 900;
+      color: var(--text-primary);
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    /* Style 3: Cyber Telemetry Core */
+    .bat-cyber-shell {
+      background:
+        radial-gradient(circle at 50% 50%, var(--bat-glow), transparent 72%),
+        linear-gradient(160deg, rgba(6, 12, 26, 0.94), rgba(2, 5, 14, 0.98)) !important;
+      border: 1.5px solid var(--bat-col) !important;
+    }
+
+    /* Responsive hiding inside small floating dimensions */
+    @container (max-width: 122px) {
+      .bat-arc-side { display: none !important; }
+      .bat-cap-extra { display: none !important; }
+    }
+    @container (max-height: 46px) {
+      .bat-sub-txt { display: none !important; }
+      .bat-blade-foot { display: none !important; }
+    }
+
+    /* Light Theme & Phone Mirror Anti-Flicker Compatibility */
+    body.theme-light .bat-gauge-shell,
+    .widget-card.card-theme-light .bat-gauge-shell {
+      background:
+        radial-gradient(circle at 22% 18%, var(--bat-glow), transparent 64%),
+        linear-gradient(155deg, rgba(255, 255, 255, 0.90), rgba(226, 232, 240, 0.92));
+      border-color: rgba(15, 23, 42, 0.18);
+      color: #0f172a;
+    }
+    body.theme-light .bat-arc-pct,
+    body.theme-light .bat-blade-pct,
+    body.theme-light .bat-cap-pct,
+    .widget-card.card-theme-light .bat-arc-pct,
+    .widget-card.card-theme-light .bat-blade-pct,
+    .widget-card.card-theme-light .bat-cap-pct {
+      color: #0f172a;
+    }
+    body.theme-light .bat-pill,
+    .widget-card.card-theme-light .bat-pill {
+      background: rgba(15, 23, 42, 0.08);
+      border-color: rgba(15, 23, 42, 0.16);
+      color: #0f172a;
+    }
+    body.phone-car-mirror .bat-gauge-shell {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      animation: none !important;
+    }
+    body.phone-car-mirror .bat-gauge-shell::before,
+    body.phone-car-mirror .bat-arc-bolt,
+    body.phone-car-mirror .bat-bolt-anim {
+      animation: none !important;
+    }
+    .float-badge-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 5px;
+      border-radius: 999px;
+      font-size: 8.5px;
+      font-weight: 900;
+      letter-spacing: 0.05em;
+      background: rgba(34, 211, 238, 0.18);
+      border: 1px solid rgba(34, 211, 238, 0.50);
+      color: #67e8f9;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+
   </style>
 </head>
 <body>
@@ -6364,6 +6707,7 @@
       let latestAppThemePalette = null;
 
       let activePaletteRef = PERMATA_THEMES.solar_snow;
+      let cachedAccentColor = '#38bdf8';
 
       function extractRgbTriple(colorStr, fallbackTriple) {
         if (!colorStr || typeof colorStr !== 'string') return fallbackTriple;
@@ -6392,7 +6736,8 @@
         r.setProperty('--text-primary', pal.textPrimary || '#f4f7fc');
         r.setProperty('--text-secondary', pal.textSecondary || '#9aa9c1');
         r.setProperty('--text-muted', pal.textMuted || '#65758f');
-        r.setProperty('--accent', pal.accent || '#38bdf8');
+        cachedAccentColor = pal.accent || '#38bdf8';
+        r.setProperty('--accent', cachedAccentColor);
         r.setProperty('--accent-2', pal.accent2 || '#818cf8');
         r.setProperty('--accent-soft', pal.soft || 'rgba(56,189,248,0.18)');
         r.setProperty('--accent-border', pal.border || 'rgba(56,189,248,0.44)');
@@ -7473,12 +7818,20 @@
         miniLayouts: {},
         vehDialMigratedV391: true,
         miniVis: {
-          clock:     { hero: true, pills: true, footer: true },
-          weather:   { hero: true, hourly: true, metrics: true },
-          ethnic:    { banner: true, facts: true, schedule: true },
-          shortcuts: { cats: true, grid: true },
-          vehicle:   { deck: true, care: true, actions: true, slope: false, pedal: false, rough: false, perf: false, baro: false },
-          drive:     { speedo: true, globe: true, altitude: true, compass: true, stats: true, gforce: false, slope: false, perf: false, pedal: false, baro: false, rough: false }
+          clock:     { hero: true, pills: true, footer: true, battery: false },
+          weather:   { hero: true, hourly: true, metrics: true, battery: false },
+          ethnic:    { banner: true, facts: true, schedule: true, battery: false },
+          shortcuts: { cats: true, grid: true, battery: false },
+          vehicle:   { deck: true, care: true, actions: true, slope: false, pedal: false, rough: false, perf: false, baro: false, battery: false },
+          drive:     { speedo: true, globe: true, altitude: true, compass: true, stats: true, gforce: false, slope: false, perf: false, pedal: false, baro: false, rough: false, battery: false }
+        },
+        floatBattery: {
+          clock:     { x: 68, y: 3, w: 30, h: 26, style: 0 },
+          weather:   { x: 68, y: 3, w: 30, h: 26, style: 0 },
+          ethnic:    { x: 68, y: 3, w: 30, h: 26, style: 0 },
+          shortcuts: { x: 68, y: 3, w: 30, h: 26, style: 0 },
+          drive:     { x: 68, y: 3, w: 30, h: 26, style: 0 },
+          vehicle:   { x: 68, y: 3, w: 30, h: 26, style: 0 }
         },
         imuEnabled: true,
         autoZero: {
@@ -7580,6 +7933,14 @@
               cardThemes: Object.assign({}, defaultState.cardThemes, parsed.cardThemes || {}),
               cardViews: Object.assign({}, JSON.parse(JSON.stringify(defaultState.cardViews)), parsed.cardViews || {}),
               miniLayouts: Object.assign({}, parsed.miniLayouts || {}),
+              floatBattery: {
+                clock:     Object.assign({}, defaultState.floatBattery.clock,     (parsed.floatBattery && parsed.floatBattery.clock)     || {}),
+                weather:   Object.assign({}, defaultState.floatBattery.weather,   (parsed.floatBattery && parsed.floatBattery.weather)   || {}),
+                ethnic:    Object.assign({}, defaultState.floatBattery.ethnic,    (parsed.floatBattery && parsed.floatBattery.ethnic)    || {}),
+                shortcuts: Object.assign({}, defaultState.floatBattery.shortcuts, (parsed.floatBattery && parsed.floatBattery.shortcuts) || {}),
+                vehicle:   Object.assign({}, defaultState.floatBattery.vehicle,   (parsed.floatBattery && parsed.floatBattery.vehicle)   || {}),
+                drive:     Object.assign({}, defaultState.floatBattery.drive,     (parsed.floatBattery && parsed.floatBattery.drive)     || {})
+              },
               miniVis: {
                 clock:     Object.assign({}, defaultState.miniVis.clock,     (parsed.miniVis && parsed.miniVis.clock)     || {}),
                 weather:   Object.assign({}, defaultState.miniVis.weather,   (parsed.miniVis && parsed.miniVis.weather)   || {}),
@@ -7840,9 +8201,29 @@
         swRunning: false,
         swLaps: [],
         tickId: null,
+        speedo2HzId: null,
         swId: null,
         rafId: null,
         toastId: null,
+        lastGpsSpeedFixMs: 0,
+        lastGpsSpeedKmh: 0,
+        lastSpeedoDigitMs: 0,
+        battery: {
+          level: 85,
+          charging: false,
+          full: false,
+          status: 'discharging',
+          plugType: 'none',
+          tempC: null,
+          voltageMv: null,
+          currentMa: null,
+          health: 'good',
+          isNative: false,
+          ready: false,
+          chargingTimeSec: null,
+          dischargingTimeSec: null,
+          ts: 0
+        },
         updaterInfo: null,
         fbPath: '',
         fbListing: null,
@@ -10847,7 +11228,7 @@
         const cx = rectW / 2, cy = rectH / 2;
         const R = Math.max(16, Math.min(cx, cy) - 4.5);
         const gSc = getGlobeScene();
-        const accent = gSc.rimStroke || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
+        const accent = gSc.rimStroke || cachedAccentColor || '#38bdf8';
 
         syncGlobeAutoCenter(false);
         // View center = live GPS location + user drag rotation
@@ -11714,10 +12095,11 @@
         const ampmEl = document.getElementById('liveDigitalAmPm');
         if (ampmEl) { ampmEl.textContent = ampm; ampmEl.style.display = S.use24h ? 'none' : 'inline-block'; }
 
+        const isSmoothClock = !RT.phoneMirrorActive && !(S.telemetry && S.telemetry.powerProfile === 'saver');
         const sweepEl = document.getElementById('liveSecSweep');
-        if (sweepEl) sweepEl.style.width = `${((s + 1) / 60 * 100).toFixed(1)}%`;
+        if (sweepEl && !isSmoothClock) sweepEl.style.width = `${((s + 1) / 60 * 100).toFixed(1)}%`;
 
-        // Analog hands
+        // Analog hands (smooth 60fps mechanical second sweep handled in animLoop on Car Screen)
         const anaH = document.getElementById('anaHour');
         if (anaH) {
           const hDeg = ((h24 % 12) + m / 60) * 30;
@@ -11725,7 +12107,9 @@
           const sDeg = s * 6;
           anaH.setAttribute('transform', `rotate(${hDeg} 100 100)`);
           document.getElementById('anaMin')?.setAttribute('transform', `rotate(${mDeg} 100 100)`);
-          document.getElementById('anaSec')?.setAttribute('transform', `rotate(${sDeg} 100 100)`);
+          if (!isSmoothClock) {
+            document.getElementById('anaSec')?.setAttribute('transform', `rotate(${sDeg} 100 100)`);
+          }
           const anaMini = document.getElementById('anaDigitalMini');
           if (anaMini) anaMini.textContent = S.use24h ? hhmmss : `${hhmmss} ${ampm}`;
         }
@@ -11899,14 +12283,16 @@
           if (ring) ring.style.transform = `rotate(${-RT.heading}deg)`;
         }
 
-        const pct = Math.max(0, Math.min(1, RT.speedKmh / SPEEDO_MAX_KMH));
-        const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
-        const needleRot = `rotate(${(-120 + pct * 240).toFixed(1)} 110 110)`;
-
-        const arc = document.getElementById('speedArcPath');
-        if (arc) arc.setAttribute('stroke-dashoffset', offsetStr);
-        const ndl = document.getElementById('speedNeedleG');
-        if (ndl) ndl.setAttribute('transform', needleRot);
+        // Let 60fps PHYS engine glide the speedometer needle & arc seamlessly between 2Hz samples
+        if (typeof wakeMotionPhysics !== 'function' || RT.phoneMirrorActive) {
+          const pct = Math.max(0, Math.min(1, RT.speedKmh / SPEEDO_MAX_KMH));
+          const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
+          const needleRot = `rotate(${(-120 + pct * 240).toFixed(1)} 110 110)`;
+          const arc = document.getElementById('speedArcPath');
+          if (arc) arc.setAttribute('stroke-dashoffset', offsetStr);
+          const ndl = document.getElementById('speedNeedleG');
+          if (ndl) ndl.setAttribute('transform', needleRot);
+        }
         updateAltitudeSvg('card', RT.altM);
 
         // Also update drive modal live elements if open
@@ -11918,11 +12304,17 @@
           set('dmCoords', `${Math.abs(RT.lat).toFixed(4)}°${RT.lat >= 0 ? 'N' : 'S'}, ${Math.abs(RT.lon).toFixed(4)}°${RT.lon >= 0 ? 'E' : 'W'}`);
           set('dmAlt', fmtAlt(RT.altM));
           set('dmAltZone', altZone);
-          if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
-          const mArc = document.getElementById('dmSpeedArcPath');
-          if (mArc) mArc.setAttribute('stroke-dashoffset', offsetStr);
-          const mNdl = document.getElementById('dmSpeedNeedleG');
-          if (mNdl) mNdl.setAttribute('transform', needleRot);
+          if (typeof wakeMotionPhysics === 'function') {
+            wakeMotionPhysics();
+          } else {
+            const pct = Math.max(0, Math.min(1, RT.speedKmh / SPEEDO_MAX_KMH));
+            const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
+            const needleRot = `rotate(${(-120 + pct * 240).toFixed(1)} 110 110)`;
+            const mArc = document.getElementById('dmSpeedArcPath');
+            if (mArc) mArc.setAttribute('stroke-dashoffset', offsetStr);
+            const mNdl = document.getElementById('dmSpeedNeedleG');
+            if (mNdl) mNdl.setAttribute('transform', needleRot);
+          }
           updateAltitudeSvg('modal', RT.altM);
         }
         drawAllVisibleGlobes(performance.now());
@@ -16421,11 +16813,30 @@
           (document.getElementById('driveModal')?.classList.contains('open') && document.getElementById('dmGlobeCanvas')));
       }
 
+      function hasSmoothClockSweep() {
+        if (RT.phoneMirrorActive || (S.telemetry && S.telemetry.powerProfile === 'saver')) return false;
+        return !!(document.getElementById('anaSec') || document.getElementById('liveSecSweep'));
+      }
+
+      function stepSmoothClockSweep() {
+        const ms = Date.now() % 60000;
+        const secFloat = ms / 1000.0;
+        const anaSec = document.getElementById('anaSec');
+        if (anaSec) {
+          anaSec.setAttribute('transform', `rotate(${(secFloat * 6).toFixed(2)} 100 100)`);
+        }
+        const sweepEl = document.getElementById('liveSecSweep');
+        if (sweepEl) {
+          if (sweepEl.style.transition !== 'none') sweepEl.style.transition = 'none';
+          sweepEl.style.width = `${((secFloat / 60) * 100).toFixed(2)}%`;
+        }
+      }
+
       function syncCanvasLoop() {
         const wOpen = document.getElementById('weatherModal')?.classList.contains('open');
         const eOpen = document.getElementById('ethnicModal')?.classList.contains('open');
         const physOn = (typeof isMotionPhysicsActive === 'function') && isMotionPhysicsActive();
-        const need = !document.hidden && !RT.cockpitHiddenNative && (wOpen || eOpen || needsBackdropAnim() || hasVisibleGlobe() || physOn);
+        const need = !document.hidden && !RT.cockpitHiddenNative && (wOpen || eOpen || needsBackdropAnim() || hasVisibleGlobe() || physOn || hasSmoothClockSweep());
         if (need && !RT.rafId) {
           RT.rafId = requestAnimationFrame(animLoop);
         } else if (!need && RT.rafId) {
@@ -16527,7 +16938,7 @@
         }
       }
 
-      function drawBackdropParticles(nowMs) {
+      function drawBackdropParticles(nowMs, dtScale) {
         const cv = document.getElementById('backdropCanvas');
         if (!cv) return;
         const ctx = cv.getContext('2d');
@@ -16539,7 +16950,8 @@
 
         const effId = resolveEffectiveBackdropId();
         if (effId === 'none' || !S.backdropMotion) return;
-        const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
+        const ds = (typeof dtScale === 'number' && dtScale > 0) ? dtScale : 1.0;
+        const accent = cachedAccentColor || '#38bdf8';
         const autoCfg = resolveAutoBackdropAnim(effId);
         const motion = (S.backdropMotionStyle && S.backdropMotionStyle !== 'auto') ? S.backdropMotionStyle : autoCfg.motion;
         const shape = (S.backdropParticleShape && S.backdropParticleShape !== 'auto') ? S.backdropParticleShape : autoCfg.shape;
@@ -16570,17 +16982,17 @@
         bgParticles.forEach((p, idx) => {
           let px = p.x * cw, py = p.y * ch, rot = t + p.a;
           if (motion === 'fall') {
-            p.y = (p.y + p.vy * 0.85) % 1;
-            p.x = (p.x + Math.sin(t * 1.2 + p.a) * 0.0007 + 1) % 1;
+            p.y = (p.y + p.vy * 0.85 * ds) % 1;
+            p.x = (p.x + Math.sin(t * 1.2 + p.a) * 0.0007 * ds + 1) % 1;
             px = p.x * cw; py = p.y * ch;
           } else if (motion === 'rise') {
-            p.y = (p.y - p.vy * 0.85 + 1) % 1;
-            p.x = (p.x + Math.cos(t * 1.1 + p.a) * 0.0006 + 1) % 1;
+            p.y = (p.y - p.vy * 0.85 * ds + 1) % 1;
+            p.x = (p.x + Math.cos(t * 1.1 + p.a) * 0.0006 * ds + 1) % 1;
             px = p.x * cw; py = p.y * ch;
             rot = Math.sin(t + p.a) * 0.25;
           } else if (motion === 'rain') {
-            p.y = (p.y + p.vy * 3.2) % 1;
-            p.x = (p.x - 0.0016 + 1) % 1;
+            p.y = (p.y + p.vy * 3.2 * ds) % 1;
+            p.x = (p.x - 0.0016 * ds + 1) % 1;
             px = p.x * cw; py = p.y * ch; rot = 0;
           } else if (motion === 'vortex') {
             const ang = p.a + t * (0.45 + (idx % 4) * 0.12);
@@ -16590,7 +17002,7 @@
             rot = ang;
           } else if (motion === 'warp') {
             const dx = p.x - 0.5, dy = p.y - 0.5;
-            p.x += dx * 0.018; p.y += dy * 0.018;
+            p.x += dx * 0.018 * ds; p.y += dy * 0.018 * ds;
             if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01)) {
               p.x = 0.5 + (Math.random() - 0.5) * 0.18;
               p.y = 0.5 + (Math.random() - 0.5) * 0.18;
@@ -16598,7 +17010,7 @@
             px = p.x * cw; py = p.y * ch;
             rot = Math.atan2(dy, dx);
           } else if (motion === 'wave') {
-            p.x = (p.x + 0.0011 + (idx % 3) * 0.0003) % 1;
+            p.x = (p.x + (0.0011 + (idx % 3) * 0.0003) * ds) % 1;
             px = p.x * cw;
             py = ((p.y + Math.sin(p.x * 6.28 + t * 2 + p.a) * 0.06 + 1) % 1) * ch;
           } else if (motion === 'orbit') {
@@ -16609,8 +17021,8 @@
             py = ch * 0.5 + Math.sin(ang) * ry;
           } else {
             // drift or pulse
-            p.x = (p.x + p.vx * 1.2 + 1) % 1;
-            p.y = (p.y - p.vy * 0.45 + 1) % 1;
+            p.x = (p.x + p.vx * 1.2 * ds + 1) % 1;
+            p.y = (p.y - p.vy * 0.45 * ds + 1) % 1;
             px = p.x * cw; py = p.y * ch;
           }
 
@@ -16627,35 +17039,43 @@
       function animLoop(nowMs) {
         RT.rafId = null;
         if (document.hidden || RT.cockpitHiddenNative) return;
+        const frameNow = nowMs || performance.now();
         const wOpen = document.getElementById('weatherModal').classList.contains('open');
         const eOpen = document.getElementById('ethnicModal').classList.contains('open');
         const bgOn = needsBackdropAnim();
         const globeOn = hasVisibleGlobe();
-        const physOn = (typeof stepMotionPhysicsFrame === 'function') ? stepMotionPhysicsFrame(nowMs || performance.now()) : false;
-        if (!wOpen && !eOpen && !bgOn && !globeOn && !physOn) return;
+        const clkSweepOn = hasSmoothClockSweep();
+        const physOn = (typeof stepMotionPhysicsFrame === 'function') ? stepMotionPhysicsFrame(frameNow) : false;
+        if (!wOpen && !eOpen && !bgOn && !globeOn && !physOn && !clkSweepOn) return;
 
-        // v3.9.22: Adaptive Canvas Throttling + Phone Mirror Anti-Flicker Static Backdrop
+        if (clkSweepOn) stepSmoothClockSweep();
+
+        // v3.9.23: Native 60fps VSync Canvas Engine on Car Screen (Balanced/Performance = 0ms native VSync,
+        // Battery Saver = 50ms/20fps, Phone Mirror idle = 250ms anti-flicker preserved 100%)
         const isSaver = S.telemetry && S.telemetry.powerProfile === 'saver';
         const inPhoneMirror = !!RT.phoneMirrorActive;
-        const bgFrameMs = (inPhoneMirror && !RT.globeDragging && !wOpen && !eOpen) ? 250 : (isSaver ? 84 : 42);
-        const shouldDrawBgOrModal = !nowMs || (nowMs - lastBgDrawMs >= bgFrameMs);
+        const bgFrameMs = (inPhoneMirror && !RT.globeDragging && !wOpen && !eOpen) ? 250 : (isSaver ? 50 : 0);
+        const prevBgDrawMs = lastBgDrawMs;
+        const shouldDrawBgOrModal = !prevBgDrawMs || bgFrameMs === 0 || (frameNow - prevBgDrawMs >= bgFrameMs);
+        const dtScale = prevBgDrawMs > 0 ? Math.min(2.5, Math.max(0.15, (frameNow - prevBgDrawMs) / 42.0)) : 1.0;
         if (shouldDrawBgOrModal) {
-          lastBgDrawMs = nowMs || performance.now();
+          lastBgDrawMs = frameNow;
           if (bgOn && !isSaver) {
             if (!inPhoneMirror) {
-              drawBackdropParticles(lastBgDrawMs);
+              drawBackdropParticles(lastBgDrawMs, dtScale);
             } else if (!RT.phoneMirrorBgDrawn) {
               RT.phoneMirrorBgDrawn = true;
-              drawBackdropParticles(lastBgDrawMs);
+              drawBackdropParticles(lastBgDrawMs, 1.0);
             }
           }
           if (globeOn) {
             if (!RT.globeDragging) {
               if (Math.abs(RT.globeVelLon) > 0.04 || Math.abs(RT.globeVelLat) > 0.04) {
-                RT.globeDragLon += RT.globeVelLon;
-                RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + RT.globeVelLat));
-                RT.globeVelLon *= 0.90;
-                RT.globeVelLat *= 0.90;
+                const damp = Math.pow(0.90, dtScale);
+                RT.globeDragLon += RT.globeVelLon * dtScale;
+                RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + RT.globeVelLat * dtScale));
+                RT.globeVelLon *= damp;
+                RT.globeVelLat *= damp;
               }
             }
             drawAllVisibleGlobes(lastBgDrawMs);
@@ -16682,12 +17102,12 @@
 
           particles.forEach(p => {
             if (theme === 'rain' || theme === 'storm') {
-              p.y += p.vy * 4.5; p.x -= 0.0018;
+              p.y += p.vy * 4.5 * dtScale; p.x -= 0.0018 * dtScale;
               if (p.y > 1) { p.y = 0; p.x = Math.random(); }
               ctx.strokeStyle = 'rgba(125,211,252,0.42)'; ctx.lineWidth = 1.4;
               ctx.beginPath(); ctx.moveTo(p.x*W, p.y*H); ctx.lineTo(p.x*W - 5, p.y*H + 16); ctx.stroke();
             } else {
-              p.x = (p.x + p.vx + 1) % 1; p.y = (p.y - p.vy * 0.35 + 1) % 1;
+              p.x = (p.x + p.vx * dtScale + 1) % 1; p.y = (p.y - p.vy * 0.35 * dtScale + 1) % 1;
               ctx.fillStyle = theme === 'sunny' ? 'rgba(253,224,71,0.28)' : 'rgba(186,230,253,0.25)';
               ctx.beginPath(); ctx.arc(p.x*W, p.y*H, p.r, 0, Math.PI*2); ctx.fill();
             }
@@ -16707,7 +17127,7 @@
             g.addColorStop(0, 'rgba(6,78,59,0.42)'); g.addColorStop(1, 'rgba(10,16,28,0.95)');
             ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
             particles.forEach(p => {
-              p.y = (p.y - p.vy * 0.25 + 1) % 1;
+              p.y = (p.y - p.vy * 0.25 * dtScale + 1) % 1;
               ctx.fillStyle = `rgba(167,243,208,${0.18 + 0.25*Math.sin(t*3 + p.a)})`;
               ctx.beginPath(); ctx.arc(p.x*W, p.y*H, p.r * 0.9, 0, Math.PI*2); ctx.fill();
             });
@@ -16716,8 +17136,8 @@
             g.addColorStop(0, 'rgba(136,19,55,0.38)'); g.addColorStop(1, 'rgba(13,16,26,0.96)');
             ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
             particles.forEach((p, idx) => {
-              p.y = idx % 2 === 0 ? (p.y + p.vy * 0.5) % 1 : (p.y - p.vy * 0.4 + 1) % 1;
-              p.x = (p.x + Math.sin(t + p.a) * 0.0008 + 1) % 1;
+              p.y = idx % 2 === 0 ? (p.y + p.vy * 0.5 * dtScale) % 1 : (p.y - p.vy * 0.4 * dtScale + 1) % 1;
+              p.x = (p.x + Math.sin(t + p.a) * 0.0008 * dtScale + 1) % 1;
               ctx.fillStyle = idx % 2 === 0 ? 'rgba(224,242,254,0.45)' : 'rgba(251,191,36,0.35)';
               ctx.beginPath(); ctx.arc(p.x*W, p.y*H, p.r, 0, Math.PI*2); ctx.fill();
             });
@@ -16733,7 +17153,7 @@
             }
             ctx.restore();
             particles.forEach(p => {
-              p.y = (p.y - p.vy * 0.35 + 1) % 1;
+              p.y = (p.y - p.vy * 0.35 * dtScale + 1) % 1;
               ctx.fillStyle = 'rgba(253,186,116,0.35)';
               ctx.beginPath(); ctx.arc(p.x*W, p.y*H, p.r * 0.85, 0, Math.PI*2); ctx.fill();
             });
@@ -18375,31 +18795,9 @@
               if (el) el.textContent = `${pad2(Math.floor(RT.timerSec/60))}:${pad2(RT.timerSec%60)}`;
               if (RT.timerSec === 0) { RT.timerRunning = false; RT.timerEndMs = 0; showToast('⏳ Timer Finished!'); }
             }
-            // Demo Drive OR Stale-Fix Guard for Real GPS inside tunnels / carparks
+            // Demo Drive (2Hz kinematics run in RT.speedo2HzId; keep 1Hz trip checkpointing here)
             if (RT.demoDrive) {
-              const t = Date.now() / 1000;
-              RT.tripState = 'driving';
-              RT.tripIdleSec = 0;
-              RT.speedKmh = Math.max(0, 96 + Math.sin(t * 0.42) * 58 + Math.cos(t * 0.85) * 24);
-              RT.heading = (RT.heading + 2.4) % 360;
-              RT.tripKm += RT.speedKmh / 3600;
-              RT.tripSec += 1;
-              if (RT.speedKmh > RT.maxKmh) RT.maxKmh = RT.speedKmh;
-              RT.altM = Math.max(0, 260 + Math.sin(t * 0.18) * 240);
-              const radH = RT.heading * Math.PI / 180;
-              RT.lat += Math.cos(radH) * 0.00018;
-              RT.lon += Math.sin(radH) * 0.00018;
-              if (RT.tripStartLat == null || RT.tripStartLon == null) {
-                RT.tripStartLat = RT.lat; RT.tripStartLon = RT.lon; RT.tripStartPlace = RT.gpsPlace || '';
-                RT.currentTripPoints = [[RT.lat, RT.lon]];
-              }
-              if (!RT.currentTripPoints.length || haversineKm(RT.currentTripPoints[RT.currentTripPoints.length-1][0], RT.currentTripPoints[RT.currentTripPoints.length-1][1], RT.lat, RT.lon) >= 0.08) {
-                RT.currentTripPoints.push([RT.lat, RT.lon]);
-                if (RT.currentTripPoints.length > 80) RT.currentTripPoints.splice(1, 1);
-              }
               checkpointActiveTrip(false);
-              syncGlobeAutoCenter(false);
-              updateLiveDrive();
             } else {
               if (!RT.nativeEngineActive && RT.gpsLive && RT.speedKmh > 0 && (Date.now() - RT.lastGpsFixMs) > GPS_STALE_MS) {
                 RT.speedKmh = 0;
@@ -18460,12 +18858,64 @@
             }
           }, 1000);
         }
+        // v3.9.24: Dedicated 2 Hz (500 ms) Drive Speedometer Ticker
+        if (!RT.speedo2HzId) {
+          RT.speedo2HzId = setInterval(() => {
+            if (document.hidden || RT.cockpitHiddenNative) return;
+            const nowMs = Date.now();
+            if (RT.demoDrive) {
+              const t = nowMs / 1000;
+              RT.tripState = 'driving';
+              RT.tripIdleSec = 0;
+              RT.speedKmh = Math.max(0, 96 + Math.sin(t * 0.42) * 58 + Math.cos(t * 0.85) * 24);
+              RT.heading = (RT.heading + 1.2) % 360;
+              RT.tripKm += RT.speedKmh / 7200;
+              RT.tripSec += 0.5;
+              if (RT.speedKmh > RT.maxKmh) RT.maxKmh = RT.speedKmh;
+              RT.altM = Math.max(0, 260 + Math.sin(t * 0.18) * 240);
+              const radH = RT.heading * Math.PI / 180;
+              RT.lat += Math.cos(radH) * 0.00009;
+              RT.lon += Math.sin(radH) * 0.00009;
+              if (RT.tripStartLat == null || RT.tripStartLon == null) {
+                RT.tripStartLat = RT.lat; RT.tripStartLon = RT.lon; RT.tripStartPlace = RT.gpsPlace || '';
+                RT.currentTripPoints = [[RT.lat, RT.lon]];
+              }
+              if (!RT.currentTripPoints.length || haversineKm(RT.currentTripPoints[RT.currentTripPoints.length-1][0], RT.currentTripPoints[RT.currentTripPoints.length-1][1], RT.lat, RT.lon) >= 0.08) {
+                RT.currentTripPoints.push([RT.lat, RT.lon]);
+                if (RT.currentTripPoints.length > 80) RT.currentTripPoints.splice(1, 1);
+              }
+              syncGlobeAutoCenter(false);
+              updateLiveDrive();
+            } else {
+              // On 1 Hz phone GNSS hardware, predict the 500 ms mid-second speed using IMU lonG
+              // so the Drive Speedometer refreshes smoothly at a true 2 Hz while driving.
+              const fixAge = nowMs - (RT.lastGpsSpeedFixMs || 0);
+              if (RT.gpsLive && RT.lastGpsSpeedKmh >= 3.0 && fixAge >= 360 && fixAge <= 950) {
+                const lonG = Math.max(-0.55, Math.min(0.55, Number((RT.sensors && RT.sensors.lonG) || 0)));
+                const dtSec = Math.min(0.5, (fixAge - 50) / 1000);
+                const predKmh = Math.max(0, Math.min(SPEEDO_MAX_KMH, RT.lastGpsSpeedKmh + lonG * 9.81 * 3.6 * dtSec));
+                if (Math.abs(predKmh - RT.speedKmh) >= 0.25) {
+                  RT.speedKmh = predKmh;
+                  if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
+                }
+              }
+              // Crisp 2 Hz (500 ms) digital speedometer readout refresh
+              RT.lastSpeedoDigitMs = performance.now();
+              const sp2 = fmtSpeed(Math.max(0, RT.speedKmh || 0));
+              const el2 = document.getElementById('dCardSpeed');
+              if (el2) el2.textContent = sp2.val;
+              const m2 = document.getElementById('dmSpeedVal');
+              if (m2) m2.textContent = sp2.val;
+            }
+          }, 500);
+        }
         syncStopwatchLoop();
         syncCanvasLoop();
       }
 
       function stopLoops() {
         clearInterval(RT.tickId); RT.tickId = null;
+        clearInterval(RT.speedo2HzId); RT.speedo2HzId = null;
         clearInterval(RT.swId); RT.swId = null;
         if (RT.rafId) { cancelAnimationFrame(RT.rafId); RT.rafId = null; }
         hideTopbarHandle();
@@ -18785,6 +19235,8 @@
         RT.gpsLive = !!snap.gpsLive;
         RT.lastGpsFixMs = Number(snap.timeMs || Date.now());
         RT.speedKmh = Number(snap.speedKmh || 0);
+        RT.lastGpsSpeedFixMs = Date.now();
+        RT.lastGpsSpeedKmh = RT.speedKmh;
         RT.smoothSpeedKmh = Number(snap.smoothSpeedKmh ?? RT.speedKmh);
         if (typeof snap.alt === 'number') RT.altM = snap.alt;
         if (typeof snap.heading === 'number' && snap.heading >= 0) RT.heading = snap.heading;
@@ -18863,6 +19315,9 @@
             else syncCarScreenProfileFromSharedState();
             drainNativeCompletedTrips(false);
             hydrateAndroidLocation();
+            if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.getBatteryJson === 'function') {
+              try { const rawB = window.PermataStandbyBridge.getBatteryJson(); if (rawB) applyBatteryData(JSON.parse(rawB), true); } catch (e) {}
+            }
             updateLiveClock();
             updateLiveEthnicCard();
             updateLiveDrive();
@@ -18947,8 +19402,71 @@
           }
           s.lastFastMs = Date.now();
           if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
+        },
+        onBatteryUpdate(bObj) {
+          if (typeof applyBatteryData === 'function') applyBatteryData(bObj, true);
         }
       };
+
+      function applyBatteryData(raw, fromNative) {
+        if (!raw || typeof raw !== 'object') return;
+        const b = RT.battery;
+        if (fromNative) b.isNative = true;
+        else if (b.isNative) return; // Authoritative native BatteryManager takes priority over WebView API
+        if (typeof raw.level === 'number' && !isNaN(raw.level) && raw.level >= 0) {
+          b.level = Math.max(0, Math.min(100, Math.round(raw.level <= 1 && !fromNative ? raw.level * 100 : raw.level)));
+        }
+        if (typeof raw.charging === 'boolean') b.charging = raw.charging;
+        if (typeof raw.full === 'boolean') b.full = raw.full;
+        else b.full = (b.charging && b.level >= 100);
+        if (raw.status) b.status = String(raw.status);
+        else b.status = b.full ? 'full' : (b.charging ? 'charging' : 'discharging');
+        if (raw.plugType) b.plugType = String(raw.plugType);
+        else if (!fromNative) b.plugType = b.charging ? 'usb' : 'none';
+        if (typeof raw.tempC === 'number' && !isNaN(raw.tempC)) b.tempC = Number(raw.tempC.toFixed(1));
+        if (typeof raw.voltageMv === 'number' && raw.voltageMv > 0) b.voltageMv = Math.round(raw.voltageMv);
+        if (typeof raw.currentMa === 'number' && !isNaN(raw.currentMa)) b.currentMa = Math.round(raw.currentMa);
+        if (raw.health) b.health = String(raw.health);
+        if (typeof raw.chargingTimeSec === 'number' && isFinite(raw.chargingTimeSec) && raw.chargingTimeSec > 0) {
+          b.chargingTimeSec = Math.round(raw.chargingTimeSec);
+        }
+        if (typeof raw.dischargingTimeSec === 'number' && isFinite(raw.dischargingTimeSec) && raw.dischargingTimeSec > 0) {
+          b.dischargingTimeSec = Math.round(raw.dischargingTimeSec);
+        }
+        b.ready = true;
+        b.ts = Date.now();
+        if (typeof updateAllBatteryGauges === 'function') updateAllBatteryGauges();
+      }
+      window.applyBatteryData = applyBatteryData;
+
+      function initPhoneBatteryMonitor() {
+        // 1) Authoritative Native Android BatteryManager (USB / Wireless / AC + °C + mA + Health)
+        if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.getBatteryJson === 'function') {
+          try {
+            const raw = window.PermataStandbyBridge.getBatteryJson();
+            if (raw) applyBatteryData(JSON.parse(raw), true);
+          } catch (e) {}
+        }
+        // 2) WebView / Browser navigator.getBattery() fallback (active when SB-v2.3 not yet compiled or in browser preview)
+        if (navigator && typeof navigator.getBattery === 'function') {
+          navigator.getBattery().then(bat => {
+            const syncWebBat = () => {
+              if (RT.battery.isNative) return;
+              applyBatteryData({
+                level: bat.level,
+                charging: !!bat.charging,
+                full: !!bat.charging && bat.level >= 0.995,
+                chargingTimeSec: bat.chargingTime,
+                dischargingTimeSec: bat.dischargingTime
+              }, false);
+            };
+            syncWebBat();
+            ['levelchange', 'chargingchange', 'chargingtimechange', 'dischargingtimechange'].forEach(ev => {
+              try { bat.addEventListener(ev, syncWebBat); } catch (e) {}
+            });
+          }).catch(() => {});
+        }
+      }
 
       function hydrateAndroidLocation() {
         if (!window.PermataStandbyBridge) return;
@@ -18972,6 +19490,7 @@
       hydrateWeatherCache();
       if (!RT.nativeEngineActive) recoverActiveTripOnBoot();
       hydrateAndroidLocation();
+      initPhoneBatteryMonitor();
       syncResumeWebButton();
       applyViewport(S.vp || 'car');
       applyTopbarVisibility(!!S.topbarHidden);
@@ -19867,7 +20386,8 @@
                               "minW": 130,
                               "minH": 28,
                               "label": "Date & Dual TZ"
-                    }
+                    },
+                    "battery": { "c": 9, "r": 1, "w": 4, "h": 3, "prio": 6, "minW": 64, "minH": 34, "label": "Battery Gauge", "floating": true }
           },
           "weather": {
                     "hero": {
@@ -19899,7 +20419,8 @@
                               "minW": 150,
                               "minH": 36,
                               "label": "Climate Metrics"
-                    }
+                    },
+                    "battery": { "c": 9, "r": 1, "w": 4, "h": 3, "prio": 6, "minW": 64, "minH": 34, "label": "Battery Gauge", "floating": true }
           },
           "ethnic": {
                     "banner": {
@@ -19931,7 +20452,8 @@
                               "minW": 155,
                               "minH": 40,
                               "label": "Schedule / Chips"
-                    }
+                    },
+                    "battery": { "c": 9, "r": 1, "w": 4, "h": 3, "prio": 6, "minW": 64, "minH": 34, "label": "Battery Gauge", "floating": true }
           },
           "drive": {
                     "speedo": {
@@ -20043,7 +20565,8 @@
                               "minW": 100,
                               "minH": 40,
                               "label": "Road Roughness"
-                    }
+                    },
+                    "battery": { "c": 9, "r": 1, "w": 4, "h": 3, "prio": 6, "minW": 64, "minH": 34, "label": "Battery Gauge", "floating": true }
           },
           "shortcuts": {
                     "cats": {
@@ -20065,7 +20588,8 @@
                               "minW": 95,
                               "minH": 62,
                               "label": "App Tiles"
-                    }
+                    },
+                    "battery": { "c": 9, "r": 1, "w": 4, "h": 3, "prio": 6, "minW": 64, "minH": 34, "label": "Battery Gauge", "floating": true }
           },
           "vehicle": {
                     "deck": {
@@ -20147,7 +20671,8 @@
                               "minW": 100,
                               "minH": 42,
                               "label": "Barometer & Climb"
-                    }
+                    },
+                    "battery": { "c": 9, "r": 1, "w": 4, "h": 3, "prio": 6, "minW": 64, "minH": 34, "label": "Battery Gauge", "floating": true }
           }
 };
 
@@ -20190,25 +20715,36 @@
           saveState();
         }
 
+        const BATTERY_GAUGE_STYLES = [
+          { id: 0, name: 'EV Arc Reactor',        short: 'Arc' },
+          { id: 1, name: 'Supercar Energy Blade', short: 'Blade' },
+          { id: 2, name: 'Aero Floating Capsule', short: 'Capsule' },
+          { id: 3, name: 'Cyber Telemetry Core',  short: 'Cyber' }
+        ];
+
         const ALL_MINI_META = {
           clock: [
-            { id: 'hero',   icon: '🕒', label: 'Time Display',   refW: 250, refH: 120 },
-            { id: 'pills',  icon: '✨', label: 'Sweep & Alerts', refW: 250, refH: 42 },
-            { id: 'footer', icon: '📅', label: 'Date & Dual TZ', refW: 250, refH: 52 }
+            { id: 'hero',    icon: '🕒', label: 'Time Display',   refW: 250, refH: 120 },
+            { id: 'pills',   icon: '✨', label: 'Sweep & Alerts', refW: 250, refH: 42 },
+            { id: 'footer',  icon: '📅', label: 'Date & Dual TZ', refW: 250, refH: 52 },
+            { id: 'battery', icon: '🔋', label: 'Battery Gauge',  refW: 135, refH: 68, floating: true }
           ],
           weather: [
             { id: 'hero',    icon: '🌤', label: 'Current Weather', refW: 250, refH: 94 },
             { id: 'hourly',  icon: '⏱', label: 'Hourly Strip',    refW: 250, refH: 74 },
-            { id: 'metrics', icon: '💧', label: 'Climate Metrics', refW: 250, refH: 54 }
+            { id: 'metrics', icon: '💧', label: 'Climate Metrics', refW: 250, refH: 54 },
+            { id: 'battery', icon: '🔋', label: 'Battery Gauge',   refW: 135, refH: 68, floating: true }
           ],
           ethnic: [
             { id: 'banner',   icon: '🕌', label: 'Heritage Banner',  refW: 250, refH: 66 },
             { id: 'facts',    icon: '📜', label: 'Daily Almanac',    refW: 250, refH: 70 },
-            { id: 'schedule', icon: '🗓', label: 'Schedule / Chips', refW: 250, refH: 62 }
+            { id: 'schedule', icon: '🗓', label: 'Schedule / Chips', refW: 250, refH: 62 },
+            { id: 'battery',  icon: '🔋', label: 'Battery Gauge',    refW: 135, refH: 68, floating: true }
           ],
           shortcuts: [
-            { id: 'cats', icon: '🏷', label: 'Categories', refW: 260, refH: 38 },
-            { id: 'grid', icon: '🚀', label: 'App Tiles',  refW: 260, refH: 185 }
+            { id: 'cats',    icon: '🏷', label: 'Categories',    refW: 260, refH: 38 },
+            { id: 'grid',    icon: '🚀', label: 'App Tiles',     refW: 260, refH: 185 },
+            { id: 'battery', icon: '🔋', label: 'Battery Gauge', refW: 135, refH: 68, floating: true }
           ],
           drive: [
             { id: 'speedo',   icon: '🏎', label: 'Speedometer',       refW: 175, refH: 165, sceneKey: 'speedoScene' },
@@ -20221,7 +20757,8 @@
             { id: 'perf',     icon: '⏱', label: '0–100 Launch',      refW: 155, refH: 74 },
             { id: 'pedal',    icon: '🚦', label: 'Accel / Brake Bar', refW: 155, refH: 68 },
             { id: 'baro',     icon: '🌡', label: 'Baro & Climb',      refW: 155, refH: 68 },
-            { id: 'rough',    icon: '〰', label: 'Road Roughness',    refW: 155, refH: 68 }
+            { id: 'rough',    icon: '〰', label: 'Road Roughness',    refW: 155, refH: 68 },
+            { id: 'battery',  icon: '🔋', label: 'Battery Gauge',     refW: 135, refH: 68, floating: true }
           ],
           vehicle: [
             { id: 'deck',    icon: '🎯', label: 'All-in-One G-Dial', refW: 265, refH: 145, sceneKey: 'gforceScene' },
@@ -20231,10 +20768,273 @@
             { id: 'pedal',   icon: '🚦', label: 'Accel / Brake Bar', refW: 155, refH: 68 },
             { id: 'rough',   icon: '〰', label: 'Road Roughness',    refW: 155, refH: 68 },
             { id: 'perf',    icon: '⏱', label: '0–100 Launch',      refW: 155, refH: 74 },
-            { id: 'baro',    icon: '🌡', label: 'Baro & Climb',      refW: 155, refH: 68 }
+            { id: 'baro',    icon: '🌡', label: 'Baro & Climb',      refW: 155, refH: 68 },
+            { id: 'battery', icon: '🔋', label: 'Battery Gauge',     refW: 135, refH: 68, floating: true }
           ]
         };
         const IHU_SENSOR_META = { vehicle: ALL_MINI_META.vehicle, drive: ALL_MINI_META.drive };
+
+        function isFloatingMini(modId, miniId) {
+          return miniId === 'battery';
+        }
+
+        function getFloatBatteryCfg(modId) {
+          if (!S.floatBattery || typeof S.floatBattery !== 'object') {
+            S.floatBattery = JSON.parse(JSON.stringify(defaultState.floatBattery));
+          }
+          const def = (defaultState.floatBattery && defaultState.floatBattery[modId]) || { x: 68, y: 3, w: 30, h: 26, style: 0 };
+          const sv = S.floatBattery[modId] || {};
+          const w = Math.max(14, Math.min(96, Math.round(Number(typeof sv.w === 'number' ? sv.w : def.w))));
+          const h = Math.max(12, Math.min(96, Math.round(Number(typeof sv.h === 'number' ? sv.h : def.h))));
+          const x = Math.max(0, Math.min(100 - w, Math.round(Number(typeof sv.x === 'number' ? sv.x : def.x))));
+          const y = Math.max(0, Math.min(100 - h, Math.round(Number(typeof sv.y === 'number' ? sv.y : def.y))));
+          const style = ((Math.round(Number(sv.style || 0)) % BATTERY_GAUGE_STYLES.length) + BATTERY_GAUGE_STYLES.length) % BATTERY_GAUGE_STYLES.length;
+          return { x, y, w, h, style };
+        }
+
+        function saveFloatBatteryCfg(modId, cfg) {
+          if (!S.floatBattery || typeof S.floatBattery !== 'object') {
+            S.floatBattery = JSON.parse(JSON.stringify(defaultState.floatBattery));
+          }
+          const w = Math.max(14, Math.min(96, Math.round(Number(cfg.w || 30))));
+          const h = Math.max(12, Math.min(96, Math.round(Number(cfg.h || 26))));
+          const x = Math.max(0, Math.min(100 - w, Math.round(Number(cfg.x || 0))));
+          const y = Math.max(0, Math.min(100 - h, Math.round(Number(cfg.y || 0))));
+          const style = ((Math.round(Number(cfg.style || 0)) % BATTERY_GAUGE_STYLES.length) + BATTERY_GAUGE_STYLES.length) % BATTERY_GAUGE_STYLES.length;
+          S.floatBattery[modId] = { x, y, w, h, style };
+          saveState();
+          return S.floatBattery[modId];
+        }
+
+        function getBatteryVisualPalette(b) {
+          const lvl = Math.max(0, Math.min(100, Math.round(Number(b.level ?? 85))));
+          const isChg = !!b.charging;
+          const isFull = !!b.full || (isChg && lvl >= 100);
+          let col = '#10b981', col2 = '#34d399', glow = 'rgba(16,185,129,0.36)';
+          if (isFull) {
+            col = '#34d399'; col2 = '#6ee7b7'; glow = 'rgba(52,211,153,0.44)';
+          } else if (isChg) {
+            col = '#22d3ee'; col2 = '#38bdf8'; glow = 'rgba(34,211,238,0.46)';
+          } else if (lvl <= 20) {
+            col = '#f43f5e'; col2 = '#fb7185'; glow = 'rgba(244,63,94,0.48)';
+          } else if (lvl <= 50) {
+            col = '#f59e0b'; col2 = '#fbbf24'; glow = 'rgba(245,158,11,0.40)';
+          }
+          const plugMap = { wireless: 'WIRELESS', usb: 'USB', ac: 'FAST AC', dock: 'DOCK', none: '' };
+          const plugShortMap = { wireless: 'WLS', usb: 'USB', ac: 'AC', dock: 'DCK', none: '' };
+          const plugLbl = plugMap[b.plugType] || '';
+          const plugShort = plugShortMap[b.plugType] || '';
+          let statusTxt = isFull ? 'FULL' : (isChg ? (plugLbl ? `⚡ ${plugLbl}` : '⚡ CHARGING') : 'DISCHARGING');
+          let statusShort = isFull ? 'FULL' : (isChg ? (plugShort ? `⚡ ${plugShort}` : '⚡ CHG') : 'BAT');
+          let tempTxt = '', tempCls = '';
+          if (typeof b.tempC === 'number' && !isNaN(b.tempC)) {
+            tempTxt = `${b.tempC.toFixed(0)}°C`;
+            if (b.tempC >= 45) tempCls = 'temp-hot';
+            else if (b.tempC >= 41) tempCls = 'temp-warm';
+          }
+          let rateTxt = '';
+          if (typeof b.currentMa === 'number' && Math.abs(b.currentMa) >= 20) {
+            const amps = Math.abs(b.currentMa) / 1000;
+            const sign = isChg ? '+' : '-';
+            rateTxt = `${sign}${amps >= 1 ? amps.toFixed(1) + 'A' : Math.abs(b.currentMa) + 'mA'}`;
+          } else if (isChg && b.chargingTimeSec && b.chargingTimeSec < 36000) {
+            rateTxt = `${Math.max(1, Math.round(b.chargingTimeSec / 60))}m left`;
+          } else if (!isChg && b.dischargingTimeSec && b.dischargingTimeSec < 172800) {
+            const hrs = Math.floor(b.dischargingTimeSec / 3600);
+            const mins = Math.round((b.dischargingTimeSec % 3600) / 60);
+            rateTxt = hrs > 0 ? `~${hrs}h ${mins}m` : `~${mins}m`;
+          }
+          return { lvl, isChg, isFull, isCrit: !isChg && lvl <= 20, col, col2, glow, statusTxt, statusShort, tempTxt, tempCls, rateTxt };
+        }
+
+        function buildBatteryGaugeInnerHtml(modId, styleId) {
+          const b = RT.battery;
+          const v = getBatteryVisualPalette(b);
+          const arcLen = 204.2; // 270 deg of r=43.33
+          const arcOff = (arcLen * (1 - v.lvl / 100)).toFixed(1);
+          const angRad = ((-225 + (v.lvl / 100) * 270) * Math.PI) / 180;
+          const tipX = (50 + Math.cos(angRad) * 40).toFixed(1);
+          const tipY = (50 + Math.sin(angRad) * 40).toFixed(1);
+          const gradId = `batGrad_${modId}_${styleId}`;
+
+          if (styleId === 1) {
+            // Style 1: Supercar Energy Blade (10-Cell Segmented EV Bar)
+            const litCount = Math.round(v.lvl / 10);
+            const cells = Array.from({ length: 10 }, (_, i) => `<div class="bat-cell ${i < litCount ? 'lit' : ''}"></div>`).join('');
+            return `
+              <div class="bat-blade-layout">
+                <div class="bat-blade-top">
+                  <div style="display:flex;align-items:baseline;gap:4px;min-width:0;">
+                    <span class="bat-blade-pct tabular">${v.lvl}%</span>
+                    ${v.isChg ? '<span class="bat-bolt-anim" style="color:var(--bat-col);font-size:calc(12px * var(--mc-scale,1));">⚡</span>' : ''}
+                  </div>
+                  <div style="display:flex;align-items:center;gap:3px;flex-shrink:0;">
+                    <span class="bat-pill" style="color:var(--bat-col);border-color:var(--bat-col);">${esc(v.statusShort)}</span>
+                    ${v.tempTxt ? `<span class="bat-pill tabular ${v.tempCls}">${v.tempTxt}</span>` : ''}
+                  </div>
+                </div>
+                <div class="bat-blade-cells">${cells}</div>
+                <div class="bat-blade-foot" style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                  <span class="bat-status-tag">${esc(v.statusTxt)}</span>
+                  <span class="bat-sub-txt tabular">${esc(v.rateTxt || (b.isNative ? 'PHONE' : 'LIVE'))}</span>
+                </div>
+              </div>`;
+          }
+
+          if (styleId === 2) {
+            // Style 2: Aero Floating Capsule (Sleek Unobtrusive Corner Pill)
+            const fillW = Math.max(2, Math.round((v.lvl / 100) * 24));
+            return `
+              <div class="bat-cap-layout">
+                <div class="bat-cap-icon">
+                  <svg viewBox="0 0 36 20" fill="none">
+                    <rect x="1.5" y="2.5" width="28" height="15" rx="4" stroke="rgba(255,255,255,0.45)" stroke-width="1.8" fill="rgba(0,0,0,0.35)"/>
+                    <rect x="30.5" y="6.5" width="3.5" height="7" rx="1.4" fill="rgba(255,255,255,0.55)"/>
+                    <rect x="3.5" y="4.5" width="${fillW}" height="11" rx="2.3" fill="${v.col}"/>
+                    ${v.isChg ? '<polygon points="16.5,4.2 11.8,10.8 15.2,10.8 13.8,15.8 19.8,9.0 16.2,9.0" fill="#ffffff"/>' : ''}
+                  </svg>
+                </div>
+                <span class="bat-cap-pct tabular">${v.lvl}%</span>
+                <div class="bat-cap-extra" style="display:flex;align-items:center;gap:3px;min-width:0;">
+                  <span class="bat-pill" style="color:var(--bat-col);">${esc(v.statusShort)}</span>
+                  ${v.tempTxt ? `<span class="bat-pill tabular ${v.tempCls}">${v.tempTxt}</span>` : ''}
+                </div>
+              </div>`;
+          }
+
+          if (styleId === 3) {
+            // Style 3: Cyber Telemetry Core (Dual Charge + Thermal HUD Ring)
+            const tNorm = (typeof b.tempC === 'number') ? Math.max(0, Math.min(1, (b.tempC - 20) / 32)) : 0.35;
+            const innerLen = 136;
+            const innerOff = (innerLen * (1 - tNorm)).toFixed(1);
+            const tCol = (typeof b.tempC === 'number' && b.tempC >= 45) ? '#f43f5e' : ((typeof b.tempC === 'number' && b.tempC >= 41) ? '#f59e0b' : '#38bdf8');
+            return `
+              <div class="bat-arc-layout">
+                <div class="bat-arc-svg-box">
+                  <svg viewBox="0 0 100 100">
+                    <defs>
+                      <linearGradient id="${gradId}" x1="0" y1="1" x2="1" y2="0">
+                        <stop offset="0%" stop-color="${v.col}"/>
+                        <stop offset="100%" stop-color="${v.col2}"/>
+                      </linearGradient>
+                    </defs>
+                    <circle cx="50" cy="50" r="40" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="6.5" stroke-dasharray="188.5 63" stroke-linecap="round" transform="rotate(135 50 50)"/>
+                    <circle cx="50" cy="50" r="40" fill="none" stroke="url(#${gradId})" stroke-width="6.5" stroke-dasharray="188.5 260" stroke-dashoffset="${(188.5 * (1 - v.lvl / 100)).toFixed(1)}" stroke-linecap="round" transform="rotate(135 50 50)"/>
+                    <circle cx="50" cy="50" r="30.5" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.2" stroke-dasharray="136 60" stroke-linecap="round" transform="rotate(135 50 50)"/>
+                    <circle cx="50" cy="50" r="30.5" fill="none" stroke="${tCol}" stroke-width="3.2" stroke-dasharray="136 200" stroke-dashoffset="${innerOff}" stroke-linecap="round" transform="rotate(135 50 50)"/>
+                    <circle cx="${tipX}" cy="${tipY}" r="3.4" fill="#ffffff"/>
+                  </svg>
+                  <div class="bat-arc-center">
+                    <span class="bat-arc-pct tabular">${v.lvl}%</span>
+                    <span class="bat-arc-bolt">${v.isChg ? '⚡' : '●'}</span>
+                  </div>
+                </div>
+                <div class="bat-arc-side">
+                  <div class="bat-status-tag">${esc(v.statusTxt)}</div>
+                  <div class="bat-meta-row">
+                    ${v.tempTxt ? `<span class="bat-pill tabular ${v.tempCls}">🌡 ${v.tempTxt}</span>` : ''}
+                    ${v.rateTxt ? `<span class="bat-pill tabular">${esc(v.rateTxt)}</span>` : ''}
+                  </div>
+                  <div class="bat-sub-txt">PHONE POWER</div>
+                </div>
+              </div>`;
+          }
+
+          // Style 0 (Default): Luxury EV Arc Reactor (270° Segmented Plasma Energy Ring)
+          const rArcLen = 188.5;
+          const rArcOff = (rArcLen * (1 - v.lvl / 100)).toFixed(1);
+          return `
+            <div class="bat-arc-layout">
+              <div class="bat-arc-svg-box">
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <linearGradient id="${gradId}" x1="0" y1="1" x2="1" y2="0">
+                      <stop offset="0%" stop-color="${v.col}"/>
+                      <stop offset="100%" stop-color="${v.col2}"/>
+                    </linearGradient>
+                  </defs>
+                  <circle cx="50" cy="50" r="40" fill="none" stroke="rgba(255,255,255,0.11)" stroke-width="8" stroke-dasharray="188.5 63" stroke-linecap="round" transform="rotate(135 50 50)"/>
+                  <circle cx="50" cy="50" r="40" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="11" stroke-dasharray="2.2 7.2" transform="rotate(135 50 50)"/>
+                  <circle cx="50" cy="50" r="40" fill="none" stroke="url(#${gradId})" stroke-width="8" stroke-dasharray="188.5 260" stroke-dashoffset="${rArcOff}" stroke-linecap="round" transform="rotate(135 50 50)"/>
+                  <circle cx="${tipX}" cy="${tipY}" r="3.6" fill="#ffffff"/>
+                </svg>
+                <div class="bat-arc-center">
+                  <span class="bat-arc-pct tabular">${v.lvl}%</span>
+                  <span class="bat-arc-bolt">${v.isChg ? '⚡' : (v.isCrit ? '⚠' : '')}</span>
+                </div>
+              </div>
+              <div class="bat-arc-side">
+                <div class="bat-status-tag">${esc(v.statusTxt)}</div>
+                <div class="bat-meta-row">
+                  ${v.tempTxt ? `<span class="bat-pill tabular ${v.tempCls}">${v.tempTxt}</span>` : ''}
+                  ${v.rateTxt ? `<span class="bat-pill tabular">${esc(v.rateTxt)}</span>` : ''}
+                </div>
+                <div class="bat-sub-txt">${v.isFull ? '100% Charged' : (v.isChg ? 'Phone Charging' : 'Phone Battery')}</div>
+              </div>
+            </div>`;
+        }
+
+        function buildFloatingBatteryMiniEl(modId) {
+          const fCfg = getFloatBatteryCfg(modId);
+          const v = getBatteryVisualPalette(RT.battery);
+          const el = document.createElement('div');
+          el.className = 'mini-card mini-card-floating';
+          el.setAttribute('data-mini-mod', modId);
+          el.setAttribute('data-mini-id', 'battery');
+          el.setAttribute('data-floating', '1');
+          el.style.left = `${fCfg.x}%`;
+          el.style.top = `${fCfg.y}%`;
+          el.style.width = `${fCfg.w}%`;
+          el.style.height = `${fCfg.h}%`;
+
+          const shell = document.createElement('div');
+          shell.className = 'bat-gauge-shell'
+            + (fCfg.style === 2 ? ' bat-capsule-shell' : '')
+            + (fCfg.style === 3 ? ' bat-cyber-shell' : '')
+            + (v.isChg ? ' is-charging' : '')
+            + (v.isCrit ? ' is-critical' : '');
+          shell.setAttribute('data-bat-shell', modId);
+          shell.style.setProperty('--bat-col', v.col);
+          shell.style.setProperty('--bat-col2', v.col2);
+          shell.style.setProperty('--bat-glow', v.glow);
+          shell.title = 'Phone Battery Gauge • Double-tap to switch style';
+          shell.innerHTML = buildBatteryGaugeInnerHtml(modId, fCfg.style);
+          el.appendChild(shell);
+
+          const ov = document.createElement('div');
+          ov.className = 'mini-edit-overlay';
+          ov.innerHTML = `<span class="mini-edit-pill">☁ Battery (${fCfg.w}%×${fCfg.h}%)</span><button type="button" class="mini-hide-btn" data-mini-hide="${modId}:battery" title="Hide floating Battery Gauge">✕</button><div class="mini-resize-handle" data-mini-resize="${modId}:battery" title="Drag to resize freely anywhere">⤡</div>`;
+          el.appendChild(ov);
+          return el;
+        }
+
+        function updateAllBatteryGauges() {
+          const v = getBatteryVisualPalette(RT.battery);
+          document.querySelectorAll('.bat-gauge-shell[data-bat-shell]').forEach(shell => {
+            const modId = shell.getAttribute('data-bat-shell');
+            const fCfg = getFloatBatteryCfg(modId);
+            shell.className = 'bat-gauge-shell'
+              + (fCfg.style === 2 ? ' bat-capsule-shell' : '')
+              + (fCfg.style === 3 ? ' bat-cyber-shell' : '')
+              + (v.isChg ? ' is-charging' : '')
+              + (v.isCrit ? ' is-critical' : '');
+            shell.style.setProperty('--bat-col', v.col);
+            shell.style.setProperty('--bat-col2', v.col2);
+            shell.style.setProperty('--bat-glow', v.glow);
+            shell.innerHTML = buildBatteryGaugeInnerHtml(modId, fCfg.style);
+          });
+        }
+        window.updateAllBatteryGauges = updateAllBatteryGauges;
+
+        function cycleFloatingBatteryStyle(modId) {
+          const fCfg = getFloatBatteryCfg(modId);
+          const nextStyle = (fCfg.style + 1) % BATTERY_GAUGE_STYLES.length;
+          saveFloatBatteryCfg(modId, Object.assign({}, fCfg, { style: nextStyle }));
+          updateAllBatteryGauges();
+          const stObj = BATTERY_GAUGE_STYLES[nextStyle];
+          showToast(`🔋 Battery Style (${MOD_COLORS[modId]?.short || modId}): ${stObj.name}`);
+        }
+        window.cycleFloatingBatteryStyle = cycleFloatingBatteryStyle;
 
         function isMiniVisible(modId, miniId) {
           if (!DEFAULT_MINI_LAYOUTS[modId] || !DEFAULT_MINI_LAYOUTS[modId][miniId]) return false;
@@ -20247,7 +21047,7 @@
         }
 
         function getVisibleMiniIds(modId) {
-          return (ALL_MINI_META[modId] || []).map(x => x.id).filter(id => isMiniVisible(modId, id));
+          return (ALL_MINI_META[modId] || []).map(x => x.id).filter(id => !isFloatingMini(modId, id) && isMiniVisible(modId, id));
         }
 
         function createMiniCardEl(modId, miniId, cfg, childNodes) {
@@ -20270,9 +21070,14 @@
 
         function soloFillMiniCard(modId, miniId) {
           if (!DEFAULT_MINI_LAYOUTS[modId] || !DEFAULT_MINI_LAYOUTS[modId][miniId]) return;
+          if (isFloatingMini(modId, miniId)) {
+            openMiniSizeModal(modId, miniId);
+            return;
+          }
           if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
           if (!S.miniVis[modId]) S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId] || {});
           Object.keys(DEFAULT_MINI_LAYOUTS[modId]).forEach(k => {
+            if (isFloatingMini(modId, k)) return; // Preserve floating overlay independent of rigid solo fill
             S.miniVis[modId][k] = (k === miniId);
           });
           const lay = getMiniLayoutForMod(modId);
@@ -20286,7 +21091,7 @@
         }
 
         function findOpenMiniSlot(modId, lay, targetId, w, h) {
-          const others = Object.keys(lay).filter(k => k !== targetId && isMiniVisible(modId, k));
+          const others = Object.keys(lay).filter(k => k !== targetId && !isFloatingMini(modId, k) && isMiniVisible(modId, k));
           for (let r = 1; r <= 13 - h; r++) {
             for (let c = 1; c <= 13 - w; c++) {
               const cand = { c, r, w, h };
@@ -20298,32 +21103,35 @@
 
         function toggleMiniVisibilityKeepSizes(modId, miniId, nextOn) {
           if (!DEFAULT_MINI_LAYOUTS[modId] || !DEFAULT_MINI_LAYOUTS[modId][miniId]) return false;
+          const isFloat = isFloatingMini(modId, miniId);
           const curOn = isMiniVisible(modId, miniId);
           const wantOn = (typeof nextOn === 'boolean') ? nextOn : !curOn;
-          if (!wantOn && getVisibleMiniIds(modId).length <= 1) {
+          if (!isFloat && !wantOn && getVisibleMiniIds(modId).length <= 1) {
             showToast('★ Keep at least 1 mini-card visible in ' + (MOD_COLORS[modId]?.short || modId));
             return false;
           }
-          // Snapshot ALL mini-card sizes & positions before toggling so every card strictly preserves its exact size
-          const lay = getMiniLayoutForMod(modId);
           if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
           if (!S.miniVis[modId]) S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId] || {});
           S.miniVis[modId][miniId] = wantOn;
 
-          // If enabling a mini-card whose saved (c, r) overlaps another visible mini-card,
-          // keep its exact w x h and look for an unoccupied (c, r) without modifying any other card!
-          if (wantOn && lay[miniId]) {
-            const cfg = lay[miniId];
-            const others = Object.keys(lay).filter(k => k !== miniId && isMiniVisible(modId, k));
-            if (others.some(k => boxesOverlap(cfg, lay[k]))) {
-              const spot = findOpenMiniSlot(modId, lay, miniId, cfg.w, cfg.h);
-              if (spot) {
-                cfg.c = spot.c;
-                cfg.r = spot.r;
+          if (isFloat) {
+            saveState();
+          } else {
+            // Snapshot ALL rigid mini-card sizes & positions before toggling so every card preserves its exact size
+            const lay = getMiniLayoutForMod(modId);
+            if (wantOn && lay[miniId]) {
+              const cfg = lay[miniId];
+              const others = Object.keys(lay).filter(k => k !== miniId && !isFloatingMini(modId, k) && isMiniVisible(modId, k));
+              if (others.some(k => boxesOverlap(cfg, lay[k]))) {
+                const spot = findOpenMiniSlot(modId, lay, miniId, cfg.w, cfg.h);
+                if (spot) {
+                  cfg.c = spot.c;
+                  cfg.r = spot.r;
+                }
               }
             }
+            saveMiniLayoutForMod(modId, lay);
           }
-          saveMiniLayoutForMod(modId, lay);
           renderMatrix();
           if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
           if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
@@ -20746,6 +21554,19 @@
               else sched.remove();
             }
           }
+
+          // Mount free-floating Battery Gauge overlay on any Element Card where enabled (0 grid conflict)
+          const hostAfter = inner.querySelector('.mini-grid-host');
+          if (hostAfter) {
+            const existingBat = hostAfter.querySelector(':scope > .mini-card-floating[data-mini-id="battery"]');
+            if (isMiniVisible(modId, 'battery')) {
+              if (!existingBat) {
+                hostAfter.appendChild(buildFloatingBatteryMiniEl(modId));
+              }
+            } else if (existingBat) {
+              existingBat.remove();
+            }
+          }
         }
 
         // =====================================================================
@@ -20797,17 +21618,28 @@
 
           const hasCustomMiniLayout = !!(S.miniLayouts && S.miniLayouts[modId] && Object.keys(S.miniLayouts[modId]).length > 0);
 
-          // Always honor exact user slots (1x1..12x12) in Mini-Card Edit Mode OR when user customized mini-layout
-          if ((RT.miniEditMode && (RT.miniEditTarget === 'ALL' || RT.miniEditTarget === modId)) || hasCustomMiniLayout || cards.length === 1) {
+          // Always honor exact user slots (1x1..12x12) for rigid cards, and free % coords for floating Battery Gauge
+          const applySlotStyles = () => {
             cards.forEach(mc => {
               const mid = mc.getAttribute('data-mini-id');
-              const cfg = lay[mid];
               mc.classList.remove('mini-auto-hidden');
+              if (mc.getAttribute('data-floating') === '1') {
+                const fCfg = getFloatBatteryCfg(modId);
+                mc.style.left = `${fCfg.x}%`;
+                mc.style.top = `${fCfg.y}%`;
+                mc.style.width = `${fCfg.w}%`;
+                mc.style.height = `${fCfg.h}%`;
+                return;
+              }
+              const cfg = lay[mid];
               if (cfg) {
                 mc.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
                 mc.style.gridRow = `${cfg.r} / span ${cfg.h}`;
               }
             });
+          };
+          if ((RT.miniEditMode && (RT.miniEditTarget === 'ALL' || RT.miniEditTarget === modId)) || hasCustomMiniLayout || cards.length === 1) {
+            applySlotStyles();
             updateMiniCardContentFit(card);
             if (modId === 'shortcuts') {
               const scGrid = host.querySelector('#scGridList');
@@ -20819,15 +21651,7 @@
           }
 
           // For untouched default layouts, keep every visible mini-card at its slot & auto-scale all contents smoothly
-          cards.forEach(mc => {
-            const mid = mc.getAttribute('data-mini-id');
-            const cfg = lay[mid];
-            mc.classList.remove('mini-auto-hidden');
-            if (cfg) {
-              mc.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
-              mc.style.gridRow = `${cfg.r} / span ${cfg.h}`;
-            }
-          });
+          applySlotStyles();
           updateMiniCardContentFit(card);
 
           if (modId === 'shortcuts') {
@@ -20855,6 +21679,73 @@
           const titleEl = document.getElementById('mszTitle');
           const subEl = document.getElementById('mszSub');
           if (!modal || !body) return;
+
+          if (isFloatingMini(modId, miniId)) {
+            const fCfg = getFloatBatteryCfg(modId);
+            _mszCtx = { modId, miniId, isFloat: true, x: fCfg.x, y: fCfg.y, w: fCfg.w, h: fCfg.h, style: fCfg.style };
+            if (titleEl) titleEl.textContent = '🔋 Floating Battery Gauge';
+            if (subEl) subEl.textContent = `${MOD_COLORS[modId]?.label || modId} • Free Overlay (Zero Conflict)`;
+            const styleBtns = BATTERY_GAUGE_STYLES.map(st =>
+              `<button type="button" class="msz-chip ${st.id === fCfg.style ? 'active' : ''}" data-fbat-style="${st.id}" style="${st.id === fCfg.style ? 'background:var(--accent-soft);border-color:var(--accent);color:var(--accent);' : ''}">${esc(st.name)}</button>`
+            ).join('');
+            body.innerHTML = `
+              <div class="msz-grid">
+                <div class="msz-field">
+                  <span class="msz-lbl">Left X (0–86%)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-fbat-step="x:-3">−</button>
+                    <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="fbatInpX" min="0" max="86" value="${fCfg.x}">
+                    <button type="button" class="msz-step-btn" data-fbat-step="x:3">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Top Y (0–88%)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-fbat-step="y:-3">−</button>
+                    <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="fbatInpY" min="0" max="88" value="${fCfg.y}">
+                    <button type="button" class="msz-step-btn" data-fbat-step="y:3">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Width (14–96%)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-fbat-step="w:-4">−</button>
+                    <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="fbatInpW" min="14" max="96" value="${fCfg.w}">
+                    <button type="button" class="msz-step-btn" data-fbat-step="w:4">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Height (12–96%)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-fbat-step="h:-4">−</button>
+                    <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="fbatInpH" min="12" max="96" value="${fCfg.h}">
+                    <button type="button" class="msz-step-btn" data-fbat-step="h:4">+</button>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <div class="msz-lbl" style="margin-bottom:6px;">Quick Snap Position</div>
+                <div class="msz-presets">
+                  <button type="button" class="msz-chip" data-fbat-snap="tl">↖ Top-Left</button>
+                  <button type="button" class="msz-chip" data-fbat-snap="tr">↗ Top-Right</button>
+                  <button type="button" class="msz-chip" data-fbat-snap="bl">↙ Bot-Left</button>
+                  <button type="button" class="msz-chip" data-fbat-snap="br">↘ Bot-Right</button>
+                  <button type="button" class="msz-chip" data-fbat-snap="ctr">◎ Center</button>
+                </div>
+              </div>
+              <div>
+                <div class="msz-lbl" style="margin-bottom:6px;">Automotive Gauge Style</div>
+                <div class="msz-presets">${styleBtns}</div>
+              </div>
+              <div class="msz-status ok">☁ Free-floating overlay — place anywhere over ${esc(MOD_COLORS[modId]?.short || modId)} without pushing or conflicting with other mini-cards.</div>
+              <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;">
+                <button type="button" class="btn-ghost" data-close="miniSizeModal" style="height:36px;">Cancel</button>
+                <button type="button" class="btn-primary" id="mszApplyBtn" style="height:36px;">✓ Apply Float</button>
+              </div>`;
+            modal.classList.add('open');
+            return;
+          }
+
           const lay = getMiniLayoutForMod(modId);
           const cfg = lay[miniId];
           if (!cfg) return;
@@ -20957,7 +21848,7 @@
           const rFit = Math.max(1, Math.min(13 - vals.h, vals.r));
           const cand = { c: cFit, r: rFit, w: vals.w, h: vals.h };
           const lay = getMiniLayoutForMod(_mszCtx.modId);
-          const hits = Object.keys(lay).filter(k => k !== _mszCtx.miniId && isMiniVisible(_mszCtx.modId, k) && boxesOverlap(cand, lay[k]));
+          const hits = Object.keys(lay).filter(k => k !== _mszCtx.miniId && !isFloatingMini(_mszCtx.modId, k) && isMiniVisible(_mszCtx.modId, k) && boxesOverlap(cand, lay[k]));
           if (!hits.length) {
             stBox.className = 'msz-status ok';
             stBox.textContent = `✓ Fits cleanly at C${cFit} R${rFit} (${vals.w}×${vals.h}) — no overlap`;
@@ -20970,6 +21861,19 @@
 
         function applyMiniSizeModalValues() {
           if (!_mszCtx) return;
+          if (_mszCtx.isFloat) {
+            const x = Number(document.getElementById('fbatInpX')?.value ?? _mszCtx.x);
+            const y = Number(document.getElementById('fbatInpY')?.value ?? _mszCtx.y);
+            const w = Number(document.getElementById('fbatInpW')?.value ?? _mszCtx.w);
+            const h = Number(document.getElementById('fbatInpH')?.value ?? _mszCtx.h);
+            const saved = saveFloatBatteryCfg(_mszCtx.modId, { x, y, w, h, style: _mszCtx.style });
+            const modal = document.getElementById('miniSizeModal');
+            if (modal) modal.classList.remove('open');
+            renderMatrix();
+            refreshAllSettingsAndModals();
+            showToast(`🔋 Battery Float set to ${saved.w}%×${saved.h}% @ (${saved.x}%, ${saved.y}%)`);
+            return;
+          }
           const vals = readMiniSizeModalValues(true);
           const lay = getMiniLayoutForMod(_mszCtx.modId);
           const cfg = lay[_mszCtx.miniId];
@@ -21004,6 +21908,7 @@
 
           host.querySelectorAll(':scope > .mini-card').forEach(mc => {
             const mid = mc.getAttribute('data-mini-id');
+            const isFloat = mc.getAttribute('data-floating') === '1';
             const ov = mc.querySelector(':scope > .mini-edit-overlay');
             const rh = mc.querySelector(':scope > .mini-edit-overlay .mini-resize-handle');
             if (!ov) return;
@@ -21013,6 +21918,95 @@
               e.preventDefault(); e.stopPropagation();
               openMiniSizeModal(modId, mid);
             };
+
+            if (isFloat) {
+              // Free-Floating Drag (smooth % positioning anywhere over the Element Card — zero collision blocking!)
+              ov.onpointerdown = function (e) {
+                if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn')) return;
+                e.preventDefault(); e.stopPropagation();
+                const fCfg = getFloatBatteryCfg(modId);
+                const hRect = host.getBoundingClientRect();
+                const sx = e.clientX, sy = e.clientY;
+                let nx = fCfg.x, ny = fCfg.y, movedPx = 0;
+                const pillEl = ov.querySelector('.mini-edit-pill');
+                mc.classList.add('mini-dragging');
+                try { ov.setPointerCapture(e.pointerId); } catch (_) {}
+
+                const onMove = ev => {
+                  const dx = ev.clientX - sx, dy = ev.clientY - sy;
+                  movedPx = Math.max(movedPx, Math.hypot(dx, dy));
+                  if (movedPx < 4) return;
+                  nx = Math.max(0, Math.min(100 - fCfg.w, Math.round(fCfg.x + (dx / Math.max(10, hRect.width)) * 100)));
+                  ny = Math.max(0, Math.min(100 - fCfg.h, Math.round(fCfg.y + (dy / Math.max(10, hRect.height)) * 100)));
+                  mc.style.left = `${nx}%`;
+                  mc.style.top = `${ny}%`;
+                  if (pillEl) pillEl.textContent = `☁ Float (${nx}%, ${ny}%)`;
+                };
+                const onUp = ev => {
+                  try { ov.releasePointerCapture(ev.pointerId); } catch (_) {}
+                  ov.removeEventListener('pointermove', onMove);
+                  ov.removeEventListener('pointerup', onUp);
+                  ov.removeEventListener('pointercancel', onUp);
+                  mc.classList.remove('mini-dragging');
+                  if (movedPx < 7) {
+                    const tapKey = modId + ':' + mid;
+                    const nowMs = Date.now();
+                    if (_lastMiniTapKey === tapKey && nowMs - _lastMiniTapMs < 420) {
+                      _lastMiniTapKey = ''; _lastMiniTapMs = 0;
+                      openMiniSizeModal(modId, mid);
+                      return;
+                    }
+                    _lastMiniTapKey = tapKey; _lastMiniTapMs = nowMs;
+                    return;
+                  }
+                  saveFloatBatteryCfg(modId, Object.assign({}, fCfg, { x: nx, y: ny }));
+                  if (pillEl) pillEl.textContent = `☁ Battery (${fCfg.w}%×${fCfg.h}%)`;
+                  refreshAllSettingsAndModals();
+                };
+                ov.addEventListener('pointermove', onMove);
+                ov.addEventListener('pointerup', onUp);
+                ov.addEventListener('pointercancel', onUp);
+              };
+
+              if (rh) {
+                rh.onpointerdown = function (e) {
+                  if (!RT.miniEditMode) return;
+                  e.preventDefault(); e.stopPropagation();
+                  const fCfg = getFloatBatteryCfg(modId);
+                  const hRect = host.getBoundingClientRect();
+                  const sx = e.clientX, sy = e.clientY;
+                  let nw = fCfg.w, nh = fCfg.h;
+                  const pillEl = ov.querySelector('.mini-edit-pill');
+                  mc.classList.add('mini-dragging');
+                  try { rh.setPointerCapture(e.pointerId); } catch (_) {}
+
+                  const onMove = ev => {
+                    const dx = ev.clientX - sx, dy = ev.clientY - sy;
+                    nw = Math.max(14, Math.min(100 - fCfg.x, Math.round(fCfg.w + (dx / Math.max(10, hRect.width)) * 100)));
+                    nh = Math.max(12, Math.min(100 - fCfg.y, Math.round(fCfg.h + (dy / Math.max(10, hRect.height)) * 100)));
+                    mc.style.width = `${nw}%`;
+                    mc.style.height = `${nh}%`;
+                    if (pillEl) pillEl.textContent = `☁ Resize ${nw}%×${nh}%`;
+                    updateMiniCardContentFit(card);
+                  };
+                  const onUp = ev => {
+                    try { rh.releasePointerCapture(ev.pointerId); } catch (_) {}
+                    rh.removeEventListener('pointermove', onMove);
+                    rh.removeEventListener('pointerup', onUp);
+                    rh.removeEventListener('pointercancel', onUp);
+                    mc.classList.remove('mini-dragging');
+                    saveFloatBatteryCfg(modId, Object.assign({}, fCfg, { w: nw, h: nh }));
+                    if (pillEl) pillEl.textContent = `☁ Battery (${nw}%×${nh}%)`;
+                    updateMiniCardContentFit(card);
+                    refreshAllSettingsAndModals();
+                  };
+                  rh.addEventListener('pointermove', onMove);
+                  rh.addEventListener('pointerup', onUp);
+                  rh.addEventListener('pointercancel', onUp);
+                };
+              }
+              return;
+            }
 
             ov.onpointerdown = function (e) {
               if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn') || e.target.closest('.mini-typo-btn')) return;
@@ -21044,7 +22038,7 @@
                 nc = Math.max(1, Math.min(13 - w, Math.round(sc + dx / cw)));
                 nr = Math.max(1, Math.min(13 - h, Math.round(sr + dy / ch)));
                 const cand = { c: nc, r: nr, w, h };
-                const others = Object.keys(lay).filter(k => k !== mid && isMiniVisible(modId, k));
+                const others = Object.keys(lay).filter(k => k !== mid && !isFloatingMini(modId, k) && isMiniVisible(modId, k));
                 const hits = others.filter(k => boxesOverlap(cand, lay[k]));
                 swapId = null;
                 if (hits.length === 1) {
@@ -21088,7 +22082,7 @@
                 }
 
                 const cand = { c: nc, r: nr, w, h };
-                const hits = Object.keys(lay).filter(k => k !== mid && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
+                const hits = Object.keys(lay).filter(k => k !== mid && !isFloatingMini(modId, k) && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
                 if (swapId && lay[swapId]) {
                   const o = lay[swapId];
                   const tmp = { c: cfg.c, r: cfg.r, w: cfg.w, h: cfg.h };
@@ -21135,7 +22129,7 @@
                   const tryW = Math.max(lim.minW, Math.min(13 - cfg.c, Math.round(sw + dx / cw)));
                   const tryH = Math.max(lim.minH, Math.min(13 - cfg.r, Math.round(sh + dy / ch)));
                   const cand = { c: cfg.c, r: cfg.r, w: tryW, h: tryH };
-                  const blocked = Object.keys(lay).some(k => k !== mid && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
+                  const blocked = Object.keys(lay).some(k => k !== mid && !isFloatingMini(modId, k) && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
                   if (!blocked) {
                     nw = tryW; nh = tryH;
                     ghost.style.gridColumn = `${cfg.c} / span ${nw}`;
@@ -21746,6 +22740,7 @@
             cardViews: resolvedCardViews,
             miniLayouts: resolvedMiniLayouts,
             miniVis: resolvedMiniVis,
+            floatBattery: deepCloneJson(S.floatBattery || defaultState.floatBattery, {}),
             themeId: S.themeId || 'solar_snow',
             cardThemes: resolvedCardThemes,
             speedoScene: ((Number(S.speedoScene) || 0) % SPEEDO_SCENES.length + SPEEDO_SCENES.length) % SPEEDO_SCENES.length,
@@ -21933,8 +22928,14 @@
             S.cardViews = Object.assign({}, deepCloneJson(defaultState.cardViews, {}), sn.cardViews);
           }
 
-          // 2) All Mini-Cards (Sizes, Positions & Visibility)
+          // 2) All Mini-Cards (Sizes, Positions, Floating Overlays & Visibility)
           S.miniLayouts = sn.miniLayouts ? deepCloneJson(sn.miniLayouts, {}) : {};
+          if (sn.floatBattery && typeof sn.floatBattery === 'object') {
+            S.floatBattery = {};
+            MOD_ORDER.forEach(m => {
+              S.floatBattery[m] = Object.assign({}, defaultState.floatBattery[m], sn.floatBattery[m] || {});
+            });
+          }
           if (sn.miniVis) {
             S.miniVis = {};
             MOD_ORDER.forEach(m => {
@@ -22617,6 +23618,10 @@
         function resetSingleMiniCard(modId, miniId) {
           const defMod = DEFAULT_MINI_LAYOUTS[modId];
           if (!defMod || !defMod[miniId]) return;
+          if (isFloatingMini(modId, miniId)) {
+            if (!S.floatBattery) S.floatBattery = JSON.parse(JSON.stringify(defaultState.floatBattery));
+            S.floatBattery[modId] = Object.assign({}, defaultState.floatBattery[modId]);
+          }
           if (!S.miniLayouts) S.miniLayouts = {};
           if (S.miniLayouts[modId]) {
             const d = defMod[miniId];
@@ -22640,6 +23645,9 @@
         function resetAllMiniCardsForMod(modId) {
           if (!DEFAULT_MINI_LAYOUTS[modId]) return;
           if (S.miniLayouts && S.miniLayouts[modId]) delete S.miniLayouts[modId];
+          if (S.floatBattery && defaultState.floatBattery[modId]) {
+            S.floatBattery[modId] = Object.assign({}, defaultState.floatBattery[modId]);
+          }
           if (!S.miniVis) S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
           S.miniVis[modId] = Object.assign({}, defaultState.miniVis[modId] || {});
           (ALL_MINI_META[modId] || []).forEach(m => {
@@ -22655,6 +23663,7 @@
 
         function resetAllMiniCards() {
           S.miniLayouts = {};
+          S.floatBattery = JSON.parse(JSON.stringify(defaultState.floatBattery));
           S.miniVis = JSON.parse(JSON.stringify(defaultState.miniVis));
           S.miniGapPx = 3;
           S.speedoScene = 0;
@@ -22716,16 +23725,24 @@
             const list = ALL_MINI_META[modId] || [];
             const rows = list.map(item => {
               const on = isMiniVisible(modId, item.id);
+              const isFloat = !!item.floating;
               const cfg = lay[item.id] || { w: 4, h: 4 };
+              const fCfg = isFloat ? getFloatBatteryCfg(modId) : null;
+              const stName = isFloat ? (BATTERY_GAUGE_STYLES[fCfg.style]?.short || 'Arc') : '';
+              const subTxt = isFloat
+                ? (on ? `Float ${fCfg.w}%×${fCfg.h}% @ (${fCfg.x}%,${fCfg.y}%) · ${stName}` : `Hidden • Free-floating overlay`)
+                : (on ? `Size ${cfg.w}×${cfg.h} (${(modId === 'shortcuts' && item.id === 'grid') ? '2×2' : '1×1'}–12×12)` : `Hidden (${cfg.w}×${cfg.h} kept)`);
               return `
                 <div class="set-mini-item ${on ? 'is-on' : ''}">
                   <div style="min-width:0;flex:1;">
-                    <div style="font-size:calc(11.5px * var(--page-fs));font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item.icon} ${esc(item.label)}</div>
-                    <div style="font-size:calc(9.5px * var(--page-fs));color:var(--text-secondary);" class="tabular">${on ? `Size ${cfg.w}×${cfg.h} (${(modId === 'shortcuts' && item.id === 'grid') ? '2×2' : '1×1'}–12×12)` : `Hidden (${cfg.w}×${cfg.h} kept)`}</div>
+                    <div style="font-size:calc(11.5px * var(--page-fs));font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item.icon} ${esc(item.label)}${isFloat ? '<span class="float-badge-tag">☁ FLOAT</span>' : ''}</div>
+                    <div style="font-size:calc(9.5px * var(--page-fs));color:var(--text-secondary);" class="tabular">${subTxt}</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
                     <button type="button" class="set-mini-btn ${on ? 'on' : ''}" data-all-mini-toggle="${modId}:${item.id}" title="Show or hide this mini-card">${on ? 'ON' : 'OFF'}</button>
-                    <button type="button" class="set-mini-btn" data-mini-solo="${modId}:${item.id}" title="Fill 100% of Element Card (12×12)">⤢ Full</button>
+                    ${isFloat
+                      ? `<button type="button" class="set-mini-btn" data-mini-solo="${modId}:${item.id}" title="Set floating X/Y/W/H & EV gauge style">✥ Pos</button>`
+                      : `<button type="button" class="set-mini-btn" data-mini-solo="${modId}:${item.id}" title="Fill 100% of Element Card (12×12)">⤢ Full</button>`}
                     <button type="button" class="set-mini-btn rst" data-reset-mini-card="${modId}:${item.id}" title="Reset this mini-card to default">↺</button>
                   </div>
                 </div>`;
@@ -23419,6 +24436,66 @@
               showToast(`🎯 Open spot found: C${spot.c} R${spot.r} (${vals.w}×${vals.h})`);
             } else {
               showToast(`⚠ No free ${vals.w}×${vals.h} spot right now — try a smaller size or move another mini-card`);
+            }
+            return;
+          }
+          const fbatStep = e.target.closest('[data-fbat-step]')?.getAttribute('data-fbat-step');
+          if (fbatStep && _mszCtx && _mszCtx.isFloat) {
+            e.preventDefault(); e.stopPropagation();
+            const [fld, dStr] = fbatStep.split(':');
+            const idMap = { x: 'fbatInpX', y: 'fbatInpY', w: 'fbatInpW', h: 'fbatInpH' };
+            const el = document.getElementById(idMap[fld]);
+            if (el) {
+              const lims = { x: [0, 86], y: [0, 88], w: [14, 96], h: [12, 96] }[fld];
+              const nv = Math.max(lims[0], Math.min(lims[1], Math.round(Number(el.value || 0)) + Number(dStr)));
+              el.value = String(nv);
+              _mszCtx[fld] = nv;
+            }
+            return;
+          }
+          const fbatSnap = e.target.closest('[data-fbat-snap]')?.getAttribute('data-fbat-snap');
+          if (fbatSnap && _mszCtx && _mszCtx.isFloat) {
+            e.preventDefault(); e.stopPropagation();
+            const w = Math.max(14, Math.min(96, Math.round(Number(document.getElementById('fbatInpW')?.value || _mszCtx.w))));
+            const h = Math.max(12, Math.min(96, Math.round(Number(document.getElementById('fbatInpH')?.value || _mszCtx.h))));
+            let nx = 2, ny = 3;
+            if (fbatSnap === 'tr') { nx = Math.max(0, 98 - w); ny = 3; }
+            else if (fbatSnap === 'bl') { nx = 2; ny = Math.max(0, 97 - h); }
+            else if (fbatSnap === 'br') { nx = Math.max(0, 98 - w); ny = Math.max(0, 97 - h); }
+            else if (fbatSnap === 'ctr') { nx = Math.round((100 - w) / 2); ny = Math.round((100 - h) / 2); }
+            const xEl = document.getElementById('fbatInpX');
+            const yEl = document.getElementById('fbatInpY');
+            if (xEl) xEl.value = String(nx);
+            if (yEl) yEl.value = String(ny);
+            _mszCtx.x = nx; _mszCtx.y = ny;
+            return;
+          }
+          const fbatStyle = e.target.closest('[data-fbat-style]')?.getAttribute('data-fbat-style');
+          if (fbatStyle !== null && fbatStyle !== undefined && _mszCtx && _mszCtx.isFloat) {
+            e.preventDefault(); e.stopPropagation();
+            _mszCtx.style = Number(fbatStyle) || 0;
+            document.querySelectorAll('#miniSizeModalBody [data-fbat-style]').forEach(btn => {
+              const active = Number(btn.getAttribute('data-fbat-style')) === _mszCtx.style;
+              btn.style.background = active ? 'var(--accent-soft)' : '';
+              btn.style.borderColor = active ? 'var(--accent)' : '';
+              btn.style.color = active ? 'var(--accent)' : '';
+            });
+            return;
+          }
+          const batShell = !RT.editMode && !RT.miniEditMode && e.target.closest('.bat-gauge-shell[data-bat-shell]');
+          if (batShell) {
+            e.preventDefault(); e.stopPropagation();
+            const mId = batShell.getAttribute('data-bat-shell');
+            const nowMs = Date.now();
+            const lastMs = Number(batShell.__lastBatTapMs || 0);
+            batShell.__lastBatTapMs = nowMs;
+            if (nowMs - lastMs < 420) {
+              batShell.__lastBatTapMs = 0;
+              cycleFloatingBatteryStyle(mId);
+            } else {
+              const v = getBatteryVisualPalette(RT.battery);
+              const extras = [v.statusTxt, v.tempTxt, v.rateTxt].filter(Boolean).join(' · ');
+              showToast(`🔋 Phone Battery ${v.lvl}%${extras ? ' — ' + extras : ''} (2× tap to switch style)`);
             }
             return;
           }
@@ -24137,6 +25214,8 @@
         const PHYS = {
           ready: false,
           lastTs: 0,
+          speed: Number(RT.speedKmh || 0),
+          speedVel: 0,
           hdg: Number(RT.heading || 292),
           hdgVel: 0,
           targetHdgPrev: Number(RT.heading || 292),
@@ -24204,6 +25283,7 @@
         function isMotionPhysicsActive() {
           if (RT.demoDrive) return true;
           const s = RT.sensors || {};
+          if (Math.abs((Number(RT.speedKmh || 0)) - PHYS.speed) > 0.08 || Math.abs(PHYS.speedVel) > 0.15) return true;
           const hErr = (((Number(RT.heading || 0) - PHYS.hdg) % 360) + 540) % 360 - 180;
           if (Math.abs(hErr) > 0.05 || Math.abs(PHYS.hdgVel) > 0.08 || Math.abs(PHYS.targetHdgRate) > 0.15) return true;
           if (Math.abs((Number(s.latG || 0)) - PHYS.latG) > 0.002 || Math.abs(PHYS.latVel) > 0.004) return true;
@@ -24247,6 +25327,32 @@
           const hDeg = Math.round(dispHdg) % 360;
           const card = degToCardinal(hDeg);
           const hTag = (s.headingSrc === 1 && !RT.demoDrive) ? ' · MAG' : '';
+
+          // 0) 60fps Critically-Damped Speedometer Needle & Arc + Crisp 2 Hz (500 ms) Digital Readout
+          const dispSpeedKmh = Math.max(0, PHYS.speed);
+          const spNow = fmtSpeed(dispSpeedKmh);
+          const spPct = Math.max(0, Math.min(1, dispSpeedKmh / SPEEDO_MAX_KMH));
+          const spOff = (SPEEDO_ARC_LEN * (1 - spPct)).toFixed(2);
+          const spRot = `rotate(${(-120 + spPct * 240).toFixed(2)} 110 110)`;
+          const perfNowSpd = performance.now();
+          const shouldTick2HzDigits = !RT.lastSpeedoDigitMs || (perfNowSpd - RT.lastSpeedoDigitMs) >= 480;
+          if (shouldTick2HzDigits) RT.lastSpeedoDigitMs = perfNowSpd;
+          if (shouldTick2HzDigits) {
+            const elSpd60 = document.getElementById('dCardSpeed');
+            if (elSpd60) elSpd60.textContent = spNow.val;
+          }
+          const arc60 = document.getElementById('speedArcPath');
+          if (arc60) arc60.setAttribute('stroke-dashoffset', spOff);
+          const ndl60 = document.getElementById('speedNeedleG');
+          if (ndl60) ndl60.setAttribute('transform', spRot);
+          const mSp60 = document.getElementById('dmSpeedVal');
+          if (mSp60) {
+            if (shouldTick2HzDigits) mSp60.textContent = spNow.val;
+            const mArc60 = document.getElementById('dmSpeedArcPath');
+            if (mArc60) mArc60.setAttribute('stroke-dashoffset', spOff);
+            const mNdl60 = document.getElementById('dmSpeedNeedleG');
+            if (mNdl60) mNdl60.setAttribute('transform', spRot);
+          }
 
           // 1) Linear Critically-Damped 3D Half-Cut Compass + Turn-Rate Visual Bar
           const rotCss = `rotate(${(-PHYS.hdg).toFixed(2)}deg)`;
@@ -24430,6 +25536,8 @@
           if (!PHYS.ready) {
             PHYS.ready = true;
             PHYS.lastTs = nowMs;
+            PHYS.speed = Math.max(0, Number(RT.speedKmh || 0));
+            PHYS.speedVel = 0;
             PHYS.hdg = Number(RT.heading || 292);
             PHYS.targetHdgPrev = PHYS.hdg;
             PHYS.latG = Number(s.latG || 0);
@@ -24557,7 +25665,9 @@
           tgtRoll  = Math.max(-30,   Math.min(30,   tgtRoll));
           tgtClimb = Math.max(-90,   Math.min(90,   tgtClimb));
 
-          // 3) Critically-Damped Linear Vehicle Dynamics
+          // 3) Critically-Damped Linear Vehicle Dynamics (60fps Speedometer + G-Force + Attitude)
+          [PHYS.speed, PHYS.speedVel] = stepCriticallyDamped(PHYS.speed, PHYS.speedVel, Math.max(0, spdNow), 10.5, dt);
+          if (PHYS.speed < 0.02 && spdNow < 0.05) { PHYS.speed = 0; PHYS.speedVel = 0; }
           [PHYS.latG,  PHYS.latVel]   = stepCriticallyDamped(PHYS.latG,  PHYS.latVel,  tgtLatG,         8.6, dt);
           [PHYS.lonG,  PHYS.lonVel]   = stepCriticallyDamped(PHYS.lonG,  PHYS.lonVel,  tgtLonG,         8.6, dt);
           [PHYS.zG,    PHYS.zVel]     = stepCriticallyDamped(PHYS.zG,    PHYS.zVel,    computeTargetZ(),6.0, dt);
@@ -24577,25 +25687,18 @@
           const s = RT.sensors;
           const sp = fmtSpeed(RT.speedKmh || 0);
 
-          // 1) Zero-Lag Speedometer (Card + Modal) & Wake 60 fps Mechanical Compass/Dial Physics
-          const elSpd = document.getElementById('dCardSpeed');
-          if (elSpd) elSpd.textContent = sp.val;
-
-          const pct = Math.max(0, Math.min(1, (RT.speedKmh || 0) / SPEEDO_MAX_KMH));
-          const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
-          const needleRot = `rotate(${(-120 + pct * 240).toFixed(1)} 110 110)`;
-          const arc = document.getElementById('speedArcPath');
-          if (arc) arc.setAttribute('stroke-dashoffset', offsetStr);
-          const ndl = document.getElementById('speedNeedleG');
-          if (ndl) ndl.setAttribute('transform', needleRot);
-
-          const mSp = document.getElementById('dmSpeedVal');
-          if (mSp) {
-            mSp.textContent = sp.val;
-            const mArc = document.getElementById('dmSpeedArcPath');
-            if (mArc) mArc.setAttribute('stroke-dashoffset', offsetStr);
-            const mNdl = document.getElementById('dmSpeedNeedleG');
-            if (mNdl) mNdl.setAttribute('transform', needleRot);
+          // 1) Wake 60fps Critically-Damped Speedometer, Compass & G-Force Dial Physics
+          //    (If Phone Mirror idle throttle is active, also keep immediate fallback synced)
+          if (RT.phoneMirrorActive) {
+            const elSpd = document.getElementById('dCardSpeed');
+            if (elSpd) elSpd.textContent = sp.val;
+            const pct = Math.max(0, Math.min(1, (RT.speedKmh || 0) / SPEEDO_MAX_KMH));
+            const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
+            const needleRot = `rotate(${(-120 + pct * 240).toFixed(1)} 110 110)`;
+            const arc = document.getElementById('speedArcPath');
+            if (arc) arc.setAttribute('stroke-dashoffset', offsetStr);
+            const ndl = document.getElementById('speedNeedleG');
+            if (ndl) ndl.setAttribute('transform', needleRot);
           }
 
           if (s.hasBaro && s.baroHpa > 300) {
