@@ -1,4 +1,5 @@
 package my.app.permata.media.service;
+// [PERMATA_VER] PSUB-v2.1 | 2026-12-13 | Service-to-UI MediaController binder & seek/transport bridge
 
 import static android.support.v4.media.session.PlaybackStateCompat.STATE_BUFFERING;
 import static android.support.v4.media.session.PlaybackStateCompat.STATE_PLAYING;
@@ -44,6 +45,7 @@ import my.app.utils.text.TextUtils;
  */
 public class PermataServiceUiBinder extends BasicEventBroadcaster<PermataServiceUiBinder.Listener>
 		implements OnSeekBarChangeListener {
+	public static final String MODULE_VER = "PSUB-v2.1";
 	private final MediaSessionCallback sessionCallback;
 	private final MediaControllerCallback callback;
 	private final MediaControllerCompat mediaController;
@@ -75,6 +77,7 @@ public class PermataServiceUiBinder extends BasicEventBroadcaster<PermataService
 		mediaController = new MediaControllerCompat(App.get(),
 				session.getSessionToken());
 		callback = new MediaControllerCallback();
+		Log.i("[SVC][VER] PermataServiceUiBinder=" + MODULE_VER);
 	}
 
 	@NonNull
