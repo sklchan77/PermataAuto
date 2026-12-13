@@ -1,4 +1,5 @@
 package my.app.permata.action;
+// [PERMATA_VER] KEH-v4.1 | 2026-12-13 | Steering-wheel & media transport key router across Web, YouTube, IPTV & Mirror
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -46,6 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
+    public static final String MODULE_VER = "KEH-v4.1";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -443,7 +445,7 @@ public class KeyEventHandler {
                             if (crown != PermataApplication.CROWN_WEB) {
                                 PermataApplication.setMediaCrown(PermataApplication.CROWN_WEB);
                             }
-                            Log.i(sTag + "[DECISION] WebBrowser Transport Route | key=" + KeyEvent.keyCodeToString(code));
+                            Log.i(sTag + "[DECISION][" + MODULE_VER + "] WebBrowser Transport Route | key=" + KeyEvent.keyCodeToString(code));
                             dispatchWebVideoPlayPause(webView, code);
                         }
                     }
@@ -472,7 +474,7 @@ public class KeyEventHandler {
                         long now = android.os.SystemClock.uptimeMillis();
                         if (now - lastGlobalActionTime.get() >= 250) {
                             lastGlobalActionTime.set(now);
-                            Log.i(sTag + "[DECISION] Foreground YouTube Transport Route | key=" + KeyEvent.keyCodeToString(code));
+                            Log.i(sTag + "[DECISION][" + MODULE_VER + "] Foreground YouTube Transport Route | key=" + KeyEvent.keyCodeToString(code));
                             dispatchWebVideoPlayPause(ytWeb, code);
                         }
                     }
@@ -497,7 +499,7 @@ public class KeyEventHandler {
                 String keyLabel = isNext ? "MEDIA_NEXT" : "MEDIA_PREVIOUS";
 
                 int currentCrown = PermataApplication.getMediaCrown();
-                Log.i(sTag + "[INPUT] Steering/Media Key | key=" + keyLabel + ", crown=" + crownName(currentCrown)
+                Log.i(sTag + "[INPUT][" + MODULE_VER + "] Steering/Media Key | key=" + keyLabel + ", crown=" + crownName(currentCrown)
                         + ", activePkg=" + activePkg + ", mirroring=" + isMirroring);
 
                 currentCrown = resolveEffectiveCrown(cb, finalTargetActivity, isMirroring, isCarActive,
