@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MA_MIRROR-v2.0 | 2026-12-13 | Full 60fps Split-Screen Mirror: 60Hz CarWindow preference, 60fps Surface hint & zero-allocation toolbar drag
+// [PERMATA_VER] MA_MIRROR-v2.1 | 2026-12-13 | Fix CarActivity window lookup: use c() for 60Hz CarWindow preference
 
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP;
@@ -45,7 +45,7 @@ import my.app.utils.concurrent.ReschedulableTask;
 import my.app.utils.log.Log;
 
 public class MirrorActivity extends CarActivity implements SurfaceHolder.Callback {
-	public static final String MODULE_VER = "MA_MIRROR-v2.0";
+	public static final String MODULE_VER = "MA_MIRROR-v2.1";
 	private static final long FS_HANDOFF_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	static volatile boolean isForeground = false;
@@ -96,7 +96,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		clearManualShutdown();
 		activeInstance = this;
 		Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] MirrorActivity.onCreate | type=SPLIT_SCREEN_CAR_ACTIVITY");
-		CarSmartRenderEngine.apply60FpsWindowPreference(getWindow());
+		CarSmartRenderEngine.apply60FpsWindowPreference(c());
 		md = MirrorDisplay.get();
 		MainActivityDelegate.setTheme(this, true);
 		var s = new SurfaceView(this);
@@ -182,7 +182,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 			}
 		}
 		isForeground = true;
-		CarSmartRenderEngine.apply60FpsWindowPreference(getWindow());
+		CarSmartRenderEngine.apply60FpsWindowPreference(c());
 		Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] MirrorActivity.onResume | alreadyMirroring=" + alreadyMirroring);
 
 		// Never re-hijack AUDIOFOCUS_GAIN during an active FS -> Split handoff; stealing focus
