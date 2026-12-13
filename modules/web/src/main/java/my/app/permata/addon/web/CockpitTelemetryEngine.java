@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] CTE-v4.1 | 2026-12-13 | 2Hz GPS/IMU telemetry, Wahba mount-yaw & adaptive power saver
+// [PERMATA_VER] CTE-v4.2 | 2026-12-13 | Per-listener multi-client visibility registry prevents Phone/Car bridge hijack + guaranteed Cockpit gauge resume push
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -56,7 +56,7 @@ import my.app.utils.log.Log;
  */
 @Keep
 public final class CockpitTelemetryEngine {
-	public static final String MODULE_VER = "CTE-v4.1";
+	public static final String MODULE_VER = "CTE-v4.2";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
 	private static final String KEY_STATE_JSON = "state_json";
 	private static final String KEY_NATIVE_ACTIVE_TRIP = "native_active_trip_json";
@@ -119,8 +119,18 @@ public final class CockpitTelemetryEngine {
 	private volatile boolean locationUpdatesActive;
 	private boolean bootRecovered;
 
-	@Nullable
-	private WeakReference<TelemetryListener> listenerRef;
+	private static final class ListenerEntry {
+		final WeakReference<TelemetryListener> ref;
+		boolean visible;
+		boolean carMode;
+
+		ListenerEntry(@NonNull TelemetryListener listener, boolean carMode) {
+			this.ref = new WeakReference<>(listener);
+			this.carMode = carMode;
+		}
+	}
+
+	private final List<ListenerEntry> listenerEntries = new ArrayList<>(4);
 	private volatile boolean cockpitVisible;
 
 	// Latest GPS & Geocoding state
@@ -583,10 +593,48 @@ public final class CockpitTelemetryEngine {
 		});
 	}
 
+	private int recomputeAggregateVisibilityLocked() {
+		int visCount = 0;
+		for (int i = listenerEntries.size() - 1; i >= 0; i--) {
+			ListenerEntry e = listenerEntries.get(i);
+			if (e.ref.get() == null) {
+				listenerEntries.remove(i);
+			} else if (e.visible) {
+				visCount++;
+			}
+		}
+		this.cockpitVisible = (visCount > 0);
+		return visCount;
+	}
+
+	@NonNull
+	private ListenerEntry upsertListenerLocked(@NonNull TelemetryListener listener, boolean isCarMode) {
+		ListenerEntry found = null;
+		for (int i = listenerEntries.size() - 1; i >= 0; i--) {
+			ListenerEntry e = listenerEntries.get(i);
+			TelemetryListener cur = e.ref.get();
+			if (cur == null) {
+				listenerEntries.remove(i);
+			} else if (cur == listener) {
+				found = e;
+				if (isCarMode) e.carMode = true;
+			}
+		}
+		if (found == null) {
+			found = new ListenerEntry(listener, isCarMode);
+			listenerEntries.add(found);
+		}
+		if (isCarMode) this.carMode = true;
+		return found;
+	}
+
 	public void attachListener(@Nullable TelemetryListener listener, boolean isCarMode) {
 		synchronized (lock) {
-			this.listenerRef = (listener != null) ? new WeakReference<>(listener) : null;
-			if (isCarMode) this.carMode = true;
+			if (listener != null) {
+				upsertListenerLocked(listener, isCarMode);
+			} else if (isCarMode) {
+				this.carMode = true;
+			}
 		}
 		sensorHandler.post(() -> {
 			recoverPersistedTripOnStart(isCarMode);
@@ -595,23 +643,65 @@ public final class CockpitTelemetryEngine {
 	}
 
 	public void detachListener(@Nullable TelemetryListener listener) {
+		boolean anyVisible;
 		synchronized (lock) {
-			if (listenerRef != null && (listener == null || listenerRef.get() == listener)) {
-				listenerRef = null;
+			if (listener == null) {
+				listenerEntries.clear();
+			} else {
+				for (int i = listenerEntries.size() - 1; i >= 0; i--) {
+					TelemetryListener cur = listenerEntries.get(i).ref.get();
+					if (cur == null || cur == listener) {
+						listenerEntries.remove(i);
+					}
+				}
 			}
-			cockpitVisible = false;
+			anyVisible = recomputeAggregateVisibilityLocked() > 0;
 		}
-		sensorHandler.post(() -> {
-			sensorHandler.removeCallbacks(fastPushLoop);
-			syncSensorRegistrationInternal();
-			updateAdaptiveLocationRateInternal();
-		});
+		scheduleVisibilityApply(anyVisible);
+	}
+
+	public void setCockpitVisible(@NonNull TelemetryListener listener, boolean visible, boolean isCarMode) {
+		boolean prevVisible;
+		boolean anyVisible;
+		int visCount;
+		synchronized (lock) {
+			prevVisible = this.cockpitVisible;
+			ListenerEntry entry = upsertListenerLocked(listener, isCarMode);
+			entry.visible = visible;
+			visCount = recomputeAggregateVisibilityLocked();
+			anyVisible = visCount > 0;
+			if (anyVisible) {
+				lastFastPushMs = 0L;
+				fastPushDirty = true;
+			}
+		}
+		if (prevVisible != anyVisible) {
+			Log.i("[" + MODULE_VER + "] CockpitTelemetryEngine: Cockpit push -> "
+					+ (anyVisible ? "ACTIVE" : "PAUSED") + " (visListeners=" + visCount + ", car=" + isCarMode + ")");
+		}
+		scheduleVisibilityApply(anyVisible);
 	}
 
 	public void setCockpitVisible(boolean visible) {
-		this.cockpitVisible = visible;
+		boolean anyVisible;
+		synchronized (lock) {
+			for (int i = listenerEntries.size() - 1; i >= 0; i--) {
+				ListenerEntry e = listenerEntries.get(i);
+				if (e.ref.get() == null) listenerEntries.remove(i);
+				else e.visible = visible;
+			}
+			anyVisible = recomputeAggregateVisibilityLocked() > 0;
+			if (anyVisible) {
+				lastFastPushMs = 0L;
+				fastPushDirty = true;
+			}
+		}
+		scheduleVisibilityApply(anyVisible);
+	}
+
+	private void scheduleVisibilityApply(boolean anyVisible) {
 		sensorHandler.post(() -> {
-			if (visible) {
+			if (anyVisible && cockpitVisible) {
 				startLocationUpdatesInternal();
 				updateAdaptiveLocationRateInternal();
 				syncSensorRegistrationInternal();
@@ -624,7 +714,7 @@ public final class CockpitTelemetryEngine {
 				pushFastSensorFrameIfVisible();
 				sensorHandler.removeCallbacks(fastPushLoop);
 				sensorHandler.postDelayed(fastPushLoop, FAST_PUSH_INTERVAL_MS);
-			} else {
+			} else if (!cockpitVisible) {
 				sensorHandler.removeCallbacks(fastPushLoop);
 				syncSensorRegistrationInternal();
 				updateAdaptiveLocationRateInternal();
@@ -855,6 +945,7 @@ public final class CockpitTelemetryEngine {
 				registered |= registerProviderSafe(lm, LocationManager.NETWORK_PROVIDER, netIntervalMs);
 			}
 			if (!registered) registered = registerProviderSafe(lm, LocationManager.PASSIVE_PROVIDER, desired);
+			locationUpdatesActive = registered;
 			if (registered) {
 				currentGpsIntervalMs = desired;
 				Log.i("[" + MODULE_VER + "] CockpitTelemetryEngine: [PWR] adaptive GPS interval -> " + desired
@@ -2676,28 +2767,52 @@ public final class CockpitTelemetryEngine {
 
 	private void pushFastSensorFrameIfVisible() {
 		if (!cockpitVisible) return;
-		TelemetryListener l;
+		List<TelemetryListener> targets;
 		String args;
 		synchronized (lock) {
-			l = (listenerRef != null) ? listenerRef.get() : null;
-			if (l == null) return;
+			targets = null;
+			for (int i = listenerEntries.size() - 1; i >= 0; i--) {
+				ListenerEntry e = listenerEntries.get(i);
+				TelemetryListener l = e.ref.get();
+				if (l == null) {
+					listenerEntries.remove(i);
+				} else if (e.visible) {
+					if (targets == null) targets = new ArrayList<>(2);
+					targets.add(l);
+				}
+			}
+			if (targets == null || targets.isEmpty()) return;
 			args = buildFastSensorArgs();
 		}
-		l.onFastSensorFrame(args);
+		for (int i = 0; i < targets.size(); i++) {
+			targets.get(i).onFastSensorFrame(args);
+		}
 	}
 
 	private void notifyListenerIfVisible() {
 		if (!cockpitVisible) return;
-		TelemetryListener l;
+		List<TelemetryListener> targets;
 		String json;
 		boolean hasCompleted;
 		synchronized (lock) {
-			l = (listenerRef != null) ? listenerRef.get() : null;
-			if (l == null) return;
+			targets = null;
+			for (int i = listenerEntries.size() - 1; i >= 0; i--) {
+				ListenerEntry e = listenerEntries.get(i);
+				TelemetryListener l = e.ref.get();
+				if (l == null) {
+					listenerEntries.remove(i);
+				} else if (e.visible) {
+					if (targets == null) targets = new ArrayList<>(2);
+					targets.add(l);
+				}
+			}
+			if (targets == null || targets.isEmpty()) return;
 			json = buildTelemetrySnapshotJson();
 			hasCompleted = hasCompletedTripsLocked();
 		}
-		l.onTelemetryUpdated(json, hasCompleted);
+		for (int i = 0; i < targets.size(); i++) {
+			targets.get(i).onTelemetryUpdated(json, hasCompleted);
+		}
 	}
 
 	// =========================================================================
