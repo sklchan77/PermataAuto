@@ -1,4 +1,5 @@
 package my.app.permata.auto;
+// [PERMATA_VER] LA-v2.0 | 2026-12-13 | Lock 60Hz window refresh rate on Phone Mirror Launcher for steady 60fps mirroring on LTPO displays
 
 import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -57,6 +58,7 @@ import java.util.Objects;
 import my.app.permata.PermataApplication;
 import my.app.permata.R;
 import my.app.permata.media.service.PermataMediaService;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.activity.MainActivityPrefs;
 import my.app.utils.collection.CollectionUtils;
@@ -66,6 +68,7 @@ import my.app.utils.pref.PreferenceStore.Pref;
 import my.app.utils.ui.view.MovableRecyclerViewAdapter;
 
 public class LauncherActivity extends AppCompatActivity {
+	public static final String MODULE_VER = "LA-v2.0";
 	public static final String INTENT_EXTRA_MODE = "permata.mirror.mode";
 	private static final Pref<Supplier<String[]>> AA_LAUNCHER_APPS = Pref.sa("AA_LAUNCHER_APPS",
 			() -> new String[]{PermataApplication.get().getPackageName(), "com.android.chrome",
@@ -100,6 +103,8 @@ public class LauncherActivity extends AppCompatActivity {
 		w.addFlags(
 				FLAG_KEEP_SCREEN_ON | FLAG_TURN_SCREEN_ON | FLAG_DISMISS_KEYGUARD | FLAG_SHOW_WHEN_LOCKED);
 		w.getDecorView().setSystemUiVisibility(FULLSCREEN_FLAGS);
+		CarSmartRenderEngine.apply60FpsWindowPreference(w);
+		Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] LauncherActivity.onCreate (60Hz)");
 
 		getOnBackPressedDispatcher().addCallback(new OnBackPressedCallback(true) {
 			@Override
@@ -137,6 +142,7 @@ public class LauncherActivity extends AppCompatActivity {
 	protected void onResume() {
 		super.onResume();
 		activeInstance = this;
+		CarSmartRenderEngine.apply60FpsWindowPreference(getWindow());
 		setRequestedOrientation();
 	}
 
