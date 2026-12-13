@@ -1,4 +1,5 @@
 package my.app.permata.addon.web;
+// [PERMATA_VER] SB-v2.1 | 2026-12-13 | Per-listener telemetry re-attach + layout/rAF canvas resize wake-up & post-resume sync
 
 import android.Manifest;
 import android.content.ContentResolver;
@@ -61,6 +62,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
+	public static final String MODULE_VER = "SB-v2.1";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -125,8 +127,11 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			"animation-play-state:paused !important;transition:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;}';" +
 			"(document.head||document.documentElement).appendChild(st);" +
 			"}" +
+			"if(v&&document.documentElement&&document.documentElement.style){document.documentElement.style.contentVisibility='';}" +
 			"document.documentElement.classList.toggle('permata-cockpit-paused',!v);" +
+			"if(v&&document.body){void document.body.offsetHeight;}" +
 			"if(window.PermataCockpit&&window.PermataCockpit.onVisibility){window.PermataCockpit.onVisibility(v);}" +
+			"if(v&&window.requestAnimationFrame){window.requestAnimationFrame(function(){try{window.dispatchEvent(new Event('resize'));}catch(ex){}});}" +
 			"return 'OK';" +
 			"}catch(e){return 'ERR:'+String(e);}" +
 			"})(";
@@ -142,6 +147,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
 	private final CockpitTelemetryEngine telemetryEngine;
+	private final boolean carWebView;
 	private volatile boolean standbyOriginActive;
 	private volatile boolean pendingStandbyReload;
 	private volatile Boolean sessionFullScreenOverride;
@@ -155,8 +161,9 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		this.webViewRef = new WeakReference<>(webView);
 		this.fragmentRef = new WeakReference<>(fragment);
 		this.prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+		this.carWebView = webView.isCar();
 		this.telemetryEngine = CockpitTelemetryEngine.getInstance(appCtx);
-		this.telemetryEngine.attachListener(this, webView.isCar());
+		this.telemetryEngine.attachListener(this, this.carWebView);
 	}
 
 	public static boolean isStandbyUri(@Nullable Uri uri) {
@@ -185,7 +192,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		// Only pause JS pushing when the Cockpit origin is not active.
 		if (!active) {
 			this.cockpitVisible = false;
-			telemetryEngine.setCockpitVisible(false);
+			telemetryEngine.setCockpitVisible(this, false, carWebView);
 		}
 	}
 
@@ -212,10 +219,14 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	}
 
 	public void onCockpitVisibilityChanged(boolean visible, @Nullable Runnable onHiddenComplete) {
+		boolean prevVis = this.cockpitVisible;
 		this.cockpitVisible = visible && standbyOriginActive;
-		telemetryEngine.setCockpitVisible(this.cockpitVisible);
+		telemetryEngine.setCockpitVisible(this, this.cockpitVisible, carWebView);
 
 		final boolean isVis = this.cockpitVisible;
+		if (prevVis != isVis) {
+			Log.i("[" + MODULE_VER + "] StandbyBridge: Cockpit visibility -> " + isVis + " (car=" + carWebView + ")");
+		}
 		final PermataWebView wv = webViewRef.get();
 		if (wv == null) {
 			if (!isVis && onHiddenComplete != null) {
@@ -226,7 +237,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 
 		Runnable dispatch = () -> {
 			PermataWebView view = webViewRef.get();
-			if (view == null || !isStandbyUrl(view.getUrl())) {
+			if (view == null || (!standbyOriginActive && !isStandbyUrl(view.getUrl()))) {
 				if (!isVis && onHiddenComplete != null) onHiddenComplete.run();
 				return;
 			}
@@ -241,7 +252,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 				mainHandler.postDelayed(finish, 150L);
 				view.evaluateJavascript(js, value -> {
 					if (value != null && value.contains("ERR:")) {
-						Log.w("StandbyBridge: onVisibility(false) JS error: " + value);
+						Log.w("[" + MODULE_VER + "] StandbyBridge: onVisibility(false) JS error: " + value);
 					}
 					mainHandler.removeCallbacks(finish);
 					finish.run();
@@ -249,12 +260,18 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			} else {
 				view.evaluateJavascript(js, value -> {
 					if (value != null && value.contains("ERR:")) {
-						Log.w("StandbyBridge: onVisibility(" + isVis + ") JS error: " + value);
+						Log.w("[" + MODULE_VER + "] StandbyBridge: onVisibility(" + isVis + ") JS error: " + value);
 					}
 				});
 				if (isVis) {
 					pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
 					pushFastSensorsToWebView(telemetryEngine.buildFastSensorArgs());
+					mainHandler.postDelayed(() -> {
+						if (this.cockpitVisible && this.standbyOriginActive) {
+							pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
+							pushFastSensorsToWebView(telemetryEngine.buildFastSensorArgs());
+						}
+					}, 180L);
 				}
 			}
 		};
@@ -268,7 +285,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 
 	public void flushActiveTripOnly() {
 		this.cockpitVisible = false;
-		telemetryEngine.setCockpitVisible(false);
+		telemetryEngine.setCockpitVisible(this, false, carWebView);
 		telemetryEngine.flushActiveTripNow();
 	}
 
