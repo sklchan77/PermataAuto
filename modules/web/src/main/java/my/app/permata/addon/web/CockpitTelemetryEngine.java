@@ -1,4 +1,5 @@
 package my.app.permata.addon.web;
+// [PERMATA_VER] CTE-v4.1 | 2026-12-13 | 2Hz GPS/IMU telemetry, Wahba mount-yaw & adaptive power saver
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -55,6 +56,7 @@ import my.app.utils.log.Log;
  */
 @Keep
 public final class CockpitTelemetryEngine {
+	public static final String MODULE_VER = "CTE-v4.1";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
 	private static final String KEY_STATE_JSON = "state_json";
 	private static final String KEY_NATIVE_ACTIVE_TRIP = "native_active_trip_json";
@@ -761,7 +763,7 @@ public final class CockpitTelemetryEngine {
 				handleLocationFix(seed, true);
 			}
 			syncSensorRegistrationInternal();
-			Log.i("CockpitTelemetryEngine: native 2 Hz GPS/Fused + IMU sensor engine started (background HandlerThread)");
+			Log.i("[" + MODULE_VER + "] CockpitTelemetryEngine: native 2 Hz GPS/Fused + IMU sensor engine started (background HandlerThread)");
 		}
 	}
 
@@ -855,7 +857,7 @@ public final class CockpitTelemetryEngine {
 			if (!registered) registered = registerProviderSafe(lm, LocationManager.PASSIVE_PROVIDER, desired);
 			if (registered) {
 				currentGpsIntervalMs = desired;
-				Log.i("CockpitTelemetryEngine: [PWR] adaptive GPS interval -> " + desired
+				Log.i("[" + MODULE_VER + "] CockpitTelemetryEngine: [PWR] adaptive GPS interval -> " + desired
 						+ "ms (visible=" + cockpitVisible + ", profile=" + powerProfileCode + ")");
 			}
 		} catch (Exception ex) {
