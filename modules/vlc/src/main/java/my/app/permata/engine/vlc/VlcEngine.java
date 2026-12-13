@@ -1,4 +1,5 @@
 package my.app.permata.engine.vlc;
+// [PERMATA_VER] VLC-v4.2 | 2026-12-13 | Universal CarSmartRender + Car clock/time-stretch pacing + local file boost (preserves audioDelay)
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static java.util.Collections.emptyList;
@@ -56,6 +57,7 @@ import my.app.permata.media.engine.SubtitleStreamInfo;
 import my.app.permata.media.lib.MediaLib.PlayableItem;
 import my.app.permata.media.pref.MediaPrefs;
 import my.app.permata.media.pref.PlayableItemPrefs;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.view.VideoView;
 import my.app.utils.async.FutureSupplier;
@@ -73,6 +75,7 @@ import my.app.utils.log.Log;
  */
 public class VlcEngine extends MediaEngineBase
 		implements MediaPlayer.EventListener, IVLCVout.OnNewVideoLayoutListener {
+    public static final String MODULE_VER = "VLC-v4.2";
 
 	private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 	private static final ExecutorService VLC_RELEASE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -134,6 +137,7 @@ public class VlcEngine extends MediaEngineBase
 		Context appCtx = vlc.getAppContext().getApplicationContext();
 
 		this.effects = (sessionId != AudioManager.ERROR) ? AudioEffects.create(appCtx, 0, sessionId) : null;
+		Log.i("[VLC][VER] VlcEngine=" + MODULE_VER);
 	}
 
 	@Nullable
@@ -337,7 +341,7 @@ public class VlcEngine extends MediaEngineBase
 		}
 		retireAsync(null, prevSource);
 
-		Log.i("[PHOENIX_VLC] Launching strategy ", strategy, " | proxy=", (newSession != null),
+		Log.i("[PHOENIX_VLC][" + MODULE_VER + "] Launching strategy ", strategy, " | proxy=", (newSession != null),
 				", tsStitch=", (strategy.tsStitch && newSession != null), " -> ", parsed.cleanUrl);
 
 		Media media = null;
@@ -371,6 +375,13 @@ public class VlcEngine extends MediaEngineBase
 				media.addOption(":rtsp-tcp");
 			}
 
+			// Universal Car & local A/V pacing optimizations (strictly additive on top of per-item audioDelay)
+			media.addOption(":audio-time-stretch");
+			if (CarSmartRenderEngine.get().isCarSessionActive() || BuildConfig.AUTO) {
+				media.addOption(":clock-jitter=0");
+				media.addOption(":clock-synchro=0");
+			}
+
 			if (isNetwork || sourceItem.isStream()) {
 				// Exceed 8-second HLS chunk duration (8.5s/8.0s base, 11.0s/10.0s boost) on BOTH
 				// HLS and continuous TS stitch so LibVLC never starves or drops frames between chunks.
@@ -382,6 +393,9 @@ public class VlcEngine extends MediaEngineBase
 				if (!strategy.tsStitch) {
 					media.addOption(":drop-late-frames");
 				}
+				if (CarSmartRenderEngine.get().isUltraSmoothRecommended()) {
+					media.addOption(":avcodec-fast");
+				}
 				// Prevent LibVLC ABR bitrate ping-ponging when reading from localhost RAM cache
 				// (cached hits look like 500 Mbps vs misses at 2 Mbps, causing 6s MediaCodec flushes)
 				if (newSession != null && !strategy.tsStitch) {
@@ -391,6 +405,10 @@ public class VlcEngine extends MediaEngineBase
 					media.addOption(":adaptive-logic=highest");
 					media.addOption(":adaptive-maxwidth=" + (isMetered ? 1280 : 1920));
 				}
+			} else {
+				// Fast local file caching & low-overhead decode for local MP4/MKV/FLAC/MP3 playback
+				media.addOption(":file-caching=1500");
+				media.addOption(":avcodec-fast");
 			}
 
 			if (sourceItem.isSeekable()) {
@@ -605,6 +623,7 @@ public class VlcEngine extends MediaEngineBase
 			retiredSource = this.source;
 			this.source = Source.NULL;
 		}
+		MAIN_HANDLER.post(() -> CarSmartRenderEngine.get().setVideoPlaybackActive(false, "vlc_video"));
 		retireAsync(retiredPlayer, retiredSource);
 	}
 
@@ -616,6 +635,7 @@ public class VlcEngine extends MediaEngineBase
 				player.pause();
 			}
 		}
+		MAIN_HANDLER.post(() -> CarSmartRenderEngine.get().setVideoPlaybackActive(false, "vlc_video"));
 	}
 
 	@Override
@@ -982,6 +1002,7 @@ public class VlcEngine extends MediaEngineBase
 			this.source = Source.NULL;
 			super.close();
 		}
+		MAIN_HANDLER.post(() -> CarSmartRenderEngine.get().setVideoPlaybackActive(false, "vlc_video"));
 		retireAsync(retiredPlayer, retiredSource);
 		Optional.ofNullable(effects).ifPresent(AudioEffects::release);
 	}
@@ -1111,6 +1132,8 @@ public class VlcEngine extends MediaEngineBase
 					scheduleStabilityRewardLocked();
 					started();
 				}
+				final boolean isVlcVideo = (this.source instanceof VideoSource);
+				MAIN_HANDLER.post(() -> CarSmartRenderEngine.get().setVideoPlaybackActive(isVlcVideo, "vlc_video"));
 				Optional.ofNullable(listener).ifPresent(l -> l.onEngineStarted(this));
 			}
 			case MediaPlayer.Event.EndReached -> {
@@ -1169,6 +1192,7 @@ public class VlcEngine extends MediaEngineBase
 
 					if (!doSeamlessReconnect) {
 						stopped(false);
+						MAIN_HANDLER.post(() -> CarSmartRenderEngine.get().setVideoPlaybackActive(false, "vlc_video"));
 						if (effects != null) {
 							effects.resetToGlobalSettings(vlc.getAppContext());
 						}
@@ -1199,7 +1223,11 @@ public class VlcEngine extends MediaEngineBase
 				}
 				Optional.ofNullable(listener).ifPresent(l -> l.onEngineEnded(this));
 			}
+			case MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> {
+				MAIN_HANDLER.post(() -> CarSmartRenderEngine.get().setVideoPlaybackActive(false, "vlc_video"));
+			}
 			case MediaPlayer.Event.EncounteredError -> {
+				MAIN_HANDLER.post(() -> CarSmartRenderEngine.get().setVideoPlaybackActive(false, "vlc_video"));
 				escalateVlcStrategy(PlaybackBrain.FailureCause.VIDEO_DECODE_OR_BLACK,
 						"VLC Engine Intercepted Critical Playback Exception");
 			}
