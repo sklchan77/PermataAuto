@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PCC-v3.1 | 2026-12-13 | HTML5 fullscreen customView lifecycle + CarSmartRenderEngine boost
+// [PERMATA_VER] PCC-v3.2 | 2026-12-13 | Wake status/control bar alongside FloatingButton on HTML5 fullscreen tap
 
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.view.FloatingButton;
  * @author sklchan77
  */
 public class PermataChromeClient extends WebChromeClient {
-	public static final String MODULE_VER = "PCC-v3.1";
+	public static final String MODULE_VER = "PCC-v3.2";
 	private final PermataWebView web;
 	private final ViewGroup fullScreenView;
 	private View customView;
@@ -328,13 +328,19 @@ public class PermataChromeClient extends WebChromeClient {
 		MainActivityDelegate a = peekDelegate(v.getContext());
 		if (a == null) return false;
 		FloatingButton fb = a.getFloatingButton();
-		if (fb == null) return false;
 		long st = touchStamp = System.currentTimeMillis();
 
-		fb.setVisibility(VISIBLE);
+		if (fb != null) fb.setVisibility(VISIBLE);
+		a.setBarsHidden(false);
+		if (a.getControlPanel() != null) {
+			a.getControlPanel().onTouch(v);
+		}
 		App.get().getHandler().postDelayed(() -> {
-			if (st == touchStamp) fb.setVisibility(GONE);
-		}, 3000);
+			if (st == touchStamp && isFullScreen()) {
+				if (fb != null) fb.setVisibility(GONE);
+				a.setBarsHidden(true);
+			}
+		}, 3500);
 
 		return false;
 	}
