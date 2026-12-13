@@ -1,4 +1,5 @@
 package my.app.permata.auto;
+// [PERMATA_VER] MA_MIRROR-v2.0 | 2026-12-13 | Full 60fps Split-Screen Mirror: 60Hz CarWindow preference, 60fps Surface hint & zero-allocation toolbar drag
 
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP;
@@ -38,11 +39,13 @@ import com.google.android.apps.auto.sdk.CarActivity;
 import my.app.permata.PermataApplication;
 import my.app.permata.R;
 import my.app.permata.media.service.PermataMediaService;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.utils.concurrent.ReschedulableTask;
 import my.app.utils.log.Log;
 
 public class MirrorActivity extends CarActivity implements SurfaceHolder.Callback {
+	public static final String MODULE_VER = "MA_MIRROR-v2.0";
 	private static final long FS_HANDOFF_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	static volatile boolean isForeground = false;
@@ -92,7 +95,8 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		super.onCreate(savedInstanceState);
 		clearManualShutdown();
 		activeInstance = this;
-		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onCreate | type=SPLIT_SCREEN_CAR_ACTIVITY");
+		Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] MirrorActivity.onCreate | type=SPLIT_SCREEN_CAR_ACTIVITY");
+		CarSmartRenderEngine.apply60FpsWindowPreference(getWindow());
 		md = MirrorDisplay.get();
 		MainActivityDelegate.setTheme(this, true);
 		var s = new SurfaceView(this);
@@ -178,7 +182,8 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 			}
 		}
 		isForeground = true;
-		Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume | alreadyMirroring=" + alreadyMirroring);
+		CarSmartRenderEngine.apply60FpsWindowPreference(getWindow());
+		Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] MirrorActivity.onResume | alreadyMirroring=" + alreadyMirroring);
 
 		// Never re-hijack AUDIOFOCUS_GAIN during an active FS -> Split handoff; stealing focus
 		// mid-playback causes Android to permanently duck the active mirrored app until next video.
@@ -207,7 +212,8 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	public void surfaceCreated(@NonNull SurfaceHolder h) {
 		var r = h.getSurfaceFrame();
 		int dpi = getResources().getDisplayMetrics().densityDpi;
-		Log.i("[MIRROR][SURFACE] MirrorActivity.surfaceCreated | size=" + r.width() + "x" + r.height() + ", dpi=" + dpi);
+		CarSmartRenderEngine.apply60FpsSurfaceHint(h.getSurface());
+		Log.i("[MIRROR][SURFACE][" + MODULE_VER + "] MirrorActivity.surfaceCreated (60fps) | size=" + r.width() + "x" + r.height() + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), r.width(), r.height(), dpi);
 		PermataApplication app = PermataApplication.get();
 		if (manualShutdownActive && (app == null || !app.isMirroringMode())) {
@@ -225,7 +231,8 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	@Override
 	public void surfaceChanged(@NonNull SurfaceHolder h, int format, int width, int height) {
 		int dpi = getResources().getDisplayMetrics().densityDpi;
-		Log.i("[MIRROR][SURFACE] MirrorActivity.surfaceChanged | size=" + width + "x" + height + ", dpi=" + dpi);
+		CarSmartRenderEngine.apply60FpsSurfaceHint(h.getSurface());
+		Log.i("[MIRROR][SURFACE][" + MODULE_VER + "] MirrorActivity.surfaceChanged (60fps) | size=" + width + "x" + height + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), width, height, dpi);
 		PermataApplication app = PermataApplication.get();
 		if (manualShutdownActive && (app == null || !app.isMirroringMode())) return;
@@ -437,7 +444,8 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 						var newX = Math.max(pad, Math.min(pw - pad - w, initialX + deltaX));
 						var newY = Math.max(pad, Math.min(ph - pad - h, initialY + deltaY));
-						animate().x(newX).y(newY).setDuration(0).start();
+						setX(newX);
+						setY(newY);
 					}
 					return true;
 				}
