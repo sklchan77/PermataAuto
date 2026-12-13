@@ -1,5 +1,5 @@
 package my.app.permata.addon.web.yt;
-// [PERMATA_VER] YTWV-v5.2 | 2026-12-13 | Zero-gesture Car Immersive FS + loadVideoById history + strict 11-char ID & 404 eviction
+// [PERMATA_VER] YTWV-v5.3 | 2026-12-13 | Car Immersive FS tap-to-wake bars & FloatingButton + background DOM paint-kill for smooth video
 
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_ERR;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_EVENT;
@@ -18,6 +18,7 @@ import android.content.Context;
 import android.os.SystemClock;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.AttributeSet;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -59,7 +60,7 @@ import my.app.utils.pref.PreferenceStore;
  * @author sklchan77
  */
 public class YoutubeWebView extends PermataWebView {
-	public static final String MODULE_VER = "YTWV-v5.2";
+	public static final String MODULE_VER = "YTWV-v5.3";
 	private static final long SKIP_VERIFY_DELAY_MS = 650L;
 	private static final long HISTORY_NAV_COALESCE_MS = 300L;
 	private static final long HISTORY_NAV_VERIFY_DELAY_MS = 1800L;
@@ -98,6 +99,7 @@ public class YoutubeWebView extends PermataWebView {
 	boolean videoFullScreen;
 	// Zero-gesture Car Immersive Fullscreen active when AA resumes or skips without a finger tap
 	private boolean carImmersiveFullScreen;
+	private long carFsTouchStamp;
 	private long lastErrorRecoveryMs;
 	// The video of a page that went with its screen, for the next car screen to open again
 	private static Video closedVideo;
@@ -664,17 +666,20 @@ public class YoutubeWebView extends PermataWebView {
 				  var id = 'permata-yt-car-fs-css';
 				  var enable = %s;
 				  var scale = %s;
-				  if (!document.getElementById(id)) {
-				    var st = document.createElement('style');
-				    st.id = id;
-				    st.textContent =
+				  var cssText =
 				      'html.permata-yt-car-fs, html.permata-yt-car-fs body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }' +
-				      'html.permata-yt-car-fs #player-container-id, html.permata-yt-car-fs #player-container, html.permata-yt-car-fs #movie_player, html.permata-yt-car-fs .html5-video-player { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; z-index: 2147483640 !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }' +
-				      'html.permata-yt-car-fs .html5-video-container { width: 100%% !important; height: 100%% !important; }' +
-				      'html.permata-yt-car-fs video { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: ' + scale + ' !important; background: #000 !important; }' +
-				      'html.permata-yt-car-fs ytm-mobile-topbar-renderer, html.permata-yt-car-fs header, html.permata-yt-car-fs ytm-pivot-bar-renderer { display: none !important; }';
+				      'html.permata-yt-car-fs #player-container-id { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; z-index: 2147483640 !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }' +
+				      'html.permata-yt-car-fs #player-container-id #player, html.permata-yt-car-fs #player-container-id #movie_player, html.permata-yt-car-fs #player-container-id .html5-video-player, html.permata-yt-car-fs #player-container-id .html5-video-container { position: relative !important; width: 100%% !important; height: 100%% !important; max-width: 100vw !important; max-height: 100vh !important; background: #000 !important; }' +
+				      'html.permata-yt-car-fs #player-container-id video { position: absolute !important; top: 0 !important; left: 0 !important; width: 100%% !important; height: 100%% !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: ' + scale + ' !important; background: #000 !important; transform: translate3d(0,0,0) !important; -webkit-transform: translate3d(0,0,0) !important; backface-visibility: hidden !important; -webkit-backface-visibility: hidden !important; }' +
+				      'html.permata-yt-car-fs *:not(video) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
+				      'html.permata-yt-car-fs ytm-mobile-topbar-renderer, html.permata-yt-car-fs header, html.permata-yt-car-fs ytm-pivot-bar-renderer, html.permata-yt-car-fs ytm-single-column-watch-next-results-renderer, html.permata-yt-car-fs ytm-watch-metadata, html.permata-yt-car-fs ytm-item-section-renderer, html.permata-yt-car-fs ytm-engagement-panel-section-list-renderer, html.permata-yt-car-fs ytm-related-chip-cloud-renderer { display: none !important; content-visibility: hidden !important; }';
+				  var st = document.getElementById(id);
+				  if (!st) {
+				    st = document.createElement('style');
+				    st.id = id;
 				    (document.head || document.documentElement).appendChild(st);
 				  }
+				  if (st.textContent !== cssText) st.textContent = cssText;
 				  if (document.documentElement) {
 				    if (enable) document.documentElement.classList.add('permata-yt-car-fs');
 				    else document.documentElement.classList.remove('permata-yt-car-fs');
@@ -703,9 +708,41 @@ public class YoutubeWebView extends PermataWebView {
 		}
 	}
 
+	private void wakeCarImmersiveOverlay() {
+		if (!carImmersiveFullScreen || !isAttachedToWindow()) return;
+		CarSmartRenderEngine.get().notifyUserInteraction("yt_fs_touch");
+		MainActivityDelegate a = MainActivityDelegate.getActivityDelegate(getContext()).peek();
+		if (a == null) return;
+		final long st = carFsTouchStamp = SystemClock.uptimeMillis();
+		FloatingButton fb = a.getFloatingButton();
+		if (fb != null) fb.setVisibility(View.VISIBLE);
+		a.setBarsHidden(false);
+		if (a.getControlPanel() != null) {
+			a.getControlPanel().onTouch(this);
+		}
+		Log.i("[YT][FS][" + MODULE_VER + "] Car Immersive tap -> woke status/control bar & FloatingButton");
+		postDelayed(() -> {
+			if (st != carFsTouchStamp || !carImmersiveFullScreen || !isAttachedToWindow()) return;
+			MainActivityDelegate curA = MainActivityDelegate.getActivityDelegate(getContext()).peek();
+			if (curA == null) return;
+			FloatingButton curFb = curA.getFloatingButton();
+			if (curFb != null) curFb.setVisibility(View.GONE);
+			curA.setBarsHidden(true);
+		}, 3500L);
+	}
+
+	@Override
+	public boolean onInterceptTouchEvent(MotionEvent ev) {
+		if (carImmersiveFullScreen && ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+			wakeCarImmersiveOverlay();
+		}
+		return super.onInterceptTouchEvent(ev);
+	}
+
 	public void exitCarImmersiveFullScreen() {
 		if (!carImmersiveFullScreen) return;
 		carImmersiveFullScreen = false;
+		carFsTouchStamp = 0L;
 		applyCarImmersiveCss(false);
 		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "yt_car_fs");
 		PermataChromeClient chrome = getWebChromeClient();
