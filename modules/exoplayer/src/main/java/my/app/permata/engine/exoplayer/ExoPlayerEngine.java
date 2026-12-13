@@ -1,4 +1,5 @@
 package my.app.permata.engine.exoplayer;
+// [PERMATA_VER] EXO-v4.2 | 2026-12-13 | Universal CarSmartRender + 30Hz frame lock + underrun/drop clock re-anchor (preserves audioDelayMs)
 
 import static java.util.Collections.emptyList;
 import static java.util.Objects.requireNonNull;
@@ -38,6 +39,7 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.ExoTimeoutException;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
@@ -89,6 +91,7 @@ import my.app.permata.media.lib.MediaLib.PlayableItem;
 import my.app.permata.media.service.MediaSessionCallback;
 import my.app.permata.media.sub.SubGrid;
 import my.app.permata.media.sub.Subtitles;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.view.VideoView;
 import my.app.utils.async.FutureSupplier;
 import my.app.utils.log.Log;
@@ -96,6 +99,7 @@ import my.app.utils.text.SharedTextBuilder;
 
 @UnstableApi
 public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener {
+    public static final String MODULE_VER = "EXO-v4.2";
     @Override
     public int getId() {
         return 1;
@@ -211,6 +215,12 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
 
     private final AtomicLong activeStreamId = new AtomicLong(0);
 
+    // Universal A/V sync & Car projection underrun/frame-drop telemetry (additive on top of audioDelayMs)
+    private static final long AV_REANCHOR_COOLDOWN_MS = 15_000L;
+    private long audioUnderrunWindowStartMs = 0L;
+    private int audioUnderrunCountInWindow = 0;
+    private long lastAvReanchorMs = 0L;
+
     // Lock-free lipsync and subtitle drain controls (never acquire engineLock on ExoPlayer playback thread)
     private final AtomicInteger audioDelayMs = new AtomicInteger(0);
     private final AtomicLong pendingDelayBytes = new AtomicLong(0L);
@@ -220,6 +230,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     public ExoPlayerEngine(@NonNull Context ctx, @NonNull Listener listener) {
         super(listener);
         this.appCtx = ctx.getApplicationContext();
+        Log.i("[EXO][VER] ExoPlayerEngine=" + MODULE_VER);
 
         // SMART NETWORK METERING: Assess the active network environment
         android.net.ConnectivityManager cm = (android.net.ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -391,7 +402,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                     @Override
                     public void onPositionDiscontinuity() {}
                     @Override
-                    public void onUnderrun(int bufferSize, long bufferSizeMs, long elapsedSinceLastFeedMs) {}
+                    public void onUnderrun(int bufferSize, long bufferSizeMs, long elapsedSinceLastFeedMs) {
+                        handleExoAudioUnderrun(bufferSizeMs, elapsedSinceLastFeedMs);
+                    }
                     @Override
                     public void onSkipSilenceEnabledChanged(boolean skipSilenceEnabled) {}
                     @Override
@@ -414,9 +427,11 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
 
+        // Gentle pitch-stable live speed bounds (0.97x - 1.03x) prevent audible audio rubber-banding
+        // on live IPTV while leaving local media completely unaffected.
         DefaultLivePlaybackSpeedControl liveSpeedControl = new DefaultLivePlaybackSpeedControl.Builder()
-                .setFallbackMinPlaybackSpeed(0.94f)
-                .setFallbackMaxPlaybackSpeed(1.06f)
+                .setFallbackMinPlaybackSpeed(0.97f)
+                .setFallbackMaxPlaybackSpeed(1.03f)
                 .build();
 
         // Tolerant IPTV Track Selector (accepts non-standard resolutions/profiles safely)
@@ -452,7 +467,17 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
 
+        // Keep Android Auto's virtual 30Hz projection surface locked without disruptive refresh-rate switches
+        if (BuildConfig.AUTO || CarSmartRenderEngine.get().isCarSessionActive()) {
+            this.player.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF);
+        }
         this.player.addListener(this);
+        this.player.addAnalyticsListener(new AnalyticsListener() {
+            @Override
+            public void onDroppedVideoFrames(@NonNull EventTime eventTime, int droppedFrames, long elapsedMs) {
+                handleExoDroppedVideoFrames(droppedFrames, elapsedMs);
+            }
+        });
 
         asyncIoExecutor.execute(() -> {
             synchronized (engineLock) {
@@ -670,7 +695,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                 ? androidx.media3.common.MimeTypes.VIDEO_MP2T
                 : (useTolerantHls ? androidx.media3.common.MimeTypes.APPLICATION_M3U8 : initialMime);
 
-        Log.i("[PHOENIX_EXO] Launching strategy ", strategy, " | proxy=", (activeProxySession != null),
+        Log.i("[PHOENIX_EXO][" + MODULE_VER + "] Launching strategy ", strategy, " | proxy=", (activeProxySession != null),
                 ", tsStitch=", usingTsStitch, ", swCodec=", preferSoftwareVideoDecoder,
                 ", tolHls=", useTolerantHls, " -> ", parsed.cleanUrl);
 
@@ -762,7 +787,10 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             this.subSyncNeeded = false;
             this.pendingDelayBytes.set(0L);
             this.drainScheduled.set(false);
+            this.audioUnderrunWindowStartMs = 0L;
+            this.audioUnderrunCountInWindow = 0;
             accessor.sourceChanged(null);
+            CarSmartRenderEngine.get().setVideoPlaybackActive(false, "exo_video");
         }
     }
 
@@ -773,6 +801,7 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             if (player != null) {
                 player.setPlayWhenReady(false);
             }
+            CarSmartRenderEngine.get().setVideoPlaybackActive(false, "exo_video");
         }
     }
 
@@ -1206,12 +1235,83 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     }
 
     @Override
+    public void onIsPlayingChanged(boolean isPlaying) {
+        synchronized (engineLock) {
+            boolean activeVideo = isPlaying && (source != null) && source.isVideo();
+            CarSmartRenderEngine.get().setVideoPlaybackActive(activeVideo, "exo_video");
+        }
+    }
+
+    @Override
     public void onRenderedFirstFrame() {
         this.firstFrameRendered = true;
         Runnable w = this.firstFrameWatchdogRunnable;
         if (w != null) {
             MAIN_HANDLER.removeCallbacks(w);
             this.firstFrameWatchdogRunnable = null;
+        }
+        synchronized (engineLock) {
+            if (player != null && player.isPlaying() && source != null && source.isVideo()) {
+                CarSmartRenderEngine.get().setVideoPlaybackActive(true, "exo_video");
+            }
+        }
+    }
+
+    private void handleExoAudioUnderrun(long bufferSizeMs, long elapsedSinceLastFeedMs) {
+        long now = SystemClock.elapsedRealtime();
+        boolean shouldReanchor = false;
+        synchronized (engineLock) {
+            if (player == null || source == null || !firstFrameRendered) return;
+            if (audioUnderrunWindowStartMs == 0L || (now - audioUnderrunWindowStartMs) > 10_000L) {
+                audioUnderrunWindowStartMs = now;
+                audioUnderrunCountInWindow = 1;
+            } else {
+                audioUnderrunCountInWindow++;
+            }
+            if (audioUnderrunCountInWindow >= 3 && (now - lastAvReanchorMs) >= AV_REANCHOR_COOLDOWN_MS) {
+                audioUnderrunCountInWindow = 0;
+                lastAvReanchorMs = now;
+                shouldReanchor = true;
+            }
+        }
+        if (shouldReanchor) {
+            Log.w("[EXO][AV_SYNC][" + MODULE_VER + "] AudioTrack underrun burst (buf=" + bufferSizeMs + "ms, gap="
+                    + elapsedSinceLastFeedMs + "ms) -> re-anchoring playback clock (preserving audioDelayMs="
+                    + audioDelayMs.get() + "ms)");
+            MAIN_HANDLER.post(() -> reanchorExoAvClock("audio_underrun"));
+        }
+    }
+
+    private void handleExoDroppedVideoFrames(int droppedFrames, long elapsedMs) {
+        if (droppedFrames < 24 || elapsedMs > 2200L) return;
+        long now = SystemClock.elapsedRealtime();
+        boolean shouldReanchor = false;
+        synchronized (engineLock) {
+            if (player == null || source == null || !firstFrameRendered || !source.isVideo()) return;
+            if ((now - lastAvReanchorMs) >= AV_REANCHOR_COOLDOWN_MS) {
+                lastAvReanchorMs = now;
+                shouldReanchor = true;
+            }
+        }
+        if (shouldReanchor) {
+            Log.w("[EXO][AV_SYNC][" + MODULE_VER + "] Video frame-drop burst (dropped=" + droppedFrames + " in " + elapsedMs
+                    + "ms) -> re-anchoring A/V clock (preserving audioDelayMs=" + audioDelayMs.get() + "ms)");
+            MAIN_HANDLER.post(() -> reanchorExoAvClock("dropped_frames"));
+        }
+    }
+
+    private void reanchorExoAvClock(@NonNull String reason) {
+        synchronized (engineLock) {
+            if (player == null || source == null || !player.isPlaying()) return;
+            try {
+                if (player.isCurrentMediaItemLive() && player.isCurrentMediaItemSeekable()) {
+                    player.seekToDefaultPosition();
+                } else if (player.isCurrentMediaItemSeekable()) {
+                    long pos = player.getCurrentPosition();
+                    if (pos > 0) player.seekTo(pos);
+                }
+                Log.i("[EXO][AV_SYNC][" + MODULE_VER + "] Clock re-anchored (" + reason + ") | delay=" + audioDelayMs.get() + "ms");
+            } catch (Throwable ignored) {}
         }
     }
 
