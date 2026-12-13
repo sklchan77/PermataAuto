@@ -1,16 +1,24 @@
 package my.app.permata.auto;
+// [PERMATA_VER] GMR-v2.0 | 2026-12-13 | 60fps OpenGL Mirror Pipeline: DISPLAY priority, eglSwapInterval(0), eglPresentationTimeANDROID, 120Hz->60fps coalescing & live FPS telemetry
 
 import android.graphics.SurfaceTexture;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
+import android.opengl.EGLExt;
 import android.opengl.EGLSurface;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Process;
+import android.os.SystemClock;
 import android.view.Surface;
+
+import java.util.Locale;
+
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 
 import androidx.annotation.Nullable;
 
@@ -23,7 +31,12 @@ import java.util.concurrent.TimeUnit;
 import my.app.utils.log.Log;
 
 final class GlMirrorRenderer implements SurfaceTexture.OnFrameAvailableListener {
+	public static final String MODULE_VER = "GMR-v2.0";
 	private static final int EGL_RECORDABLE_ANDROID = 0x3142;
+	// 60Hz passthrough (zero delay for <=80Hz phones); coalesce >80Hz bursts cleanly to 60.0fps
+	private static final long COALESCE_THRESHOLD_NS = 12_500_000L;
+	private static final long TARGET_60FPS_INTERVAL_NS = 16_000_000L;
+	private static final long FPS_LOG_INTERVAL_MS = 10_000L;
 
 	private static final String VERTEX_SHADER =
 			"attribute vec4 aPosition;\n" +
@@ -89,7 +102,21 @@ final class GlMirrorRenderer implements SurfaceTexture.OnFrameAvailableListener 
 	private boolean fillMode;
 	private boolean hasFrame = false;
 	private boolean loggedFirstFrame = false;
+	private boolean windowSurfaceCurrent = false;
 	private volatile boolean released = false;
+
+	private long lastRenderElapsedNs = 0L;
+	private long lastTexTimestampNs = 0L;
+	private long lastPresentationNs = 0L;
+	private boolean coalescedRenderScheduled = false;
+	private long fpsWindowStartMs = 0L;
+	private int fpsWindowFrames = 0;
+
+	private final Runnable coalescedRenderRunnable = () -> {
+		coalescedRenderScheduled = false;
+		if (released || !hasFrame) return;
+		renderFrame(false);
+	};
 
 	GlMirrorRenderer(int inputWidth, int inputHeight, boolean fillMode) {
 		this.inputWidth = Math.max(2, inputWidth);
@@ -104,7 +131,7 @@ final class GlMirrorRenderer implements SurfaceTexture.OnFrameAvailableListener 
 				.order(ByteOrder.nativeOrder()).asFloatBuffer();
 		texBuffer.put(QUAD_TEX_COORDS).position(0);
 
-		glThread = new HandlerThread("PermataGlMirror");
+		glThread = new HandlerThread("PermataGlMirror", Process.THREAD_PRIORITY_DISPLAY);
 		glThread.start();
 		glHandler = new Handler(glThread.getLooper());
 
@@ -144,15 +171,26 @@ final class GlMirrorRenderer implements SurfaceTexture.OnFrameAvailableListener 
 			loggedFirstFrame = false;
 			if (surface != null && surface.isValid() && eglDisplay != EGL14.EGL_NO_DISPLAY && eglConfig != null) {
 				try {
+					CarSmartRenderEngine.apply60FpsSurfaceHint(surface);
 					int[] surfaceAttribs = {EGL14.EGL_NONE};
 					eglWindowSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, surfaceAttribs, 0);
 					if (eglWindowSurface == null || eglWindowSurface == EGL14.EGL_NO_SURFACE) {
 						int err = EGL14.eglGetError();
-						Log.e("[MIRROR][GL] eglCreateWindowSurface FAILED | size=" + width + "x" + height
+						Log.e("[MIRROR][GL][" + MODULE_VER + "] eglCreateWindowSurface FAILED | size=" + width + "x" + height
 								+ ", err=0x" + Integer.toHexString(err));
 						eglWindowSurface = EGL14.EGL_NO_SURFACE;
 					} else {
-						Log.i("[MIRROR][GL] Output surface attached | size=" + width + "x" + height
+						windowSurfaceCurrent = false;
+						lastRenderElapsedNs = 0L;
+						lastPresentationNs = 0L;
+						fpsWindowStartMs = SystemClock.uptimeMillis();
+						fpsWindowFrames = 0;
+						if (EGL14.eglMakeCurrent(eglDisplay, eglWindowSurface, eglWindowSurface, eglContext)) {
+							windowSurfaceCurrent = true;
+							// Disable blocking swap-interval sync so AA encoder BufferQueue never quantizes 60->30fps
+							EGL14.eglSwapInterval(eglDisplay, 0);
+						}
+						Log.i("[MIRROR][GL][" + MODULE_VER + "] Output surface attached (60fps) | size=" + width + "x" + height
 								+ ", fillMode=" + fillMode);
 						if (hasFrame) {
 							renderFrame(false);
@@ -195,7 +233,63 @@ final class GlMirrorRenderer implements SurfaceTexture.OnFrameAvailableListener 
 	@Override
 	public void onFrameAvailable(SurfaceTexture st) {
 		if (released) return;
+		long nowNs = SystemClock.elapsedRealtimeNanos();
+		if (eglWindowSurface != EGL14.EGL_NO_SURFACE && lastRenderElapsedNs > 0L) {
+			long elapsedNs = nowNs - lastRenderElapsedNs;
+			if (elapsedNs < COALESCE_THRESHOLD_NS) {
+				// >80Hz source (90/120Hz phone): drain latest texture immediately so VirtualDisplay never stalls,
+				// and coalesce presentation cleanly onto the 60fps slot without losing the final frame.
+				if (consumeLatestTexture() && !coalescedRenderScheduled) {
+					coalescedRenderScheduled = true;
+					long delayMs = Math.max(1L, (TARGET_60FPS_INTERVAL_NS - elapsedNs + 500_000L) / 1_000_000L);
+					glHandler.postDelayed(coalescedRenderRunnable, delayMs);
+				}
+				return;
+			}
+		}
+		if (coalescedRenderScheduled) {
+			glHandler.removeCallbacks(coalescedRenderRunnable);
+			coalescedRenderScheduled = false;
+		}
 		renderFrame(true);
+	}
+
+	private boolean consumeLatestTexture() {
+		if (released || surfaceTexture == null) return false;
+		if (!ensureGlContextCurrent()) return false;
+		try {
+			surfaceTexture.updateTexImage();
+			surfaceTexture.getTransformMatrix(stMatrix);
+			lastTexTimestampNs = surfaceTexture.getTimestamp();
+			hasFrame = true;
+			return true;
+		} catch (Exception ignored) {
+			return false;
+		}
+	}
+
+	private boolean ensureGlContextCurrent() {
+		if (eglDisplay == EGL14.EGL_NO_DISPLAY || eglContext == EGL14.EGL_NO_CONTEXT) return false;
+		if (eglWindowSurface != EGL14.EGL_NO_SURFACE) {
+			if (windowSurfaceCurrent) return true;
+			if (EGL14.eglMakeCurrent(eglDisplay, eglWindowSurface, eglWindowSurface, eglContext)) {
+				windowSurfaceCurrent = true;
+				return true;
+			}
+			int err = EGL14.eglGetError();
+			if (err == EGL14.EGL_BAD_SURFACE || err == EGL14.EGL_BAD_NATIVE_WINDOW) {
+				Log.i("[MIRROR][GL][" + MODULE_VER + "] Output surface closed before frame | err=0x" + Integer.toHexString(err));
+			} else {
+				Log.e("[MIRROR][GL][" + MODULE_VER + "] eglMakeCurrent(window) FAILED | err=0x" + Integer.toHexString(err));
+			}
+			destroyWindowSurface(false);
+			return false;
+		}
+		if (eglPbuffer != EGL14.EGL_NO_SURFACE) {
+			windowSurfaceCurrent = false;
+			return EGL14.eglMakeCurrent(eglDisplay, eglPbuffer, eglPbuffer, eglContext);
+		}
+		return false;
 	}
 
 	private void initGl() {
@@ -295,33 +389,19 @@ final class GlMirrorRenderer implements SurfaceTexture.OnFrameAvailableListener 
 		if (released || surfaceTexture == null) return;
 
 		if (eglWindowSurface == EGL14.EGL_NO_SURFACE) {
-			if (updateTex && eglPbuffer != EGL14.EGL_NO_SURFACE) {
-				if (EGL14.eglMakeCurrent(eglDisplay, eglPbuffer, eglPbuffer, eglContext)) {
-					try {
-						surfaceTexture.updateTexImage();
-						surfaceTexture.getTransformMatrix(stMatrix);
-						hasFrame = true;
-					} catch (Exception ignored) {}
-				}
+			if (updateTex) {
+				consumeLatestTexture();
 			}
 			return;
 		}
 
-		if (!EGL14.eglMakeCurrent(eglDisplay, eglWindowSurface, eglWindowSurface, eglContext)) {
-			int err = EGL14.eglGetError();
-			if (err == EGL14.EGL_BAD_SURFACE || err == EGL14.EGL_BAD_NATIVE_WINDOW) {
-				Log.i("[MIRROR][GL] Output surface closed before frame | err=0x" + Integer.toHexString(err));
-			} else {
-				Log.e("[MIRROR][GL] eglMakeCurrent(window) FAILED | err=0x" + Integer.toHexString(err));
-			}
-			destroyWindowSurface(false);
-			return;
-		}
+		if (!ensureGlContextCurrent()) return;
 
 		if (updateTex) {
 			try {
 				surfaceTexture.updateTexImage();
 				surfaceTexture.getTransformMatrix(stMatrix);
+				lastTexTimestampNs = surfaceTexture.getTimestamp();
 				hasFrame = true;
 			} catch (Exception e) {
 				return;
@@ -369,22 +449,51 @@ final class GlMirrorRenderer implements SurfaceTexture.OnFrameAvailableListener 
 		GLES20.glDisableVertexAttribArray(aPositionLoc);
 		GLES20.glDisableVertexAttribArray(aTexCoordLoc);
 
+		long ptsNs = (lastTexTimestampNs > 0L) ? lastTexTimestampNs : System.nanoTime();
+		if (ptsNs <= lastPresentationNs) {
+			ptsNs = lastPresentationNs + 1_000_000L;
+		}
+		lastPresentationNs = ptsNs;
+		try {
+			EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, ptsNs);
+		} catch (Throwable ignored) {}
+
 		if (!EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
 			int err = EGL14.eglGetError();
 			if (err == EGL14.EGL_BAD_SURFACE || err == EGL14.EGL_BAD_NATIVE_WINDOW) {
-				Log.i("[MIRROR][GL] Output surface closed mid-frame | err=0x" + Integer.toHexString(err));
+				Log.i("[MIRROR][GL][" + MODULE_VER + "] Output surface closed mid-frame | err=0x" + Integer.toHexString(err));
 				destroyWindowSurface(false);
 			} else {
-				Log.e("[MIRROR][GL] eglSwapBuffers FAILED | err=0x" + Integer.toHexString(err));
+				Log.e("[MIRROR][GL][" + MODULE_VER + "] eglSwapBuffers FAILED | err=0x" + Integer.toHexString(err));
 			}
-		} else if (!loggedFirstFrame) {
-			loggedFirstFrame = true;
-			Log.i("[MIRROR][GL] First frame rendered | in=" + inputWidth + "x" + inputHeight
-					+ ", out=" + outputWidth + "x" + outputHeight + ", fill=" + fillMode);
+		} else {
+			lastRenderElapsedNs = SystemClock.elapsedRealtimeNanos();
+			fpsWindowFrames++;
+			long nowMs = SystemClock.uptimeMillis();
+			if (!loggedFirstFrame) {
+				loggedFirstFrame = true;
+				fpsWindowStartMs = nowMs;
+				fpsWindowFrames = 1;
+				Log.i("[MIRROR][GL][" + MODULE_VER + "] First frame rendered (60fps pipe) | in=" + inputWidth + "x" + inputHeight
+						+ ", out=" + outputWidth + "x" + outputHeight + ", fill=" + fillMode);
+			} else if (fpsWindowStartMs > 0L && (nowMs - fpsWindowStartMs) >= FPS_LOG_INTERVAL_MS) {
+				double secs = (nowMs - fpsWindowStartMs) / 1000.0;
+				double fps = fpsWindowFrames / Math.max(0.1, secs);
+				if (fpsWindowFrames >= 20) {
+					Log.i(String.format(Locale.US,
+							"[MIRROR][GL][%s] Live cadence | fps=%.1f, in=%dx%d, out=%dx%d",
+							MODULE_VER, fps, inputWidth, inputHeight, outputWidth, outputHeight));
+				}
+				fpsWindowStartMs = nowMs;
+				fpsWindowFrames = 0;
+			}
 		}
 	}
 
 	private void destroyWindowSurface(boolean clearBlack) {
+		glHandler.removeCallbacks(coalescedRenderRunnable);
+		coalescedRenderScheduled = false;
+		windowSurfaceCurrent = false;
 		if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglWindowSurface != EGL14.EGL_NO_SURFACE) {
 			if (clearBlack && eglContext != EGL14.EGL_NO_CONTEXT) {
 				try {
