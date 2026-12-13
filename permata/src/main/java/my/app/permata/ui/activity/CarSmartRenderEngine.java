@@ -1,4 +1,5 @@
 package my.app.permata.ui.activity;
+// [PERMATA_VER] CSRE-v2.1 | 2026-12-13 | Persistent 30Hz AA cadence lock + universal native/web video render profile
 
 import android.content.Context;
 import android.os.Build;
@@ -37,6 +38,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
+	public static final String MODULE_VER = "CSRE-v2.1";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -92,6 +94,7 @@ public final class CarSmartRenderEngine {
 	private double targetFrameMs = 16.67;
 	private double jankThresholdMs = 25.0;
 	private int pacing30HzSamples;
+	private boolean lockedAuto30Hz;
 	private double ewmaFrameMs = 16.6;
 	private long lastPacerFrameNs;
 	private int pacerCleanFrames;
@@ -143,7 +146,7 @@ public final class CarSmartRenderEngine {
 					if (nativeCleanFrames >= STALL_RECOVERY_CLEAN_FRAMES) {
 						viewRootLayoutStalled = false;
 						nativeCleanFrames = 0;
-						Log.i("[CAR][SMART_RENDER] ViewRootImpl native layout cadence recovered");
+						Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] ViewRootImpl native layout cadence recovered");
 					}
 				}
 			}
@@ -263,7 +266,7 @@ public final class CarSmartRenderEngine {
 			boolean unstickCalled = tryUnstickViewRoot(decor);
 			if (!loggedCurrentStall) {
 				loggedCurrentStall = true;
-				Log.w("[CAR][SMART_RENDER] ViewRootImpl layout stalled | unstickCalled="
+				Log.w("[CAR][SMART_RENDER][" + MODULE_VER + "] ViewRootImpl layout stalled | unstickCalled="
 						+ unstickCalled + ", firstDirty=" + dirty.getClass().getSimpleName()
 						+ ", profile=" + profile + ", " + describeViewRootState(decor));
 			}
@@ -277,7 +280,7 @@ public final class CarSmartRenderEngine {
 		nativeCleanFrames = 0;
 		boolean targetedOnly = performSmartLayoutPass(decor);
 		View afterDirty = findFirstDirtyVisibleView(decor);
-		Log.w("[CAR][SMART_RENDER] Smart layout pump engaged | targeted=" + targetedOnly
+		Log.w("[CAR][SMART_RENDER][" + MODULE_VER + "] Smart layout pump engaged | targeted=" + targetedOnly
 				+ ", before=" + dirty.getClass().getSimpleName()
 				+ ", after=" + (afterDirty != null ? afterDirty.getClass().getSimpleName() : "CLEAN")
 				+ ", " + describeViewRootState(decor));
@@ -344,8 +347,12 @@ public final class CarSmartRenderEngine {
 		return attached && (thermalLevel >= 1 || isJankShieldActive());
 	}
 
+	public boolean isAuto30HzLocked() {
+		return attached && (lockedAuto30Hz || displayRefreshHz <= 35.0);
+	}
+
 	private void detectDisplayRefreshRate(@Nullable View decorView) {
-		if (decorView == null) return;
+		if (decorView == null || lockedAuto30Hz) return;
 		try {
 			Display d = decorView.getDisplay();
 			if (d != null) {
@@ -358,6 +365,9 @@ public final class CarSmartRenderEngine {
 	}
 
 	private void applyDisplayRefreshHz(double hz, @NonNull String src) {
+		if ("auto_30hz_vsync".equals(src)) {
+			lockedAuto30Hz = true;
+		}
 		double clamped = Math.max(24.0, Math.min(120.0, hz));
 		double prev = this.displayRefreshHz;
 		this.displayRefreshHz = clamped;
@@ -366,7 +376,7 @@ public final class CarSmartRenderEngine {
 		if (Math.abs(prev - clamped) >= 5.0) {
 			this.ewmaFrameMs = this.targetFrameMs;
 			this.recentJankBurst = 0;
-			Log.i("[CAR][SMART_RENDER] Display cadence synced | hz="
+			Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Display cadence synced | hz="
 					+ Math.round(clamped) + ", jankThresh="
 					+ String.format(java.util.Locale.US, "%.1f", jankThresholdMs) + "ms (" + src + ")");
 		}
@@ -380,7 +390,7 @@ public final class CarSmartRenderEngine {
 		attachDecorView(decorView);
 		detectDisplayRefreshRate(decorView);
 		sampleThermalStatus();
-		Log.i("[CAR][SMART_RENDER] Engine attached | hz=" + Math.round(displayRefreshHz)
+		Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Engine attached | hz=" + Math.round(displayRefreshHz)
 				+ ", jankThresh=" + String.format(java.util.Locale.US, "%.1f", jankThresholdMs)
 				+ "ms, thermal=" + thermalLevel);
 	}
@@ -456,12 +466,14 @@ public final class CarSmartRenderEngine {
 		videoPlaybackActive = false;
 		cockpitVisible = false;
 		viewRootLayoutStalled = false;
+		lockedAuto30Hz = false;
+		pacing30HzSamples = 0;
 		profile = RenderProfile.IDLE_STATIC;
 		stopCallbacks();
 		removePreDrawGuard();
 		decorRef = null;
 		deferredQueue.clear();
-		Log.i("[CAR][SMART_RENDER] Engine detached");
+		Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Engine detached");
 	}
 
 	public void notifyUserInteraction(@NonNull String source) {
@@ -488,7 +500,7 @@ public final class CarSmartRenderEngine {
 		if (this.videoPlaybackActive == active) return;
 		this.videoPlaybackActive = active;
 		if (attached && resumed) {
-			Log.i("[CAR][SMART_RENDER] Video state -> " + active + " (src=" + source + ")");
+			Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Video state -> " + active + " (src=" + source + ")");
 			recomputeProfileAndSchedule();
 		}
 	}
