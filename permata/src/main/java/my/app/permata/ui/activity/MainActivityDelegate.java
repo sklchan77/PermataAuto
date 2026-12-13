@@ -1,4 +1,5 @@
 package my.app.permata.ui.activity;
+// [PERMATA_VER] MAD-v4.1 | 2026-12-13 | Core UI router, CarSmartRenderEngine deferral & fullscreen/cockpit choreography
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -158,6 +159,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
+    public static final String MODULE_VER = "MAD-v4.1";
 	public static final String INTENT_ACTION_OPEN = "open";
 	public static final String INTENT_ACTION_PLAY = "play";
 	public static final String INTENT_ACTION_UPDATE = "update";
@@ -266,7 +268,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			return;
 		}
 
-		Log.i(sessionTag() + "[LIFECYCLE] Delegate.onActivityCreate | state=" + (state == null ? "FRESH" : "RESTORED")
+		Log.i(sessionTag() + "[LIFECYCLE][" + MODULE_VER + "] Delegate.onActivityCreate | state=" + (state == null ? "FRESH" : "RESTORED")
 				+ ", intentAction=" + (intent != null ? intent.getAction() : "null"));
 
 		getPrefs().addBroadcastListener(this);
@@ -832,7 +834,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	public void setVideoMode(boolean videoMode, @Nullable VideoView v) {
 		if (videoMode == this.videoMode) return;
-		Log.i(sessionTag() + "[DECISION] VideoMode Changed | enabled=" + videoMode);
+		Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] VideoMode Changed | enabled=" + videoMode);
 		if (isCarActivity()) {
 			CarSmartRenderEngine.get().setVideoPlaybackActive(videoMode, "video_mode");
 		}
@@ -974,7 +976,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	public ActivityFragment showFragment(int id, Object input) {
 		String from = resolveFragmentName(getActiveFragmentId());
 		String to = resolveFragmentName(id);
-		Log.i(sessionTag() + "[NAV] Page Switch | from=" + from + " -> to=" + to);
+		Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Page Switch | from=" + from + " -> to=" + to);
 
 		BodyLayout b = getBody();
 		if (b != null && b.isVideoMode()) {
