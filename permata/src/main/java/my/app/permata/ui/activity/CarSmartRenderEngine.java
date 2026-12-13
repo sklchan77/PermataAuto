@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v2.2 | 2026-12-13 | Per-source active video ownership set prevents yt_suspend from clobbering Douyin/IPTV render profile
+// [PERMATA_VER] CSRE-v3.0 | 2026-12-13 | Full 60fps Android Auto rendering engine: bidirectional 60Hz/30Hz cadence tracker + shared 60Hz Window/Surface hints
 
 import android.content.Context;
 import android.os.Build;
@@ -9,10 +9,13 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.Display;
+import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
+import android.view.Window;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -40,7 +43,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v2.2";
+	public static final String MODULE_VER = "CSRE-v3.0";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -93,11 +96,16 @@ public final class CarSmartRenderEngine {
 	// Thermal & Jank Shield state
 	private int thermalLevel; // 0=normal, 1=elevated(moderate), 2=critical(severe+)
 	private long lastThermalCheckMs;
+	public static final float TARGET_CAR_FPS = 60.0f;
+	private static final int SAMPLES_TO_ADAPT_30HZ = 8;
+	private static final int SAMPLES_TO_PROMOTE_60HZ = 4;
+
 	private double displayRefreshHz = 60.0;
 	private double targetFrameMs = 16.67;
 	private double jankThresholdMs = 25.0;
 	private int pacing30HzSamples;
-	private boolean lockedAuto30Hz;
+	private int pacing60HzSamples;
+	private boolean adaptive30HzActive;
 	private double ewmaFrameMs = 16.6;
 	private long lastPacerFrameNs;
 	private int pacerCleanFrames;
@@ -169,15 +177,28 @@ public final class CarSmartRenderEngine {
 			if (lastPacerFrameNs > 0L) {
 				double dtMs = (frameTimeNanos - lastPacerFrameNs) / 1_000_000.0;
 				if (dtMs > 4.0 && dtMs < 250.0) {
-					// Auto-detect 30 Hz Android Auto projection cadence (33.3ms VSync) so smooth 30fps
-					// projection is never misclassified as jank.
-					if (displayRefreshHz > 40.0 && dtMs >= 31.0 && dtMs <= 36.0) {
+					// Bidirectional 60Hz-first VSync cadence tracker:
+					// - Adapt smoothly to 30Hz only after 8 consecutive ~33.3ms frames (true 30Hz IHU)
+					// - Immediately promote back to 60Hz after 4 consecutive <22ms frames (60Hz IHU)
+					if (displayRefreshHz > 40.0 && dtMs >= 31.0 && dtMs <= 36.5) {
 						pacing30HzSamples++;
-						if (pacing30HzSamples >= 3) {
+						pacing60HzSamples = 0;
+						if (pacing30HzSamples >= SAMPLES_TO_ADAPT_30HZ) {
 							applyDisplayRefreshHz(30.0, "auto_30hz_vsync");
+							pacing30HzSamples = 0;
 						}
 					} else if (dtMs < 22.0) {
 						pacing30HzSamples = 0;
+						if (displayRefreshHz <= 40.0) {
+							pacing60HzSamples++;
+							if (pacing60HzSamples >= SAMPLES_TO_PROMOTE_60HZ) {
+								applyDisplayRefreshHz(60.0, "auto_60hz_vsync");
+								pacing60HzSamples = 0;
+							}
+						}
+					} else {
+						pacing30HzSamples = 0;
+						pacing60HzSamples = 0;
 					}
 					ewmaFrameMs = (ewmaFrameMs * 0.82) + (dtMs * 0.18);
 					if (dtMs >= jankThresholdMs) {
@@ -351,17 +372,95 @@ public final class CarSmartRenderEngine {
 	}
 
 	public boolean isAuto30HzLocked() {
-		return attached && (lockedAuto30Hz || displayRefreshHz <= 35.0);
+		return attached && (adaptive30HzActive || displayRefreshHz <= 35.0);
+	}
+
+	public double getDisplayRefreshHz() {
+		return displayRefreshHz;
+	}
+
+	/**
+	 * Requests a native 60Hz refresh rate on Car/Mirror/Launcher windows so Android Auto
+	 * virtual displays and LTPO OLED phones never drop down to 10-30Hz power-save modes.
+	 */
+	public static void apply60FpsWindowPreference(@Nullable Window window) {
+		if (window == null) return;
+		try {
+			WindowManager.LayoutParams lp = window.getAttributes();
+			if (lp == null) return;
+			boolean changed = false;
+			if (Math.abs(lp.preferredRefreshRate - TARGET_CAR_FPS) > 0.5f) {
+				lp.preferredRefreshRate = TARGET_CAR_FPS;
+				changed = true;
+			}
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+				View decor = window.getDecorView();
+				Display d = (decor != null) ? decor.getDisplay() : null;
+				if (d != null) {
+					Display.Mode current = d.getMode();
+					Display.Mode[] modes = d.getSupportedModes();
+					if (current != null && modes != null && modes.length > 1) {
+						Display.Mode best60 = null;
+						float bestDelta = Float.MAX_VALUE;
+						for (Display.Mode m : modes) {
+							if (m.getPhysicalWidth() == current.getPhysicalWidth()
+									&& m.getPhysicalHeight() == current.getPhysicalHeight()) {
+								float delta = Math.abs(m.getRefreshRate() - TARGET_CAR_FPS);
+								if (delta <= 2.5f && delta < bestDelta) {
+									bestDelta = delta;
+									best60 = m;
+								}
+							}
+						}
+						if (best60 != null && lp.preferredDisplayModeId != best60.getModeId()) {
+							lp.preferredDisplayModeId = best60.getModeId();
+							changed = true;
+						}
+					}
+				}
+			}
+			if (changed) {
+				window.setAttributes(lp);
+			}
+		} catch (Throwable ignored) {}
+	}
+
+	/**
+	 * Declares a 60fps surface frame rate hint on API 30+ / API 31+ surfaces (VideoView,
+	 * MirrorActivity SurfaceView, MirrorServiceFS SurfaceContainer, GlMirrorRenderer output).
+	 */
+	public static void apply60FpsSurfaceHint(@Nullable Surface surface) {
+		if (surface == null || !surface.isValid()) return;
+		try {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+				surface.setFrameRate(
+						TARGET_CAR_FPS,
+						Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+						Surface.CHANGE_FRAME_RATE_ALWAYS
+				);
+			} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+				surface.setFrameRate(
+						TARGET_CAR_FPS,
+						Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+				);
+			}
+		} catch (Throwable ignored) {}
 	}
 
 	private void detectDisplayRefreshRate(@Nullable View decorView) {
-		if (decorView == null || lockedAuto30Hz) return;
+		if (decorView == null) return;
 		try {
 			Display d = decorView.getDisplay();
 			if (d != null) {
 				float hz = d.getRefreshRate();
 				if (hz >= 24f && hz <= 144f) {
-					applyDisplayRefreshHz(hz, "display");
+					// On 60Hz+ displays, clear stale 30Hz adaptation immediately on resume/reattach
+					if (hz >= 55f) {
+						adaptive30HzActive = false;
+						applyDisplayRefreshHz(Math.min(60.0, hz), "display_60hz");
+					} else if (!adaptive30HzActive) {
+						applyDisplayRefreshHz(hz, "display");
+					}
 				}
 			}
 		} catch (Throwable ignored) {}
@@ -369,7 +468,9 @@ public final class CarSmartRenderEngine {
 
 	private void applyDisplayRefreshHz(double hz, @NonNull String src) {
 		if ("auto_30hz_vsync".equals(src)) {
-			lockedAuto30Hz = true;
+			adaptive30HzActive = true;
+		} else if ("auto_60hz_vsync".equals(src) || "display_60hz".equals(src)) {
+			adaptive30HzActive = false;
 		}
 		double clamped = Math.max(24.0, Math.min(120.0, hz));
 		double prev = this.displayRefreshHz;
@@ -388,7 +489,9 @@ public final class CarSmartRenderEngine {
 	public void attach(@NonNull Context ctx, @Nullable View decorView) {
 		appCtxRef = new WeakReference<>(ctx.getApplicationContext());
 		attached = true;
+		adaptive30HzActive = false;
 		pacing30HzSamples = 0;
+		pacing60HzSamples = 0;
 		lastActivityMs = SystemClock.uptimeMillis();
 		attachDecorView(decorView);
 		detectDisplayRefreshRate(decorView);
@@ -470,8 +573,9 @@ public final class CarSmartRenderEngine {
 		videoPlaybackActive = false;
 		cockpitVisible = false;
 		viewRootLayoutStalled = false;
-		lockedAuto30Hz = false;
+		adaptive30HzActive = false;
 		pacing30HzSamples = 0;
+		pacing60HzSamples = 0;
 		profile = RenderProfile.IDLE_STATIC;
 		stopCallbacks();
 		removePreDrawGuard();
