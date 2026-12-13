@@ -1,11 +1,15 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.2 | 2026-12-13 | Remove body content-visibility:hidden black-frame trap + visibility sequence guard & Coolwalk compositor repaint kick
+// [PERMATA_VER] SB-v2.3 | 2026-12-13 | Native BatteryManager + ACTION_BATTERY_CHANGED bridge hook (level, USB/Wireless/AC plug, °C temp, mA & health) for floating Cockpit Battery Gauge
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.BatteryManager;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.graphics.Color;
@@ -62,7 +66,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.2";
+	public static final String MODULE_VER = "SB-v2.3";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -73,7 +77,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	 * index.html files depend on. Hot-updates declaring bridgeApi > BRIDGE_API_VERSION
 	 * are automatically blocked with an APK-upgrade notice.
 	 */
-	public static final int BRIDGE_API_VERSION = 6;
+	public static final int BRIDGE_API_VERSION = 7;
 
 	private static final String ASSET_PREFIX = "standby/";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
@@ -160,6 +164,14 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	private volatile boolean carAutoStartActive;
 	private volatile boolean cockpitVisible;
 	private int visibilitySeq;
+	private boolean batteryReceiverRegistered;
+	private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+		@Override
+		public void onReceive(Context context, Intent intent) {
+			if (!standbyOriginActive || !cockpitVisible || intent == null) return;
+			pushBatteryToWebView(buildBatteryJson(intent));
+		}
+	};
 
 	public StandbyBridge(@NonNull Context ctx,
 						 @NonNull PermataWebView webView,
@@ -199,6 +211,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		// Only pause JS pushing when the Cockpit origin is not active.
 		if (!active) {
 			this.cockpitVisible = false;
+			unregisterBatteryReceiver();
 			telemetryEngine.setCockpitVisible(this, false, carWebView);
 		}
 	}
@@ -232,6 +245,11 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		telemetryEngine.setCockpitVisible(this, this.cockpitVisible, carWebView);
 
 		final boolean isVis = this.cockpitVisible;
+		if (isVis) {
+			registerBatteryReceiver();
+		} else {
+			unregisterBatteryReceiver();
+		}
 		if (prevVis != isVis) {
 			Log.i("[" + MODULE_VER + "] StandbyBridge: Cockpit visibility -> " + isVis + " (car=" + carWebView + ")");
 		}
@@ -285,6 +303,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 				if (isVis) {
 					pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
 					pushFastSensorsToWebView(telemetryEngine.buildFastSensorArgs());
+					pushBatteryToWebView(buildBatteryJson(null));
 					mainHandler.postDelayed(() -> {
 						if (this.visibilitySeq == seq && this.cockpitVisible && this.standbyOriginActive) {
 							PermataWebView cur = webViewRef.get();
@@ -309,14 +328,143 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 
 	public void flushActiveTripOnly() {
 		this.cockpitVisible = false;
+		unregisterBatteryReceiver();
 		telemetryEngine.setCockpitVisible(this, false, carWebView);
 		telemetryEngine.flushActiveTripNow();
 	}
 
 	public void detachFromEngine() {
 		this.cockpitVisible = false;
+		unregisterBatteryReceiver();
 		telemetryEngine.flushActiveTripNow();
 		telemetryEngine.detachListener(this);
+	}
+
+	private synchronized void registerBatteryReceiver() {
+		if (batteryReceiverRegistered) return;
+		try {
+			IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+			Intent sticky;
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+				sticky = appCtx.registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+			} else {
+				sticky = appCtx.registerReceiver(batteryReceiver, filter);
+			}
+			batteryReceiverRegistered = true;
+			if (sticky != null && standbyOriginActive && cockpitVisible) {
+				pushBatteryToWebView(buildBatteryJson(sticky));
+			}
+		} catch (Exception ex) {
+			Log.d(ex, "StandbyBridge: registerBatteryReceiver skipped");
+		}
+	}
+
+	private synchronized void unregisterBatteryReceiver() {
+		if (!batteryReceiverRegistered) return;
+		batteryReceiverRegistered = false;
+		try {
+			appCtx.unregisterReceiver(batteryReceiver);
+		} catch (Exception ignored) {}
+	}
+
+	@NonNull
+	private String buildBatteryJson(@Nullable Intent batteryIntent) {
+		try {
+			Intent bi = batteryIntent;
+			if (bi == null) {
+				bi = appCtx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+			}
+			int levelRaw = (bi != null) ? bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) : -1;
+			int scaleRaw = (bi != null) ? bi.getIntExtra(BatteryManager.EXTRA_SCALE, 100) : 100;
+			int pct = (levelRaw >= 0 && scaleRaw > 0)
+					? Math.max(0, Math.min(100, Math.round((levelRaw * 100f) / scaleRaw)))
+					: -1;
+
+			int statusCode = (bi != null)
+					? bi.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+					: BatteryManager.BATTERY_STATUS_UNKNOWN;
+			boolean isFull = (statusCode == BatteryManager.BATTERY_STATUS_FULL);
+			boolean isCharging = (statusCode == BatteryManager.BATTERY_STATUS_CHARGING) || isFull;
+			String statusStr;
+			if (statusCode == BatteryManager.BATTERY_STATUS_CHARGING) statusStr = "charging";
+			else if (statusCode == BatteryManager.BATTERY_STATUS_FULL) statusStr = "full";
+			else if (statusCode == BatteryManager.BATTERY_STATUS_DISCHARGING) statusStr = "discharging";
+			else if (statusCode == BatteryManager.BATTERY_STATUS_NOT_CHARGING) statusStr = "not_charging";
+			else statusStr = "unknown";
+
+			int pluggedCode = (bi != null) ? bi.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) : 0;
+			String plugType;
+			if ((pluggedCode & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0) plugType = "wireless";
+			else if ((pluggedCode & BatteryManager.BATTERY_PLUGGED_USB) != 0) plugType = "usb";
+			else if ((pluggedCode & BatteryManager.BATTERY_PLUGGED_AC) != 0) plugType = "ac";
+			else if ((pluggedCode & 8) != 0) plugType = "dock";
+			else plugType = "none";
+
+			int tempTenths = (bi != null) ? bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE) : Integer.MIN_VALUE;
+			double tempC = (tempTenths != Integer.MIN_VALUE && tempTenths > -500 && tempTenths < 1200)
+					? Math.round(tempTenths) / 10.0
+					: Double.NaN;
+
+			int voltageMv = (bi != null) ? bi.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) : -1;
+
+			int healthCode = (bi != null)
+					? bi.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)
+					: BatteryManager.BATTERY_HEALTH_UNKNOWN;
+			String healthStr;
+			if (healthCode == BatteryManager.BATTERY_HEALTH_GOOD) healthStr = "good";
+			else if (healthCode == BatteryManager.BATTERY_HEALTH_OVERHEAT) healthStr = "overheat";
+			else if (healthCode == BatteryManager.BATTERY_HEALTH_COLD) healthStr = "cold";
+			else if (healthCode == BatteryManager.BATTERY_HEALTH_DEAD) healthStr = "dead";
+			else if (healthCode == BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE) healthStr = "over_voltage";
+			else healthStr = "unknown";
+
+			int currentMa = Integer.MIN_VALUE;
+			try {
+				BatteryManager bm = (BatteryManager) appCtx.getSystemService(Context.BATTERY_SERVICE);
+				if (bm != null) {
+					if (pct < 0) {
+						int cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+						if (cap >= 0 && cap <= 100) pct = cap;
+					}
+					int rawCurr = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+					if (rawCurr != Integer.MIN_VALUE && rawCurr != 0) {
+						// Normalize microamps vs milliamps across Android OEMs
+						currentMa = (Math.abs(rawCurr) > 10_000) ? Math.round(rawCurr / 1000f) : rawCurr;
+					}
+				}
+			} catch (Throwable ignored) {}
+
+			JSONObject o = new JSONObject();
+			o.put("isNative", true);
+			o.put("level", pct);
+			o.put("charging", isCharging);
+			o.put("full", isFull);
+			o.put("status", statusStr);
+			o.put("plugType", plugType);
+			if (!Double.isNaN(tempC)) o.put("tempC", tempC);
+			if (voltageMv > 0) o.put("voltageMv", voltageMv);
+			if (currentMa != Integer.MIN_VALUE) o.put("currentMa", currentMa);
+			o.put("health", healthStr);
+			o.put("ts", System.currentTimeMillis());
+			return o.toString();
+		} catch (Exception ex) {
+			return "";
+		}
+	}
+
+	private void pushBatteryToWebView(@NonNull String batteryJson) {
+		if (batteryJson.isEmpty()) return;
+		PermataWebView wv = webViewRef.get();
+		if (wv == null || !standbyOriginActive || !cockpitVisible) return;
+		final String safeJson = batteryJson.replace(" ", "\u2028").replace(" ", "\u2029");
+		mainHandler.post(() -> {
+			PermataWebView view = webViewRef.get();
+			if (view == null || !standbyOriginActive || !cockpitVisible || !isStandbyUrl(view.getUrl())) return;
+			view.evaluateJavascript(
+					"if(window.PermataCockpit&&window.PermataCockpit.onBatteryUpdate){window.PermataCockpit.onBatteryUpdate("
+							+ safeJson + ");}",
+					null);
+		});
 	}
 
 	public void startLocationUpdates() {
@@ -1020,6 +1168,13 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	public String getNativeTelemetryJson() {
 		if (!isTrustedOrigin()) return "";
 		return telemetryEngine.buildTelemetrySnapshotJson();
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String getBatteryJson() {
+		if (!isTrustedOrigin()) return "";
+		return buildBatteryJson(null);
 	}
 
 	@JavascriptInterface
