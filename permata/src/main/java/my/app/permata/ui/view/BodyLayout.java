@@ -1,4 +1,5 @@
 package my.app.permata.ui.view;
+// [PERMATA_VER] BL-v2.1 | 2026-12-13 | Split/Video/Menu layout mode coordinator
 
 import static my.app.permata.R.id.subtitles_fragment;
 import static my.app.permata.ui.activity.MainActivityPrefs.L_SPLIT_PERCENT;
@@ -44,6 +45,7 @@ import my.app.utils.ui.fragment.ActivityFragment;
 public class BodyLayout extends SplitLayout
 		implements SwipeRefreshLayout.OnRefreshListener, SwipeRefreshLayout.OnChildScrollUpCallback,
 		MainActivityListener, PermataServiceUiBinder.Listener, MediaSessionCallback.Listener {
+	public static final String MODULE_VER = "BL-v2.1";
 	private static final long STARTING_PLAYBACK_TIMEOUT_MS = 12_000L;
 	private Mode mode;
 	private FutureSupplier<?> startingPlayback = completedVoid();
@@ -181,7 +183,7 @@ public class BodyLayout extends SplitLayout
 		VideoView vv = getVideoView();
 
 		if (oldMode != mode) {
-			Log.i(sessionTag(a) + "[DECISION] BodyLayout.setMode | from=" + oldMode + " -> to=" + mode);
+			Log.i(sessionTag(a) + "[DECISION][" + MODULE_VER + "] BodyLayout.setMode | from=" + oldMode + " -> to=" + mode);
 		}
 
 		switch (mode) {
@@ -378,7 +380,7 @@ public class BodyLayout extends SplitLayout
 			target = videoModeRequired ? Mode.VIDEO : Mode.FRAME;
 		}
 
-		Log.i(sessionTag(a) + "[DECISION] BodyLayout.onPlayableChanged | isVideo=" + isVideo
+		Log.i(sessionTag(a) + "[DECISION][" + MODULE_VER + "] BodyLayout.onPlayableChanged | isVideo=" + isVideo
 				+ ", splitSupported=" + splitSupported
 				+ ", ownsSurface=" + ownsSurface
 				+ ", videoModeRequired=" + videoModeRequired
