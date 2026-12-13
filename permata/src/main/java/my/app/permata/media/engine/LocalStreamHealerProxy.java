@@ -1,4 +1,5 @@
 package my.app.permata.media.engine;
+// [PERMATA_VER] LSHP-v5.1 | 2026-12-13 | Phoenix IPv4 loopback IPTV healer, prewarm, DoH & hardware power saver
 
 import android.content.Context;
 import android.net.ConnectivityManager;
@@ -70,6 +71,7 @@ import my.app.utils.log.Log;
  *    round-robin edge IPs, and auto-unwraps nested multi-channel M3U files.
  */
 public final class LocalStreamHealerProxy {
+	public static final String MODULE_VER = "LSHP-v5.1";
 
 	static {
 		// Pillar 6: Maximize HTTP/1.1 Keep-Alive connection pooling across consecutive segments
@@ -379,7 +381,7 @@ public final class LocalStreamHealerProxy {
 				Thread acceptThread = new Thread(() -> acceptLoop(ss), "Permata-HealerAccept");
 				acceptThread.setDaemon(true);
 				acceptThread.start();
-				Log.i("[PHOENIX_PROXY] IPv4 Loopback Stream Healer started on ",
+				Log.i("[PHOENIX_PROXY][" + MODULE_VER + "] IPv4 Loopback Stream Healer started on ",
 						ss.getInetAddress().getHostAddress(), ":", port);
 				return true;
 			} catch (Throwable ex) {
@@ -995,7 +997,7 @@ public final class LocalStreamHealerProxy {
 							}
 						}
 						if (isMaster) {
-							Log.i("[PHOENIX_PROXY] Served master HLS (", rewritten.length, "B, sanitized=",
+							Log.i("[PHOENIX_PROXY][" + MODULE_VER + "] Served master HLS (", rewritten.length, "B, sanitized=",
 									session.sanitizeManifest, ") for ", open.finalUrl);
 						}
 						writeBufferedResponse(out, rewritten, "application/vnd.apple.mpegurl", rangeHeader, headOnly);
@@ -1039,7 +1041,7 @@ public final class LocalStreamHealerProxy {
 							writeBufferedResponse(out, healed, respCt, null, false);
 							return;
 						}
-						// Unusually large segment (>4MB) — write what was read without PMT rewrite
+						// Unusually large segment (>4MB) ��� write what was read without PMT rewrite
 						writeBufferedResponse(out, segData, respCt, null, false);
 						return;
 					}
@@ -1235,7 +1237,7 @@ public final class LocalStreamHealerProxy {
 				try { targetSec = Math.max(2L, Math.min(12L, Long.parseLong(m.group(1)))); }
 				catch (NumberFormatException ignored) {}
 			}
-			// Poll at ~half target duration independently per rendition (2.0s–3.5s charging, 2.5s–4.5s on battery)
+			// Poll at ~half target duration independently per rendition (2.0s���3.5s charging, 2.5s���4.5s on battery)
 			boolean charging = isDeviceChargingSafe();
 			long minPollMs = charging ? 2000L : 2500L;
 			long maxPollMs = charging ? 3500L : 4500L;
@@ -1277,7 +1279,7 @@ public final class LocalStreamHealerProxy {
 					track.consecutiveCushions = 0;
 				}
 			} else if ((code == 401 || code == 403 || code == 410) && !session.closed && myGen == track.pollerGen.get()) {
-				// Proactive mid-stream expired-token renewal (e.g. 15–30 min Akamai/Tonton/Pluto tokens)
+				// Proactive mid-stream expired-token renewal (e.g. 15���30 min Akamai/Tonton/Pluto tokens)
 				conn.disconnect();
 				conn = null;
 				Log.i("[PHOENIX_PROXY] Mid-stream playlist HTTP ", code, "; proactively renewing token/edge...");
@@ -2031,8 +2033,8 @@ public final class LocalStreamHealerProxy {
 
 	/**
 	 * Phoenix v7.6 Broadcast-Grade H.264 / MPEG-TS Visual Frame Seam Splicer.
-	 * Eliminates 6–8s HLS segment-boundary macroblocks & visual artifacts via:
-	 *  1. True ISO/IEC 13818-1 duplicate-CC detection (payload FNV-1a hash verify — never drops
+	 * Eliminates 6���8s HLS segment-boundary macroblocks & visual artifacts via:
+	 *  1. True ISO/IEC 13818-1 duplicate-CC detection (payload FNV-1a hash verify ��� never drops
 	 *     real video packets when an encoder resets CC=0 mid-segment after a second PMT!).
 	 *  2. Orphan PUSI=0 packet dropping at every segment seam (never glues stray bytes onto
 	 *     Segment N's last frame).
