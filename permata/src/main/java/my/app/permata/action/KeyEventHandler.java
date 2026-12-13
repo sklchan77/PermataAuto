@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.1 | 2026-12-13 | Steering-wheel & media transport key router across Web, YouTube, IPTV & Mirror
+// [PERMATA_VER] KEH-v4.2 | 2026-12-13 | Preserve CROWN_WEB during passive tab navigation & route Play/Pause cleanly to background WebBrowser media
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.1";
+    public static final String MODULE_VER = "KEH-v4.2";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -433,10 +433,14 @@ public class KeyEventHandler {
                     ? finalTargetActivity.getActiveFragmentId()
                     : UiUtils.ID_NULL;
 
-            // 1. WebBrowser Douyin / HTML5 active: toggle primary <video> via JS; never wake background engines
-            if (!isMirroring && isPermataUiFg && (activeFragId == R.id.web_browser_fragment)
-                    && (crown == PermataApplication.CROWN_WEB || cb == null || !cb.isPlaying())) {
+            // 1. WebBrowser Douyin / HTML5 active (foreground OR playing in background): toggle primary <video> via JS
+            if (!isMirroring && (cb == null || !cb.isPlaying())
+                    && (crown == PermataApplication.CROWN_WEB
+                        || (isPermataUiFg && activeFragId == R.id.web_browser_fragment))) {
                 WebView webView = resolveVisibleWebBrowserView(finalTargetActivity);
+                if (webView == null && crown == PermataApplication.CROWN_WEB) {
+                    webView = resolveBackgroundBrowserWebView();
+                }
                 if (webView != null) {
                     if (event.getAction() == ACTION_DOWN) {
                         long now = android.os.SystemClock.uptimeMillis();
@@ -539,7 +543,11 @@ public class KeyEventHandler {
                                 }
                             }
                             
-                            // [SURGERY] Ghost Web Crown Fix: Reclaim for IPTV if browser was closed
+                            // [SURGERY] Ghost Web Crown Fix: Reclaim for IPTV ONLY if browser WebView is truly gone
+                            if (!webHandled && resolveBackgroundBrowserWebView() != null) {
+                                webHandled = true;
+                                Log.i(sTag + "[DECISION][" + MODULE_VER + "] Preserving Background WebBrowser Crown | key=" + keyLabel + ", reason=BACKGROUND_WEB_ACTIVE");
+                            }
                             if (!webHandled) {
                                 Log.i(sTag + "[DECISION] Ghost Web Crown Reclaim | from=WEB -> to=IPTV, reason=NO_VISIBLE_WEBVIEW");
                                 PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
@@ -705,14 +713,11 @@ public class KeyEventHandler {
 
             if (currentCrown == PermataApplication.CROWN_WEB) {
                 MediaEngine activeEngine = (cb != null) ? cb.getEngine() : null;
-                boolean isYoutubeEnginePlaying = (activeEngine != null)
-                        && (activeEngine.getId() == MediaPrefs.MEDIA_ENG_YT)
-                        && cb.isPlaying();
+                boolean isAnyEnginePlaying = (activeEngine != null) && cb.isPlaying();
 
-                if (isYoutubeTab || (!isWebBrowserTab && isYoutubeEnginePlaying)) {
-                    String reason = isYoutubeTab ? "YOUTUBE_TAB_ACTIVE" : "YOUTUBE_ENGINE_PLAYING";
+                if (isAnyEnginePlaying) {
                     if (logChanges) {
-                        Log.i(sTag + "[DECISION] Crown Correction | from=WEB -> to=IPTV, reason=" + reason);
+                        Log.i(sTag + "[DECISION][" + MODULE_VER + "] Crown Correction | from=WEB -> to=IPTV, reason=ENGINE_PLAYING");
                     }
                     PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
                     currentCrown = PermataApplication.CROWN_IPTV;
@@ -781,6 +786,27 @@ public class KeyEventHandler {
 
     private static boolean isCockpitStandbyUrl(@Nullable String url) {
         return url != null && url.contains("permata.local");
+    }
+
+    @Nullable
+    private static WebView resolveBackgroundBrowserWebView() {
+        try {
+            Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+            String key = cls.getName() + "#getActiveBrowserWebView";
+            Method m = reflectedMethodCache.get(key);
+            if (m == null) {
+                m = cls.getMethod("getActiveBrowserWebView");
+                reflectedMethodCache.put(key, m);
+            }
+            Object res = m.invoke(null);
+            if (res instanceof WebView wv && wv.isAttachedToWindow()) {
+                if (Looper.myLooper() == Looper.getMainLooper() && isCockpitStandbyUrl(wv.getUrl())) {
+                    return null;
+                }
+                return wv;
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     @Nullable
