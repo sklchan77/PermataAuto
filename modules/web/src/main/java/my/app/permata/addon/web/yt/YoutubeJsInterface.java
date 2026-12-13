@@ -1,4 +1,5 @@
 package my.app.permata.addon.web.yt;
+// [PERMATA_VER] YTJI-v2.1 | 2026-12-13 | YouTube JS-to-Java event, SponsorBlock & AdBlock log bridge
 
 import my.app.permata.addon.web.PermataJsInterface;
 import my.app.permata.addon.web.PermataWebView;
@@ -10,6 +11,7 @@ import my.app.utils.log.Log;
  * @author sklchan77
  */
 public class YoutubeJsInterface extends PermataJsInterface {
+	public static final String MODULE_VER = "YTJI-v2.1";
 	public static final int JS_VIDEO_FOUND = JS_LAST + 1;
 	public static final int JS_VIDEO_PLAYING = JS_LAST + 2;
 	public static final int JS_VIDEO_PAUSED = JS_LAST + 3;
@@ -25,6 +27,7 @@ public class YoutubeJsInterface extends PermataJsInterface {
 	public YoutubeJsInterface(PermataWebView webView, YoutubeMediaEngine engine) {
 		super(webView);
 		this.engine = engine;
+		Log.i("[YT][VER] YoutubeJsInterface=" + MODULE_VER);
 	}
 
 	void pageRemoved() {
