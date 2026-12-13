@@ -1,5 +1,5 @@
 package my.app.permata.addon.web.yt;
-// [PERMATA_VER] YTWV-v5.3 | 2026-12-13 | Car Immersive FS tap-to-wake bars & FloatingButton + background DOM paint-kill for smooth video
+// [PERMATA_VER] YTWV-v5.4 | 2026-12-13 | Fix compile error by removing invalid ControlPanelView.onTouch(this); symmetric barsHidden hide/wake in Car Immersive FS
 
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_ERR;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_EVENT;
@@ -60,7 +60,7 @@ import my.app.utils.pref.PreferenceStore;
  * @author sklchan77
  */
 public class YoutubeWebView extends PermataWebView {
-	public static final String MODULE_VER = "YTWV-v5.3";
+	public static final String MODULE_VER = "YTWV-v5.4";
 	private static final long SKIP_VERIFY_DELAY_MS = 650L;
 	private static final long HISTORY_NAV_COALESCE_MS = 300L;
 	private static final long HISTORY_NAV_VERIFY_DELAY_MS = 1800L;
@@ -700,6 +700,7 @@ public class YoutubeWebView extends PermataWebView {
 		MainActivityDelegate a = MainActivityDelegate.getActivityDelegate(getContext()).peek();
 		if (a != null) {
 			a.setVideoMode(true, null);
+			a.setBarsHidden(true);
 			FloatingButton fb = a.getFloatingButton();
 			if (fb != null) fb.setVisibility(View.GONE);
 		}
@@ -717,10 +718,7 @@ public class YoutubeWebView extends PermataWebView {
 		FloatingButton fb = a.getFloatingButton();
 		if (fb != null) fb.setVisibility(View.VISIBLE);
 		a.setBarsHidden(false);
-		if (a.getControlPanel() != null) {
-			a.getControlPanel().onTouch(this);
-		}
-		Log.i("[YT][FS][" + MODULE_VER + "] Car Immersive tap -> woke status/control bar & FloatingButton");
+		Log.i("[YT][FS][" + MODULE_VER + "] Car Immersive tap -> woke status/nav bars & FloatingButton");
 		postDelayed(() -> {
 			if (st != carFsTouchStamp || !carImmersiveFullScreen || !isAttachedToWindow()) return;
 			MainActivityDelegate curA = MainActivityDelegate.getActivityDelegate(getContext()).peek();
