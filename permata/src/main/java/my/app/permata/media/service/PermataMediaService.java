@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.5 | 2026-12-13 | Guard WebBrowser playback from Car onResume Silent AudioTrack hijack + dedup session updates
+// [PERMATA_VER] PMS-v6.6 | 2026-12-13 | Preserve background WebBrowser audio across Coolwalk/tab switches on HIJACK_FOCUS & clear stale web flag on native start
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -87,7 +87,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.5";
+    public static final String MODULE_VER = "PMS-v6.6";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -730,6 +730,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	 * Yields the 16kHz Silent AudioTrack off the main thread while a native PCM engine
 	 * (e.g., ExoPlayerEngine for IPTV/radio/local MP3) streams real audio and owns MediaSessionCompat.
 	 */
+	void clearWebAudioPipelinePrimedForNativePlayback() {
+		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+		webAudioPipelinePrimed = false;
+	}
+
 	void pauseSilentAudioAnchorForNativePlayback() {
 		if (isTeardownActive) return;
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
@@ -737,7 +742,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		resumeAnchorOnFocusGain = false;
 		audioFocusHeldByMirroredApp = false;
 		serviceHoldsAudioFocus = false;
-		webAudioPipelinePrimed = true;
+		webAudioPipelinePrimed = false;
 		final long gen = anchorGeneration.incrementAndGet();
 		AudioTrack existing = silentAudioTrackRef.get();
 		if (existing == null) return;
@@ -918,12 +923,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			return;
 		}
 
-		if (!isCarOrBluetoothActive()) {
-			return;
-		}
-
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
 		webAudioPipelinePrimed = false;
+		if (!isCarOrBluetoothActive() || isActiveEnginePlayingForCar()
+				|| PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB) {
+			return;
+		}
 		Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PAUSED | action=REENGAGE_SILENT_ANCHOR");
 		if (session != null) {
 			applyAnchorMetadataIfNeeded();
@@ -948,10 +953,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			audioFocusHeldByMirroredApp = false;
 		}
 
-		// Protect active WebBrowser playback (Douyin/TikTok) from MainCarActivity.onResume HIJACK_FOCUS:
-		// keep MediaSession active without opening a competing 48kHz Silent AudioTrack mid-video!
-		if (!mirroring && isCarUiForeground() && isWebBrowserTabForegroundInCar()
-				&& (webAudioPipelinePrimed || PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB)) {
+		// Protect active WebBrowser playback (Douyin/TikTok/Reels) from MainCarActivity.onResume HIJACK_FOCUS
+		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout!
+		if (!mirroring && (webAudioPipelinePrimed || PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB)) {
 			Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Silent Anchor Skipped | reason=WEB_PLAYBACK_ACTIVE");
 			ensureWebAnchorSessionPlaying();
 			return;
