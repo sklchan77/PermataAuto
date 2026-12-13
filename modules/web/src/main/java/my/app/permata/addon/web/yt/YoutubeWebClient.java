@@ -1,4 +1,5 @@
 package my.app.permata.addon.web.yt;
+// [PERMATA_VER] YTWC-v1.1 | 2026-12-13 | Main-frame 404/HTTP/resource error interception -> YouTube history eviction
 
 import android.net.Uri;
 import android.webkit.WebResourceRequest;
@@ -7,6 +8,7 @@ import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.webkit.WebResourceErrorCompat;
 
 import my.app.permata.addon.AddonManager;
 import my.app.permata.addon.web.PermataWebClient;
@@ -18,6 +20,11 @@ import my.app.utils.log.Log;
  * @author sklchan77
  */
 public class YoutubeWebClient extends PermataWebClient {
+	public static final String MODULE_VER = "YTWC-v1.1";
+
+	public YoutubeWebClient() {
+		Log.i("[YT][VER] YoutubeWebClient=" + MODULE_VER);
+	}
 
 	@Nullable
 	@Override
@@ -54,5 +61,27 @@ public class YoutubeWebClient extends PermataWebClient {
 		}
 
 		return false;
+	}
+
+	@Override
+	public void onReceivedError(@NonNull WebView view, @NonNull WebResourceRequest request,
+	                            @NonNull WebResourceErrorCompat error) {
+		super.onReceivedError(view, request, error);
+		if (request.isForMainFrame() && view instanceof YoutubeWebView yv) {
+			String failedUrl = (request.getUrl() != null) ? request.getUrl().toString() : view.getUrl();
+			Log.w("[YT][ERR][" + MODULE_VER + "] Main-frame WebResourceError on " + failedUrl);
+			yv.onMainFrameNavigationError(failedUrl, "WebResourceError");
+		}
+	}
+
+	@Override
+	public void onReceivedHttpError(@NonNull WebView view, @NonNull WebResourceRequest request,
+	                                @NonNull WebResourceResponse errorResponse) {
+		super.onReceivedHttpError(view, request, errorResponse);
+		if (request.isForMainFrame() && errorResponse.getStatusCode() >= 400 && view instanceof YoutubeWebView yv) {
+			String failedUrl = (request.getUrl() != null) ? request.getUrl().toString() : view.getUrl();
+			Log.w("[YT][ERR][" + MODULE_VER + "] Main-frame HTTP " + errorResponse.getStatusCode() + " on " + failedUrl);
+			yv.onMainFrameNavigationError(failedUrl, "HTTP_" + errorResponse.getStatusCode());
+		}
 	}
 }
