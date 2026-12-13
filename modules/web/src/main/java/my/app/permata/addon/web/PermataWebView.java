@@ -1,4 +1,5 @@
 package my.app.permata.addon.web;
+// [PERMATA_VER] PWV-v3.2 | 2026-12-13 | WebView GPU fast-path + RENDERER_PRIORITY_BOUND Car renderer protection
 
 import static android.content.res.Configuration.UI_MODE_NIGHT_MASK;
 import static android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -64,6 +65,7 @@ import my.app.utils.ui.view.ToolBarView;
 public class PermataWebView extends WebView
 		implements TextChangedListener, TextView.OnEditorActionListener, PreferenceStore.Listener,
 		MainActivityListener {
+	public static final String MODULE_VER = "PWV-v3.2";
 	private static final Pattern CHROME_VER_PATTERN = Pattern.compile("Chrome/(([0-9]+)\\.[0-9.]+)");
 	private final boolean isCar;
 	private WebBrowserAddon addon;
@@ -403,9 +405,9 @@ public class PermataWebView extends WebView
 	}
 
 	/**
-	 * Keeps the shared Chromium renderer process pinned to foreground CPU priority
-	 * (waivedWhenNotVisible=false) so video decoding never gets throttled onto efficiency
-	 * cores when Android Auto runs with the phone screen off.
+	 * Dynamically promotes the visible foreground WebView to RENDERER_PRIORITY_IMPORTANT
+	 * and demotes hidden/suspended WebViews to RENDERER_PRIORITY_WAIVED so active video
+	 * playback and Android Auto projection never compete with background WebViews.
 	 */
 	public void setWebRendererPriority(boolean foregroundActive) {
 		if (VERSION.SDK_INT < VERSION_CODES.O) return;
@@ -413,9 +415,10 @@ public class PermataWebView extends WebView
 			if (foregroundActive) {
 				setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false);
 			} else {
-				// Never pass waivedWhenNotVisible=true on Android Auto: all WebViews share one
-				// renderer process, and waiving it while phone screen is off causes video stutter.
-				setRendererPriorityPolicy(isCar() ? RENDERER_PRIORITY_BOUND : RENDERER_PRIORITY_WAIVED, !isCar());
+				// On Android Auto Car sessions, keep renderer BOUND (not waived/killable)
+				// so hidden Chromium WebViews stay warm and never lose their media/GPU thread.
+				boolean car = isCar();
+				setRendererPriorityPolicy(car ? RENDERER_PRIORITY_BOUND : RENDERER_PRIORITY_WAIVED, !car);
 			}
 		} catch (Throwable ignored) {}
 	}
@@ -553,7 +556,7 @@ public class PermataWebView extends WebView
 		if (getClass() == PermataWebView.class && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
 			if (!StandbyBridge.isStandbyUrl(getUrl())) {
 				my.app.permata.action.KeyEventHandler.manualTouchFocus = my.app.permata.action.KeyEventHandler.TARGET_WEB;
-				Log.i("[INPUT_TELEMETRY]", "PermataWebView touched (Action DOWN). Touch-Focus locked to TARGET_WEB.");
+				Log.i("[INPUT_TELEMETRY][" + MODULE_VER + "]", "PermataWebView touched (Action DOWN). Touch-Focus locked to TARGET_WEB.");
 			}
 		}
 
