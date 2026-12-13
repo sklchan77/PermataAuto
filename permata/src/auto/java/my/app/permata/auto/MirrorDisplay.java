@@ -1,4 +1,5 @@
 package my.app.permata.auto;
+// [PERMATA_VER] MD-v2.0 | 2026-12-13 | Prevent LTPO 10-30Hz dim-overlay throttling via 60Hz preferredRefreshRate + apply 60fps Surface hints for Split & FS Mirror
 
 import static android.content.Context.POWER_SERVICE;
 import static android.content.Context.WINDOW_SERVICE;
@@ -58,6 +59,7 @@ import java.util.concurrent.Executors;
 import my.app.permata.PermataApplication;
 import my.app.permata.R;
 import my.app.permata.media.service.PermataMediaService;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivity;
 import my.app.utils.async.Completed;
 import my.app.utils.async.FutureSupplier;
@@ -66,6 +68,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class MirrorDisplay {
+	public static final String MODULE_VER = "MD-v2.0";
 	private static final int OVERLAY_FLAGS = FLAG_NOT_FOCUSABLE | FLAG_KEEP_SCREEN_ON | FLAG_DISMISS_KEYGUARD | FLAG_TURN_SCREEN_ON | FLAG_SHOW_WHEN_LOCKED | FLAG_NOT_TOUCHABLE | FLAG_WATCH_OUTSIDE_TOUCH;
 	private static final int ANCHOR_FLAGS = FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE | FLAG_KEEP_SCREEN_ON | FLAG_DISMISS_KEYGUARD | FLAG_SHOW_WHEN_LOCKED | FLAG_ALT_FOCUSABLE_IM;
 	private static final int MAX_VD_LONG_EDGE = 1920;
@@ -306,7 +309,8 @@ public class MirrorDisplay {
 			currentMetrics = null;
 			boolean activeFill = isActiveFillMode();
 			String orient = sc.getWidth() >= sc.getHeight() ? "LANDSCAPE" : "PORTRAIT";
-			Log.i("[MIRROR][SURFACE] setSurface | size=" + sc.getWidth() + "x" + sc.getHeight()
+			CarSmartRenderEngine.apply60FpsSurfaceHint(sc.getSurface());
+			Log.i("[MIRROR][SURFACE][" + MODULE_VER + "] setSurface (60fps) | size=" + sc.getWidth() + "x" + sc.getHeight()
 					+ ", dpi=" + sc.getDpi() + ", orientation=" + orient
 					+ ", fillMode=" + activeFill
 					+ ", sessionActive=" + session.isDoneNotFailed());
@@ -629,6 +633,7 @@ public class MirrorDisplay {
 				var anchorLp = (WindowManager.LayoutParams) rotationAnchor.getLayoutParams();
 				if (anchorLp != null) {
 					anchorLp.screenOrientation = targetOrientation;
+					anchorLp.preferredRefreshRate = CarSmartRenderEngine.TARGET_CAR_FPS;
 					wm.updateViewLayout(rotationAnchor, anchorLp);
 				}
 			}
@@ -638,6 +643,8 @@ public class MirrorDisplay {
 				if (overlayLp != null) {
 					overlayLp.screenOrientation = targetOrientation;
 					overlayLp.screenBrightness = isDimmed ? 0.0f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+					// Prevent LTPO OLED panels from dropping to 10-30Hz while dimmed at brightness=0.0f
+					overlayLp.preferredRefreshRate = CarSmartRenderEngine.TARGET_CAR_FPS;
 					wm.updateViewLayout(overlay, overlayLp);
 				}
 			}
@@ -802,6 +809,7 @@ public class MirrorDisplay {
 							1, 1, TYPE_APPLICATION_OVERLAY, ANCHOR_FLAGS, PixelFormat.TRANSPARENT);
 					anchorLp.gravity = Gravity.TOP | Gravity.START;
 					anchorLp.screenOrientation = land ? SCREEN_ORIENTATION_LANDSCAPE : SCREEN_ORIENTATION_PORTRAIT;
+					anchorLp.preferredRefreshRate = CarSmartRenderEngine.TARGET_CAR_FPS;
 
 					rotationAnchor = new View(app);
 					wm.addView(rotationAnchor, anchorLp);
@@ -813,6 +821,7 @@ public class MirrorDisplay {
 							OVERLAY_FLAGS, PixelFormat.TRANSLUCENT);
 					overlayLp.gravity = Gravity.TOP | Gravity.START;
 					overlayLp.screenOrientation = land ? SCREEN_ORIENTATION_LANDSCAPE : SCREEN_ORIENTATION_PORTRAIT;
+					overlayLp.preferredRefreshRate = CarSmartRenderEngine.TARGET_CAR_FPS;
 					overlayLp.alpha = 0.05f;
 					overlayLp.screenBrightness = 0.0f;
 
@@ -1097,6 +1106,7 @@ public class MirrorDisplay {
 			GlMirrorRenderer createdRenderer = null;
 			boolean callbackRegistered = false;
 			try {
+				CarSmartRenderEngine.apply60FpsSurfaceHint(sc.getSurface());
 				createdRenderer = new GlMirrorRenderer(vdSize[0], vdSize[1], md.isActiveFillMode());
 				createdRenderer.setOutputSurface(sc.getSurface(), sc.getWidth(), sc.getHeight());
 
