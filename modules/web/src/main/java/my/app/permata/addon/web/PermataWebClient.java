@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.1 | 2026-12-13 | Douyin NullAudioSink->AudioTrack unmute clock re-anchor + real rVFC compositor lag telemetry
+// [PERMATA_VER] PWC-v6.2 | 2026-12-13 | Unified auto-unmute + anti-remute engine for TikTok, Instagram Reels, Facebook Reels & Douyin
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.1";
+    public static final String MODULE_VER = "PWC-v6.2";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -158,8 +158,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               } catch(e) {}
 
-              if (window.__permataMediaEngineV61) {
-                window.__permataMediaEngineV61.ensureAttached();
+              if (window.__permataMediaEngineV62) {
+                window.__permataMediaEngineV62.ensureAttached();
                 return;
               }
 
@@ -184,8 +184,21 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (bridge && bridge.getAudioRouteLatencyMs) routeLatencyMs = Number(bridge.getAudioRouteLatencyMs()) || 80;
               } catch(e) {}
 
+              var hostLower = (location.hostname || '').toLowerCase();
+              var isDouyinHost = /(^|\\.)(douyin\\.com|iesdouyin\\.com)$/.test(hostLower);
+              var isTikTokHost = /(^|\\.)tiktok\\.com$/.test(hostLower);
+              var isInstagramHost = /(^|\\.)instagram\\.com$/.test(hostLower);
+              var isFacebookHost = /(^|\\.)(facebook\\.com|fb\\.watch|fb\\.com)$/.test(hostLower);
+              var isAutoUnmuteHost = isDouyinHost || isTikTokHost || isInstagramHost || isFacebookHost;
+
               var engineInitMs = Date.now();
               var lastUserTapMs = 0;
+              var lastMuteBtnTapMs = 0;
+              var isSyntheticUnmuteClick = false;
+              var lastVolumeGuardMs = 0;
+              var lastSiteUnmuteClickMs = 0;
+              var unmuteSweepTimer1 = null;
+              var unmuteSweepTimer2 = null;
               var firstClipAutoResumes = 0;
               var autoResumeTimer = null;
 
@@ -219,12 +232,229 @@ public class PermataWebClient extends WebViewClientCompat {
               var clipStartWallMs = 0;
               var clipWasMutedOrPre = false;
 
-              function markUserTap() {
-                lastUserTapMs = Date.now();
+              function isMuteControlElement(el) {
+                try {
+                  var cur = el;
+                  for (var d = 0; d < 5 && cur && cur.nodeType === 1; d++, cur = cur.parentElement) {
+                    var lbl = ((cur.getAttribute('aria-label') || '') + ' ' +
+                               (cur.getAttribute('data-e2e') || '') + ' ' +
+                               (cur.getAttribute('title') || '')).toLowerCase();
+                    if (/(mute|sound|audio|volume|静音|senyap)/i.test(lbl)) return true;
+                  }
+                } catch(e) {}
+                return false;
+              }
+
+              function markUserTap(e) {
+                if (isSyntheticUnmuteClick) return;
+                var now = Date.now();
+                lastUserTapMs = now;
+                if (e && e.target && isMuteControlElement(e.target)) {
+                  lastMuteBtnTapMs = now;
+                }
               }
               document.addEventListener('pointerdown', markUserTap, true);
               document.addEventListener('touchstart', markUserTap, true);
               document.addEventListener('click', markUserTap, true);
+
+              // Native HTMLMediaElement muted/volume accessors + anti-remute hook for TikTok / IG Reels / FB Reels / Douyin
+              var nativeMutedDesc = null;
+              var nativeVolumeDesc = null;
+              try {
+                nativeMutedDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+                nativeVolumeDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+              } catch(e) {}
+
+              function setNativeMuted(m, val) {
+                if (!m) return;
+                try {
+                  if (nativeMutedDesc && nativeMutedDesc.set) nativeMutedDesc.set.call(m, !!val);
+                  else m.muted = !!val;
+                } catch(e) {}
+              }
+
+              function setNativeVolume(m, val) {
+                if (!m) return;
+                try {
+                  if (nativeVolumeDesc && nativeVolumeDesc.set) nativeVolumeDesc.set.call(m, val);
+                  else m.volume = val;
+                } catch(e) {}
+              }
+
+              function muteVideoInternally(m) {
+                if (!m) return;
+                m.__permataAllowMute = true;
+                try { setNativeMuted(m, true); } finally { m.__permataAllowMute = false; }
+              }
+
+              function forceUnmuteVideo(v) {
+                if (!v || v.tagName !== 'VIDEO' || document.hidden || v.__permataUserMuted) return;
+                try {
+                  if (v.hasAttribute('muted')) v.removeAttribute('muted');
+                  if (v.defaultMuted) v.defaultMuted = false;
+                  if (v.muted) setNativeMuted(v, false);
+                  if (v.volume < 0.99) setNativeVolume(v, 1.0);
+                } catch(e) {}
+              }
+
+              if (isAutoUnmuteHost && !window.__permataUnmuteProtoHooked) {
+                window.__permataUnmuteProtoHooked = true;
+                try {
+                  if (nativeMutedDesc && nativeMutedDesc.configurable && nativeMutedDesc.get && nativeMutedDesc.set) {
+                    Object.defineProperty(HTMLMediaElement.prototype, 'muted', {
+                      configurable: true,
+                      enumerable: nativeMutedDesc.enumerable,
+                      get: function() { return nativeMutedDesc.get.call(this); },
+                      set: function(val) {
+                        var wantMute = !!val;
+                        if (wantMute && !this.__permataAllowMute && this.tagName === 'VIDEO' && !document.hidden && !this.__permataUserMuted) {
+                          var isFg = (this === activeVideo) || (getVideoVisibilityScore(this) > 0);
+                          if (isFg) {
+                            if ((Date.now() - lastMuteBtnTapMs) < 700) {
+                              this.__permataUserMuted = true;
+                              nativeMutedDesc.set.call(this, true);
+                              return;
+                            }
+                            nativeMutedDesc.set.call(this, false);
+                            try { if (nativeVolumeDesc && nativeVolumeDesc.get && nativeVolumeDesc.get.call(this) < 0.05) setNativeVolume(this, 1.0); } catch(e) {}
+                            return;
+                          }
+                        } else if (!wantMute) {
+                          this.__permataUserMuted = false;
+                        }
+                        nativeMutedDesc.set.call(this, wantMute);
+                      }
+                    });
+                  }
+                  if (nativeVolumeDesc && nativeVolumeDesc.configurable && nativeVolumeDesc.get && nativeVolumeDesc.set) {
+                    Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
+                      configurable: true,
+                      enumerable: nativeVolumeDesc.enumerable,
+                      get: function() { return nativeVolumeDesc.get.call(this); },
+                      set: function(val) {
+                        var num = Number(val);
+                        if (isFinite(num) && num < 0.05 && !this.__permataAllowMute && this.tagName === 'VIDEO' && !document.hidden && !this.__permataUserMuted) {
+                          var isFg = (this === activeVideo) || (getVideoVisibilityScore(this) > 0);
+                          if (isFg && (Date.now() - lastMuteBtnTapMs) >= 700) {
+                            nativeVolumeDesc.set.call(this, 1.0);
+                            return;
+                          }
+                        }
+                        nativeVolumeDesc.set.call(this, val);
+                      }
+                    });
+                  }
+                } catch(e) {}
+              }
+
+              function isElementOnScreen(el) {
+                try {
+                  if (!el || !el.isConnected) return false;
+                  var cs = window.getComputedStyle(el);
+                  if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return false;
+                  var r = el.getBoundingClientRect();
+                  if (r.width < 8 || r.height < 8) return false;
+                  var vw = window.innerWidth || document.documentElement.clientWidth || 1000;
+                  var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+                  return (r.right > 0 && r.left < vw && r.bottom > 0 && r.top < vh);
+                } catch(e) { return false; }
+              }
+
+              function syncSiteUnmuteUi(v) {
+                if (!(isTikTokHost || isInstagramHost || isFacebookHost)) return;
+                if (!v || v.tagName !== 'VIDEO' || document.hidden || v.__permataUserMuted) return;
+                if (getVideoVisibilityScore(v) <= 0) return;
+                var now = Date.now();
+                if ((now - lastSiteUnmuteClickMs) < 1200) return;
+                var srcKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
+                if (v.__permataUiUnmuteKey === srcKey && (v.__permataUiUnmuteTries || 0) >= 2) return;
+
+                var rootScope = document;
+                try {
+                  var card = v.closest('article, [data-e2e="recommend-list-item-container"], [role="presentation"], [data-visualcompletion="ignore-dynamic"]');
+                  if (card && card.isConnected) rootScope = card;
+                } catch(e) {}
+
+                var btn = null;
+                var stillMuted = !!v.muted || v.volume < 0.05;
+
+                // 1. Strict unambiguous unmute-only labels/overlays (never matches an already-unmuted "Mute" button)
+                var explicitCandidates = rootScope.querySelectorAll(
+                  '[data-e2e="video-unmute"], button[aria-label], [role="button"][aria-label], button[title], [role="button"][title]'
+                );
+                for (var i = 0; i < explicitCandidates.length; i++) {
+                  var el = explicitCandidates[i];
+                  if (!isElementOnScreen(el)) continue;
+                  var e2e = (el.getAttribute('data-e2e') || '').toLowerCase();
+                  if (e2e === 'video-unmute') { btn = el; break; }
+                  var lbl = ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).trim();
+                  if (/(audio is muted|video is muted|tap to unmute|click to unmute|turn on sound|unmute|sound off|取消静音|点击取消静音|开启声音|nyahsenyap)/i.test(lbl)) {
+                    btn = el;
+                    break;
+                  }
+                }
+
+                // 2. Visible text-only unmute banners (e.g. TikTok/FB "Unmute" / "Tap to unmute")
+                if (!btn) {
+                  var txtEls = rootScope.querySelectorAll('button, [role="button"]');
+                  for (var j = 0; j < txtEls.length; j++) {
+                    var te = txtEls[j];
+                    if (te.childElementCount > 2 || !isElementOnScreen(te)) continue;
+                    var txt = (te.textContent || '').trim();
+                    if (/^(unmute|tap to unmute|click to unmute|turn on sound|取消静音|点击取消静音|nyahsenyap)$/i.test(txt)) {
+                      btn = te;
+                      break;
+                    }
+                  }
+                }
+
+                // 3. Ambiguous sound toggle buttons: ONLY click if the video is STILL muted/silent
+                if (!btn && stillMuted) {
+                  var toggleSel = isTikTokHost
+                    ? '[data-e2e="video-sound"], [data-e2e="browse-sound"], button[aria-label*="Volume" i]'
+                    : (isInstagramHost
+                        ? 'button[aria-label*="Toggle audio" i], [role="button"][aria-label*="Toggle audio" i]'
+                        : '[aria-label*="Mute" i], [role="button"][aria-label*="Audio" i]');
+                  var tBtns = rootScope.querySelectorAll(toggleSel);
+                  for (var k = 0; k < tBtns.length; k++) {
+                    if (isElementOnScreen(tBtns[k])) { btn = tBtns[k]; break; }
+                  }
+                }
+
+                if (btn) {
+                  lastSiteUnmuteClickMs = now;
+                  if (v.__permataUiUnmuteKey !== srcKey) {
+                    v.__permataUiUnmuteKey = srcKey;
+                    v.__permataUiUnmuteTries = 1;
+                  } else {
+                    v.__permataUiUnmuteTries = (v.__permataUiUnmuteTries || 0) + 1;
+                  }
+                  isSyntheticUnmuteClick = true;
+                  try { btn.click(); } catch(e) {} finally { isSyntheticUnmuteClick = false; }
+                  forceUnmuteVideo(v);
+                  logSync('site_unmute_click', 0, 0);
+                }
+              }
+
+              function scheduleUnmuteSweeps(v) {
+                if (!isAutoUnmuteHost || !v || v.tagName !== 'VIDEO') return;
+                if (unmuteSweepTimer1) { clearTimeout(unmuteSweepTimer1); unmuteSweepTimer1 = null; }
+                if (unmuteSweepTimer2) { clearTimeout(unmuteSweepTimer2); unmuteSweepTimer2 = null; }
+                unmuteSweepTimer1 = setTimeout(function() {
+                  unmuteSweepTimer1 = null;
+                  if (v === activeVideo && !v.paused && !document.hidden && !v.__permataUserMuted) {
+                    forceUnmuteVideo(v);
+                    syncSiteUnmuteUi(v);
+                  }
+                }, 150);
+                unmuteSweepTimer2 = setTimeout(function() {
+                  unmuteSweepTimer2 = null;
+                  if (v === activeVideo && !v.paused && !document.hidden && !v.__permataUserMuted) {
+                    forceUnmuteVideo(v);
+                    syncSiteUnmuteUi(v);
+                  }
+                }, 480);
+              }
 
               function getVideoVisibilityScore(v) {
                 try {
@@ -322,7 +552,7 @@ public class PermataWebClient extends WebViewClientCompat {
                         // Only pause off-screen or audible competing videos; never break muted in-viewport layers
                         if (getVideoVisibilityScore(m) <= 0 || !m.muted) {
                           if (!m.paused) m.pause();
-                          if (!m.muted) m.muted = true;
+                          if (!m.muted) muteVideoInternally(m);
                         }
                       } else if (!m.paused) {
                         m.pause();
@@ -571,6 +801,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
                 if (postGlitchCheckTimer) { clearTimeout(postGlitchCheckTimer); postGlitchCheckTimer = null; }
                 if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
+                if (unmuteSweepTimer1) { clearTimeout(unmuteSweepTimer1); unmuteSweepTimer1 = null; }
+                if (unmuteSweepTimer2) { clearTimeout(unmuteSweepTimer2); unmuteSweepTimer2 = null; }
               }
 
               function scheduleClipAudioClockReanchor(v, reasonTag) {
@@ -606,7 +838,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     // Reject off-screen preloaded / secondary muted videos so they never steal
                     // activeVideo or pause the foreground clip playing on screen.
                     try {
-                      if (getVideoVisibilityScore(target) <= 0 && !target.muted) target.muted = true;
+                      if (getVideoVisibilityScore(target) <= 0 && !target.muted) muteVideoInternally(target);
                     } catch(e) {}
                     if (activeVideo && !activeVideo.paused) {
                       logSync('ignore_offscreen_play', 0, 0);
@@ -625,11 +857,12 @@ public class PermataWebClient extends WebViewClientCompat {
                     clipWasMutedOrPre = wasMuted || wasPreAdvanced;
                   }
                   enforceSingleProducer(target);
-                  try {
-                    if (target.muted && !target.__permataUserMuted) target.muted = false;
-                    if (target.volume < 1.0) target.volume = 1.0;
-                  } catch(e) {}
+                  forceUnmuteVideo(target);
                   if (isPlayingEvent) {
+                    if (isAutoUnmuteHost && !target.__permataUserMuted) {
+                      syncSiteUnmuteUi(target);
+                      scheduleUnmuteSweeps(target);
+                    }
                     if ((wasMuted || (switched && wasPreAdvanced)) && !target.__permataUserMuted) {
                       scheduleClipAudioClockReanchor(target, wasMuted ? 'unmute' : 'prebuf');
                     }
@@ -648,14 +881,31 @@ public class PermataWebClient extends WebViewClientCompat {
 
               // Document-level capture listeners: catches 100% of videos instantaneously while
               // gating activation strictly on visible foreground media.
-              // Pre-unmute visible videos on loadedmetadata BEFORE play() so Chromium opens real 48kHz AudioTrack on frame 0
-              document.addEventListener('loadedmetadata', function(e) {
+              // Pre-unmute visible videos BEFORE play() so Chromium opens real 48kHz AudioTrack on frame 0
+              function preUnmuteVisible(e) {
                 var t = e.target;
                 if (t && t.tagName === 'VIDEO' && !document.hidden && !t.__permataUserMuted && getVideoVisibilityScore(t) > 0) {
-                  try {
-                    if (t.muted) t.muted = false;
-                    if (t.volume < 1.0) t.volume = 1.0;
-                  } catch(ex) {}
+                  forceUnmuteVideo(t);
+                }
+              }
+              document.addEventListener('loadedmetadata', preUnmuteVisible, true);
+              document.addEventListener('loadeddata', preUnmuteVisible, true);
+              document.addEventListener('canplay', preUnmuteVisible, true);
+
+              document.addEventListener('volumechange', function(e) {
+                var t = e.target;
+                if (!isAutoUnmuteHost || !t || t.tagName !== 'VIDEO' || t !== activeVideo) return;
+                if (document.hidden || t.__permataUserMuted) return;
+                if (t.muted || t.volume < 0.05) {
+                  var now = Date.now();
+                  if ((now - lastMuteBtnTapMs) < 700) {
+                    t.__permataUserMuted = true;
+                    return;
+                  }
+                  if ((now - lastVolumeGuardMs) < 120) return;
+                  lastVolumeGuardMs = now;
+                  forceUnmuteVideo(t);
+                  syncSiteUnmuteUi(t);
                 }
               }, true);
 
@@ -767,10 +1017,11 @@ public class PermataWebClient extends WebViewClientCompat {
                       activeVideo = v;
                       enforceSingleProducer(v);
                       resetVideoTelemetry(v);
-                      try {
-                        if (v.muted && !v.__permataUserMuted) v.muted = false;
-                        if (v.volume < 1.0) v.volume = 1.0;
-                      } catch(e) {}
+                      forceUnmuteVideo(v);
+                      if (isAutoUnmuteHost && !v.__permataUserMuted) {
+                        syncSiteUnmuteUi(v);
+                        scheduleUnmuteSweeps(v);
+                      }
                       if (v.paused) {
                         var p = v.play();
                         if (p && p.catch) p.catch(function(){});
@@ -835,6 +1086,10 @@ public class PermataWebClient extends WebViewClientCompat {
                   mutObserverAttached = true;
                   mutObserver.observe(document.body, { childList: true, subtree: true });
                 }
+                if (isAutoUnmuteHost && activeVideo && !activeVideo.paused && !document.hidden && !activeVideo.__permataUserMuted) {
+                  forceUnmuteVideo(activeVideo);
+                  syncSiteUnmuteUi(activeVideo);
+                }
                 scheduleScan();
               }
 
@@ -859,7 +1114,7 @@ public class PermataWebClient extends WebViewClientCompat {
               });
 
               logSync('engine_armed', routeLatencyMs, 0);
-              window.__permataMediaEngineV61 = { ver: ENGINE_VER, ensureAttached: ensureAttached };
+              window.__permataMediaEngineV62 = { ver: ENGINE_VER, ensureAttached: ensureAttached };
             })();
             """;
         view.evaluateJavascript(js.replace("__PWC_VER__", MODULE_VER), null);
