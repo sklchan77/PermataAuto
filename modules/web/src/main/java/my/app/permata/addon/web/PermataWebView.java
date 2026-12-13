@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWV-v3.2 | 2026-12-13 | WebView GPU fast-path + RENDERER_PRIORITY_BOUND Car renderer protection
+// [PERMATA_VER] PWV-v3.3 | 2026-12-13 | Forward window visibility transitions for Cockpit WebView so Coolwalk surface re-attach never stays black
 
 import static android.content.res.Configuration.UI_MODE_NIGHT_MASK;
 import static android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -65,7 +65,7 @@ import my.app.utils.ui.view.ToolBarView;
 public class PermataWebView extends WebView
 		implements TextChangedListener, TextView.OnEditorActionListener, PreferenceStore.Listener,
 		MainActivityListener {
-	public static final String MODULE_VER = "PWV-v3.2";
+	public static final String MODULE_VER = "PWV-v3.3";
 	private static final Pattern CHROME_VER_PATTERN = Pattern.compile("Chrome/(([0-9]+)\\.[0-9.]+)");
 	private final boolean isCar;
 	private WebBrowserAddon addon;
@@ -132,8 +132,17 @@ public class PermataWebView extends WebView
 
 	@Override
 	protected void onWindowVisibilityChanged(int visibility) {
-		if (!BuildConfig.AUTO) super.onWindowVisibilityChanged(visibility);
-		else if (visibility != View.GONE) super.onWindowVisibilityChanged(View.VISIBLE);
+		if (!BuildConfig.AUTO || standbyBridge != null) {
+			// Cockpit WebView has no audio/video; forwarding real GONE<->VISIBLE transitions
+			// lets Chromium AwContents release & cleanly re-submit a fresh GPU CompositorFrame
+			// when Android Auto Coolwalk switches between Launcher and Permata Auto.
+			super.onWindowVisibilityChanged(visibility);
+			if (standbyBridge != null && visibility == View.VISIBLE) {
+				postInvalidateOnAnimation();
+			}
+		} else if (visibility != View.GONE) {
+			super.onWindowVisibilityChanged(View.VISIBLE);
+		}
 	}
 
 	@Override
