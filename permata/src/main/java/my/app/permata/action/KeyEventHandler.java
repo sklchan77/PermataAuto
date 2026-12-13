@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.2 | 2026-12-13 | Preserve CROWN_WEB during passive tab navigation & route Play/Pause cleanly to background WebBrowser media
+// [PERMATA_VER] KEH-v4.3 | 2026-12-13 | Throttle TikTok/Reels DOM surgery MutationObserver reflow cadence (2500ms) to keep main thread smooth during 60fps video playback
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.2";
+    public static final String MODULE_VER = "KEH-v4.3";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -125,7 +125,7 @@ public class KeyEventHandler {
     private static final String JS_UNIVERSAL_PAYLOAD = "(function(){" +
             "let res = 'Discovery [Layer 2]: JS Registry Miss (No custom formatting applied)'; " +
             "const observeDom = function(fn, delay) { " +
-            "  let t = null; let lastRun = 0; const minGap = Math.max(delay || 500, 1000); " +
+            "  let t = null; let lastRun = 0; const minGap = Math.max(delay || 800, 2500); " +
             "  const run = function() { t = null; if (document.hidden) return; lastRun = Date.now(); try { fn(); } catch(e){} }; " +
             "  const schedule = function() { " +
             "    if (t || document.hidden) return; " +
