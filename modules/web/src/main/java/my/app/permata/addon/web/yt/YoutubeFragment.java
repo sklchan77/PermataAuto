@@ -1,4 +1,5 @@
 package my.app.permata.addon.web.yt;
+// [PERMATA_VER] YTF-v3.2 | 2026-12-13 | Car Immersive FS lifecycle sync + CarSmartRenderEngine suspend hooks
 
 import android.os.Bundle;
 import android.os.Handler;
@@ -28,6 +29,7 @@ import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.lib.MediaLib;
 import my.app.permata.media.service.MediaSessionCallback;
 import my.app.permata.media.service.PermataServiceUiBinder;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.view.BodyLayout;
 import my.app.permata.ui.view.VideoView;
@@ -46,6 +48,7 @@ import my.app.utils.ui.view.ToolBarView;
 @Keep
 @SuppressWarnings("unused")
 public class YoutubeFragment extends WebBrowserFragment implements PermataServiceUiBinder.Listener {
+	public static final String MODULE_VER = "YTF-v3.2";
 	private static final String DEFAULT_URL = "https://m.youtube.com";
 	private static final String PROFILE_URL = "https://m.youtube.com/feed/you";
 	private static final Set<String> DEFAULT_URLS = new HashSet<>(Arrays.asList(DEFAULT_URL, DEFAULT_URL + '/'));
@@ -96,6 +99,7 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 	public void onViewCreated(@NonNull View view, @Nullable Bundle state) {
 		YoutubeAddon addon = AddonManager.get().getAddon(YoutubeAddon.class);
 		if (addon == null) return;
+		Log.i("[YT][VER] YoutubeFragment=" + MODULE_VER);
 
 		String url = (state != null) ? state.getString("url", DEFAULT_URL) : DEFAULT_URL;
 		boolean pause = (state != null) && state.getBoolean("pause", false);
@@ -182,8 +186,9 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 	}
 
 	private void exitFullScreenIfNeeded() {
-		PermataWebView v = getWebView();
+		YoutubeWebView v = getWebView();
 		if (v != null) {
+			v.exitCarImmersiveFullScreen();
 			PermataChromeClient chrome = v.getWebChromeClient();
 			if (chrome != null) {
 				chrome.forceExitFullScreen();
@@ -225,11 +230,12 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		ytStateGen++;
 		ytWebViewPaused = true;
 		v.setHiddenSuspended(true);
+		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "yt_suspend");
 		try {
 			v.evaluateJavascript(SUSPEND_YT_JS, null);
 		} catch (Exception ignored) {}
 		if (!wasAlreadySuspended) {
-			Log.i("YoutubeFragment: YoutubeWebView SUSPENDED (media/CSS paused, WebView warm)");
+			Log.i("[" + MODULE_VER + "] YoutubeFragment: YoutubeWebView SUSPENDED (media/CSS paused, WebView warm)");
 		}
 	}
 
@@ -286,7 +292,7 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 			v.requestLayout();
 		}
 		if (wasSuspended) {
-			Log.i("YoutubeFragment: YoutubeWebView RESUMED");
+			Log.i("[" + MODULE_VER + "] YoutubeFragment: YoutubeWebView RESUMED");
 		}
 		verifyYoutubeResponsive(v, gen);
 	}
@@ -391,18 +397,22 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 
 	@Override
 	public boolean isRootPage() {
-		PermataWebView v = getWebView();
+		YoutubeWebView v = getWebView();
 		if ((v == null) || (v.getWebChromeClient() == null)) return true;
-		if (v.getWebChromeClient().isFullScreen() || v.canGoBack()) return false;
+		if (v.isCarImmersiveFullScreen() || v.getWebChromeClient().isFullScreen() || v.canGoBack()) return false;
 		return isProfileUrl(v.getUrl());
 	}
 
 	@Override
 	public boolean onBackPressed() {
+		YoutubeWebView yv = getWebView();
+		if (yv != null && yv.isCarImmersiveFullScreen()) {
+			yv.exitCarImmersiveFullScreen();
+			return true;
+		}
 		if (super.onBackPressed()) return true;
-		PermataWebView v = getWebView();
-		if (v != null && !isProfileUrl(v.getUrl())) {
-			v.loadUrl(PROFILE_URL);
+		if (yv != null && !isProfileUrl(yv.getUrl())) {
+			yv.loadUrl(PROFILE_URL);
 			return true;
 		}
 		return false;
