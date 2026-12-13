@@ -1,4 +1,5 @@
 package my.app.permata.addon.web;
+// [PERMATA_VER] PCC-v3.1 | 2026-12-13 | HTML5 fullscreen customView lifecycle + CarSmartRenderEngine boost
 
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -47,6 +48,7 @@ import my.app.utils.ui.view.FloatingButton;
  * @author sklchan77
  */
 public class PermataChromeClient extends WebChromeClient {
+	public static final String MODULE_VER = "PCC-v3.1";
 	private final PermataWebView web;
 	private final ViewGroup fullScreenView;
 	private View customView;
@@ -115,7 +117,7 @@ public class PermataChromeClient extends WebChromeClient {
 	public void onShowCustomView(View view, CustomViewCallback callback) {
 		// Reject late fullscreen callbacks if the hosting WebView/fragment is already hidden or detached
 		if (!web.isAttachedToWindow() || !web.isShown()) {
-			Log.w("[WEB][DECISION] Ignored onShowCustomView while WebView hidden/detached");
+			Log.w("[WEB][DECISION][" + MODULE_VER + "] Ignored onShowCustomView while WebView hidden/detached");
 			if (fullScreenReq != null) {
 				Promise<Void> req = fullScreenReq;
 				fullScreenReq = null;
@@ -253,7 +255,7 @@ public class PermataChromeClient extends WebChromeClient {
 			if (view.getWidth() > 0 && view.getHeight() > 0) return;
 			ViewParent parent = fs.getParent();
 			if (parent instanceof View pv && pv.getWidth() > 0 && pv.getHeight() > 0) {
-				Log.w("[WEB][UI_DIAG] Fullscreen customView stayed 0x0 -> forcing direct measure/layout ("
+				Log.w("[WEB][UI_DIAG][" + MODULE_VER + "] Fullscreen customView stayed 0x0 -> forcing direct measure/layout ("
 						+ pv.getWidth() + "x" + pv.getHeight() + ")");
 				int wSpec = View.MeasureSpec.makeMeasureSpec(pv.getWidth(), View.MeasureSpec.EXACTLY);
 				int hSpec = View.MeasureSpec.makeMeasureSpec(pv.getHeight(), View.MeasureSpec.EXACTLY);
