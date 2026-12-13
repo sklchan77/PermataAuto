@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] UMB-v3.1 | 2026-12-13 | HTML5-to-Android audio route latency, thermal & A/V sync telemetry bridge
+// [PERMATA_VER] UMB-v3.2 | 2026-12-13 | Allow continuous background WebBrowser audio when CROWN_WEB owns playback across tab/Cockpit/Coolwalk switches
 
 import android.content.Context;
 import android.content.Intent;
@@ -19,6 +19,7 @@ import java.lang.ref.WeakReference;
 import java.util.concurrent.atomic.AtomicLong;
 
 import my.app.permata.PermataApplication;
+import my.app.permata.media.service.MediaSessionCallback;
 import my.app.permata.media.service.PermataMediaService;
 import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
@@ -26,7 +27,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class UniversalMediaBridge {
-    public static final String MODULE_VER = "UMB-v3.1";
+    public static final String MODULE_VER = "UMB-v3.2";
     private static final String TAG = "UniversalMediaBridge";
     private static final long METRIC_LOG_COOLDOWN_MS = 3_000L;
 
@@ -170,11 +171,33 @@ public class UniversalMediaBridge {
                 + ", car=" + isCarSession());
     }
 
+    private boolean isBackgroundWebAudioContinuityAllowed(@Nullable WebView wv) {
+        if (wv == null || !wv.isAttachedToWindow() || wv.getClass() != PermataWebView.class) return false;
+        PermataApplication app = PermataApplication.get();
+        if (app != null && app.isMirroringMode()) return false;
+        if (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB) return false;
+        try {
+            MainActivityDelegate delegate = MainActivityDelegate.getActivityDelegate(wv.getContext()).peek();
+            if (delegate != null) {
+                MediaSessionCallback cb = delegate.getMediaSessionCallback();
+                if (cb != null && cb.isPlaying()) return false;
+            }
+        } catch (Exception ignored) {}
+        return true;
+    }
+
     private void handleMediaPlayOnMain() {
         WebView wv = webViewRef.get();
-        if (!isActiveWebBrowserView(wv)) {
-            mainHandler.removeCallbacks(focusReleaseRunnable);
+        boolean fgWeb = isActiveWebBrowserView(wv);
+        if (!fgWeb) {
             CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
+            if (isBackgroundWebAudioContinuityAllowed(wv)) {
+                // Background WebBrowser media (e.g. Douyin/TikTok looping while user browses
+                // Cockpit/YouTube/IPTV or switches Coolwalk): keep playing uninterrupted!
+                mainHandler.removeCallbacks(focusReleaseRunnable);
+                return;
+            }
+            mainHandler.removeCallbacks(focusReleaseRunnable);
             if (wv != null && wv.isAttachedToWindow() && wv.getClass() == PermataWebView.class) {
                 try {
                     wv.evaluateJavascript(PAUSE_HIDDEN_MEDIA_JS, null);
@@ -204,7 +227,7 @@ public class UniversalMediaBridge {
     private void handleMediaPauseOnMain() {
         WebView wv = webViewRef.get();
         CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
-        if (!isActiveWebBrowserView(wv)
+        if ((!isActiveWebBrowserView(wv) && !isBackgroundWebAudioContinuityAllowed(wv))
                 || (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB)) {
             mainHandler.removeCallbacks(focusReleaseRunnable);
             return;
@@ -241,7 +264,7 @@ public class UniversalMediaBridge {
 
     private void doReleaseAudioFocus() {
         WebView wv = webViewRef.get();
-        if (!isActiveWebBrowserView(wv)
+        if ((!isActiveWebBrowserView(wv) && !isBackgroundWebAudioContinuityAllowed(wv))
                 || (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB)) {
             return;
         }
