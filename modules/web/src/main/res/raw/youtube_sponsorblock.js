@@ -1,4 +1,6 @@
+// [PERMATA_VER] YTSB-JS-v2.1 | 2026-12-13 | YouTube SponsorBlock in-page segment skipper & bar overlay
 (function() {
+  var MODULE_VER = 'YTSB-JS-v2.1';
   if (window.PermataSponsorBlock) return;
 
   var CATEGORY_META = {
@@ -309,7 +311,7 @@
         }
         seekToTime(v, targetEnd);
         showSkipToast(seg, t, targetEnd);
-        log('[YT][SB] Skipped ' + seg.category + ' (' + seg.start.toFixed(1) + 's -> ' + targetEnd.toFixed(1) + 's) on ' + currentVideoId);
+        log('[YT][SB][' + MODULE_VER + '] Skipped ' + seg.category + ' (' + seg.start.toFixed(1) + 's -> ' + targetEnd.toFixed(1) + 's) on ' + currentVideoId);
         // Re-check soon in case another segment immediately follows
         if (!v.paused && !v.ended) {
           boundaryTimer = setTimeout(checkAndSchedule, 180);
@@ -547,7 +549,7 @@
       var cfgKey = (cfg.enabled ? '1' : '0') + '|' + cfg.categories.join(',');
       if (cfgKey !== lastConfigLog) {
         lastConfigLog = cfgKey;
-        log('[YT][SB] Configured (enabled=true, cats=' + cfg.categories.length + ', bridge='
+        log('[YT][SB][' + MODULE_VER + '] Configured (enabled=true, cats=' + cfg.categories.length + ', bridge='
             + (typeof window.__permataFetchSb === 'function') + ')');
       }
       syncVideoId(location.href);
