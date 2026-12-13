@@ -1,4 +1,5 @@
 package my.app.permata.addon.web.yt;
+// [PERMATA_VER] YTAB-v3.1 | 2026-12-13 | Document-start YouTube player/feed ad stripper & active Shorts/pre-roll skipper
 
 import android.net.Uri;
 import android.webkit.WebResourceResponse;
@@ -24,6 +25,7 @@ import java.util.Map;
  *    at 16x, auto-skips Shorts ads, and restores normal audio/speed immediately when content resumes.
  */
 final class YoutubeAdBlock {
+	public static final String MODULE_VER = "YTAB-v3.1";
 	private static final String[] BLOCKED_HOSTS = {
 			"doubleclick.net",
 			"googlesyndication.com",
@@ -173,7 +175,7 @@ final class YoutubeAdBlock {
 				      var logKey = vid + '|' + (sourceTag || 'player');
 				      if (logKey !== lastStrippedLogKey) {
 				        lastStrippedLogKey = logKey;
-				        logEarly('[YT][ADBLOCK] Stripped player ad payload before playback (src='
+				        logEarly('[YT][ADBLOCK][__YTAB_VER__] Stripped player ad payload before playback (src='
 				            + (sourceTag || 'player') + (vid ? ', vid=' + vid : '') + ')');
 				      }
 				    }
@@ -386,7 +388,7 @@ final class YoutubeAdBlock {
 				    };
 				  } catch (e) {}
 				})();
-				""".formatted(initialEnabled ? "true" : "false");
+				""".formatted(initialEnabled ? "true" : "false").replace("__YTAB_VER__", MODULE_VER);
 	}
 
 	@NonNull
@@ -552,7 +554,7 @@ final class YoutubeAdBlock {
 				    } else {
 				      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40, bubbles: true }));
 				    }
-				    log('[YT][ADBLOCK] Auto-skipped Shorts ad');
+				    log('[YT][ADBLOCK][__YTAB_VER__] Auto-skipped Shorts ad');
 				    return true;
 				  }
 
@@ -583,7 +585,7 @@ final class YoutubeAdBlock {
 				      } catch (e) {}
 				    }
 				    var elapsedMs = adStartMs ? (Date.now() - adStartMs) : 0;
-				    log('[YT][ADBLOCK] Ad cleared (method=' + (lastSkipMethod || 'ended')
+				    log('[YT][ADBLOCK][__YTAB_VER__] Ad cleared (method=' + (lastSkipMethod || 'ended')
 				        + ', adDur=' + (lastAdDur ? lastAdDur.toFixed(1) + 's' : 'n/a')
 				        + ', elapsed=' + elapsedMs + 'ms)');
 				    adStartMs = 0;
@@ -717,6 +719,6 @@ final class YoutubeAdBlock {
 				    isAdActiveFull: isAdActive
 				  };
 				})();
-				""".formatted(enabled ? "true" : "false");
+				""".formatted(enabled ? "true" : "false").replace("__YTAB_VER__", MODULE_VER);
 	}
 }
