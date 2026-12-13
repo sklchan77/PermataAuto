@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] MSC-v4.1 | 2026-12-13 | MediaSession transport controller, native anchor handoff & Car connection sync
+// [PERMATA_VER] MSC-v4.2 | 2026-12-13 | Clean single-producer handoff pausing background WebBrowser media whenever ExoPlayer/VLC/YouTube starts
 
 import static android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY;
 import static android.media.AudioManager.AUDIOFOCUS_GAIN;
@@ -152,7 +152,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		implements MediaSessionCallbackAssistant, MediaEngine.Listener,
 		AudioManager.OnAudioFocusChangeListener, EventBroadcaster<MediaSessionCallback.Listener>,
 		BiConsumer<SubGrid.Position, Subtitles.Text>, Closeable {
-    public static final String MODULE_VER = "MSC-v4.1";
+    public static final String MODULE_VER = "MSC-v4.2";
 	public static final String EXTRA_POS = "my.app.permata.extra.pos";
 	private static final String CUSTOM_ACTION_RW = "my.app.permata.action.rewind";
 	private static final String CUSTOM_ACTION_FF = "my.app.permata.action.fastForward";
@@ -1689,9 +1689,21 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		playPreparedItem(eng, i, pos, null, -1);
 	}
 
+	private void pauseBackgroundWebBrowserMedia(@NonNull String reason) {
+		service.clearWebAudioPipelinePrimedForNativePlayback();
+		if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) {
+			PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
+		}
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			cls.getMethod("pauseActiveBrowserWebMedia", String.class).invoke(null, reason);
+		} catch (Throwable ignored) {}
+	}
+
 	private void playPreparedItem(MediaEngine eng, PlayableItem i, long pos, PlayableItem current,
 																long currentPos) {
 		startupPrepareEngine = null;
+		pauseBackgroundWebBrowserMedia("play_prepared_item");
 		engine = eng = getEngineManager().createEngine(eng, i, this);
 
 		if (eng == null) {
@@ -1807,6 +1819,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private void start(MediaEngine engine, float speed) {
 		Log.i("Start playing ", engine.getSource().getLocation(), " with ",
 				engine.getClass().getSimpleName());
+		pauseBackgroundWebBrowserMedia("engine_start_" + engine.getClass().getSimpleName());
 		if (BuildConfig.AUTO && PermataApplication.get().isMirroringMode() && PermataApplication.get().isConnectedToAuto()) {
 			my.app.permata.auto.MirrorDisplay.shutdownForCarMedia();
 		}
