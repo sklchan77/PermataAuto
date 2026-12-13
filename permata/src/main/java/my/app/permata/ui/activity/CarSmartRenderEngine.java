@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v2.1 | 2026-12-13 | Persistent 30Hz AA cadence lock + universal native/web video render profile
+// [PERMATA_VER] CSRE-v2.2 | 2026-12-13 | Per-source active video ownership set prevents yt_suspend from clobbering Douyin/IPTV render profile
 
 import android.content.Context;
 import android.os.Build;
@@ -20,9 +20,11 @@ import androidx.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 import my.app.permata.R;
 import my.app.utils.log.Log;
@@ -38,7 +40,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v2.1";
+	public static final String MODULE_VER = "CSRE-v2.2";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -76,6 +78,7 @@ public final class CarSmartRenderEngine {
 	@Nullable private WeakReference<View> decorRef;
 	@Nullable private ViewTreeObserver.OnPreDrawListener preDrawListener;
 
+	private final Set<String> activeVideoSources = new HashSet<>();
 	private boolean attached;
 	private boolean resumed;
 	private boolean videoPlaybackActive;
@@ -463,6 +466,7 @@ public final class CarSmartRenderEngine {
 	public void detach() {
 		attached = false;
 		resumed = false;
+		activeVideoSources.clear();
 		videoPlaybackActive = false;
 		cockpitVisible = false;
 		viewRootLayoutStalled = false;
@@ -497,10 +501,25 @@ public final class CarSmartRenderEngine {
 	}
 
 	public void setVideoPlaybackActive(boolean active, @NonNull String source) {
-		if (this.videoPlaybackActive == active) return;
-		this.videoPlaybackActive = active;
+		if (active) {
+			activeVideoSources.add(source);
+		} else {
+			if ("yt_suspend".equals(source)) {
+				activeVideoSources.remove("yt_car_fs");
+				activeVideoSources.remove("yt_video");
+			} else if ("video_surface".equals(source)) {
+				activeVideoSources.remove("video_mode");
+				activeVideoSources.remove("exo_video");
+				activeVideoSources.remove("vlc_video");
+			} else {
+				activeVideoSources.remove(source);
+			}
+		}
+		boolean nextActive = !activeVideoSources.isEmpty();
+		if (this.videoPlaybackActive == nextActive) return;
+		this.videoPlaybackActive = nextActive;
 		if (attached && resumed) {
-			Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Video state -> " + active + " (src=" + source + ")");
+			Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Video state -> " + nextActive + " (src=" + source + ")");
 			recomputeProfileAndSchedule();
 		}
 	}
