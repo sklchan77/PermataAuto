@@ -456,7 +456,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		if (batteryJson.isEmpty()) return;
 		PermataWebView wv = webViewRef.get();
 		if (wv == null || !standbyOriginActive || !cockpitVisible) return;
-		final String safeJson = batteryJson.replace(" ", "\u2028").replace(" ", "\u2029");
+		final String safeJson = batteryJson.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
 		mainHandler.post(() -> {
 			PermataWebView view = webViewRef.get();
 			if (view == null || !standbyOriginActive || !cockpitVisible || !isStandbyUrl(view.getUrl())) return;
