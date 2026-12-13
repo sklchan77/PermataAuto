@@ -1,4 +1,5 @@
 package my.app.permata.media.service;
+// [PERMATA_VER] MSC-v4.1 | 2026-12-13 | MediaSession transport controller, native anchor handoff & Car connection sync
 
 import static android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY;
 import static android.media.AudioManager.AUDIOFOCUS_GAIN;
@@ -151,6 +152,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		implements MediaSessionCallbackAssistant, MediaEngine.Listener,
 		AudioManager.OnAudioFocusChangeListener, EventBroadcaster<MediaSessionCallback.Listener>,
 		BiConsumer<SubGrid.Position, Subtitles.Text>, Closeable {
+    public static final String MODULE_VER = "MSC-v4.1";
 	public static final String EXTRA_POS = "my.app.permata.extra.pos";
 	private static final String CUSTOM_ACTION_RW = "my.app.permata.action.rewind";
 	private static final String CUSTOM_ACTION_FF = "my.app.permata.action.fastForward";
@@ -272,7 +274,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 			@Override
 			public void onReceive(Context context, Intent intent) {
 				if (ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-					Log.i("Received ACTION_AUDIO_BECOMING_NOISY event");
+					Log.i("[" + MODULE_VER + "] Received ACTION_AUDIO_BECOMING_NOISY event");
 					playOnAudioFocus = false;
 					onPause();
 				}
@@ -291,7 +293,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 					boolean wasConnected = carConnected;
 					carConnected = connected;
 					if (wasConnected != connected) {
-						Log.i("[CAR][LIFECYCLE] CarConnectionState Changed | connected=" + connected);
+						Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] CarConnectionState Changed | connected=" + connected);
 					}
 					if (wasConnected && !connected) {
 						boolean phoneUiActive = MainActivity.getActiveInstance() != null;
