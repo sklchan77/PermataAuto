@@ -1,4 +1,5 @@
 package my.app.permata.addon.web.yt;
+// [PERMATA_VER] YTWV-v5.2 | 2026-12-13 | Zero-gesture Car Immersive FS + loadVideoById history + strict 11-char ID & 404 eviction
 
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_ERR;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_EVENT;
@@ -17,6 +18,7 @@ import android.content.Context;
 import android.os.SystemClock;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.AttributeSet;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.WebBackForwardList;
@@ -45,7 +47,9 @@ import my.app.permata.addon.web.PermataWebClient;
 import my.app.permata.addon.web.PermataWebView;
 import my.app.permata.addon.web.WebBrowserAddon;
 import my.app.permata.media.service.MediaSessionCallback;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
+import my.app.utils.ui.view.FloatingButton;
 import my.app.utils.async.FutureSupplier;
 import my.app.utils.async.Promise;
 import my.app.utils.log.Log;
@@ -55,13 +59,16 @@ import my.app.utils.pref.PreferenceStore;
  * @author sklchan77
  */
 public class YoutubeWebView extends PermataWebView {
+	public static final String MODULE_VER = "YTWV-v5.2";
 	private static final long SKIP_VERIFY_DELAY_MS = 650L;
-	private static final long HISTORY_NAV_COALESCE_MS = 180L;
+	private static final long HISTORY_NAV_COALESCE_MS = 300L;
 	private static final long HISTORY_NAV_VERIFY_DELAY_MS = 1800L;
 	private static final long SKIP_SETTLE_DELAY_MS = 1200L;
 	private static final long AUTO_UNMUTE_WINDOW_MS = 8000L;
+	private static final long ERROR_RECOVERY_COOLDOWN_MS = 3000L;
 	private static final int MAX_VIDEO_HISTORY = 30;
-	private static final Pattern WATCH_VID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{6,20}$");
+	// Strict 11-character YouTube video ID validation prevents malformed slugs / "undefined" from entering history
+	private static final Pattern WATCH_VID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{11}$");
 	private static final String CLEAR_HIGHEST_VIDEO_QUALITY_JS =
 			"function clearPermataQ() {\n" +
 					"  if (!window.__permataQ) return;\n" +
@@ -89,6 +96,9 @@ public class YoutubeWebView extends PermataWebView {
 	}
 	// Reported by the page: the bare video, which has no YouTube controls, is what's in full screen
 	boolean videoFullScreen;
+	// Zero-gesture Car Immersive Fullscreen active when AA resumes or skips without a finger tap
+	private boolean carImmersiveFullScreen;
+	private long lastErrorRecoveryMs;
 	// The video of a page that went with its screen, for the next car screen to open again
 	private static Video closedVideo;
 	// The video this page is reopening, set as it was once it starts playing
@@ -117,6 +127,7 @@ public class YoutubeWebView extends PermataWebView {
 	@Override
 	public void init(WebBrowserAddon addon, PermataWebClient webClient, PermataChromeClient chromeClient) {
 		super.init(addon, webClient, chromeClient);
+		Log.i("[YT][VER] YoutubeWebView=" + MODULE_VER);
 		syncDocumentStartAdBlock();
 	}
 
@@ -298,13 +309,22 @@ public class YoutubeWebView extends PermataWebView {
 		super.onActivityEvent(a, e);
 	}
 
+	public boolean isCarImmersiveFullScreen() {
+		return carImmersiveFullScreen;
+	}
+
+	public boolean isAnyFullScreen() {
+		PermataChromeClient chrome = getWebChromeClient();
+		return videoFullScreen || carImmersiveFullScreen || (chrome != null && chrome.isFullScreen());
+	}
+
 	public boolean isOnVideoPage() {
 		String url = getUrl();
-		return videoFullScreen || YoutubeUrls.isVideoUrl(url);
+		return videoFullScreen || carImmersiveFullScreen || YoutubeUrls.isVideoUrl(url);
 	}
 
 	public boolean isVideoUiVisible() {
-		if (isShown() || videoFullScreen) return true;
+		if (isShown() || videoFullScreen || carImmersiveFullScreen) return true;
 		PermataChromeClient chrome = getWebChromeClient();
 		ViewGroup fs = (chrome != null) ? chrome.getFullScreenView() : null;
 		return (fs != null) && fs.isShown();
@@ -409,6 +429,14 @@ public class YoutubeWebView extends PermataWebView {
 	// Called when this page's video starts playing
 	void videoPlaying() {
 		recordWatchVideoUrl(getUrl());
+		if (isCar() && isShown() && YoutubeUrls.isVideoUrl(getUrl())) {
+			PermataChromeClient chrome = getWebChromeClient();
+			if (carImmersiveFullScreen) {
+				applyCarImmersiveCss(true);
+			} else if (chrome != null && !chrome.isFullScreen() && !videoFullScreen) {
+				enterCarImmersiveFullScreen();
+			}
+		}
 		Video v = reopening;
 		if (v == null) {
 			enforceUnmuteIfPending();
@@ -444,12 +472,16 @@ public class YoutubeWebView extends PermataWebView {
 					cancelPendingSkipTimers();
 				}
 			}
+			if (carImmersiveFullScreen) {
+				applyCarImmersiveCss(true);
+			}
 			enforceUnmuteIfPending();
 			// Another video opened before the reopened one started
 			if ((reopening != null) &&
 					!YoutubeUrls.videoId(url).equals(YoutubeUrls.videoId(reopening.url()))) reopening = null;
 			return;
 		}
+		exitCarImmersiveFullScreen();
 		lastObservedVideoId = null;
 		cancelPendingSkipTimers();
 		// Leaving the video within the page (e.g. YouTube's own back button) leaves it like goBack(),
@@ -470,6 +502,13 @@ public class YoutubeWebView extends PermataWebView {
 		if (YoutubeUrls.isVideoUrl(uri)) {
 			recordWatchVideoUrl(uri);
 			enforceUnmuteIfPending();
+			if (carImmersiveFullScreen) {
+				applyCarImmersiveCss(true);
+			}
+			checkForErrorPageDom(uri);
+		} else {
+			exitCarImmersiveFullScreen();
+			checkForErrorPageDom(uri);
 		}
 		CookieManager.getInstance().flush();
 	}
@@ -617,23 +656,82 @@ public class YoutubeWebView extends PermataWebView {
 				YoutubeSponsorBlock.getConfigJson(getAddon().getPreferenceStore()) + ");", null);
 	}
 
+	private void applyCarImmersiveCss(boolean enable) {
+		if (!isAttachedToWindow()) return;
+		String scale = (getAddon() != null) ? getAddon().getScale().prefName() : "contain";
+		evaluateJavascript("""
+				(function() {
+				  var id = 'permata-yt-car-fs-css';
+				  var enable = %s;
+				  var scale = %s;
+				  if (!document.getElementById(id)) {
+				    var st = document.createElement('style');
+				    st.id = id;
+				    st.textContent =
+				      'html.permata-yt-car-fs, html.permata-yt-car-fs body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }' +
+				      'html.permata-yt-car-fs #player-container-id, html.permata-yt-car-fs #player-container, html.permata-yt-car-fs #movie_player, html.permata-yt-car-fs .html5-video-player { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; z-index: 2147483640 !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }' +
+				      'html.permata-yt-car-fs .html5-video-container { width: 100%% !important; height: 100%% !important; }' +
+				      'html.permata-yt-car-fs video { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: ' + scale + ' !important; background: #000 !important; }' +
+				      'html.permata-yt-car-fs ytm-mobile-topbar-renderer, html.permata-yt-car-fs header, html.permata-yt-car-fs ytm-pivot-bar-renderer { display: none !important; }';
+				    (document.head || document.documentElement).appendChild(st);
+				  }
+				  if (document.documentElement) {
+				    if (enable) document.documentElement.classList.add('permata-yt-car-fs');
+				    else document.documentElement.classList.remove('permata-yt-car-fs');
+				  }
+				})();
+				""".formatted(enable ? "true" : "false", JSONObject.quote(scale)), null);
+	}
+
+	public void enterCarImmersiveFullScreen() {
+		if (!isCar() || !isAttachedToWindow() || !isShown()) return;
+		PermataChromeClient chrome = getWebChromeClient();
+		if (chrome != null && chrome.isFullScreen()) return;
+		boolean newlyEntered = !carImmersiveFullScreen;
+		carImmersiveFullScreen = true;
+		setWebRendererPriority(true);
+		applyCarImmersiveCss(true);
+		CarSmartRenderEngine.get().setVideoPlaybackActive(true, "yt_car_fs");
+		MainActivityDelegate a = MainActivityDelegate.getActivityDelegate(getContext()).peek();
+		if (a != null) {
+			a.setVideoMode(true, null);
+			FloatingButton fb = a.getFloatingButton();
+			if (fb != null) fb.setVisibility(View.GONE);
+		}
+		if (newlyEntered) {
+			Log.i("[YT][FS][" + MODULE_VER + "] Zero-gesture Car Immersive Fullscreen engaged");
+		}
+	}
+
+	public void exitCarImmersiveFullScreen() {
+		if (!carImmersiveFullScreen) return;
+		carImmersiveFullScreen = false;
+		applyCarImmersiveCss(false);
+		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "yt_car_fs");
+		PermataChromeClient chrome = getWebChromeClient();
+		if (chrome == null || !chrome.isFullScreen()) {
+			MainActivityDelegate a = MainActivityDelegate.getActivityDelegate(getContext()).peek();
+			if (a != null && a.isVideoMode()) {
+				a.setVideoMode(false, null);
+				FloatingButton fb = a.getFloatingButton();
+				if (fb != null) fb.setVisibility(View.VISIBLE);
+			}
+		}
+		Log.i("[YT][FS][" + MODULE_VER + "] Car Immersive Fullscreen exited");
+	}
+
 	protected boolean requestFullScreen() {
 		if (!isAttachedToWindow()) return true;
-		// With YouTube's controls, its own button lets YouTube switch to its full screen layout.
-		// Without transient user activation (e.g. auto-resumed video), defer cleanly until the
-		// first tap on the video surface instead of triggering Chromium's Permissions check error.
+		// On Android Auto, auto-resumed videos and steering-wheel PREV/NEXT have no transient finger
+		// gesture, so Chromium blocks HTML5 requestFullscreen(). Immediately engage Zero-Gesture
+		// Car Immersive Fullscreen when no user activation is active, and still honor native fullscreen
+		// when a real user tap is present.
 		evaluateJavascript("""
 				(function() {
 				  var v = document.querySelector('video');
-				  if (!v || document.fullscreenElement) return;
+				  if (document.fullscreenElement) return 'ALREADY_FS';
+				  if (!v) return 'NO_VIDEO';
 				  var useControls = %s;
-
-				  function clearPending() {
-				    if (window.__permataFsTap) {
-				      document.removeEventListener('click', window.__permataFsTap, true);
-				      window.__permataFsTap = null;
-				    }
-				  }
 
 				  function isGestureErr(err) {
 				    var msg = String(err || '');
@@ -648,7 +746,6 @@ public class YoutubeWebView extends PermataWebView {
 				  }
 
 				  function runFs() {
-				    clearPending();
 				    if (document.fullscreenElement) return;
 				    var curV = document.querySelector('video');
 				    if (!curV) return;
@@ -677,33 +774,22 @@ public class YoutubeWebView extends PermataWebView {
 				            && (!navigator.userActivation || navigator.userActivation.isActive)) {
 				          player();
 				        }
-				      }, 1500);
+				      }, 1200);
 				    }
 				  }
 
 				  if (!navigator.userActivation || navigator.userActivation.isActive) {
 				    runFs();
-				    return;
+				    return 'NATIVE_FS';
 				  }
-
-				  clearPending();
-				  window.__permataFsTap = function(e) {
-				    if (document.fullscreenElement) { clearPending(); return; }
-				    if (document.hidden) return;
-				    if (!/^\\/(watch|shorts|live|embed)/.test(location.pathname)) return;
-				    var t = e && e.target;
-				    var isUnmuteOrPlay = t && t.closest && t.closest('button.ytp-unmute, .ytp-unmute-inner, button.ytm-unmute-button, .ytp-large-play-button');
-				    if (!isUnmuteOrPlay && t && t.closest && t.closest('button, a[href], input, textarea, ytm-search-box, header')) {
-				      return;
-				    }
-				    var curV = document.querySelector('video');
-				    if (!curV || curV.ended) return;
-				    clearPending();
-				    runFs();
-				  };
-				  document.addEventListener('click', window.__permataFsTap, true);
+				  return 'NEED_CAR_IMMERSIVE';
 				})();
-				""".formatted(getAddon().youtubePlayerControls(), JS_EVENT, JS_ERR), null);
+				""".formatted(getAddon().youtubePlayerControls(), JS_EVENT, JS_ERR), res -> {
+			String mode = unquoteJs(res);
+			if (isCar() && ("NEED_CAR_IMMERSIVE".equals(mode) || "NO_VIDEO".equals(mode))) {
+				enterCarImmersiveFullScreen();
+			}
+		});
 		return true;
 	}
 
@@ -779,23 +865,74 @@ public class YoutubeWebView extends PermataWebView {
 		return s;
 	}
 
+	private void evictVideoFromHistory(@Nullable String badVid) {
+		if (badVid == null || badVid.isEmpty()) return;
+		boolean removed = false;
+		for (int i = videoHistory.size() - 1; i >= 0; i--) {
+			if (badVid.equals(videoHistory.get(i).videoId())) {
+				videoHistory.remove(i);
+				if (i <= historyIndex) historyIndex--;
+				removed = true;
+			}
+		}
+		if (historyIndex >= videoHistory.size()) historyIndex = videoHistory.size() - 1;
+		if (historyIndex < 0 && !videoHistory.isEmpty()) historyIndex = 0;
+		pendingHistoryTargetIndex = -1;
+		if (removed) {
+			Log.w("[YT][HIST][" + MODULE_VER + "] Evicted broken/404 videoId from watch history: " + badVid);
+		}
+	}
+
+	public void onMainFrameNavigationError(@Nullable String failedUrl, @Nullable String reason) {
+		if (!isAttachedToWindow()) return;
+		String failedVid = (failedUrl != null) ? YoutubeUrls.videoId(failedUrl) : null;
+		if (failedVid != null) evictVideoFromHistory(failedVid);
+		long now = SystemClock.elapsedRealtime();
+		if ((now - lastErrorRecoveryMs) < ERROR_RECOVERY_COOLDOWN_MS) return;
+		lastErrorRecoveryMs = now;
+		if (historyIndex >= 0 && historyIndex < videoHistory.size()) {
+			String safeVid = videoHistory.get(historyIndex).videoId();
+			Log.w("[YT][HIST][" + MODULE_VER + "] Main-frame error (" + reason + ") on " + failedUrl
+					+ " -> recovering to valid history[" + historyIndex + "] (" + safeVid + ")");
+			loadUrl("https://m.youtube.com/watch?v=" + safeVid);
+		}
+	}
+
+	private void checkForErrorPageDom(@Nullable String uri) {
+		if (!isAttachedToWindow()) return;
+		evaluateJavascript("""
+				(function() {
+				  try {
+				    var bodyTxt = (document.body && document.body.innerText) ? document.body.innerText : '';
+				    if (/404\s*Not\s*Found|This page isn't available|The requested URL.*was not found|URL not found/i.test(bodyTxt)) {
+				      return 'ERROR_404';
+				    }
+				  } catch (e) {}
+				  return 'OK';
+				})();
+				""", res -> {
+			if ("ERROR_404".equals(unquoteJs(res))) {
+				onMainFrameNavigationError(uri, "DOM_404_PAGE");
+			}
+		});
+	}
+
 	private void navigateInPageToVideo(int seq, @NonNull String targetVid, @NonNull String label, int targetIdx) {
 		if (!isAttachedToWindow() || seq != skipSeq.get()) return;
+		if (!WATCH_VID_PATTERN.matcher(targetVid).matches()) {
+			Log.w("[YT][SKIP] Blocked invalid target videoId: " + targetVid);
+			evictVideoFromHistory(targetVid);
+			restorePlayingStateIfStillSkipping();
+			return;
+		}
 		armAutoUnmute();
 		evaluateJavascript("""
 				(function() {
 				  var targetVid = %s;
 				  var p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
 				  var v = document.querySelector('video');
-				  var links = document.querySelectorAll('a[href*="/watch?v="]');
-				  for (var i = 0; i < links.length; i++) {
-				    var href = links[i].getAttribute('href') || '';
-				    var m = href.match(/[?&]v=([^&]+)/);
-				    if (m && m[1] === targetVid) {
-				      links[i].click();
-				      return 'DOM_SPA_LINK';
-				    }
-				  }
+				  // Prefer in-player loadVideoById FIRST: keeps fullscreen & Car Immersive FS intact,
+				  // avoids WebBackForwardList corruption, and never triggers a 404 SPA route race!
 				  if (p && typeof p.loadVideoById === 'function') {
 				    try {
 				      p.loadVideoById(targetVid);
@@ -806,22 +943,34 @@ public class YoutubeWebView extends PermataWebView {
 				      return 'LOAD_BY_ID';
 				    } catch (e) {}
 				  }
+				  var links = document.querySelectorAll('a[href*="/watch?v="]');
+				  for (var i = 0; i < links.length; i++) {
+				    var href = links[i].getAttribute('href') || '';
+				    var m = href.match(/[?&]v=([A-Za-z0-9_-]{11})(?:&|$)/);
+				    if (m && m[1] === targetVid) {
+				      links[i].click();
+				      return 'DOM_SPA_LINK';
+				    }
+				  }
 				  return 'NO_INPAGE';
 				})();
 				""".formatted(JSONObject.quote(targetVid)), r -> {
 			if (!isAttachedToWindow() || seq != skipSeq.get()) return;
 			String mode = unquoteJs(r);
-			if ("DOM_SPA_LINK".equals(mode) || "LOAD_BY_ID".equals(mode)) {
-				Log.i("[YT][SKIP] " + label + " -> history[" + targetIdx + "] (" + targetVid + ") via in-page " + mode);
+			if ("LOAD_BY_ID".equals(mode) || "DOM_SPA_LINK".equals(mode)) {
+				Log.i("[YT][SKIP][" + MODULE_VER + "] " + label + " -> history[" + targetIdx + "] (" + targetVid + ") via in-page " + mode);
 				if (targetIdx >= 0 && targetIdx < videoHistory.size()) {
 					videoHistory.set(targetIdx, new HistoryEntry(targetVid, spaDocGen));
 					historyIndex = targetIdx;
 					pendingHistoryTargetIndex = -1;
 				}
+				if (isCar() && isAnyFullScreen()) {
+					if (carImmersiveFullScreen) applyCarImmersiveCss(true);
+				}
 				enforceUnmuteIfPending();
 				scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
 			} else {
-				Log.i("[YT][SKIP] " + label + " -> history[" + targetIdx + "] (" + targetVid + ") fallback loadUrl");
+				Log.i("[YT][SKIP][" + MODULE_VER + "] " + label + " -> history[" + targetIdx + "] (" + targetVid + ") fallback loadUrl");
 				loadUrl("https://m.youtube.com/watch?v=" + targetVid);
 				scheduleSkipSettle(seq, SKIP_SETTLE_DELAY_MS);
 			}
@@ -872,44 +1021,9 @@ public class YoutubeWebView extends PermataWebView {
 		String targetVid = entry.videoId();
 		String label = next ? "NEXT" : "PREV";
 
-		// Only use WebView goBackOrForward when the target lives on the SAME live SPA document.
-		// Crossing a full-page loadUrl() boundary reloads the document, drops fullscreen, and mutes audio.
-		if (entry.docGen() == spaDocGen) {
-			WebBackForwardList bf = copyBackForwardList();
-			if (bf != null) {
-				int curIdx = bf.getCurrentIndex();
-				int matchIdx = -1;
-				if (!next) {
-					for (int i = curIdx - 1; i >= Math.max(0, curIdx - 15); i--) {
-						WebHistoryItem item = bf.getItemAtIndex(i);
-						if (item != null && targetVid.equals(YoutubeUrls.videoId(item.getUrl()))) {
-							matchIdx = i;
-							break;
-						}
-					}
-				} else {
-					for (int i = curIdx + 1; i <= Math.min(bf.getSize() - 1, curIdx + 15); i++) {
-						WebHistoryItem item = bf.getItemAtIndex(i);
-						if (item != null && targetVid.equals(YoutubeUrls.videoId(item.getUrl()))) {
-							matchIdx = i;
-							break;
-						}
-					}
-				}
-				if (matchIdx >= 0) {
-					int delta = matchIdx - curIdx;
-					if (delta != 0 && canGoBackOrForward(delta)) {
-						Log.i("[YT][SKIP] " + label + " -> history[" + targetIdx + "] (" + targetVid
-								+ ") via SPA goBackOrForward(" + delta + ")");
-						super.goBackOrForward(delta);
-						scheduleDirectNavVerify(seq, targetVid, label, targetIdx);
-						return;
-					}
-				}
-			}
-		}
-
-		// Target is not a reachable same-document SPA history entry -> load cleanly in-page (zero reload!)
+		// Bypass WebView.goBackOrForward() completely: rapid PREV/NEXT double-clicks across
+		// Chromium's raw WebBackForwardList trigger SPA 404 "URL not found" pages and drop fullscreen.
+		// Always load the validated videoId cleanly in-page via loadVideoById.
 		navigateInPageToVideo(seq, targetVid, label, targetIdx);
 	}
 
@@ -949,7 +1063,7 @@ public class YoutubeWebView extends PermataWebView {
 						})();
 						""", res -> {
 					if (!isAttachedToWindow() || seq != skipSeq.get()) return;
-					Log.i("[YT][SKIP] PREV at first video -> " + unquoteJs(res) + " (queue protected)");
+					Log.i("[YT][SKIP][" + MODULE_VER + "] PREV at first video -> " + unquoteJs(res) + " (queue protected)");
 					restorePlayingStateIfStillSkipping();
 				});
 				return;
