@@ -1,4 +1,5 @@
 package my.app.permata.addon.web.yt;
+// [PERMATA_VER] YTME-v2.1 | 2026-12-13 | YouTube MediaEngine session adapter & hidden/crown playback guard
 
 import static my.app.permata.media.pref.MediaPrefs.MEDIA_ENG_YT;
 import static my.app.permata.util.Utils.dynCtx;
@@ -45,6 +46,7 @@ import my.app.utils.vfs.generic.GenericFileSystem;
  * @author sklchan77
  */
 class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
+	public static final String MODULE_VER = "YTME-v2.1";
 	private static final int VIDEO_QUALITY_MASK = 1 << 31;
 	private static final String ID = "youtube";
 	private static final String CURRENT_ID = ID + ":current";
@@ -126,20 +128,20 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 			if (visibleInCar && app.isConnectedToAuto()) {
 				MirrorDisplay.shutdownForCarMedia();
 			} else {
-				Log.i("[YT][DECISION] Hidden YouTube PLAY blocked during Mirroring -> pausing WebView");
+				Log.i("[YT][DECISION][" + MODULE_VER + "] Hidden YouTube PLAY blocked during Mirroring -> pausing WebView");
 				web.pause();
 				return;
 			}
 		}
 
 		if (!visibleUi && (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB)) {
-			Log.i("[YT][DECISION] Hidden YouTube PLAY blocked while CROWN_WEB active -> pausing WebView");
+			Log.i("[YT][DECISION][" + MODULE_VER + "] Hidden YouTube PLAY blocked while CROWN_WEB active -> pausing WebView");
 			web.pause();
 			return;
 		}
 
 		if (!visibleUi && hiddenSuspended && !backgroundPlayAllowed) {
-			Log.i("[YT][DECISION] Hidden YouTube auto-resume blocked while suspended -> pausing WebView");
+			Log.i("[YT][DECISION][" + MODULE_VER + "] Hidden YouTube auto-resume blocked while suspended -> pausing WebView");
 			web.pause();
 			return;
 		}
