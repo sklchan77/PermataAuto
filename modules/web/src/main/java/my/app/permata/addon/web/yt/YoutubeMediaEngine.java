@@ -1,5 +1,5 @@
 package my.app.permata.addon.web.yt;
-// [PERMATA_VER] YTME-v2.1 | 2026-12-13 | YouTube MediaEngine session adapter & hidden/crown playback guard
+// [PERMATA_VER] YTME-v2.2 | 2026-12-13 | Pause background WebBrowser media on intentional YouTube play; guard hidden YouTube against stealing active IPTV/Web
 
 import static my.app.permata.media.pref.MediaPrefs.MEDIA_ENG_YT;
 import static my.app.permata.util.Utils.dynCtx;
@@ -21,6 +21,7 @@ import com.google.android.play.core.splitcompat.SplitCompat;
 import my.app.permata.BuildConfig;
 import my.app.permata.PermataApplication;
 import my.app.permata.addon.web.R;
+import my.app.permata.addon.web.WebBrowserFragment;
 import my.app.permata.addon.web.yt.YoutubeAddon.VideoScale;
 import my.app.permata.auto.MainCarActivity;
 import my.app.permata.auto.MirrorDisplay;
@@ -46,7 +47,7 @@ import my.app.utils.vfs.generic.GenericFileSystem;
  * @author sklchan77
  */
 class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
-	public static final String MODULE_VER = "YTME-v2.1";
+	public static final String MODULE_VER = "YTME-v2.2";
 	private static final int VIDEO_QUALITY_MASK = 1 << 31;
 	private static final String ID = "youtube";
 	private static final String CURRENT_ID = ID + ":current";
@@ -140,10 +141,22 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 			return;
 		}
 
-		if (!visibleUi && hiddenSuspended && !backgroundPlayAllowed) {
+		if (!visibleUi && (cb.getEngine() != null) && (cb.getEngine() != this) && cb.isPlaying()) {
+			Log.i("[YT][DECISION][" + MODULE_VER + "] Hidden YouTube PLAY blocked while another engine is playing -> pausing WebView");
+			web.pause();
+			return;
+		}
+
+		if (!visibleUi && hiddenSuspended && !backgroundPlayAllowed && (cb.getEngine() != this)) {
 			Log.i("[YT][DECISION][" + MODULE_VER + "] Hidden YouTube auto-resume blocked while suspended -> pausing WebView");
 			web.pause();
 			return;
+		}
+
+		if (visibleUi) {
+			backgroundPlayAllowed = true;
+			// User intentionally started YouTube playback -> cleanly pause any background WebBrowser media
+			WebBrowserFragment.pauseActiveBrowserWebMedia("youtube_started");
 		}
 
 		if (BuildConfig.AUTO && web.getAddon().skipAd()) {
