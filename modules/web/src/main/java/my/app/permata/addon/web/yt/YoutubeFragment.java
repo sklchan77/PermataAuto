@@ -1,10 +1,11 @@
 package my.app.permata.addon.web.yt;
-// [PERMATA_VER] YTF-v3.2 | 2026-12-13 | Car Immersive FS lifecycle sync + CarSmartRenderEngine suspend hooks
+// [PERMATA_VER] YTF-v3.3 | 2026-12-13 | Preserve active YouTube playback across tab switches and Coolwalk onPause; pause only when idle or another media starts
 
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.support.v4.media.session.PlaybackStateCompat;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -48,23 +49,38 @@ import my.app.utils.ui.view.ToolBarView;
 @Keep
 @SuppressWarnings("unused")
 public class YoutubeFragment extends WebBrowserFragment implements PermataServiceUiBinder.Listener {
-	public static final String MODULE_VER = "YTF-v3.2";
+	public static final String MODULE_VER = "YTF-v3.3";
 	private static final String DEFAULT_URL = "https://m.youtube.com";
 	private static final String PROFILE_URL = "https://m.youtube.com/feed/you";
 	private static final Set<String> DEFAULT_URLS = new HashSet<>(Arrays.asList(DEFAULT_URL, DEFAULT_URL + '/'));
 	private static final Pref<LongSupplier> RESUME_POS = Pref.l("YT_RESUME_POS", 0L);
 	private static final long YT_HEARTBEAT_TIMEOUT_MS = 1500L;
 	private static final long YT_HEAL_COOLDOWN_MS = 15_000L;
+	private static final String SUSPEND_YT_UI_ONLY_JS =
+			"(function() { " +
+			"  try { " +
+			"    var id = 'permata-yt-pause-css'; " +
+			"    var st = document.getElementById(id); " +
+			"    if (!st) { " +
+			"      st = document.createElement('style'); " +
+			"      st.id = id; " +
+			"      (document.head || document.documentElement).appendChild(st); " +
+			"    } " +
+			"    st.textContent = 'html.permata-yt-suspended *, html.permata-yt-suspended *::before, html.permata-yt-suspended *::after { animation-play-state: paused !important; transition: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }'; " +
+			"    document.documentElement.classList.add('permata-yt-suspended'); " +
+			"  } catch(e) {} " +
+			"})();";
 	private static final String SUSPEND_YT_JS =
 			"(function() { " +
 			"  try { " +
 			"    var id = 'permata-yt-pause-css'; " +
-			"    if (!document.getElementById(id)) { " +
-			"      var st = document.createElement('style'); " +
+			"    var st = document.getElementById(id); " +
+			"    if (!st) { " +
+			"      st = document.createElement('style'); " +
 			"      st.id = id; " +
-			"      st.textContent = 'html.permata-yt-suspended body { content-visibility: hidden !important; } html.permata-yt-suspended *, html.permata-yt-suspended *::before, html.permata-yt-suspended *::after { animation-play-state: paused !important; transition: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }'; " +
 			"      (document.head || document.documentElement).appendChild(st); " +
 			"    } " +
+			"    st.textContent = 'html.permata-yt-suspended *, html.permata-yt-suspended *::before, html.permata-yt-suspended *::after { animation-play-state: paused !important; transition: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }'; " +
 			"    document.documentElement.classList.add('permata-yt-suspended'); " +
 			"    var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player'); " +
 			"    if (p && typeof p.pauseVideo === 'function') { try { p.pauseVideo(); } catch(e) {} } " +
@@ -217,11 +233,48 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 		}
 	}
 
+	private boolean isYoutubeActivelyPlayingOrBuffering() {
+		if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) return false;
+		MainActivityDelegate a = peekActivityDelegate();
+		if (a == null) return false;
+		PermataServiceUiBinder b = a.getMediaServiceBinder();
+		if (b == null) return false;
+		MediaSessionCallback cb = b.getMediaSessionCallback();
+		if (cb == null) return false;
+		MediaEngine eng = cb.getEngine();
+		boolean ytEngine = (eng instanceof YoutubeMediaEngine) || YoutubeMediaEngine.isYoutubeItem(b.getCurrentItem());
+		if (!ytEngine) return false;
+		if (b.isPlaying() || cb.isPlaying()) return true;
+		PlaybackStateCompat st = cb.getPlaybackState();
+		if (st == null) return false;
+		int s = st.getState();
+		return s == PlaybackStateCompat.STATE_PLAYING
+				|| s == PlaybackStateCompat.STATE_BUFFERING
+				|| s == PlaybackStateCompat.STATE_CONNECTING;
+	}
+
+	private void suspendYoutubeUiOnly() {
+		YoutubeWebView v = getWebView();
+		if (v == null) return;
+		if (isHidden() && v.getVisibility() != View.GONE) {
+			v.setVisibility(View.GONE);
+		}
+		ytStateGen++;
+		ytWebViewPaused = false;
+		v.setHiddenSuspended(false);
+		v.setWebRendererPriority(true);
+		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "yt_suspend");
+		try {
+			v.evaluateJavascript(SUSPEND_YT_UI_ONLY_JS, null);
+		} catch (Exception ignored) {}
+		Log.i("[" + MODULE_VER + "] YoutubeFragment: Background YouTube playback preserved across navigation/Coolwalk");
+	}
+
 	private void suspendYoutubeWebView() {
 		YoutubeWebView v = getWebView();
 		if (v == null) return;
 		// Never invoke mid-session v.onPause() on Android Auto CarActivity (prevents Chromium
-		// compositor/input freeze). Pause player + media tags + CSS animations while keeping
+		// compositor/input freeze). Pause idle player + media tags + CSS animations while keeping
 		// the WebView responsive across long multi-tab car sessions.
 		if (isHidden() && v.getVisibility() != View.GONE) {
 			v.setVisibility(View.GONE);
@@ -289,12 +342,20 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 				}
 			}
 			v.invalidate();
+			v.postInvalidateOnAnimation();
 			v.requestLayout();
 		}
 		if (wasSuspended) {
 			Log.i("[" + MODULE_VER + "] YoutubeFragment: YoutubeWebView RESUMED");
 		}
 		verifyYoutubeResponsive(v, gen);
+		if (isYoutubeActivelyPlayingOrBuffering() && v.isOnVideoPage() && !isHidden() && isResumed()) {
+			v.post(() -> {
+				if (!isHidden() && isResumed() && isYoutubeActivelyPlayingOrBuffering()) {
+					v.enterCarImmersiveFullScreen();
+				}
+			});
+		}
 	}
 
 	@Override
@@ -312,22 +373,15 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 			return;
 		}
 
-		if ((getAddon() instanceof YoutubeAddon addon) && addon.pauseOnLeave()) {
-			MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> {
-				if (isHidden()) return;
-				PermataServiceUiBinder b = a.getMediaServiceBinder();
-				if (YoutubeMediaEngine.isYoutubeItem(b.getCurrentItem()) && b.isPlaying()) {
-					b.getMediaSessionCallback().onPause();
-					playOnResume = true;
-				} else {
-					playOnResume = false;
-				}
-			});
-		}
-
+		playOnResume = false;
 		exitFullScreenIfNeeded();
-		// Pause HTML5 media first, then suspend YoutubeWebView renderer/GPU cleanly.
-		suspendYoutubeWebView();
+		// Never pause active YouTube playback on Coolwalk/layout/Activity onPause;
+		// playback only stops when the user intentionally starts another media producer.
+		if (isYoutubeActivelyPlayingOrBuffering()) {
+			suspendYoutubeUiOnly();
+		} else {
+			suspendYoutubeWebView();
+		}
 		super.onPause();
 	}
 
@@ -351,31 +405,14 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 	public void onHiddenChanged(boolean hidden) {
 		super.onHiddenChanged(hidden);
 		if (hidden) {
+			playOnResume = false;
 			exitFullScreenIfNeeded();
-			boolean pauseOnLeave = (getAddon() instanceof YoutubeAddon addon) && addon.pauseOnLeave();
-			if (pauseOnLeave) {
-				MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> {
-					PermataServiceUiBinder b = a.getMediaServiceBinder();
-					if (YoutubeMediaEngine.isYoutubeItem(b.getCurrentItem()) && b.isPlaying()) {
-						b.getMediaSessionCallback().onPause();
-						playOnResume = true;
-					} else {
-						playOnResume = false;
-					}
-				});
-				suspendYoutubeWebView();
+			// Preserve active YouTube playback when navigating to Cockpit/Web/IPTV/Local;
+			// only suspend when YouTube is idle or another media producer has taken over.
+			if (isYoutubeActivelyPlayingOrBuffering()) {
+				suspendYoutubeUiOnly();
 			} else {
-				// Preserve intentional background YouTube audio only when actively playing;
-				// otherwise suspend hidden YoutubeWebView to stop renderer/autoplay overhead.
-				MainActivityDelegate a = peekActivityDelegate();
-				PermataServiceUiBinder b = (a != null) ? a.getMediaServiceBinder() : null;
-				boolean ytPlayingInBg = (b != null)
-						&& YoutubeMediaEngine.isYoutubeItem(b.getCurrentItem())
-						&& b.isPlaying()
-						&& (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB);
-				if (!ytPlayingInBg) {
-					suspendYoutubeWebView();
-				}
+				suspendYoutubeWebView();
 			}
 		} else {
 			restoreWebViewSurface();
