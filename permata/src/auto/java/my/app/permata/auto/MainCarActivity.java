@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MCA-v3.1 | 2026-12-13 | Android Auto CarActivity lifecycle, CarSmartRenderEngine & audio anchor hook
+// [PERMATA_VER] MCA-v3.2 | 2026-12-13 | Request native 60Hz CarWindow refresh preference across create/resume/config for full 60fps Permata Auto UI
 
 import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -81,7 +81,7 @@ import my.app.utils.ui.menu.OverlayMenu;
  * @author sklchan77
  */
 public class MainCarActivity extends CarActivity implements PermataActivity {
-	public static final String MODULE_VER = "MCA-v3.1";
+	public static final String MODULE_VER = "MCA-v3.2";
 	public static MainCarActivity activeInstance;
 
 	static PermataMediaServiceConnection service;
@@ -146,6 +146,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 					ta.recycle();
 				}
 				w.setBackgroundDrawable(new ColorDrawable(bgColor));
+				CarSmartRenderEngine.apply60FpsWindowPreference(w);
 			}
 		} catch (Exception ex) {
 			Log.w(ex, "MainCarActivity: Failed to apply theme background to CarWindow");
@@ -216,6 +217,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		super.onResume();
 		activeInstance = this;
 		Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] MainCarActivity.onResume");
+		CarSmartRenderEngine.apply60FpsWindowPreference(getWindow());
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
 		renderEngine.onCarResume(this, getDecorViewSafe());
 
