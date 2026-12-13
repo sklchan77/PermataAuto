@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.2 | 2026-12-13 | Dual-WebView Cockpit/Browser host + pre-Web audio sink prep & compositor freeze fix
+// [PERMATA_VER] WBF-v5.3 | 2026-12-13 | Remove duplicate documentElement contentVisibility='hidden' so Cockpit 3D map/speedo/G-force canvases wake cleanly
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -77,7 +77,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.2";
+	public static final String MODULE_VER = "WBF-v5.3";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -284,7 +284,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		boolean wasSuspended = cockpitWebViewPaused;
 		cockpitWebViewPaused = false;
 		try {
-			cWv.evaluateJavascript("if(document.documentElement){document.documentElement.style.contentVisibility='visible';}", null);
+			cWv.evaluateJavascript("if(document.documentElement&&document.documentElement.style){document.documentElement.style.contentVisibility='';}", null);
 		} catch (Exception ignored) {}
 		cWv.invalidate();
 		cWv.requestLayout();
@@ -310,11 +310,8 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		cockpitStateGen++;
 		cockpitWebViewPaused = true;
-		// Freeze Cockpit DOM/GPU tile rasterization inside the shared Chromium renderer process
-		// so external browser video (Douyin/TikTok) gets 100% of the compositor & VPU budget.
-		try {
-			cWv.evaluateJavascript("if(document.documentElement){document.documentElement.style.contentVisibility='hidden';}", null);
-		} catch (Exception ignored) {}
+		// StandbyBridge.onCockpitVisibilityChanged(false) applies permata-cockpit-paused
+		// cleanly on <body> without discarding root <html> canvas/WebGL layout dimensions.
 		if (sb != null) {
 			if (flushTrip) {
 				sb.stopLocationUpdates();
