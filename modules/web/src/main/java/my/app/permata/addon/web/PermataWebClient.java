@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.2 | 2026-12-13 | Unified auto-unmute + anti-remute engine for TikTok, Instagram Reels, Facebook Reels & Douyin
+// [PERMATA_VER] PWC-v6.3 | 2026-12-13 | Fix TikTok MEDIA_NEXT muted/missed handover via multi-threshold observer, timeupdate safety net & post-swipe foreground reconciler
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.2";
+    public static final String MODULE_VER = "PWC-v6.3";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -158,8 +158,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               } catch(e) {}
 
-              if (window.__permataMediaEngineV62) {
-                window.__permataMediaEngineV62.ensureAttached();
+              if (window.__permataMediaEngineV63) {
+                window.__permataMediaEngineV63.ensureAttached();
                 return;
               }
 
@@ -199,6 +199,14 @@ public class PermataWebClient extends WebViewClientCompat {
               var lastSiteUnmuteClickMs = 0;
               var unmuteSweepTimer1 = null;
               var unmuteSweepTimer2 = null;
+              var reconcileTimer1 = null;
+              var reconcileTimer2 = null;
+              var reconcileTimer3 = null;
+              var lastSwipeOrScrollMs = 0;
+              var lastTimeUpdateCheckMs = 0;
+              var downX = 0;
+              var downY = 0;
+              var pointerMoved = false;
               var firstClipAutoResumes = 0;
               var autoResumeTimer = null;
 
@@ -239,23 +247,46 @@ public class PermataWebClient extends WebViewClientCompat {
                     var lbl = ((cur.getAttribute('aria-label') || '') + ' ' +
                                (cur.getAttribute('data-e2e') || '') + ' ' +
                                (cur.getAttribute('title') || '')).toLowerCase();
-                    if (/(mute|sound|audio|volume|静音|senyap)/i.test(lbl)) return true;
+                    if (/(mute|sound|audio|volume|静音|senyap)/i.test(lbl)) {
+                      var r = cur.getBoundingClientRect();
+                      if (r.width > 0 && r.height > 0 && r.width <= 180 && r.height <= 180) return true;
+                    }
                   }
                 } catch(e) {}
                 return false;
               }
 
-              function markUserTap(e) {
+              function onPointerDownTrack(e) {
+                if (isSyntheticUnmuteClick) return;
+                lastUserTapMs = Date.now();
+                pointerMoved = false;
+                try {
+                  var pt = (e.touches && e.touches[0]) ? e.touches[0] : e;
+                  downX = pt.clientX || 0;
+                  downY = pt.clientY || 0;
+                } catch(ex) {}
+              }
+              function onPointerMoveTrack(e) {
+                try {
+                  var pt = (e.touches && e.touches[0]) ? e.touches[0] : e;
+                  if (Math.abs((pt.clientX || 0) - downX) > 14 || Math.abs((pt.clientY || 0) - downY) > 14) {
+                    pointerMoved = true;
+                  }
+                } catch(ex) {}
+              }
+              function onClickTrack(e) {
                 if (isSyntheticUnmuteClick) return;
                 var now = Date.now();
                 lastUserTapMs = now;
-                if (e && e.target && isMuteControlElement(e.target)) {
+                if (!pointerMoved && e && e.target && isMuteControlElement(e.target)) {
                   lastMuteBtnTapMs = now;
                 }
               }
-              document.addEventListener('pointerdown', markUserTap, true);
-              document.addEventListener('touchstart', markUserTap, true);
-              document.addEventListener('click', markUserTap, true);
+              document.addEventListener('pointerdown', onPointerDownTrack, true);
+              document.addEventListener('touchstart', onPointerDownTrack, true);
+              document.addEventListener('pointermove', onPointerMoveTrack, true);
+              document.addEventListener('touchmove', onPointerMoveTrack, true);
+              document.addEventListener('click', onClickTrack, true);
 
               // Native HTMLMediaElement muted/volume accessors + anti-remute hook for TikTok / IG Reels / FB Reels / Douyin
               var nativeMutedDesc = null;
@@ -456,43 +487,52 @@ public class PermataWebClient extends WebViewClientCompat {
                 }, 480);
               }
 
-              function getVideoVisibilityScore(v) {
+              function getVideoVisMetrics(v) {
                 try {
-                  if (!v || !v.isConnected) return 0;
+                  if (!v || !v.isConnected) return { score: 0, ratio: 0 };
                   var cs = window.getComputedStyle(v);
-                  if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) {
-                    return 0;
+                  if (!cs || cs.display === 'none' || cs.visibility === 'hidden') {
+                    return { score: 0, ratio: 0 };
+                  }
+                  var op = parseFloat(cs.opacity);
+                  // Allow a playing video that is mid fade-in (opacity transition) on auto-unmute feeds
+                  if (!isNaN(op) && op < 0.05 && !(isAutoUnmuteHost && !v.paused && v.readyState >= 2)) {
+                    return { score: 0, ratio: 0 };
                   }
                   var rect = v.getBoundingClientRect();
-                  if (rect.width < 120 || rect.height < 120) return 0;
+                  if (rect.width < 120 || rect.height < 120) return { score: 0, ratio: 0 };
                   var vw = window.innerWidth || document.documentElement.clientWidth || 1000;
                   var vh = window.innerHeight || document.documentElement.clientHeight || 800;
                   var visW = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0));
                   var visH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
                   var area = rect.width * rect.height;
                   var visRatio = (visW * visH) / area;
-                  if (visRatio < 0.45) return 0;
+                  if (visRatio < 0.42) return { score: 0, ratio: visRatio };
                   var cx = rect.left + rect.width * 0.5;
                   var cy = rect.top + rect.height * 0.5;
                   var dx = Math.abs(cx - vw * 0.5) / Math.max(1, vw * 0.5);
                   var dy = Math.abs(cy - vh * 0.5) / Math.max(1, vh * 0.5);
                   var centerBonus = Math.max(0.2, 1.0 - (dx + dy) * 0.35);
-                  return visRatio * Math.min(area, vw * vh) * centerBonus;
-                } catch(e) { return 0; }
+                  return { score: visRatio * Math.min(area, vw * vh) * centerBonus, ratio: visRatio };
+                } catch(e) { return { score: 0, ratio: 0 }; }
+              }
+
+              function getVideoVisibilityScore(v) {
+                return getVideoVisMetrics(v).score;
               }
 
               function canTakeOverActiveVideo(candidate) {
-                var candScore = getVideoVisibilityScore(candidate);
-                if (candScore <= 0) return false;
+                var cand = getVideoVisMetrics(candidate);
+                if (cand.score <= 0) return false;
                 if (!activeVideo || activeVideo === candidate || !activeVideo.isConnected) return true;
-                var curScore = getVideoVisibilityScore(activeVideo);
-                if (curScore <= 0) return true;
-                // If current foreground video is actively playing in viewport, do not let a muted
-                // secondary/ambient/preload <video> hijack activeVideo and pause it.
-                if (!activeVideo.paused && candidate.muted && !activeVideo.muted && candScore < curScore * 1.15) {
+                var cur = getVideoVisMetrics(activeVideo);
+                if (cur.score <= 0) return true;
+                // Only block a muted secondary/ambient video when the current foreground video is
+                // still firmly anchored onscreen (>=65% visible) and still dominates the viewport.
+                if (!activeVideo.paused && candidate.muted && !activeVideo.muted && cur.ratio >= 0.65 && cand.score < cur.score * 1.12) {
                   return false;
                 }
-                return candScore >= curScore * 0.9;
+                return cand.score >= cur.score * 0.9;
               }
 
               function setSmoothClasses(playing, ultra) {
@@ -837,8 +877,12 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (!canTakeOverActiveVideo(target)) {
                     // Reject off-screen preloaded / secondary muted videos so they never steal
                     // activeVideo or pause the foreground clip playing on screen.
+                    // Never force-mute an incoming TikTok/Reels video mid-swipe while it is entering the viewport.
+                    var inSwipeWindow = isAutoUnmuteHost && ((Date.now() - lastSwipeOrScrollMs) < 1200);
                     try {
-                      if (getVideoVisibilityScore(target) <= 0 && !target.muted) muteVideoInternally(target);
+                      if (!inSwipeWindow && getVideoVisibilityScore(target) <= 0 && !target.muted) {
+                        muteVideoInternally(target);
+                      }
                     } catch(e) {}
                     if (activeVideo && !activeVideo.paused) {
                       logSync('ignore_offscreen_play', 0, 0);
@@ -1005,12 +1049,97 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }, true);
 
+              // Fast-path timeupdate safety net: if any onscreen <video> is actively playing (e.g. TikTok
+              // preloaded NEXT video that crossed 0.5 mid-swipe or faded in from opacity:0) while
+              // activeVideo is null/stale or muted, immediately adopt and unmute it.
+              document.addEventListener('timeupdate', function(e) {
+                var t = e.target;
+                if (!t || t.tagName !== 'VIDEO' || t.paused || document.hidden) return;
+                var needAdopt = (t !== activeVideo);
+                var needUnmute = isAutoUnmuteHost && !t.__permataUserMuted && (t.muted || t.volume < 0.05);
+                if (!needAdopt && !needUnmute) return;
+                var now = Date.now();
+                if ((now - lastTimeUpdateCheckMs) < 350) return;
+                lastTimeUpdateCheckMs = now;
+                if (getVideoVisibilityScore(t) <= 0) return;
+                if (needAdopt && canTakeOverActiveVideo(t)) {
+                  logSync('fg_reconcile_timeupdate', Math.round((t.currentTime || 0) * 1000), t.muted ? 1 : 0);
+                  activateMedia(t, true);
+                } else if (needUnmute && t === activeVideo) {
+                  forceUnmuteVideo(t);
+                  syncSiteUnmuteUi(t);
+                }
+              }, true);
+
+              function reconcileForegroundVideo(reason) {
+                if (document.hidden) return;
+                var vids = document.getElementsByTagName('video');
+                var best = null;
+                var bestScore = 0;
+                for (var i = 0; i < vids.length; i++) {
+                  var v = vids[i];
+                  if (!v.__permataObserved) {
+                    v.__permataObserved = true;
+                    intObserver.observe(v);
+                  }
+                  var sc = getVideoVisibilityScore(v);
+                  if (sc > bestScore) {
+                    bestScore = sc;
+                    best = v;
+                  }
+                }
+                if (!best || bestScore <= 0) return;
+                if (best !== activeVideo) {
+                  if (!best.paused || isAutoUnmuteHost) {
+                    forceUnmuteVideo(best);
+                    if (best.paused && isAutoUnmuteHost) {
+                      try {
+                        var pr = best.play();
+                        if (pr && pr.catch) pr.catch(function(){});
+                      } catch(e) {}
+                    }
+                    logSync('fg_reconcile_' + reason, Math.round((best.currentTime || 0) * 1000), best.muted ? 1 : 0);
+                    activateMedia(best, !best.paused);
+                  }
+                } else if (isAutoUnmuteHost && !best.__permataUserMuted && (best.muted || best.volume < 0.05)) {
+                  forceUnmuteVideo(best);
+                  syncSiteUnmuteUi(best);
+                }
+              }
+
+              function scheduleForegroundReconcile(reason) {
+                lastSwipeOrScrollMs = Date.now();
+                if (reconcileTimer1) clearTimeout(reconcileTimer1);
+                if (reconcileTimer2) clearTimeout(reconcileTimer2);
+                if (reconcileTimer3) clearTimeout(reconcileTimer3);
+                reconcileTimer1 = setTimeout(function() {
+                  reconcileTimer1 = null;
+                  reconcileForegroundVideo(reason + '_1');
+                }, 160);
+                reconcileTimer2 = setTimeout(function() {
+                  reconcileTimer2 = null;
+                  reconcileForegroundVideo(reason + '_2');
+                }, 460);
+                reconcileTimer3 = setTimeout(function() {
+                  reconcileTimer3 = null;
+                  reconcileForegroundVideo(reason + '_3');
+                }, 900);
+              }
+
+              if (isAutoUnmuteHost) {
+                document.addEventListener('touchend', function() { scheduleForegroundReconcile('swipe'); }, true);
+                document.addEventListener('pointerup', function() { scheduleForegroundReconcile('swipe'); }, true);
+                document.addEventListener('scroll', function() { scheduleForegroundReconcile('scroll'); }, true);
+                document.addEventListener('scrollend', function() { reconcileForegroundVideo('scrollend'); }, true);
+              }
+
               // Viewport IntersectionObserver: auto-play visible swipe clip & pause off-screen decoders
               var intObserver = new IntersectionObserver(function(entries) {
+                var lostActive = false;
                 for (var i = 0; i < entries.length; i++) {
                   var entry = entries[i];
                   var v = entry.target;
-                  var isValid = (entry.isIntersecting && entry.intersectionRatio > 0.5);
+                  var isValid = (entry.isIntersecting && entry.intersectionRatio >= 0.5);
                   if (isValid) {
                     if (activeVideo !== v && canTakeOverActiveVideo(v)) {
                       if (activeVideo) stopFrameClockMonitor(activeVideo);
@@ -1028,6 +1157,9 @@ public class PermataWebClient extends WebViewClientCompat {
                       } else {
                         activateMedia(v, true);
                       }
+                    } else if (activeVideo === v && isAutoUnmuteHost && !v.__permataUserMuted && (v.muted || v.volume < 0.05)) {
+                      forceUnmuteVideo(v);
+                      syncSiteUnmuteUi(v);
                     }
                   } else if (!entry.isIntersecting) {
                     try {
@@ -1038,10 +1170,15 @@ public class PermataWebClient extends WebViewClientCompat {
                       activeVideo = null;
                       stopQualityMonitor();
                       notifySmoothState(false);
+                      lostActive = true;
                     }
                   }
                 }
-              }, { threshold: [0.0, 0.5] });
+                if (lostActive) {
+                  reconcileForegroundVideo('exit');
+                  scheduleForegroundReconcile('exit');
+                }
+              }, { threshold: [0.0, 0.25, 0.5, 0.75, 0.95] });
 
               function scanVideos() {
                 scanTimer = null;
@@ -1102,6 +1239,9 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (document.hidden) {
                   if (activeVideo) stopFrameClockMonitor(activeVideo);
                   stopQualityMonitor();
+                  if (reconcileTimer1) { clearTimeout(reconcileTimer1); reconcileTimer1 = null; }
+                  if (reconcileTimer2) { clearTimeout(reconcileTimer2); reconcileTimer2 = null; }
+                  if (reconcileTimer3) { clearTimeout(reconcileTimer3); reconcileTimer3 = null; }
                   setSmoothClasses(false, false);
                 } else {
                   ensureAttached();
@@ -1114,7 +1254,7 @@ public class PermataWebClient extends WebViewClientCompat {
               });
 
               logSync('engine_armed', routeLatencyMs, 0);
-              window.__permataMediaEngineV62 = { ver: ENGINE_VER, ensureAttached: ensureAttached };
+              window.__permataMediaEngineV63 = { ver: ENGINE_VER, ensureAttached: ensureAttached };
             })();
             """;
         view.evaluateJavascript(js.replace("__PWC_VER__", MODULE_VER), null);
