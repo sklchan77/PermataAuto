@@ -1,4 +1,5 @@
 package my.app.permata.ui.view;
+// [PERMATA_VER] VV-v2.1 | 2026-12-13 | Zero-churn surface layout + CarSmartRender touch & surface hooks
 
 import static android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -69,6 +70,7 @@ import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.media.service.MediaSessionCallback;
 import my.app.permata.media.sub.SubGrid;
 import my.app.permata.media.sub.Subtitles;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.activity.MainActivityListener;
 import my.app.permata.ui.activity.MainActivityPrefs;
@@ -85,6 +87,7 @@ import my.app.utils.ui.view.NavBarView;
 public class VideoView extends FrameLayout
 		implements SurfaceHolder.Callback, View.OnLayoutChangeListener, PreferenceStore.Listener,
 		MainActivityListener, BiConsumer<SubGrid.Position, Subtitles.Text> {
+	public static final String MODULE_VER = "VV-v2.1";
 	private final Set<PreferenceStore.Pref<?>> prefChange = new HashSet<>(
 			Arrays.asList(MediaPrefs.VIDEO_SCALE, MediaPrefs.AUDIO_DELAY, MediaPrefs.AUDIO_DELAY_AA,
 					MediaPrefs.SUB_DELAY));
@@ -408,6 +411,10 @@ public class VideoView extends FrameLayout
 	public void onLayoutChange(View v, int left, int top, int right, int bottom, int oldLeft,
 														 int oldTop, int oldRight, int oldBottom) {
 		if (getVisibility() != VISIBLE) return;
+		if ((right - left) == (oldRight - oldLeft) && (bottom - top) == (oldBottom - oldTop)
+				&& (oldRight - oldLeft) > 0 && (oldBottom - oldTop) > 0) {
+			return;
+		}
 		PermataApplication.get().getHandler().post(() -> createSurface.onSuccess(s -> {
 			if (getVisibility() != VISIBLE) return;
 			MainActivityDelegate a = peekActivity();
@@ -437,7 +444,7 @@ public class VideoView extends FrameLayout
 		if (!holder.getSurface().isValid()) return;
 		SurfaceView subSv = getSubtitleSurface();
 		boolean subValid = (subSv != null) && subSv.getHolder().getSurface().isValid();
-		Log.i(sessionTag(peekActivity()) + "[SURFACE] VideoView.surfaceCreated | videoValid=true, subValid=" + subValid);
+		Log.i(sessionTag(peekActivity()) + "[SURFACE][" + MODULE_VER + "] VideoView.surfaceCreated | videoValid=true, subValid=" + subValid);
 		getActivity().onSuccess(
 				a -> a.getMediaSessionCallback().addVideoView(this, a.isCarActivityNotMirror() ? 0 : 1));
 		if (createSurface instanceof Promise<?> p) {
@@ -450,7 +457,8 @@ public class VideoView extends FrameLayout
 	public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
 		SurfaceView videoSv = getVideoSurface();
 		if ((videoSv != null) && (holder != videoSv.getHolder())) return;
-		Log.i(sessionTag(peekActivity()) + "[SURFACE] VideoView.surfaceDestroyed");
+		Log.i(sessionTag(peekActivity()) + "[SURFACE][" + MODULE_VER + "] VideoView.surfaceDestroyed");
+		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "video_surface");
 		createSurface = new Promise<>();
 		getActivity().onSuccess(a -> a.getMediaSessionCallback().removeVideoView(this));
 	}
@@ -470,6 +478,9 @@ public class VideoView extends FrameLayout
 	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public boolean onTouchEvent(@NonNull MotionEvent e) {
+		if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+			CarSmartRenderEngine.get().notifyUserInteraction("video_touch");
+		}
 		MainActivityDelegate a = peekActivity();
 		return (a != null) && a.interceptTouchEvent(e, this::onTouch);
 	}
