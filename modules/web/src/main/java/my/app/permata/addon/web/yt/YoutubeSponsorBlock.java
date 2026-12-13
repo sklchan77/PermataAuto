@@ -1,4 +1,5 @@
 package my.app.permata.addon.web.yt;
+// [PERMATA_VER] YTSB-v2.1 | 2026-12-13 | SponsorBlock native segment fetcher, proxy bridge & cache
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -42,6 +43,7 @@ import my.app.utils.pref.PreferenceStore;
 import my.app.utils.pref.PreferenceStore.Pref;
 
 final class YoutubeSponsorBlock {
+	public static final String MODULE_VER = "YTSB-v2.1";
 	static final String PROXY_PATH = "/__permata_sb";
 	private static final String API_BASE = "https://sponsor.ajay.app/api/skipSegments/";
 	private static final String ACTION_TYPES_JSON = "[\"skip\",\"mute\"]";
@@ -285,9 +287,9 @@ final class YoutubeSponsorBlock {
 			long ttl = "[]".equals(matchedSegments) ? CACHE_TTL_MISS_MS : CACHE_TTL_HIT_MS;
 			putCache(cacheKey, matchedSegments, ttl);
 			if (!"[]".equals(matchedSegments)) {
-				Log.i("[YT][SB] Loaded segments for " + videoId);
+				Log.i("[YT][SB][" + MODULE_VER + "] Loaded segments for " + videoId);
 			} else {
-				Log.d("[YT][SB] Checked " + videoId + " -> 0 matching segments");
+				Log.d("[YT][SB][" + MODULE_VER + "] Checked " + videoId + " -> 0 matching segments");
 			}
 			return matchedSegments;
 		} catch (Exception ex) {
