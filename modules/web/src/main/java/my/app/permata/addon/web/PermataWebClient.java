@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.3 | 2026-12-13 | Fix TikTok MEDIA_NEXT muted/missed handover via multi-threshold observer, timeupdate safety net & post-swipe foreground reconciler
+// [PERMATA_VER] PWC-v6.4 | 2026-12-13 | Preserve background WebBrowser playback across tab/Cockpit/Coolwalk switches without IntersectionObserver pause or mute
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.3";
+    public static final String MODULE_VER = "PWC-v6.4";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -158,8 +158,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               } catch(e) {}
 
-              if (window.__permataMediaEngineV63) {
-                window.__permataMediaEngineV63.ensureAttached();
+              if (window.__permataMediaEngineV64) {
+                window.__permataMediaEngineV64.ensureAttached();
                 return;
               }
 
@@ -318,8 +318,18 @@ public class PermataWebClient extends WebViewClientCompat {
                 try { setNativeMuted(m, true); } finally { m.__permataAllowMute = false; }
               }
 
+              function isViewportCollapsed(rootBounds) {
+                if (document.hidden) return true;
+                var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+                var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+                if (vw < 50 || vh < 50) return true;
+                if (rootBounds && (rootBounds.width < 50 || rootBounds.height < 50)) return true;
+                return false;
+              }
+
               function forceUnmuteVideo(v) {
-                if (!v || v.tagName !== 'VIDEO' || document.hidden || v.__permataUserMuted) return;
+                if (!v || v.tagName !== 'VIDEO' || v.__permataUserMuted) return;
+                if (document.hidden && v !== activeVideo) return;
                 try {
                   if (v.hasAttribute('muted')) v.removeAttribute('muted');
                   if (v.defaultMuted) v.defaultMuted = false;
@@ -522,6 +532,8 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function canTakeOverActiveVideo(candidate) {
+                // Allow already-active video to loop/continue smoothly while WebView is hidden in background
+                if (candidate === activeVideo && isViewportCollapsed(null)) return true;
                 var cand = getVideoVisMetrics(candidate);
                 if (cand.score <= 0) return false;
                 if (!activeVideo || activeVideo === candidate || !activeVideo.isConnected) return true;
@@ -877,10 +889,11 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (!canTakeOverActiveVideo(target)) {
                     // Reject off-screen preloaded / secondary muted videos so they never steal
                     // activeVideo or pause the foreground clip playing on screen.
-                    // Never force-mute an incoming TikTok/Reels video mid-swipe while it is entering the viewport.
+                    // Never force-mute activeVideo or an incoming TikTok/Reels video mid-swipe/hidden.
                     var inSwipeWindow = isAutoUnmuteHost && ((Date.now() - lastSwipeOrScrollMs) < 1200);
                     try {
-                      if (!inSwipeWindow && getVideoVisibilityScore(target) <= 0 && !target.muted) {
+                      if (!inSwipeWindow && target !== activeVideo && !isViewportCollapsed(null)
+                          && getVideoVisibilityScore(target) <= 0 && !target.muted) {
                         muteVideoInternally(target);
                       }
                     } catch(e) {}
@@ -1162,6 +1175,16 @@ public class PermataWebClient extends WebViewClientCompat {
                       syncSiteUnmuteUi(v);
                     }
                   } else if (!entry.isIntersecting) {
+                    // When WebView is hidden during tab/Cockpit/Coolwalk navigation, the viewport
+                    // collapses: NEVER pause activeVideo so audio continues seamlessly in background!
+                    if (isViewportCollapsed(entry.rootBounds)) {
+                      if (activeVideo === v) {
+                        stopFrameClockMonitor(v);
+                        stopQualityMonitor();
+                        notifySmoothState(false);
+                      }
+                      continue;
+                    }
                     try {
                       if (!v.paused) v.pause();
                     } catch(e) {}
@@ -1254,7 +1277,7 @@ public class PermataWebClient extends WebViewClientCompat {
               });
 
               logSync('engine_armed', routeLatencyMs, 0);
-              window.__permataMediaEngineV63 = { ver: ENGINE_VER, ensureAttached: ensureAttached };
+              window.__permataMediaEngineV64 = { ver: ENGINE_VER, ensureAttached: ensureAttached };
             })();
             """;
         view.evaluateJavascript(js.replace("__PWC_VER__", MODULE_VER), null);
