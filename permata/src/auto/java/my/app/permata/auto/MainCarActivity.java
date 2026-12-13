@@ -1,4 +1,5 @@
 package my.app.permata.auto;
+// [PERMATA_VER] MCA-v3.1 | 2026-12-13 | Android Auto CarActivity lifecycle, CarSmartRenderEngine & audio anchor hook
 
 import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -80,6 +81,7 @@ import my.app.utils.ui.menu.OverlayMenu;
  * @author sklchan77
  */
 public class MainCarActivity extends CarActivity implements PermataActivity {
+	public static final String MODULE_VER = "MCA-v3.1";
 	public static MainCarActivity activeInstance;
 
 	static PermataMediaServiceConnection service;
@@ -154,7 +156,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	public void onCreate(Bundle savedInstanceState) {
 		PermataMediaServiceConnection s = service;
 		boolean serviceReused = (s != null) && s.isConnected();
-		Log.i("[CAR][LIFECYCLE] MainCarActivity.onCreate | state="
+		Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] MainCarActivity.onCreate | state="
 				+ (savedInstanceState == null ? "FRESH" : "RESTORED")
 				+ ", serviceReused=" + serviceReused);
 
@@ -213,7 +215,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	public void onResume() {
 		super.onResume();
 		activeInstance = this;
-		Log.i("[CAR][LIFECYCLE] MainCarActivity.onResume");
+		Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] MainCarActivity.onResume");
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
 		renderEngine.onCarResume(this, getDecorViewSafe());
 
@@ -235,7 +237,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	@Override
 	@SuppressWarnings("unchecked")
 	public void onDestroy() {
-		Log.i("[CAR][LIFECYCLE] MainCarActivity.onDestroy");
+		Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] MainCarActivity.onDestroy");
 		renderEngine.detach();
 		super.onDestroy();
 		if (activeInstance == this) activeInstance = null;
