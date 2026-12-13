@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.3 | 2026-12-13 | Remove duplicate documentElement contentVisibility='hidden' so Cockpit 3D map/speedo/G-force canvases wake cleanly
+// [PERMATA_VER] WBF-v5.5 | 2026-12-13 | Continuous background WebBrowser playback across Cockpit/tab/Coolwalk switches + explicit pauseActiveBrowserWebMedia handoff
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -38,6 +38,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import my.app.permata.BuildConfig;
@@ -77,13 +78,15 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.3";
+	public static final String MODULE_VER = "WBF-v5.5";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
 	private boolean fullScreenOnResume;
 	@Nullable
 	private String pendingUrl;
+
+	private static volatile WeakReference<PermataWebView> activeBrowserWebViewRef;
 
 	@Nullable
 	private PermataWebView cockpitWebView;
@@ -184,6 +187,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		browserWv.init(addon, browserClient, browserChrome);
 
 		if (!isYoutube) {
+			activeBrowserWebViewRef = new WeakReference<>(browserWv);
 			// Dual-WebView Layer: create dedicated live Cockpit WebView beside browserWebView
 			PermataWebView cWv = new PermataWebView(ctx, null);
 			ViewGroup parent = (browserWv.getParent() instanceof ViewGroup vg) ? vg : null;
@@ -278,19 +282,40 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 	}
 
+	private void kickCockpitSurfaceRepaint(@NonNull PermataWebView cWv, int expectedGen, boolean nudgeDom) {
+		if (cockpitStateGen != expectedGen || this.cockpitWebView != cWv
+				|| !showingCockpit || isHidden() || !cWv.isAttachedToWindow()) {
+			return;
+		}
+		if (cWv.getVisibility() != View.VISIBLE) cWv.setVisibility(View.VISIBLE);
+		cWv.invalidate();
+		cWv.postInvalidateOnAnimation();
+		if (cWv.getParent() instanceof View parentView) {
+			parentView.invalidate();
+		}
+		if (nudgeDom) {
+			try {
+				cWv.evaluateJavascript(
+						"(function(){try{var r=document.documentElement;if(r){r.style.contentVisibility='';if(document.body)document.body.style.contentVisibility='';r.style.opacity='0.999';void r.offsetHeight;requestAnimationFrame(function(){r.style.opacity='';});}}catch(e){}})();",
+						null);
+			} catch (Exception ignored) {}
+		}
+	}
+
 	private void resumeCockpitWebView(@NonNull PermataWebView cWv) {
 		final int gen = ++cockpitStateGen;
 		if (cWv.getVisibility() != View.VISIBLE) cWv.setVisibility(View.VISIBLE);
 		boolean wasSuspended = cockpitWebViewPaused;
 		cockpitWebViewPaused = false;
-		try {
-			cWv.evaluateJavascript("if(document.documentElement&&document.documentElement.style){document.documentElement.style.contentVisibility='';}", null);
-		} catch (Exception ignored) {}
 		cWv.invalidate();
+		cWv.postInvalidateOnAnimation();
 		cWv.requestLayout();
 		if (wasSuspended) {
 			Log.i("[" + MODULE_VER + "] WebBrowserFragment: Cockpit PermataWebView RESUMED");
 			verifyCockpitResponsive(cWv, gen);
+			// Guarded post-resume surface repaint for Android Auto Coolwalk VirtualDisplay re-attach
+			mainHandler.postDelayed(() -> kickCockpitSurfaceRepaint(cWv, gen, false), 60L);
+			mainHandler.postDelayed(() -> kickCockpitSurfaceRepaint(cWv, gen, true), 220L);
 		}
 	}
 
@@ -343,9 +368,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		CarSmartRenderEngine.get().setCockpitVisible(!isHidden() && isResumed());
 
 		if (bWv != null) {
-			pauseWebMediaAndExitFullScreen(bWv, false);
-			bWv.setWebRendererPriority(false);
-			bWv.onPause();
+			// Preserve playing WebBrowser media (Douyin/TikTok/Reels/HTML5) when navigating to Cockpit;
+			// only exit fullscreen overlay and hide the WebView layer without pausing playback.
+			exitWebFullScreenOnly(bWv, false);
+			boolean webAudioActive = (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB);
+			bWv.setWebRendererPriority(webAudioActive);
 			if (bWv.getVisibility() != View.GONE) bWv.setVisibility(View.GONE);
 		}
 
@@ -431,14 +458,45 @@ public class WebBrowserFragment extends MainActivityFragment
 				.onSuccess(a -> a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED));
 	}
 
-	private void pauseWebMediaAndExitFullScreen(@NonNull PermataWebView v, boolean rememberFullScreen) {
-		v.evaluateJavascript(
-				"(function() { " +
-				"  document.querySelectorAll('video, audio').forEach(function(media) { " +
-				"    if (!media.paused) media.pause(); " +
-				"  }); " +
-				"})();", null);
+	@Keep
+	@Nullable
+	public static PermataWebView getActiveBrowserWebView() {
+		WeakReference<PermataWebView> ref = activeBrowserWebViewRef;
+		PermataWebView wv = (ref != null) ? ref.get() : null;
+		return (wv != null && wv.isAttachedToWindow()) ? wv : null;
+	}
 
+	@Keep
+	public static void pauseActiveBrowserWebMedia(@Nullable String reason) {
+		final PermataWebView wv = getActiveBrowserWebView();
+		if (wv == null) return;
+		Runnable task = () -> {
+			PermataWebView cur = getActiveBrowserWebView();
+			if (cur == null) return;
+			try {
+				cur.evaluateJavascript(
+						"(function() { " +
+						"  var pausedAny = false; " +
+						"  document.querySelectorAll('video, audio').forEach(function(media) { " +
+						"    if (!media.paused) { media.pause(); pausedAny = true; } " +
+						"  }); " +
+						"  return pausedAny; " +
+						"})();",
+						val -> {
+							if ("true".equals(val)) {
+								Log.i("[" + MODULE_VER + "] WebBrowserFragment: Background WebBrowser media paused | reason=" + reason);
+							}
+						});
+			} catch (Exception ignored) {}
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			task.run();
+		} else {
+			wv.post(task);
+		}
+	}
+
+	private void exitWebFullScreenOnly(@NonNull PermataWebView v, boolean rememberFullScreen) {
 		PermataChromeClient chrome = v.getWebChromeClient();
 		if (chrome != null) {
 			if (chrome.isFullScreen()) {
@@ -492,6 +550,10 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		PermataWebView bWv = getBrowserWebView();
 		if (bWv != null) {
+			WeakReference<PermataWebView> curRef = activeBrowserWebViewRef;
+			if (curRef != null && curRef.get() == bWv) {
+				activeBrowserWebViewRef = null;
+			}
 			Log.i("Safely detaching and destroying PermataWebView to prevent render thread freeze.");
 			destroyWebViewSafely(bWv);
 		}
@@ -546,7 +608,8 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		PermataWebView bWv = getBrowserWebView();
 		if (bWv != null && (!showingCockpit || (this instanceof YoutubeFragment))) {
-			pauseWebMediaAndExitFullScreen(bWv, true);
+			// Never pause active HTML5/YouTube media on Coolwalk/Activity onPause; only exit fullscreen overlay.
+			exitWebFullScreenOnly(bWv, true);
 		}
 	}
 
@@ -562,6 +625,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		if (showingCockpit && cockpitWebView != null) {
+			CarSmartRenderEngine.get().setCockpitVisible(true);
+			PermataWebView bWvHidden = getBrowserWebView();
+			if (bWvHidden != null && bWvHidden.getVisibility() != View.GONE) {
+				bWvHidden.setVisibility(View.GONE);
+			}
 			cockpitWebView.setWebRendererPriority(true);
 			resumeCockpitWebView(cockpitWebView);
 			if (cockpitBridge != null) {
@@ -628,15 +696,14 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 			suspendCockpitWebView(true);
 			if (bWv != null) {
-				pauseWebMediaAndExitFullScreen(bWv, !showingCockpit);
-				bWv.setWebRendererPriority(false);
-				bWv.onPause();
+				// Keep playing WebBrowser media alive across tab switches (to YouTube/IPTV/Local/Favorites);
+				// playback only stops when the user intentionally starts another media producer.
+				exitWebFullScreenOnly(bWv, !showingCockpit);
+				boolean webAudioActive = (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB);
+				bWv.setWebRendererPriority(webAudioActive);
 				if (bWv.getVisibility() != View.GONE) {
 					bWv.setVisibility(View.GONE);
 				}
-			}
-			if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) {
-				PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
 			}
 		} else {
 			if (showingCockpit && cWv != null) {
