@@ -1,4 +1,5 @@
 package my.app.permata.auto;
+// [PERMATA_VER] MSFS-v2.0 | 2026-12-13 | Full 60fps FS Mirror: apply 60fps Surface.setFrameRate hint on NavigationTemplate SurfaceContainer
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -34,11 +35,13 @@ import java.util.Locale;
 import my.app.permata.PermataApplication;
 import my.app.permata.R;
 import my.app.permata.media.service.PermataMediaService;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.utils.concurrent.HandlerExecutor;
 import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
+	public static final String MODULE_VER = "MSFS-v2.0";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 4000L;
@@ -303,7 +306,8 @@ public class MirrorServiceFS extends CarAppService {
 		@Override
 		public void onSurfaceAvailable(@NonNull SurfaceContainer localSc) {
 			if (localSc.getSurface() == null) return;
-			Log.i("[MIRROR_FS][SURFACE] onSurfaceAvailable | size=" + localSc.getWidth() + "x" + localSc.getHeight()
+			CarSmartRenderEngine.apply60FpsSurfaceHint(localSc.getSurface());
+			Log.i("[MIRROR_FS][SURFACE][" + MODULE_VER + "] onSurfaceAvailable (60fps) | size=" + localSc.getWidth() + "x" + localSc.getHeight()
 					+ ", dpi=" + localSc.getDpi());
 			MirrorServiceFS.sc = localSc;
 			scrollStartX = localSc.getWidth() / 2f;
