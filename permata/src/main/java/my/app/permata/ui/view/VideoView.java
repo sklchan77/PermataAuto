@@ -1,5 +1,5 @@
 package my.app.permata.ui.view;
-// [PERMATA_VER] VV-v2.1 | 2026-12-13 | Zero-churn surface layout + CarSmartRender touch & surface hooks
+// [PERMATA_VER] VV-v2.2 | 2026-12-13 | Apply 60fps Surface.setFrameRate hint on ExoPlayer/VLC VideoView surface for native 60fps Car playback
 
 import static android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -87,7 +87,7 @@ import my.app.utils.ui.view.NavBarView;
 public class VideoView extends FrameLayout
 		implements SurfaceHolder.Callback, View.OnLayoutChangeListener, PreferenceStore.Listener,
 		MainActivityListener, BiConsumer<SubGrid.Position, Subtitles.Text> {
-	public static final String MODULE_VER = "VV-v2.1";
+	public static final String MODULE_VER = "VV-v2.2";
 	private final Set<PreferenceStore.Pref<?>> prefChange = new HashSet<>(
 			Arrays.asList(MediaPrefs.VIDEO_SCALE, MediaPrefs.AUDIO_DELAY, MediaPrefs.AUDIO_DELAY_AA,
 					MediaPrefs.SUB_DELAY));
@@ -442,6 +442,7 @@ public class VideoView extends FrameLayout
 			return;
 		}
 		if (!holder.getSurface().isValid()) return;
+		CarSmartRenderEngine.apply60FpsSurfaceHint(holder.getSurface());
 		SurfaceView subSv = getSubtitleSurface();
 		boolean subValid = (subSv != null) && subSv.getHolder().getSurface().isValid();
 		Log.i(sessionTag(peekActivity()) + "[SURFACE][" + MODULE_VER + "] VideoView.surfaceCreated | videoValid=true, subValid=" + subValid);
@@ -473,6 +474,10 @@ public class VideoView extends FrameLayout
 
 	@Override
 	public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
+		SurfaceView videoSv = getVideoSurface();
+		if (videoSv != null && holder == videoSv.getHolder() && holder.getSurface().isValid()) {
+			CarSmartRenderEngine.apply60FpsSurfaceHint(holder.getSurface());
+		}
 	}
 
 	@SuppressLint("ClickableViewAccessibility")
