@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.4 | 2026-12-14 | Route steering-wheel Prev/Next to background WebBrowser (Douyin/TikTok/IG/FB Reels) while at Cockpit Homepage via cascading JS + hidden-WebView touch swipe fallback
+// [PERMATA_VER] KEH-v4.5 | 2026-12-14 | Give Douyin 460ms slide-transition verify window before background touch-swipe fallback to eliminate redundant tap-to-pause
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.4";
+    public static final String MODULE_VER = "KEH-v4.5";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -552,6 +552,7 @@ public class KeyEventHandler {
                                     String bgUrl = bgWebView.getUrl();
                                     String bgHost = "unknown";
                                     boolean bgMediaHost = false;
+                                    boolean bgDouyin = false;
                                     boolean bgTikTok = false;
                                     if (bgUrl != null) {
                                         try {
@@ -560,7 +561,8 @@ public class KeyEventHandler {
                                                 if (bgHost.startsWith("www.")) bgHost = bgHost.substring(4);
                                                 String h = bgHost.toLowerCase();
                                                 bgTikTok = h.contains("tiktok");
-                                                bgMediaHost = bgTikTok || h.contains("douyin") || h.contains("iesdouyin")
+                                                bgDouyin = h.contains("douyin") || h.contains("iesdouyin");
+                                                bgMediaHost = bgTikTok || bgDouyin
                                                         || h.contains("instagram") || h.contains("facebook")
                                                         || h.contains("fb.watch") || h.contains("bilibili");
                                             }
@@ -568,7 +570,7 @@ public class KeyEventHandler {
                                     }
                                     Log.i(sTag + "[DECISION][" + MODULE_VER + "] Background WebBrowser Skip | key=" + keyLabel
                                             + ", host=" + bgHost + ", mediaHost=" + bgMediaHost);
-                                    dispatchBackgroundWebSkip(bgWebView, isNext, "[BG-Host: " + bgHost + "] ", bgMediaHost, bgTikTok);
+                                    dispatchBackgroundWebSkip(bgWebView, isNext, "[BG-Host: " + bgHost + "] ", bgMediaHost, bgDouyin, bgTikTok);
                                 }
                             }
                             if (!webHandled) {
@@ -1294,7 +1296,7 @@ public class KeyEventHandler {
     }
 
     private static void dispatchBackgroundWebSkip(final WebView bgWv, final boolean isNext, final String hostTag,
-                                                  final boolean isMediaHost, final boolean isTikTok) {
+                                                  final boolean isMediaHost, final boolean isDouyin, final boolean isTikTok) {
         if (bgWv == null || !bgWv.isAttachedToWindow()) return;
         if ((hostTag != null && hostTag.contains("permata.local")) || isCockpitStandbyUrl(bgWv.getUrl())) return;
 
@@ -1333,8 +1335,10 @@ public class KeyEventHandler {
                 return;
             }
 
-            // Step 2 (+260ms): Verify whether platform button / ArrowKey / Wheel actually advanced the clip.
-            // Only fall back to direct hidden-WebView touch swipe if nothing changed (prevents double-skip!).
+            // Step 2: Verify whether platform button / ArrowKey / Wheel actually advanced the clip.
+            // Douyin's vertical feed slide animation takes ~350-420ms; wait 460ms on Douyin so we never
+            // fire a redundant fallback swipe mid-transition (which Douyin treats as tap-to-pause).
+            long verifyDelayMs = isDouyin ? 460L : 260L;
             bgWv.postDelayed(() -> {
                 if (!bgWv.isAttachedToWindow()) return;
                 String verifyJs = "(function(){" +
@@ -1363,7 +1367,7 @@ public class KeyEventHandler {
                         }, 780);
                     }
                 });
-            }, 260);
+            }, verifyDelayMs);
         });
     }
 
