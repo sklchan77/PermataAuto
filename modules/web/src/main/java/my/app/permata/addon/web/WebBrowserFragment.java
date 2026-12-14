@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.10 | 2026-12-15 | Settle CockpitFullScreen exit and VirtualDisplay layout before loading external URLs and rebuild dead WebView instances cleanly on onRenderProcessGone
+// [PERMATA_VER] WBF-v5.11 | 2026-12-15 | Always keep WebToolBarMediator attached so Quick Launch Douyin never crashes on missing ToolBar mediator; enforce ToolBarView GONE while CockpitFullScreen is active
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.10";
+	public static final String MODULE_VER = "WBF-v5.11";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -1106,6 +1106,12 @@ public class WebBrowserFragment extends MainActivityFragment
 			unregisterListeners(a);
 		} else if (!(this instanceof YoutubeFragment)
 				&& (e == FRAGMENT_CONTENT_CHANGED || e == FRAGMENT_CHANGED)) {
+			if (showingCockpit && a.isCockpitFullScreen()) {
+				ToolBarView tb = a.getToolBar();
+				if (tb != null && tb.getVisibility() != View.GONE) {
+					tb.setVisibility(View.GONE);
+				}
+			}
 			boolean showHome = (a.getActiveFragment() == this) && !showingCockpit && !isHidden() && isAdded();
 			updateUrlBarHomeButton(showHome);
 		}
@@ -1236,10 +1242,6 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	@Override
 	public ToolBarView.Mediator getToolBarMediator() {
-		if (!(this instanceof YoutubeFragment) && showingCockpit
-				&& cockpitBridge != null && cockpitBridge.isEffectiveCockpitFullScreen()) {
-			return ToolBarView.Mediator.Invisible.instance;
-		}
 		return WebToolBarMediator.getInstance();
 	}
 
