@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.6 | 2026-12-13 | Preserve background WebBrowser audio across Coolwalk/tab switches on HIJACK_FOCUS & clear stale web flag on native start
+// [PERMATA_VER] PMS-v6.7 | 2026-12-14 | Clear stale webAudioPipelinePrimed & CROWN_WEB on WebBrowserFragment destroy and verify live web page before skipping Silent Anchor on Car reconnect
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -59,6 +59,7 @@ import androidx.media.MediaBrowserServiceCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
 import androidx.media.session.MediaButtonReceiver;
 
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -87,7 +88,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.6";
+    public static final String MODULE_VER = "PMS-v6.7";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -149,6 +150,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private volatile boolean resumeAnchorOnFocusGain = false;
 	private volatile boolean audioFocusHeldByMirroredApp = false;
 	private volatile boolean serviceHoldsAudioFocus = false;
+	private static volatile WeakReference<PermataMediaService> activeServiceRef;
 	private volatile boolean webAudioPipelinePrimed = false;
 	private volatile boolean isTeardownActive = false;
 	private volatile boolean isForYouBrowseSession = false;
@@ -297,6 +299,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	@Override
 	public void onCreate() {
 		super.onCreate();
+		activeServiceRef = new WeakReference<>(this);
 		PermataApplication app = PermataApplication.get();
 		if (app != null && app.isConnectedToAuto()) {
 			wasCarConnected = true;
@@ -564,6 +567,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 	@Override
 	public void onDestroy() {
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		if (ref != null && ref.get() == this) {
+			activeServiceRef = null;
+		}
+		webAudioPipelinePrimed = false;
 		Log.i(sessionTag() + "[LIFECYCLE] PermataMediaService.onDestroy | " + connectionSnapshot());
 		isForYouBrowseSession = false;
 		clearTeardownTimers();
@@ -733,6 +741,30 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	void clearWebAudioPipelinePrimedForNativePlayback() {
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
 		webAudioPipelinePrimed = false;
+	}
+
+	/**
+	 * Called by WebBrowserFragment.onDestroyView() when the active browserWebView is torn down
+	 * (e.g., Android Auto disconnect), preventing stale WEB_PLAYBACK_ACTIVE from blocking the
+	 * Silent Anchor on the next cold Car reconnect.
+	 */
+	public static void clearWebMediaStateOnDestroy() {
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if (svc != null) {
+			svc.lifecycleHandler.removeCallbacks(svc.delayedWebAnchorRunnable);
+			svc.webAudioPipelinePrimed = false;
+		}
+	}
+
+	private static boolean hasLiveBrowserWebPage() {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			Object res = cls.getMethod("hasLiveBrowserWebPage").invoke(null);
+			return Boolean.TRUE.equals(res);
+		} catch (Throwable ignored) {
+			return false;
+		}
 	}
 
 	void pauseSilentAudioAnchorForNativePlayback() {
@@ -954,11 +986,20 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 
 		// Protect active WebBrowser playback (Douyin/TikTok/Reels) from MainCarActivity.onResume HIJACK_FOCUS
-		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout!
+		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout — ONLY if a real
+		// web page is still alive (never let stale state after Car disconnect block cold-boot anchor!).
 		if (!mirroring && (webAudioPipelinePrimed || PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB)) {
-			Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Silent Anchor Skipped | reason=WEB_PLAYBACK_ACTIVE");
-			ensureWebAnchorSessionPlaying();
-			return;
+			if (hasLiveBrowserWebPage()) {
+				Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Silent Anchor Skipped | reason=WEB_PLAYBACK_ACTIVE");
+				ensureWebAnchorSessionPlaying();
+				return;
+			}
+			Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Clearing Stale Web Playback State | reason=NO_LIVE_WEB_PAGE");
+			lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+			webAudioPipelinePrimed = false;
+			if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) {
+				PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
+			}
 		}
 
 		// Protect a paused native/YouTube engine when returning to Car UI (not WebBrowser)
