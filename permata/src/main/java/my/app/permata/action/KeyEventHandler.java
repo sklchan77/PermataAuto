@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.5 | 2026-12-14 | Give Douyin 460ms slide-transition verify window before background touch-swipe fallback to eliminate redundant tap-to-pause
+// [PERMATA_VER] KEH-v4.6 | 2026-12-14 | Support Douyin NEED_WHEEL_RETRY verify pass + bgSkipSeq overlap guard and stamp __permataUserPausedMs on explicit transport pause
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.5";
+    public static final String MODULE_VER = "KEH-v4.6";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -67,6 +67,7 @@ public class KeyEventHandler {
     private static final android.os.Handler mainThreadHandler = new android.os.Handler(Looper.getMainLooper());
     
     private static final AtomicBoolean isHardwareSwiping = new AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicInteger bgSkipSeq = new java.util.concurrent.atomic.AtomicInteger(0);
     
     // GROUP 1: The Bullies. These apps ignore BT keys and steal the media session.
     private static final Set<String> STUBBORN_SCROLLERS = new HashSet<>(Arrays.asList(
@@ -781,8 +782,10 @@ public class KeyEventHandler {
                     "if (!primary) primary = vids.find(v => !v.paused) || vids[0];" +
                     "const mode = '" + mode + "';" +
                     "if (mode === 'PAUSE' || (mode === 'TOGGLE' && !primary.paused)) {" +
+                    "  window.__permataUserPausedMs = Date.now();" +
                     "  primary.pause(); return 'PAUSED';" +
                     "} else {" +
+                    "  window.__permataUserPausedMs = 0;" +
                     "  primary.muted = false;" +
                     "  const p = primary.play(); if (p && p.catch) p.catch(function(){});" +
                     "  return 'PLAYING';" +
@@ -1314,6 +1317,7 @@ public class KeyEventHandler {
             return;
         }
 
+        final int seq = bgSkipSeq.incrementAndGet();
         final String skipJs = "(function(){" +
                 "var eng = window.__permataMediaEngineV65;" +
                 "if (eng && typeof eng.skipBackground === 'function') return eng.skipBackground(" + isNext + ");" +
@@ -1321,10 +1325,10 @@ public class KeyEventHandler {
                 "})();";
 
         bgWv.evaluateJavascript(skipJs, result -> {
+            if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
             String res = (result != null) ? result.replace("\"", "") : "";
             Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Step-1 -> " + res);
 
-            if (!bgWv.isAttachedToWindow()) return;
             if ("NO_ENGINE".equals(res) || res.startsWith("ERR:")) {
                 if (isMediaHost) {
                     executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Fallback Swipe");
@@ -1339,36 +1343,47 @@ public class KeyEventHandler {
             // Douyin's vertical feed slide animation takes ~350-420ms; wait 460ms on Douyin so we never
             // fire a redundant fallback swipe mid-transition (which Douyin treats as tap-to-pause).
             long verifyDelayMs = isDouyin ? 460L : 260L;
-            bgWv.postDelayed(() -> {
-                if (!bgWv.isAttachedToWindow()) return;
-                String verifyJs = "(function(){" +
-                        "var eng = window.__permataMediaEngineV65;" +
-                        "if (eng && typeof eng.verifyBgSkip === 'function') return eng.verifyBgSkip(" + isNext + ");" +
-                        "return 'NEED_TOUCH_SWIPE';" +
-                        "})();";
-                bgWv.evaluateJavascript(verifyJs, vRes -> {
-                    String vr = (vRes != null) ? vRes.replace("\"", "") : "";
-                    Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Verify -> " + vr);
-                    if ("NEED_TOUCH_SWIPE".equals(vr) && isMediaHost && bgWv.isAttachedToWindow()) {
-                        executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Hidden-WebView Swipe");
-                        bgWv.postDelayed(() -> {
-                            if (bgWv.isAttachedToWindow()) {
-                                bgWv.evaluateJavascript(
-                                        "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
-                                        null);
-                            }
-                        }, 340);
-                        bgWv.postDelayed(() -> {
-                            if (bgWv.isAttachedToWindow()) {
-                                bgWv.evaluateJavascript(
-                                        "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
-                                        null);
-                            }
-                        }, 780);
-                    }
-                });
-            }, verifyDelayMs);
+            scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, verifyDelayMs, true);
         });
+    }
+
+    private static void scheduleBackgroundSkipVerify(final WebView bgWv, final int seq, final boolean isNext,
+                                                     final String hostTag, final boolean isMediaHost,
+                                                     final long delayMs, final boolean allowWheelRetry) {
+        bgWv.postDelayed(() -> {
+            if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
+            String verifyJs = "(function(){" +
+                    "var eng = window.__permataMediaEngineV65;" +
+                    "if (eng && typeof eng.verifyBgSkip === 'function') return eng.verifyBgSkip(" + isNext + ");" +
+                    "return 'NEED_TOUCH_SWIPE';" +
+                    "})();";
+            bgWv.evaluateJavascript(verifyJs, vRes -> {
+                if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
+                String vr = (vRes != null) ? vRes.replace("\"", "") : "";
+                Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Verify -> " + vr);
+                if ("NEED_WHEEL_RETRY".equals(vr) && allowWheelRetry) {
+                    scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, 460L, false);
+                    return;
+                }
+                if ("NEED_TOUCH_SWIPE".equals(vr) && isMediaHost && bgWv.isAttachedToWindow()) {
+                    executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Hidden-WebView Swipe");
+                    bgWv.postDelayed(() -> {
+                        if (bgWv.isAttachedToWindow() && seq == bgSkipSeq.get()) {
+                            bgWv.evaluateJavascript(
+                                    "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
+                                    null);
+                        }
+                    }, 340);
+                    bgWv.postDelayed(() -> {
+                        if (bgWv.isAttachedToWindow() && seq == bgSkipSeq.get()) {
+                            bgWv.evaluateJavascript(
+                                    "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
+                                    null);
+                        }
+                    }, 780);
+                }
+            });
+        }, delayMs);
     }
 
     /**
