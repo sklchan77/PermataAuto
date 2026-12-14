@@ -1,5 +1,5 @@
 package my.app.permata.addon.web.yt;
-// [PERMATA_VER] YTF-v3.3 | 2026-12-13 | Preserve active YouTube playback across tab switches and Coolwalk onPause; pause only when idle or another media starts
+// [PERMATA_VER] YTF-v3.4 | 2026-12-14 | Override getUrl() via getWebView() so Smart Resume, onSaveInstanceState, and onPlayableChanged read live YoutubeWebView URL
 
 import android.os.Bundle;
 import android.os.Handler;
@@ -49,7 +49,7 @@ import my.app.utils.ui.view.ToolBarView;
 @Keep
 @SuppressWarnings("unused")
 public class YoutubeFragment extends WebBrowserFragment implements PermataServiceUiBinder.Listener {
-	public static final String MODULE_VER = "YTF-v3.3";
+	public static final String MODULE_VER = "YTF-v3.4";
 	private static final String DEFAULT_URL = "https://m.youtube.com";
 	private static final String PROFILE_URL = "https://m.youtube.com/feed/you";
 	private static final Set<String> DEFAULT_URLS = new HashSet<>(Arrays.asList(DEFAULT_URL, DEFAULT_URL + '/'));
@@ -458,6 +458,13 @@ public class YoutubeFragment extends WebBrowserFragment implements PermataServic
 	public void loadUrl(String url) {
 		PermataWebView v = getWebView();
 		if (v != null) v.loadUrl(url);
+	}
+
+	@Nullable
+	@Override
+	public String getUrl() {
+		YoutubeWebView v = getWebView();
+		return (v == null) ? null : v.getUrl();
 	}
 
 	@Override
