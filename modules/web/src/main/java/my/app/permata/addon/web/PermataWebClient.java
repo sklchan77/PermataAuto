@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.5 | 2026-12-13 | Eliminate TikTok 60fps-on-30Hz & background audio hiccups/snapping by removing drop_glitch/stall_glitch forced seeks and guarding hidden viewport
+// [PERMATA_VER] PWC-v6.6 | 2026-12-14 | Background Cockpit steering-wheel Prev/Next engine (skipBackground + verifyBgSkip + adoptAfterBgSkip) & live URL sync for smart shortcut resume
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.5";
+    public static final String MODULE_VER = "PWC-v6.6";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -98,8 +98,12 @@ public class PermataWebClient extends WebViewClientCompat {
             mainHandler.removeCallbacks(refreshFallbackRunnable);
             refreshFallbackRunnable = null;
         }
-        if (view instanceof PermataWebView pv && pv.getStandbyBridge() != null) {
-            pv.getStandbyBridge().onUrlUpdated(url);
+        if (view instanceof PermataWebView pv) {
+            if (pv.getStandbyBridge() != null) {
+                pv.getStandbyBridge().onUrlUpdated(url);
+            } else {
+                WebBrowserFragment.onBrowserWebViewUrlChanged(pv, url);
+            }
         }
         if (loading != null) {
             loading.accept(true);
@@ -203,6 +207,15 @@ public class PermataWebClient extends WebViewClientCompat {
               var reconcileTimer2 = null;
               var reconcileTimer3 = null;
               var lastSwipeOrScrollMs = 0;
+              var lastBgSkipMs = 0;
+              var bgSkipBeforeVideo = null;
+              var bgSkipBeforeSrc = '';
+              var bgSkipBeforeHref = '';
+              var bgSkipBeforeScroll = 0;
+              var bgSkipScrollEl = null;
+              function isBgSkipWindow() {
+                return isAutoUnmuteHost && (Date.now() - lastBgSkipMs) < 5500;
+              }
               var lastTimeUpdateCheckMs = 0;
               var downX = 0;
               var downY = 0;
@@ -348,7 +361,7 @@ public class PermataWebClient extends WebViewClientCompat {
                       get: function() { return nativeMutedDesc.get.call(this); },
                       set: function(val) {
                         var wantMute = !!val;
-                        if (wantMute && !this.__permataAllowMute && this.tagName === 'VIDEO' && !document.hidden && !this.__permataUserMuted) {
+                        if (wantMute && !this.__permataAllowMute && this.tagName === 'VIDEO' && (!document.hidden || isBgSkipWindow()) && !this.__permataUserMuted) {
                           var isFg = (this === activeVideo) || (getVideoVisibilityScore(this) > 0);
                           if (isFg) {
                             if ((Date.now() - lastMuteBtnTapMs) < 700) {
@@ -374,7 +387,7 @@ public class PermataWebClient extends WebViewClientCompat {
                       get: function() { return nativeVolumeDesc.get.call(this); },
                       set: function(val) {
                         var num = Number(val);
-                        if (isFinite(num) && num < 0.05 && !this.__permataAllowMute && this.tagName === 'VIDEO' && !document.hidden && !this.__permataUserMuted) {
+                        if (isFinite(num) && num < 0.05 && !this.__permataAllowMute && this.tagName === 'VIDEO' && (!document.hidden || isBgSkipWindow()) && !this.__permataUserMuted) {
                           var isFg = (this === activeVideo) || (getVideoVisibilityScore(this) > 0);
                           if (isFg && (Date.now() - lastMuteBtnTapMs) >= 700) {
                             nativeVolumeDesc.set.call(this, 1.0);
@@ -403,7 +416,7 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function syncSiteUnmuteUi(v) {
                 if (!(isTikTokHost || isInstagramHost || isFacebookHost)) return;
-                if (!v || v.tagName !== 'VIDEO' || document.hidden || v.__permataUserMuted) return;
+                if (!v || v.tagName !== 'VIDEO' || (document.hidden && !isBgSkipWindow()) || v.__permataUserMuted) return;
                 if (getVideoVisibilityScore(v) <= 0) return;
                 var now = Date.now();
                 if ((now - lastSiteUnmuteClickMs) < 1200) return;
@@ -1288,8 +1301,198 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               });
 
+              function findBgScrollContainer(refEl) {
+                try {
+                  var cur = refEl ? refEl.parentElement : null;
+                  while (cur && cur !== document.body && cur !== document.documentElement) {
+                    var cs = window.getComputedStyle(cur);
+                    var ov = cs ? (cs.overflowY || cs.overflow || '') : '';
+                    if ((ov.indexOf('auto') !== -1 || ov.indexOf('scroll') !== -1 || ov.indexOf('overlay') !== -1)
+                        && cur.scrollHeight > cur.clientHeight + 80) {
+                      return cur;
+                    }
+                    cur = cur.parentElement;
+                  }
+                } catch(e) {}
+                return document.scrollingElement || document.documentElement || document.body;
+              }
+
+              function findPlatformSkipButton(isNext) {
+                var sels = [];
+                if (isDouyinHost) {
+                  sels = isNext
+                    ? ['.xgplayer-playswitch-next', '[data-e2e="video-switch-next-arrow"]', 'button[aria-label*="下一个"]', '[class*="playswitch-next"]']
+                    : ['.xgplayer-playswitch-prev', '[data-e2e="video-switch-prev-arrow"]', 'button[aria-label*="上一个"]', '[class*="playswitch-prev"]'];
+                } else if (isTikTokHost) {
+                  sels = isNext
+                    ? ['button[data-e2e="arrow-right"]', 'button[data-e2e="browse-next"]', 'button[aria-label*="Go to next video" i]', 'button[aria-label*="Next video" i]']
+                    : ['button[data-e2e="arrow-left"]', 'button[data-e2e="browse-prev"]', 'button[aria-label*="Go to previous video" i]', 'button[aria-label*="Previous video" i]'];
+                } else if (isFacebookHost) {
+                  sels = isNext
+                    ? ['[aria-label="Next Card" i]', '[aria-label*="Next reel" i]', '[aria-label*="Next video" i]', '[aria-label="Next" i]']
+                    : ['[aria-label="Previous Card" i]', '[aria-label*="Previous reel" i]', '[aria-label*="Previous video" i]', '[aria-label="Previous" i]'];
+                } else if (isInstagramHost) {
+                  sels = isNext
+                    ? ['button[aria-label*="Next reel" i]', 'button[aria-label*="Next video" i]']
+                    : ['button[aria-label*="Previous reel" i]', 'button[aria-label*="Previous video" i]'];
+                }
+                for (var i = 0; i < sels.length; i++) {
+                  try {
+                    var list = document.querySelectorAll(sels[i]);
+                    for (var j = 0; j < list.length; j++) {
+                      var el = list[j];
+                      if (!el || !el.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+                      var r = el.getBoundingClientRect();
+                      if (r.width >= 6 && r.height >= 6) return el;
+                    }
+                  } catch(e) {}
+                }
+                return null;
+              }
+
+              function adoptAfterBgSkip() {
+                try {
+                  var vids = Array.prototype.slice.call(document.querySelectorAll('video'));
+                  if (!vids.length) return 'NO_VIDEO';
+                  var best = null;
+                  var bestScore = -1;
+                  for (var i = 0; i < vids.length; i++) {
+                    var v = vids[i];
+                    var sc = getVideoVisibilityScore(v);
+                    var bonus = (v !== bgSkipBeforeVideo) ? 0.35 : 0;
+                    var playingBonus = !v.paused ? 0.25 : 0;
+                    var total = sc + bonus + playingBonus;
+                    if (sc > 0 && total > bestScore) {
+                      bestScore = total;
+                      best = v;
+                    }
+                  }
+                  if (!best) {
+                    for (var k = 0; k < vids.length; k++) {
+                      if (!vids[k].paused) { best = vids[k]; break; }
+                    }
+                  }
+                  if (!best) best = vids[0];
+                  if (!best) return 'NO_BEST';
+                  if (bgSkipBeforeVideo && bgSkipBeforeVideo !== best && !bgSkipBeforeVideo.paused) {
+                    try { bgSkipBeforeVideo.pause(); } catch(e) {}
+                  }
+                  if (!best.__permataUserMuted) {
+                    forceUnmuteVideo(best);
+                    syncSiteUnmuteUi(best);
+                  }
+                  if (best.paused) {
+                    try {
+                      var pr = best.play();
+                      if (pr && pr.catch) pr.catch(function(){});
+                    } catch(e) {}
+                  }
+                  activateMedia(best, true);
+                  return 'ADOPTED';
+                } catch(e) {
+                  return 'ERR:' + e.message;
+                }
+              }
+
+              function skipBackground(isNext) {
+                try {
+                  lastBgSkipMs = Date.now();
+                  lastSwipeOrScrollMs = lastBgSkipMs;
+                  bgSkipBeforeVideo = activeVideo || null;
+                  if (!bgSkipBeforeVideo) {
+                    var allV = document.querySelectorAll('video');
+                    for (var i = 0; i < allV.length; i++) {
+                      if (!allV[i].paused) { bgSkipBeforeVideo = allV[i]; break; }
+                    }
+                    if (!bgSkipBeforeVideo && allV.length) bgSkipBeforeVideo = allV[0];
+                  }
+                  bgSkipBeforeSrc = bgSkipBeforeVideo ? (bgSkipBeforeVideo.currentSrc || bgSkipBeforeVideo.src || '') : '';
+                  bgSkipBeforeHref = location.href || '';
+                  bgSkipScrollEl = findBgScrollContainer(bgSkipBeforeVideo);
+                  bgSkipBeforeScroll = bgSkipScrollEl ? (bgSkipScrollEl.scrollTop || window.scrollY || 0) : (window.scrollY || 0);
+
+                  // Strategy 1: Native platform Next/Prev button (exact 1-clip step, zero double-skip)
+                  var btn = findPlatformSkipButton(!!isNext);
+                  if (btn) {
+                    try { btn.click(); } catch(e) {}
+                    setTimeout(adoptAfterBgSkip, 260);
+                    setTimeout(adoptAfterBgSkip, 720);
+                    return 'BTN';
+                  }
+
+                  // Strategy 2: Platform keyboard shortcut (ArrowDown / ArrowUp) + WheelEvent
+                  var keyName = isNext ? 'ArrowDown' : 'ArrowUp';
+                  var keyCode = isNext ? 40 : 38;
+                  var target = (bgSkipBeforeVideo && bgSkipBeforeVideo.parentElement) || document.activeElement || document.body || document.documentElement;
+                  try {
+                    var kd = new KeyboardEvent('keydown', { key: keyName, code: keyName, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true });
+                    var ku = new KeyboardEvent('keyup', { key: keyName, code: keyName, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true });
+                    target.dispatchEvent(kd);
+                    document.dispatchEvent(kd);
+                    window.dispatchEvent(kd);
+                    target.dispatchEvent(ku);
+                    document.dispatchEvent(ku);
+                  } catch(e) {}
+                  try {
+                    var wh = new WheelEvent('wheel', { deltaY: isNext ? 420 : -420, deltaMode: 0, bubbles: true, cancelable: true });
+                    (bgSkipScrollEl || target).dispatchEvent(wh);
+                  } catch(e) {}
+                  return 'KEY_WHEEL';
+                } catch(e) {
+                  return 'ERR:' + e.message;
+                }
+              }
+
+              function verifyBgSkip(isNext) {
+                try {
+                  var curScroll = bgSkipScrollEl ? (bgSkipScrollEl.scrollTop || window.scrollY || 0) : (window.scrollY || 0);
+                  var scrollMoved = Math.abs(curScroll - bgSkipBeforeScroll) > 60;
+                  var hrefChanged = (location.href || '') !== bgSkipBeforeHref;
+
+                  var curVid = null;
+                  var vids = document.querySelectorAll('video');
+                  for (var i = 0; i < vids.length; i++) {
+                    if (!vids[i].paused && getVideoVisibilityScore(vids[i]) > 0.25) { curVid = vids[i]; break; }
+                  }
+                  if (!curVid) {
+                    var bestSc = -1;
+                    for (var j = 0; j < vids.length; j++) {
+                      var sc = getVideoVisibilityScore(vids[j]);
+                      if (sc > bestSc) { bestSc = sc; curVid = vids[j]; }
+                    }
+                  }
+                  var curSrc = curVid ? (curVid.currentSrc || curVid.src || '') : '';
+                  var videoChanged = (curVid && curVid !== bgSkipBeforeVideo) || (curSrc && curSrc !== bgSkipBeforeSrc);
+
+                  if (scrollMoved || hrefChanged || videoChanged) {
+                    adoptAfterBgSkip();
+                    setTimeout(adoptAfterBgSkip, 420);
+                    return 'CHANGED';
+                  }
+
+                  // Fallback step inside JS before requesting Android MotionEvent swipe: scroll container 1 viewport
+                  try {
+                    var step = Math.max(360, (bgSkipScrollEl && bgSkipScrollEl.clientHeight) || window.innerHeight || 720);
+                    if (bgSkipScrollEl && bgSkipScrollEl.scrollHeight > bgSkipScrollEl.clientHeight + 80) {
+                      bgSkipScrollEl.scrollBy({ top: isNext ? step : -step, behavior: 'smooth' });
+                    } else {
+                      window.scrollBy({ top: isNext ? step : -step, behavior: 'smooth' });
+                    }
+                  } catch(e) {}
+                  return 'NEED_TOUCH_SWIPE';
+                } catch(e) {
+                  return 'NEED_TOUCH_SWIPE';
+                }
+              }
+
               logSync('engine_armed', routeLatencyMs, 0);
-              window.__permataMediaEngineV65 = { ver: ENGINE_VER, ensureAttached: ensureAttached };
+              window.__permataMediaEngineV65 = {
+                ver: ENGINE_VER,
+                ensureAttached: ensureAttached,
+                skipBackground: skipBackground,
+                verifyBgSkip: verifyBgSkip,
+                adoptAfterBgSkip: adoptAfterBgSkip
+              };
             })();
             """;
         view.evaluateJavascript(js.replace("__PWC_VER__", MODULE_VER), null);
@@ -1307,7 +1510,11 @@ public class PermataWebClient extends WebViewClientCompat {
     @Override
     public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
         super.doUpdateVisitedHistory(view, url, isReload);
-        ((PermataWebView) view).urlChanged(url);
+        PermataWebView pv = (PermataWebView) view;
+        pv.urlChanged(url);
+        if (pv.getStandbyBridge() == null) {
+            WebBrowserFragment.onBrowserWebViewUrlChanged(pv, url);
+        }
         injectWebMediaSyncAndSmoothness(view, url);
     }
 
