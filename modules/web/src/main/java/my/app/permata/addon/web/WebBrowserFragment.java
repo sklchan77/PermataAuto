@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.7 | 2026-12-14 | Signal hidden browserWebView layer to PWC (eliminates background audio snap), clear stale CROWN_WEB/media state on destroy, and deduplicate cold-boot CockpitFullScreen toggle
+// [PERMATA_VER] WBF-v5.8 | 2026-12-14 | Fix YoutubeFragment getUrl/onBackPressed/unregisterListeners view-ID mismatch, preserve live/paused YouTube page on Cockpit root shortcut, and mark single-producer web pause
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -78,7 +78,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.7";
+	public static final String MODULE_VER = "WBF-v5.8";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -552,7 +552,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			return;
 		}
 
-		// 1. YouTube shortcut -> resume live YoutubeFragment without wiping active video
+		// 1. YouTube shortcut -> resume live YoutubeFragment without wiping active/paused video
 		if (!(this instanceof YoutubeFragment) && isYoutubeUri(targetUri)
 				&& AddonManager.get().hasAddon(my.app.permata.R.id.youtube_fragment)) {
 			final boolean rootShortcut = isYoutubeRootShortcut(targetUri);
@@ -560,11 +560,18 @@ public class WebBrowserFragment extends MainActivityFragment
 				ActivityFragment shown = a.showFragment(my.app.permata.R.id.youtube_fragment);
 				if (shown instanceof YoutubeFragment f) {
 					String existingYtUrl = f.getUrl();
+					if (rootShortcut) {
+						// Never overwrite YoutubeFragment on a root YouTube shortcut (m.youtube.com):
+						// preserves active/paused video when warm and lastVideo reopen on cold start.
+						Log.i("[" + MODULE_VER + "] WebBrowserFragment: Smart Resume YouTube | preserving live page="
+								+ (existingYtUrl != null ? existingYtUrl : "initializing"));
+						return;
+					}
 					boolean alreadyLoaded = f.getWebView() != null
 							&& existingYtUrl != null
 							&& existingYtUrl.startsWith("http")
 							&& isYoutubeUri(Uri.parse(existingYtUrl));
-					if (alreadyLoaded && (rootShortcut || existingYtUrl.equalsIgnoreCase(trimmed))) {
+					if (alreadyLoaded && existingYtUrl.equalsIgnoreCase(trimmed)) {
 						Log.i("[" + MODULE_VER + "] WebBrowserFragment: Smart Resume YouTube | preserving live page=" + existingYtUrl);
 						return;
 					}
@@ -636,6 +643,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			try {
 				cur.evaluateJavascript(
 						"(function() { " +
+						"  window.__permataUserPausedMs = Date.now(); " +
 						"  var pausedAny = false; " +
 						"  document.querySelectorAll('video, audio').forEach(function(media) { " +
 						"    if (!media.paused) { media.pause(); pausedAny = true; } " +
@@ -939,7 +947,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			removeUrlBarHomeButton(watchedToolBar);
 			watchedToolBar = null;
 		}
-		PermataWebView bWv = getBrowserWebView();
+		PermataWebView bWv = (this instanceof YoutubeFragment) ? getWebView() : getBrowserWebView();
 		PermataWebView cWv = this.cockpitWebView;
 		WebBrowserAddon addon = getAddon();
 		a.removeBroadcastListener(this);
@@ -1008,7 +1016,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (!(this instanceof YoutubeFragment) && showingCockpit) {
 			return StandbyBridge.STANDBY_URL;
 		}
-		WebView v = getBrowserWebView();
+		WebView v = (this instanceof YoutubeFragment) ? getWebView() : getBrowserWebView();
 		return (v == null) ? null : v.getUrl();
 	}
 
@@ -1066,7 +1074,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			return false;
 		}
 
-		PermataWebView v = getBrowserWebView();
+		PermataWebView v = getWebView();
 		if (v == null) return false;
 		PermataChromeClient chrome = v.getWebChromeClient();
 
