@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.10 | 2026-12-15 | Split injected JS engine across 3 StringBuilder chunks to stay under javac 65535-byte CONSTANT_Utf8 limit (preserves all PWC-v6.9 Coolwalk surface unfreeze + Douyin skip fixes)
+// [PERMATA_VER] PWC-v6.11 | 2026-12-15 | Override onRenderProcessGone to rebuild dead PermataWebView in-place instead of terminating host app process
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.10";
+    public static final String MODULE_VER = "PWC-v6.11";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -1875,5 +1875,17 @@ public class PermataWebClient extends WebViewClientCompat {
             finishRefreshSpinner();
         }
         super.onReceivedError(view, request, error);
+    }
+
+    @Override
+    public boolean onRenderProcessGone(@NonNull WebView view,
+                                       @NonNull android.webkit.RenderProcessGoneDetail detail) {
+        finishPageLoadPromise();
+        finishRefreshSpinner();
+        if (view instanceof PermataWebView pv) {
+            WebBrowserFragment.handleRenderProcessGone(pv, detail.didCrash());
+            return true;
+        }
+        return super.onRenderProcessGone(view, detail);
     }
 }
