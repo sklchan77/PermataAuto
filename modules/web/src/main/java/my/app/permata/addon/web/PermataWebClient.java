@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.7 | 2026-12-14 | Guard hidden INVISIBLE layer with setLayerHidden (stops background av_catastrophic_flush & elastic rate warps) + detect Douyin clip transitions to eliminate false pause on background skip
+// [PERMATA_VER] PWC-v6.8 | 2026-12-14 | Single bubbling ArrowKey + deferred wheel retry on Douyin background skip, normalized adoptAfterBgSkip scoring targeting feed-active-video, and transition pause recovery
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.7";
+    public static final String MODULE_VER = "PWC-v6.8";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -217,9 +217,37 @@ public class PermataWebClient extends WebViewClientCompat {
               var bgSkipBeforeHref = '';
               var bgSkipBeforeScroll = 0;
               var bgSkipBeforePaused = true;
+              var bgSkipBeforeDuration = 0;
+              var bgSkipBeforeContainer = null;
               var bgSkipScrollEl = null;
+              var bgSkipWheelRetried = false;
+              var bgSkipPauseResumes = 0;
+              var bgSkipPauseResumeTimer = null;
               function isBgSkipWindow() {
                 return isAutoUnmuteHost && (Date.now() - lastBgSkipMs) < 5500;
+              }
+              function isUserPausedRecently() {
+                return !!(window.__permataUserPausedMs && (Date.now() - window.__permataUserPausedMs) < 15000);
+              }
+              function getDouyinActiveContainer() {
+                if (!isDouyinHost) return null;
+                try {
+                  var containers = document.querySelectorAll('[data-e2e="feed-active-video"]');
+                  if (!containers || !containers.length) return null;
+                  var best = null;
+                  var bestScore = -1;
+                  for (var i = 0; i < containers.length; i++) {
+                    var c = containers[i];
+                    if (!c || !c.isConnected) continue;
+                    var v = c.querySelector('video');
+                    var m = v ? getVideoVisMetrics(v) : null;
+                    var sc = (m && m.ratio > 0) ? m.ratio : 0;
+                    var playB = (v && !v.paused) ? 0.5 : 0;
+                    var tot = sc + playB;
+                    if (tot > bestScore) { bestScore = tot; best = c; }
+                  }
+                  return best || containers[0];
+                } catch(e) { return null; }
               }
               var lastTimeUpdateCheckMs = 0;
               var downX = 0;
@@ -614,12 +642,20 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (keepMedia && keepMedia.tagName === 'VIDEO' && getVideoVisibilityScore(keepMedia) <= 0) {
                   return;
                 }
+                var inBgSkip = isBgSkipWindow();
+                var dyActiveContainer = inBgSkip ? getDouyinActiveContainer() : null;
+                var dyActiveVid = dyActiveContainer ? dyActiveContainer.querySelector('video') : null;
                 var all = document.querySelectorAll('video, audio');
                 for (var i = 0; i < all.length; i++) {
                   var m = all[i];
                   if (m !== keepMedia) {
                     try {
                       if (m.tagName === 'VIDEO') {
+                        // During background skip transition, never pause an incoming active slide video
+                        if (inBgSkip && ((dyActiveVid && m === dyActiveVid)
+                            || (keepMedia === bgSkipBeforeVideo && m !== bgSkipBeforeVideo && !m.paused))) {
+                          continue;
+                        }
                         // Only pause off-screen or audible competing videos; never break muted in-viewport layers
                         if (getVideoVisibilityScore(m) <= 0 || !m.muted) {
                           if (!m.paused) m.pause();
@@ -939,6 +975,7 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
                   if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
+                  if (bgSkipPauseResumeTimer) { clearTimeout(bgSkipPauseResumeTimer); bgSkipPauseResumeTimer = null; }
                   var wasMuted = !!target.muted;
                   var wasPreAdvanced = (target.currentTime || 0) > 0.06;
                   var switched = (activeVideo !== target);
@@ -1052,10 +1089,28 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
                 if (target !== activeVideo) return;
 
-                // Cold-load first-clip protection: if Douyin or a focus hiccup auto-pauses the visible
-                // first clip within 12s of page load without any user tap, resume it cleanly once.
                 var now = Date.now();
                 var userTappedRecently = (now - lastUserTapMs) < 1200;
+
+                // Background skip transition guard: Douyin's xgplayer pauses outgoing or newly mounted
+                // hidden-layer clips ~1s after slide swap. Adopt/resume the active clip cleanly unless
+                // the user or another media producer explicitly paused playback.
+                if (target.tagName === 'VIDEO' && isPageHidden() && isBgSkipWindow()
+                    && !isUserPausedRecently() && !target.ended && bgSkipPauseResumes < 3) {
+                  if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
+                  if (bgSkipPauseResumeTimer) clearTimeout(bgSkipPauseResumeTimer);
+                  bgSkipPauseResumeTimer = setTimeout(function() {
+                    bgSkipPauseResumeTimer = null;
+                    if (!isPageHidden() || !isBgSkipWindow() || isUserPausedRecently()) return;
+                    bgSkipPauseResumes++;
+                    logSync('bg_skip_pause_recover', Math.round((target.currentTime || 0) * 1000), bgSkipPauseResumes);
+                    adoptAfterBgSkip();
+                  }, 240);
+                  return;
+                }
+
+                // Cold-load first-clip protection: if Douyin or a focus hiccup auto-pauses the visible
+                // first clip within 12s of page load without any user tap, resume it cleanly once.
                 if (target.tagName === 'VIDEO' && !isPageHidden() && !userTappedRecently
                     && (now - engineInitMs) < 12000 && firstClipAutoResumes < 2
                     && !target.ended && getVideoVisibilityScore(target) > 0
@@ -1348,8 +1403,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 var sels = [];
                 if (isDouyinHost) {
                   sels = isNext
-                    ? ['.xgplayer-playswitch-next', '[data-e2e="video-switch-next-arrow"]', 'button[aria-label*="下一个"]', '[class*="playswitch-next"]']
-                    : ['.xgplayer-playswitch-prev', '[data-e2e="video-switch-prev-arrow"]', 'button[aria-label*="上一个"]', '[class*="playswitch-prev"]'];
+                    ? ['.xgplayer-playswitch-next', '[data-e2e="video-switch-next-arrow"]', 'button[data-e2e*="switch-next"]', 'button[aria-label*="下一个"]', '[class*="playswitch-next"]']
+                    : ['.xgplayer-playswitch-prev', '[data-e2e="video-switch-prev-arrow"]', 'button[data-e2e*="switch-prev"]', 'button[aria-label*="上一个"]', '[class*="playswitch-prev"]'];
                 } else if (isTikTokHost) {
                   sels = isNext
                     ? ['button[data-e2e="arrow-right"]', 'button[data-e2e="browse-next"]', 'button[aria-label*="Go to next video" i]', 'button[aria-label*="Next video" i]']
@@ -1379,24 +1434,41 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function adoptAfterBgSkip() {
                 try {
+                  if (isUserPausedRecently()) return 'USER_PAUSED';
                   var vids = Array.prototype.slice.call(document.querySelectorAll('video'));
                   if (!vids.length) return 'NO_VIDEO';
+                  var dyContainer = getDouyinActiveContainer();
+                  var dyVid = dyContainer ? dyContainer.querySelector('video') : null;
                   var best = null;
                   var bestScore = -1;
                   for (var i = 0; i < vids.length; i++) {
                     var v = vids[i];
-                    var sc = getVideoVisibilityScore(v);
-                    var bonus = (v !== bgSkipBeforeVideo) ? 0.35 : 0;
-                    var playingBonus = !v.paused ? 0.25 : 0;
-                    var total = sc + bonus + playingBonus;
-                    if (sc > 0 && total > bestScore) {
+                    var m = getVideoVisMetrics(v);
+                    var normVis = (m && m.ratio > 0) ? m.ratio : 0;
+                    var isDyActive = !!(dyVid && v === dyVid);
+                    if (normVis <= 0 && !isDyActive) continue;
+                    var isNewEl = (v !== bgSkipBeforeVideo);
+                    var srcNow = v.currentSrc || v.src || '';
+                    var isNewSrc = !!(srcNow && srcNow !== bgSkipBeforeSrc);
+                    var total = normVis
+                        + (isDyActive ? 1.20 : 0)
+                        + (isNewEl ? 0.65 : 0)
+                        + (isNewSrc ? 0.45 : 0)
+                        + (!v.paused ? 0.40 : 0);
+                    if (total > bestScore) {
                       bestScore = total;
                       best = v;
                     }
                   }
+                  if (!best && dyVid && dyVid.isConnected) best = dyVid;
                   if (!best) {
                     for (var k = 0; k < vids.length; k++) {
-                      if (!vids[k].paused) { best = vids[k]; break; }
+                      if (!vids[k].paused && vids[k] !== bgSkipBeforeVideo) { best = vids[k]; break; }
+                    }
+                  }
+                  if (!best) {
+                    for (var pIdx = 0; pIdx < vids.length; pIdx++) {
+                      if (!vids[pIdx].paused) { best = vids[pIdx]; break; }
                     }
                   }
                   if (!best) best = vids[0];
@@ -1423,9 +1495,15 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function skipBackground(isNext) {
                 try {
+                  window.__permataUserPausedMs = 0;
                   lastBgSkipMs = Date.now();
                   lastSwipeOrScrollMs = lastBgSkipMs;
-                  bgSkipBeforeVideo = activeVideo || null;
+                  bgSkipWheelRetried = false;
+                  bgSkipPauseResumes = 0;
+                  if (bgSkipPauseResumeTimer) { clearTimeout(bgSkipPauseResumeTimer); bgSkipPauseResumeTimer = null; }
+                  bgSkipBeforeContainer = getDouyinActiveContainer();
+                  var dyInitVid = bgSkipBeforeContainer ? bgSkipBeforeContainer.querySelector('video') : null;
+                  bgSkipBeforeVideo = (isDouyinHost && dyInitVid && dyInitVid.isConnected) ? dyInitVid : (activeVideo || null);
                   if (!bgSkipBeforeVideo) {
                     var allV = document.querySelectorAll('video');
                     for (var i = 0; i < allV.length; i++) {
@@ -1434,6 +1512,8 @@ public class PermataWebClient extends WebViewClientCompat {
                     if (!bgSkipBeforeVideo && allV.length) bgSkipBeforeVideo = allV[0];
                   }
                   bgSkipBeforeSrc = bgSkipBeforeVideo ? (bgSkipBeforeVideo.currentSrc || bgSkipBeforeVideo.src || '') : '';
+                  bgSkipBeforeDuration = (bgSkipBeforeVideo && isFinite(bgSkipBeforeVideo.duration))
+                      ? Math.round(bgSkipBeforeVideo.duration * 10) : 0;
                   bgSkipBeforePaused = bgSkipBeforeVideo ? !!bgSkipBeforeVideo.paused : true;
                   bgSkipBeforeHref = location.href || '';
                   bgSkipScrollEl = findBgScrollContainer(bgSkipBeforeVideo);
@@ -1448,22 +1528,26 @@ public class PermataWebClient extends WebViewClientCompat {
                     return 'BTN';
                   }
 
-                  // Strategy 2: Platform keyboard shortcut (ArrowDown / ArrowUp) + WheelEvent
+                  // Strategy 2: Single bubbling KeyboardEvent (avoids 3x duplicate bubble collisions).
+                  // On Douyin, send ArrowKey alone first and defer WheelEvent to verifyBgSkip() so
+                  // simultaneous key+wheel never collide with Douyin's slide-transition lock.
                   var keyName = isNext ? 'ArrowDown' : 'ArrowUp';
                   var keyCode = isNext ? 40 : 38;
-                  var target = (bgSkipBeforeVideo && bgSkipBeforeVideo.parentElement) || document.activeElement || document.body || document.documentElement;
+                  var keyTarget = (document.activeElement && document.activeElement !== document.body)
+                      ? document.activeElement
+                      : (bgSkipBeforeContainer || (bgSkipBeforeVideo && bgSkipBeforeVideo.parentElement) || document.body || document.documentElement);
                   try {
                     var kd = new KeyboardEvent('keydown', { key: keyName, code: keyName, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true });
                     var ku = new KeyboardEvent('keyup', { key: keyName, code: keyName, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true });
-                    target.dispatchEvent(kd);
-                    document.dispatchEvent(kd);
-                    window.dispatchEvent(kd);
-                    target.dispatchEvent(ku);
-                    document.dispatchEvent(ku);
+                    keyTarget.dispatchEvent(kd);
+                    keyTarget.dispatchEvent(ku);
                   } catch(e) {}
+                  if (isDouyinHost) {
+                    return 'KEY_ONLY';
+                  }
                   try {
                     var wh = new WheelEvent('wheel', { deltaY: isNext ? 420 : -420, deltaMode: 0, bubbles: true, cancelable: true });
-                    (bgSkipScrollEl || target).dispatchEvent(wh);
+                    (bgSkipScrollEl || keyTarget).dispatchEvent(wh);
                   } catch(e) {}
                   return 'KEY_WHEEL';
                 } catch(e) {
@@ -1476,41 +1560,70 @@ public class PermataWebClient extends WebViewClientCompat {
                   var curScroll = bgSkipScrollEl ? (bgSkipScrollEl.scrollTop || window.scrollY || 0) : (window.scrollY || 0);
                   var scrollMoved = Math.abs(curScroll - bgSkipBeforeScroll) > 60;
                   var hrefChanged = (location.href || '') !== bgSkipBeforeHref;
+                  var dyContainer = getDouyinActiveContainer();
+                  var containerChanged = !!(dyContainer && bgSkipBeforeContainer && dyContainer !== bgSkipBeforeContainer);
+                  var dyVid = dyContainer ? dyContainer.querySelector('video') : null;
 
-                  var curVid = null;
-                  var vids = document.querySelectorAll('video');
-                  for (var i = 0; i < vids.length; i++) {
-                    if (!vids[i].paused && getVideoVisibilityScore(vids[i]) > 0.25) { curVid = vids[i]; break; }
-                  }
+                  var curVid = (isDouyinHost && dyVid && dyVid.isConnected) ? dyVid : null;
                   if (!curVid) {
-                    var bestSc = -1;
-                    for (var j = 0; j < vids.length; j++) {
-                      var sc = getVideoVisibilityScore(vids[j]);
-                      if (sc > bestSc) { bestSc = sc; curVid = vids[j]; }
+                    var vids = document.querySelectorAll('video');
+                    var bestRatio = -1;
+                    for (var i = 0; i < vids.length; i++) {
+                      var m = getVideoVisMetrics(vids[i]);
+                      if (!vids[i].paused && m.ratio > bestRatio) { bestRatio = m.ratio; curVid = vids[i]; }
+                    }
+                    if (!curVid) {
+                      var bestAll = -1;
+                      for (var j = 0; j < vids.length; j++) {
+                        var m2 = getVideoVisMetrics(vids[j]);
+                        if (m2.ratio > bestAll) { bestAll = m2.ratio; curVid = vids[j]; }
+                      }
                     }
                   }
                   var curSrc = curVid ? (curVid.currentSrc || curVid.src || '') : '';
+                  var curDur = (curVid && isFinite(curVid.duration)) ? Math.round(curVid.duration * 10) : 0;
+                  var durChanged = (curDur > 0 && bgSkipBeforeDuration > 0 && curDur !== bgSkipBeforeDuration);
                   var prevTransitioned = (!bgSkipBeforePaused && bgSkipBeforeVideo && bgSkipBeforeVideo.paused);
-                  var videoChanged = (curVid && curVid !== bgSkipBeforeVideo)
+                  var videoChanged = containerChanged
+                      || (curVid && curVid !== bgSkipBeforeVideo)
                       || (curSrc && curSrc !== bgSkipBeforeSrc)
+                      || durChanged
                       || prevTransitioned;
 
                   if (scrollMoved || hrefChanged || videoChanged) {
                     adoptAfterBgSkip();
-                    setTimeout(adoptAfterBgSkip, 380);
-                    if (prevTransitioned) setTimeout(adoptAfterBgSkip, 780);
+                    setTimeout(adoptAfterBgSkip, 420);
+                    if (isDouyinHost || prevTransitioned) setTimeout(adoptAfterBgSkip, 950);
                     return 'CHANGED';
                   }
 
-                  // Fallback step inside JS before requesting Android MotionEvent swipe: scroll container 1 viewport
-                  try {
-                    var step = Math.max(360, (bgSkipScrollEl && bgSkipScrollEl.clientHeight) || window.innerHeight || 720);
-                    if (bgSkipScrollEl && bgSkipScrollEl.scrollHeight > bgSkipScrollEl.clientHeight + 80) {
-                      bgSkipScrollEl.scrollBy({ top: isNext ? step : -step, behavior: 'smooth' });
-                    } else {
-                      window.scrollBy({ top: isNext ? step : -step, behavior: 'smooth' });
-                    }
-                  } catch(e) {}
+                  // On Douyin, if ArrowKey alone did not advance, try ONE clean WheelEvent before touch swipe
+                  if (isDouyinHost && !bgSkipWheelRetried) {
+                    bgSkipWheelRetried = true;
+                    try {
+                      var wTarget = dyContainer || bgSkipBeforeContainer || bgSkipScrollEl || document.body || document.documentElement;
+                      var whRetry = new WheelEvent('wheel', { deltaY: isNext ? 480 : -480, deltaMode: 0, bubbles: true, cancelable: true });
+                      wTarget.dispatchEvent(whRetry);
+                    } catch(e) {}
+                    return 'NEED_WHEEL_RETRY';
+                  }
+
+                  // If still unchanged at feed boundary (e.g. PREV at clip #0) and paused, ensure current clip stays playing
+                  if (isDouyinHost && curVid && curVid.paused && !isUserPausedRecently()) {
+                    adoptAfterBgSkip();
+                  }
+
+                  // Non-Douyin fallback scroll before requesting Android MotionEvent swipe
+                  if (!isDouyinHost) {
+                    try {
+                      var step = Math.max(360, (bgSkipScrollEl && bgSkipScrollEl.clientHeight) || window.innerHeight || 720);
+                      if (bgSkipScrollEl && bgSkipScrollEl.scrollHeight > bgSkipScrollEl.clientHeight + 80) {
+                        bgSkipScrollEl.scrollBy({ top: isNext ? step : -step, behavior: 'smooth' });
+                      } else {
+                        window.scrollBy({ top: isNext ? step : -step, behavior: 'smooth' });
+                      }
+                    } catch(e) {}
+                  }
                   return 'NEED_TOUCH_SWIPE';
                 } catch(e) {
                   return 'NEED_TOUCH_SWIPE';
