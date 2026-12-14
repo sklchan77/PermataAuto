@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.3 | 2026-12-13 | Throttle TikTok/Reels DOM surgery MutationObserver reflow cadence (2500ms) to keep main thread smooth during 60fps video playback
+// [PERMATA_VER] KEH-v4.4 | 2026-12-14 | Route steering-wheel Prev/Next to background WebBrowser (Douyin/TikTok/IG/FB Reels) while at Cockpit Homepage via cascading JS + hidden-WebView touch swipe fallback
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.3";
+    public static final String MODULE_VER = "KEH-v4.4";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -543,10 +543,33 @@ public class KeyEventHandler {
                                 }
                             }
                             
-                            // [SURGERY] Ghost Web Crown Fix: Reclaim for IPTV ONLY if browser WebView is truly gone
-                            if (!webHandled && resolveBackgroundBrowserWebView() != null) {
-                                webHandled = true;
-                                Log.i(sTag + "[DECISION][" + MODULE_VER + "] Preserving Background WebBrowser Crown | key=" + keyLabel + ", reason=BACKGROUND_WEB_ACTIVE");
+                            // [v4.4] Cockpit/Background WebBrowser Steering Prev/Next:
+                            // Forward steering wheel Next/Prev to background Douyin/TikTok/IG/FB Reels while at Cockpit Homepage.
+                            if (!webHandled) {
+                                WebView bgWebView = resolveBackgroundBrowserWebView();
+                                if (bgWebView != null) {
+                                    webHandled = true;
+                                    String bgUrl = bgWebView.getUrl();
+                                    String bgHost = "unknown";
+                                    boolean bgMediaHost = false;
+                                    boolean bgTikTok = false;
+                                    if (bgUrl != null) {
+                                        try {
+                                            bgHost = Uri.parse(bgUrl).getHost();
+                                            if (bgHost != null) {
+                                                if (bgHost.startsWith("www.")) bgHost = bgHost.substring(4);
+                                                String h = bgHost.toLowerCase();
+                                                bgTikTok = h.contains("tiktok");
+                                                bgMediaHost = bgTikTok || h.contains("douyin") || h.contains("iesdouyin")
+                                                        || h.contains("instagram") || h.contains("facebook")
+                                                        || h.contains("fb.watch") || h.contains("bilibili");
+                                            }
+                                        } catch (Exception ignored) {}
+                                    }
+                                    Log.i(sTag + "[DECISION][" + MODULE_VER + "] Background WebBrowser Skip | key=" + keyLabel
+                                            + ", host=" + bgHost + ", mediaHost=" + bgMediaHost);
+                                    dispatchBackgroundWebSkip(bgWebView, isNext, "[BG-Host: " + bgHost + "] ", bgMediaHost, bgTikTok);
+                                }
                             }
                             if (!webHandled) {
                                 Log.i(sTag + "[DECISION] Ghost Web Crown Reclaim | from=WEB -> to=IPTV, reason=NO_VISIBLE_WEBVIEW");
@@ -1268,6 +1291,154 @@ public class KeyEventHandler {
                 executeHardwareTouchSwipe(touchTarget, up, hostTag, "Global Hardware Swipe", isTikTok);
             }
         }, 100);
+    }
+
+    private static void dispatchBackgroundWebSkip(final WebView bgWv, final boolean isNext, final String hostTag,
+                                                  final boolean isMediaHost, final boolean isTikTok) {
+        if (bgWv == null || !bgWv.isAttachedToWindow()) return;
+        if ((hostTag != null && hostTag.contains("permata.local")) || isCockpitStandbyUrl(bgWv.getUrl())) return;
+
+        long now = android.os.SystemClock.uptimeMillis();
+        Long lastTime = scrollTimestamps.get(bgWv);
+        if (lastTime == null) lastTime = 0L;
+        if (now - lastTime < 300) {
+            Log.w("[CHECK] " + hostTag + "BG Skip [Anti-Spam]: Event dropped (< 300ms).");
+            return;
+        }
+        scrollTimestamps.put(bgWv, now);
+
+        if (!bgWv.getSettings().getJavaScriptEnabled()) {
+            if (isMediaHost) executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG No-JS Swipe");
+            return;
+        }
+
+        final String skipJs = "(function(){" +
+                "var eng = window.__permataMediaEngineV65;" +
+                "if (eng && typeof eng.skipBackground === 'function') return eng.skipBackground(" + isNext + ");" +
+                "return 'NO_ENGINE';" +
+                "})();";
+
+        bgWv.evaluateJavascript(skipJs, result -> {
+            String res = (result != null) ? result.replace("\"", "") : "";
+            Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Step-1 -> " + res);
+
+            if (!bgWv.isAttachedToWindow()) return;
+            if ("NO_ENGINE".equals(res) || res.startsWith("ERR:")) {
+                if (isMediaHost) {
+                    executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Fallback Swipe");
+                } else {
+                    String fallJs = "window.scrollBy({ top: " + (isNext ? 1 : -1) + " * (window.innerHeight * 0.85), behavior: 'smooth' });";
+                    bgWv.evaluateJavascript(fallJs, null);
+                }
+                return;
+            }
+
+            // Step 2 (+260ms): Verify whether platform button / ArrowKey / Wheel actually advanced the clip.
+            // Only fall back to direct hidden-WebView touch swipe if nothing changed (prevents double-skip!).
+            bgWv.postDelayed(() -> {
+                if (!bgWv.isAttachedToWindow()) return;
+                String verifyJs = "(function(){" +
+                        "var eng = window.__permataMediaEngineV65;" +
+                        "if (eng && typeof eng.verifyBgSkip === 'function') return eng.verifyBgSkip(" + isNext + ");" +
+                        "return 'NEED_TOUCH_SWIPE';" +
+                        "})();";
+                bgWv.evaluateJavascript(verifyJs, vRes -> {
+                    String vr = (vRes != null) ? vRes.replace("\"", "") : "";
+                    Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Verify -> " + vr);
+                    if ("NEED_TOUCH_SWIPE".equals(vr) && isMediaHost && bgWv.isAttachedToWindow()) {
+                        executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Hidden-WebView Swipe");
+                        bgWv.postDelayed(() -> {
+                            if (bgWv.isAttachedToWindow()) {
+                                bgWv.evaluateJavascript(
+                                        "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
+                                        null);
+                            }
+                        }, 340);
+                        bgWv.postDelayed(() -> {
+                            if (bgWv.isAttachedToWindow()) {
+                                bgWv.evaluateJavascript(
+                                        "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
+                                        null);
+                            }
+                        }, 780);
+                    }
+                });
+            }, 260);
+        });
+    }
+
+    /**
+     * Dispatches a synthetic vertical swipe directly into the hidden (View.INVISIBLE) browserWebView
+     * without touching cockpitWebView or window decorView.
+     */
+    private static void executeBackgroundTouchSwipe(final WebView bgWv, boolean up, final String hostTag, final String contextLog) {
+        if (bgWv == null || !bgWv.isAttachedToWindow()) return;
+        int w = bgWv.getWidth();
+        int h = bgWv.getHeight();
+        if (w <= 0 || h <= 0) {
+            Log.w(hostTag + " " + contextLog + " skipped: WebView bounds collapsed (" + w + "x" + h + ")");
+            return;
+        }
+        if (!isHardwareSwiping.compareAndSet(false, true)) {
+            Log.w(hostTag + " BG Swipe already in progress. Dropping overlapping dispatch.");
+            return;
+        }
+
+        final float actionX = w * 0.50f;
+        final float centerY = h * 0.50f;
+        final float span = h * 0.34f;
+        final float yStart = up ? (centerY - span / 2f) : (centerY + span / 2f);
+        final float yEnd = up ? (centerY + span / 2f) : (centerY - span / 2f);
+
+        try {
+            final long startTime = android.os.SystemClock.uptimeMillis();
+            MotionEvent eventDown = null;
+            try {
+                eventDown = MotionEvent.obtain(startTime, startTime, MotionEvent.ACTION_DOWN, actionX, yStart, 0);
+                eventDown.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                bgWv.dispatchTouchEvent(eventDown);
+            } finally {
+                if (eventDown != null) eventDown.recycle();
+            }
+
+            final int stepCount = 8;
+            final long swipeDuration = up ? 95 : 80;
+            for (int i = 1; i <= stepCount; i++) {
+                final float linearT = (float) i / stepCount;
+                final float currentY = yStart + (yEnd - yStart) * linearT;
+                final long moveTime = startTime + (long) (swipeDuration * linearT);
+                mainThreadHandler.postDelayed(() -> {
+                    MotionEvent eventMove = null;
+                    try {
+                        if (bgWv.isAttachedToWindow()) {
+                            eventMove = MotionEvent.obtain(startTime, moveTime, MotionEvent.ACTION_MOVE, actionX, currentY, 0);
+                            eventMove.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                            bgWv.dispatchTouchEvent(eventMove);
+                        }
+                    } finally {
+                        if (eventMove != null) eventMove.recycle();
+                    }
+                }, (long) (swipeDuration * linearT));
+            }
+
+            mainThreadHandler.postDelayed(() -> {
+                MotionEvent eventUp = null;
+                try {
+                    long endTime = startTime + swipeDuration + 10;
+                    int action = bgWv.isAttachedToWindow() ? MotionEvent.ACTION_UP : MotionEvent.ACTION_CANCEL;
+                    eventUp = MotionEvent.obtain(startTime, endTime, action, actionX, yEnd, 0);
+                    eventUp.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                    bgWv.dispatchTouchEvent(eventUp);
+                    Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + contextLog + " Concluded (" + w + "x" + h + ").");
+                } finally {
+                    if (eventUp != null) eventUp.recycle();
+                    isHardwareSwiping.set(false);
+                }
+            }, swipeDuration + 10);
+        } catch (Exception e) {
+            Log.e(e, "[REACTION] " + hostTag + contextLog + " failed.");
+            isHardwareSwiping.set(false);
+        }
     }
 
     private static void performAction(Action action, MediaSessionCallback cb,
