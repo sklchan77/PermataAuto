@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.1 | 2026-12-13 | Core UI router, CarSmartRenderEngine deferral & fullscreen/cockpit choreography
+// [PERMATA_VER] MAD-v4.2 | 2026-12-15 | Enforce hidden ToolBarView/NavBarView after cold-boot showFragment and FRAGMENT_CONTENT_CHANGED while CockpitFullScreen is active
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -159,7 +159,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.1";
+    public static final String MODULE_VER = "MAD-v4.2";
 	public static final String INTENT_ACTION_OPEN = "open";
 	public static final String INTENT_ACTION_PLAY = "play";
 	public static final String INTENT_ACTION_UPDATE = "update";
@@ -712,8 +712,31 @@ public class MainActivityDelegate extends ActivityDelegate
 		return true;
 	}
 
+	private void enforceCockpitFullScreenBars() {
+		if (!this.cockpitFullScreen) return;
+		ControlPanelView cp = getControlPanel();
+		if (cp != null) {
+			cp.setCockpitFullScreenHidden(true);
+		}
+		ToolBarView tb = getToolBar();
+		if (tb != null) {
+			tb.animate().withEndAction(null).cancel();
+			tb.setAlpha(1f);
+			if (tb.getVisibility() != GONE) tb.setVisibility(GONE);
+		}
+		NavBarView nb = getNavBar();
+		if (nb != null) {
+			nb.animate().withEndAction(null).cancel();
+			nb.setAlpha(1f);
+			if (nb.getVisibility() != GONE) nb.setVisibility(GONE);
+		}
+	}
+
 	private void applyCockpitFullScreenImmediate(boolean fullScreen, boolean broadcast) {
-		if (this.cockpitFullScreen == fullScreen) return;
+		if (this.cockpitFullScreen == fullScreen) {
+			if (fullScreen) enforceCockpitFullScreenBars();
+			return;
+		}
 		this.cockpitFullScreen = fullScreen;
 		if (isCarActivity()) {
 			CarSmartRenderEngine.get().setCockpitVisible(fullScreen);
@@ -757,6 +780,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		setSystemUiVisibility();
 		if (broadcast) fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
+		if (fullScreen) enforceCockpitFullScreenBars();
 	}
 
 	/**
@@ -1002,6 +1026,10 @@ public class MainActivityDelegate extends ActivityDelegate
 			CarSmartRenderEngine.get().notifyUserInteraction("tab_switch");
 		}
 		ActivityFragment frag = super.showFragment(id, input);
+		if (id == R.id.web_browser_fragment && cockpitFullScreen) {
+			enforceCockpitFullScreenBars();
+			post(this::enforceCockpitFullScreenBars);
+		}
 		if (frag != null) {
 			final int targetId = id;
 			if (isCarActivity()) {
