@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.6 | 2026-12-14 | Preserve full-bounds INVISIBLE background WebView behind Cockpit for steering prev/next + smart host-aware resume for Quick Launch shortcuts
+// [PERMATA_VER] WBF-v5.7 | 2026-12-14 | Signal hidden browserWebView layer to PWC (eliminates background audio snap), clear stale CROWN_WEB/media state on destroy, and deduplicate cold-boot CockpitFullScreen toggle
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -78,7 +78,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.6";
+	public static final String MODULE_VER = "WBF-v5.7";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -381,6 +381,9 @@ public class WebBrowserFragment extends MainActivityFragment
 			bWv.setWebRendererPriority(webAudioActive);
 			int hiddenVis = browserHasLoadedUrl ? View.INVISIBLE : View.GONE;
 			if (bWv.getVisibility() != hiddenVis) bWv.setVisibility(hiddenVis);
+			if (browserHasLoadedUrl) {
+				notifyBrowserMediaLayerHidden(bWv, true);
+			}
 		}
 
 		cWv.setWebRendererPriority(true);
@@ -396,8 +399,13 @@ public class WebBrowserFragment extends MainActivityFragment
 				MainActivityDelegate.getActivityDelegate(getContext())
 						.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(cWv, a));
 			}
-			sb.onCockpitVisibilityChanged(!isHidden() && isResumed());
-			sb.syncCockpitFullScreenToActivity(!isHidden() && isResumed());
+			boolean cockpitLiveNow = !isHidden() && isResumed();
+			sb.onCockpitVisibilityChanged(cockpitLiveNow);
+			// Avoid posting a false CockpitFullScreen=false during onViewCreated() before onResume() runs
+			// (prevents cold-boot true -> false -> true bar flicker on Car auto-start).
+			if (cockpitLiveNow) {
+				sb.syncCockpitFullScreenToActivity(true);
+			}
 		}
 
 		updateUrlBarHomeButton(false);
@@ -434,6 +442,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		bWv.bringToFront();
 		bWv.setWebRendererPriority(true);
 		bWv.onResume();
+		notifyBrowserMediaLayerHidden(bWv, false);
 		bWv.invalidate();
 		bWv.requestLayout();
 
@@ -601,6 +610,23 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	@Keep
+	public static boolean hasLiveBrowserWebPage() {
+		return getActiveBrowserWebView() != null
+				&& activeBrowserUrl != null
+				&& !activeBrowserUrl.trim().isEmpty();
+	}
+
+	private static void notifyBrowserMediaLayerHidden(@NonNull PermataWebView bWv, boolean hidden) {
+		try {
+			bWv.evaluateJavascript(
+					"window.__permataLayerHidden=" + hidden + ";" +
+					"if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.setLayerHidden){" +
+					"window.__permataMediaEngineV65.setLayerHidden(" + hidden + ");}",
+					null);
+		} catch (Exception ignored) {}
+	}
+
+	@Keep
 	public static void pauseActiveBrowserWebMedia(@Nullable String reason) {
 		final PermataWebView wv = getActiveBrowserWebView();
 		if (wv == null) return;
@@ -688,6 +714,10 @@ public class WebBrowserFragment extends MainActivityFragment
 			if (curRef != null && curRef.get() == bWv) {
 				activeBrowserWebViewRef = null;
 				activeBrowserUrl = null;
+				if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) {
+					PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
+				}
+				PermataMediaService.clearWebMediaStateOnDestroy();
 			}
 			Log.i("Safely detaching and destroying PermataWebView to prevent render thread freeze.");
 			destroyWebViewSafely(bWv);
@@ -763,8 +793,13 @@ public class WebBrowserFragment extends MainActivityFragment
 			CarSmartRenderEngine.get().setCockpitVisible(true);
 			PermataWebView bWvHidden = getBrowserWebView();
 			int hiddenVis = browserHasLoadedUrl ? View.INVISIBLE : View.GONE;
-			if (bWvHidden != null && bWvHidden.getVisibility() != hiddenVis) {
-				bWvHidden.setVisibility(hiddenVis);
+			if (bWvHidden != null) {
+				if (bWvHidden.getVisibility() != hiddenVis) {
+					bWvHidden.setVisibility(hiddenVis);
+				}
+				if (browserHasLoadedUrl) {
+					notifyBrowserMediaLayerHidden(bWvHidden, true);
+				}
 			}
 			cockpitWebView.setWebRendererPriority(true);
 			resumeCockpitWebView(cockpitWebView);
@@ -798,6 +833,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (bWv.getVisibility() != View.VISIBLE) bWv.setVisibility(View.VISIBLE);
 		bWv.setWebRendererPriority(true);
 		bWv.onResume();
+		notifyBrowserMediaLayerHidden(bWv, false);
 
 		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
 		fullScreenOnResume = false;
@@ -841,6 +877,7 @@ public class WebBrowserFragment extends MainActivityFragment
 				if (bWv.getVisibility() != View.GONE) {
 					bWv.setVisibility(View.GONE);
 				}
+				notifyBrowserMediaLayerHidden(bWv, true);
 			}
 		} else {
 			if (showingCockpit && cWv != null) {
@@ -861,6 +898,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 			bWv.setWebRendererPriority(true);
 			bWv.onResume();
+			notifyBrowserMediaLayerHidden(bWv, false);
 			bWv.invalidate();
 			bWv.requestLayout();
 			updateUrlBarHomeButton(true);
