@@ -1,5 +1,5 @@
 package my.app.permata.addon.web.yt;
-// [PERMATA_VER] YTWV-v5.4 | 2026-12-13 | Fix compile error by removing invalid ControlPanelView.onTouch(this); symmetric barsHidden hide/wake in Car Immersive FS
+// [PERMATA_VER] YTWV-v5.5 | 2026-12-14 | Preserve video timestamp in stop() (no currentTime=0 reset) and prevent replaceState urlChanged from prematurely bumping skipSeq during navigateInPageToVideo
 
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_ERR;
 import static my.app.permata.addon.web.yt.YoutubeJsInterface.JS_EVENT;
@@ -60,7 +60,7 @@ import my.app.utils.pref.PreferenceStore;
  * @author sklchan77
  */
 public class YoutubeWebView extends PermataWebView {
-	public static final String MODULE_VER = "YTWV-v5.4";
+	public static final String MODULE_VER = "YTWV-v5.5";
 	private static final long SKIP_VERIFY_DELAY_MS = 650L;
 	private static final long HISTORY_NAV_COALESCE_MS = 300L;
 	private static final long HISTORY_NAV_VERIFY_DELAY_MS = 1800L;
@@ -87,6 +87,7 @@ public class YoutubeWebView extends PermataWebView {
 	@Nullable private Runnable pendingSkipVerifyRunnable;
 	@Nullable private Runnable pendingSkipSettleRunnable;
 	@Nullable private String lastObservedVideoId;
+	@Nullable private String inPageNavTargetVid;
 	private final List<HistoryEntry> videoHistory = new ArrayList<>();
 	private int historyIndex = -1;
 	private int pendingHistoryTargetIndex = -1;
@@ -470,7 +471,7 @@ public class YoutubeWebView extends PermataWebView {
 			String vid = YoutubeUrls.videoId(url);
 			if (vid != null && !vid.isEmpty() && !vid.equals(lastObservedVideoId)) {
 				lastObservedVideoId = vid;
-				if (pendingHistoryCoalesceRunnable == null) {
+				if (pendingHistoryCoalesceRunnable == null && !vid.equals(inPageNavTargetVid)) {
 					cancelPendingSkipTimers();
 				}
 			}
@@ -843,7 +844,7 @@ public class YoutubeWebView extends PermataWebView {
 	void stop() {
 		cancelPendingSkipTimers();
 		loadUrl("javascript:var v = document.querySelector('video');\n" +
-				"if (v != null) { v.currentTime = 0; v.pause(); }");
+				"if (v != null) { v.pause(); }");
 	}
 
 	void prev() {
@@ -856,6 +857,7 @@ public class YoutubeWebView extends PermataWebView {
 
 	private void cancelPendingSkipTimers() {
 		skipSeq.incrementAndGet();
+		inPageNavTargetVid = null;
 		if (pendingHistoryCoalesceRunnable != null) {
 			removeCallbacks(pendingHistoryCoalesceRunnable);
 			pendingHistoryCoalesceRunnable = null;
@@ -961,6 +963,7 @@ public class YoutubeWebView extends PermataWebView {
 			return;
 		}
 		armAutoUnmute();
+		inPageNavTargetVid = targetVid;
 		evaluateJavascript("""
 				(function() {
 				  var targetVid = %s;
@@ -990,6 +993,7 @@ public class YoutubeWebView extends PermataWebView {
 				  return 'NO_INPAGE';
 				})();
 				""".formatted(JSONObject.quote(targetVid)), r -> {
+			if (targetVid.equals(inPageNavTargetVid)) inPageNavTargetVid = null;
 			if (!isAttachedToWindow() || seq != skipSeq.get()) return;
 			String mode = unquoteJs(r);
 			if ("LOAD_BY_ID".equals(mode) || "DOM_SPA_LINK".equals(mode)) {
