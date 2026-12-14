@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.5 | 2026-12-13 | Continuous background WebBrowser playback across Cockpit/tab/Coolwalk switches + explicit pauseActiveBrowserWebMedia handoff
+// [PERMATA_VER] WBF-v5.6 | 2026-12-14 | Preserve full-bounds INVISIBLE background WebView behind Cockpit for steering prev/next + smart host-aware resume for Quick Launch shortcuts
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -78,7 +78,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.5";
+	public static final String MODULE_VER = "WBF-v5.6";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -87,6 +87,7 @@ public class WebBrowserFragment extends MainActivityFragment
 	private String pendingUrl;
 
 	private static volatile WeakReference<PermataWebView> activeBrowserWebViewRef;
+	private static volatile String activeBrowserUrl;
 
 	@Nullable
 	private PermataWebView cockpitWebView;
@@ -369,15 +370,22 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		if (bWv != null) {
 			// Preserve playing WebBrowser media (Douyin/TikTok/Reels/HTML5) when navigating to Cockpit;
-			// only exit fullscreen overlay and hide the WebView layer without pausing playback.
+			// keep loaded browserWebView at View.INVISIBLE (zero draw, zero touch interception, isShown()==false)
+			// so Chromium preserves full car-screen dimensions for background steering-wheel Prev/Next swipes.
+			String liveUrl = bWv.getUrl();
+			if (liveUrl != null && !liveUrl.trim().isEmpty() && !StandbyBridge.isStandbyUrl(liveUrl)) {
+				activeBrowserUrl = liveUrl;
+			}
 			exitWebFullScreenOnly(bWv, false);
 			boolean webAudioActive = (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB);
 			bWv.setWebRendererPriority(webAudioActive);
-			if (bWv.getVisibility() != View.GONE) bWv.setVisibility(View.GONE);
+			int hiddenVis = browserHasLoadedUrl ? View.INVISIBLE : View.GONE;
+			if (bWv.getVisibility() != hiddenVis) bWv.setVisibility(hiddenVis);
 		}
 
 		cWv.setWebRendererPriority(true);
 		resumeCockpitWebView(cWv);
+		cWv.bringToFront();
 
 		StandbyBridge sb = this.cockpitBridge;
 		if (sb != null) {
@@ -423,6 +431,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		if (bWv.getVisibility() != View.VISIBLE) bWv.setVisibility(View.VISIBLE);
+		bWv.bringToFront();
 		bWv.setWebRendererPriority(true);
 		bWv.onResume();
 		bWv.invalidate();
@@ -430,7 +439,13 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		if (urlToLoad != null && !urlToLoad.trim().isEmpty()) {
 			browserHasLoadedUrl = true;
+			activeBrowserUrl = urlToLoad;
 			bWv.loadUrl(urlToLoad);
+		} else {
+			String liveUrl = bWv.getUrl();
+			if (liveUrl != null && !liveUrl.trim().isEmpty() && !StandbyBridge.isStandbyUrl(liveUrl)) {
+				activeBrowserUrl = liveUrl;
+			}
 		}
 
 		notifyContentChanged();
@@ -449,6 +464,125 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (hasBackgroundWebPage()) {
 			showBrowserLayer(null);
 		}
+	}
+
+	@Nullable
+	public static String getActiveBrowserUrl() {
+		PermataWebView wv = getActiveBrowserWebView();
+		if (wv == null) return null;
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			String live = wv.getUrl();
+			if (live != null && !live.trim().isEmpty() && !StandbyBridge.isStandbyUrl(live)) {
+				activeBrowserUrl = live;
+			}
+		}
+		return activeBrowserUrl;
+	}
+
+	public static void onBrowserWebViewUrlChanged(@Nullable PermataWebView wv, @Nullable String url) {
+		if (wv == null || url == null || url.trim().isEmpty() || StandbyBridge.isStandbyUrl(url)) return;
+		WeakReference<PermataWebView> ref = activeBrowserWebViewRef;
+		if (ref != null && ref.get() == wv) {
+			activeBrowserUrl = url;
+		}
+	}
+
+	@NonNull
+	public static String normalizeHostFamily(@Nullable String url) {
+		if (url == null || url.trim().isEmpty()) return "";
+		try {
+			Uri uri = Uri.parse(url.trim());
+			String host = uri.getHost();
+			if (host == null || host.trim().isEmpty()) return "";
+			String h = host.toLowerCase(Locale.US);
+			if (h.startsWith("www.")) h = h.substring(4);
+			if (h.startsWith("m.")) h = h.substring(2);
+			if (h.equals("tiktok.com") || h.endsWith(".tiktok.com")) return "tiktok";
+			if (h.equals("douyin.com") || h.endsWith(".douyin.com")
+					|| h.equals("iesdouyin.com") || h.endsWith(".iesdouyin.com")) return "douyin";
+			if (h.equals("instagram.com") || h.endsWith(".instagram.com")) return "instagram";
+			if (h.equals("facebook.com") || h.endsWith(".facebook.com")
+					|| h.equals("fb.watch") || h.endsWith(".fb.watch")
+					|| h.equals("fb.com") || h.endsWith(".fb.com")) return "facebook";
+			if (isYoutubeUri(uri)) return "youtube";
+			if (h.equals("maps.google.com") || ((h.equals("google.com") || h.endsWith(".google.com"))
+					&& uri.getPath() != null && uri.getPath().toLowerCase(Locale.US).startsWith("/maps"))) {
+				return "google_maps";
+			}
+			if (h.equals("waze.com") || h.endsWith(".waze.com")) return "waze";
+			return h;
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	private static boolean isYoutubeRootShortcut(@NonNull Uri uri) {
+		if (!isYoutubeUri(uri)) return false;
+		String path = uri.getPath();
+		String query = uri.getQuery();
+		return (path == null || path.isEmpty() || "/".equals(path))
+				&& (query == null || query.isEmpty());
+	}
+
+	/**
+	 * Self-aware Cockpit Quick Launch shortcut router:
+	 * - YouTube shortcut: switches to YoutubeFragment and resumes the live YouTube page/video
+	 *   without reloading the homepage when YouTube is already loaded.
+	 * - Webpage shortcuts (TikTok, Douyin, Instagram Reels, Facebook Reels, Google Maps, Waze, etc.):
+	 *   if the hidden background browserWebView is already on the same host family, jumps straight
+	 *   back and resumes the live session with zero reload.
+	 */
+	public void openUrlSmart(@NonNull String url) {
+		String trimmed = url.trim();
+		if (trimmed.isEmpty()) return;
+		Uri targetUri;
+		try {
+			targetUri = Uri.parse(trimmed);
+		} catch (Exception ignored) {
+			loadUrl(trimmed);
+			return;
+		}
+
+		// 1. YouTube shortcut -> resume live YoutubeFragment without wiping active video
+		if (!(this instanceof YoutubeFragment) && isYoutubeUri(targetUri)
+				&& AddonManager.get().hasAddon(my.app.permata.R.id.youtube_fragment)) {
+			final boolean rootShortcut = isYoutubeRootShortcut(targetUri);
+			MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(a -> {
+				ActivityFragment shown = a.showFragment(my.app.permata.R.id.youtube_fragment);
+				if (shown instanceof YoutubeFragment f) {
+					String existingYtUrl = f.getUrl();
+					boolean alreadyLoaded = f.getWebView() != null
+							&& existingYtUrl != null
+							&& existingYtUrl.startsWith("http")
+							&& isYoutubeUri(Uri.parse(existingYtUrl));
+					if (alreadyLoaded && (rootShortcut || existingYtUrl.equalsIgnoreCase(trimmed))) {
+						Log.i("[" + MODULE_VER + "] WebBrowserFragment: Smart Resume YouTube | preserving live page=" + existingYtUrl);
+						return;
+					}
+					f.loadUrl(trimmed);
+				}
+			});
+			return;
+		}
+
+		// 2. Same-host WebBrowser shortcut -> resume live background WebView with zero reload
+		if (hasBackgroundWebPage()) {
+			PermataWebView bWv = getBrowserWebView();
+			String currentUrl = (bWv != null) ? bWv.getUrl() : activeBrowserUrl;
+			if ((currentUrl == null || currentUrl.isEmpty()) && activeBrowserUrl != null) {
+				currentUrl = activeBrowserUrl;
+			}
+			String currentFamily = normalizeHostFamily(currentUrl);
+			String targetFamily = normalizeHostFamily(trimmed);
+			if (!currentFamily.isEmpty() && currentFamily.equals(targetFamily)) {
+				Log.i("[" + MODULE_VER + "] WebBrowserFragment: Smart Resume WebBrowser | family="
+						+ targetFamily + ", liveUrl=" + currentUrl);
+				showBrowserLayer(null);
+				return;
+			}
+		}
+
+		loadUrl(trimmed);
 	}
 
 	private void notifyContentChanged() {
@@ -553,6 +687,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			WeakReference<PermataWebView> curRef = activeBrowserWebViewRef;
 			if (curRef != null && curRef.get() == bWv) {
 				activeBrowserWebViewRef = null;
+				activeBrowserUrl = null;
 			}
 			Log.i("Safely detaching and destroying PermataWebView to prevent render thread freeze.");
 			destroyWebViewSafely(bWv);
@@ -627,11 +762,13 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (showingCockpit && cockpitWebView != null) {
 			CarSmartRenderEngine.get().setCockpitVisible(true);
 			PermataWebView bWvHidden = getBrowserWebView();
-			if (bWvHidden != null && bWvHidden.getVisibility() != View.GONE) {
-				bWvHidden.setVisibility(View.GONE);
+			int hiddenVis = browserHasLoadedUrl ? View.INVISIBLE : View.GONE;
+			if (bWvHidden != null && bWvHidden.getVisibility() != hiddenVis) {
+				bWvHidden.setVisibility(hiddenVis);
 			}
 			cockpitWebView.setWebRendererPriority(true);
 			resumeCockpitWebView(cockpitWebView);
+			cockpitWebView.bringToFront();
 			if (cockpitBridge != null) {
 				if (cockpitBridge.consumePendingReload()) {
 					cockpitWebView.clearCache(false);
