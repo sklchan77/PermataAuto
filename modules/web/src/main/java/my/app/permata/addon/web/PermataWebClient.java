@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.9 | 2026-12-15 | Auto-detect and unfreeze WebView video frames stuck on detached Coolwalk VirtualDisplay surface (onSurfaceResumed + interval watchdog) without audio drop
+// [PERMATA_VER] PWC-v6.10 | 2026-12-15 | Split injected JS engine across 3 StringBuilder chunks to stay under javac 65535-byte CONSTANT_Utf8 limit (preserves all PWC-v6.9 Coolwalk surface unfreeze + Douyin skip fixes)
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.9";
+    public static final String MODULE_VER = "PWC-v6.10";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -149,7 +149,8 @@ public class PermataWebClient extends WebViewClientCompat {
         Uri parsed = Uri.parse(url);
         if (isYoutubeUri(parsed) || StandbyBridge.isStandbyUrl(url)) return;
 
-        String js = """
+        StringBuilder jsBuilder = new StringBuilder(72_000);
+        jsBuilder.append("""
             (function() {
               try {
                 if (navigator.mediaSession) {
@@ -694,6 +695,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 return false;
               }
 
+            """);
+        jsBuilder.append("""
               function applyElasticRateSync(v, relSkewMs) {
                 if (!v || v.paused || isViewportCollapsed(null) || Math.abs(v.playbackRate - 1.0) > 0.04) return;
                 if (rateResetTimer) clearTimeout(rateResetTimer);
@@ -1310,6 +1313,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }, true);
 
+            """);
+        jsBuilder.append("""
               function reconcileForegroundVideo(reason) {
                 if (isPageHidden()) return;
                 var vids = document.getElementsByTagName('video');
@@ -1779,8 +1784,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 adoptAfterBgSkip: adoptAfterBgSkip
               };
             })();
-            """;
-        view.evaluateJavascript(js.replace("__PWC_VER__", MODULE_VER), null);
+            """);
+        view.evaluateJavascript(jsBuilder.toString().replace("__PWC_VER__", MODULE_VER), null);
     }
 
     @Nullable
