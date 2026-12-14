@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.8 | 2026-12-14 | Single bubbling ArrowKey + deferred wheel retry on Douyin background skip, normalized adoptAfterBgSkip scoring targeting feed-active-video, and transition pause recovery
+// [PERMATA_VER] PWC-v6.9 | 2026-12-15 | Auto-detect and unfreeze WebView video frames stuck on detached Coolwalk VirtualDisplay surface (onSurfaceResumed + interval watchdog) without audio drop
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.8";
+    public static final String MODULE_VER = "PWC-v6.9";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -281,6 +281,12 @@ public class PermataWebClient extends WebViewClientCompat {
               var ultraSmoothActive = false;
               var postGlitchCheckTimer = null;
               var clipAnchorTimer = null;
+              var surfaceResumeTimer = null;
+              var surfaceVerifyTimer = null;
+              var surfaceKickUntilMs = 0;
+              var lastSurfaceUnfreezeMs = 0;
+              var lastQMediaTime = -1;
+              var lastQRenderedFrames = -1;
               var waitingStartedMs = 0;
               var clipTelemetrySent = false;
               var clipStartWallMs = 0;
@@ -747,6 +753,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 waitingStartedMs = 0;
                 lastDroppedCount = 0;
                 lastTotalCount = 0;
+                lastQMediaTime = -1;
+                lastQRenderedFrames = -1;
                 clipTelemetrySent = false;
                 clipStartWallMs = Date.now();
                 if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
@@ -899,10 +907,26 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (v.getVideoPlaybackQuality) {
                     try {
                       var q = v.getVideoPlaybackQuality();
-                      var dDrop = (q.droppedVideoFrames || 0) - lastDroppedCount;
-                      var dTotal = (q.totalVideoFrames || 0) - lastTotalCount;
-                      lastDroppedCount = q.droppedVideoFrames || 0;
-                      lastTotalCount = q.totalVideoFrames || 0;
+                      var curDrop = q.droppedVideoFrames || 0;
+                      var curTotal = q.totalVideoFrames || 0;
+                      var curRendered = Math.max(0, curTotal - curDrop);
+                      var dDrop = curDrop - lastDroppedCount;
+                      var dTotal = curTotal - lastTotalCount;
+                      lastDroppedCount = curDrop;
+                      lastTotalCount = curTotal;
+
+                      // Detect Coolwalk VirtualDisplay surface freeze: audio/media clock advances >= 1.0s
+                      // while rendered video frames stay stuck (rvfc never fires when compositor freezes).
+                      if (v.readyState >= 3 && lastQMediaTime >= 0 && lastQRenderedFrames >= 0) {
+                        var qMediaDt = (v.currentTime || 0) - lastQMediaTime;
+                        var qRenderedDt = curRendered - lastQRenderedFrames;
+                        if (qMediaDt >= 1.0 && qRenderedDt <= 1) {
+                          unfreezeVideoSurface(v, 'monitor', true);
+                        }
+                      }
+                      lastQMediaTime = v.currentTime || 0;
+                      lastQRenderedFrames = curRendered;
+
                       // On 30Hz Android Auto, 60fps TikTok/K-Pop dance videos legitimately drop ~50%
                       // of video frames while audio stays 100% smooth: ONLY lighten GPU CSS (ultraSmooth),
                       // NEVER seek currentTime (seeking audio mid-beat causes audible snapping/hiccups!).
@@ -924,8 +948,116 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
                 if (postGlitchCheckTimer) { clearTimeout(postGlitchCheckTimer); postGlitchCheckTimer = null; }
                 if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
+                if (surfaceResumeTimer) { clearTimeout(surfaceResumeTimer); surfaceResumeTimer = null; }
+                if (surfaceVerifyTimer) { clearTimeout(surfaceVerifyTimer); surfaceVerifyTimer = null; }
                 if (unmuteSweepTimer1) { clearTimeout(unmuteSweepTimer1); unmuteSweepTimer1 = null; }
                 if (unmuteSweepTimer2) { clearTimeout(unmuteSweepTimer2); unmuteSweepTimer2 = null; }
+              }
+
+              function getRenderedFrameCount(v) {
+                try {
+                  if (v && v.getVideoPlaybackQuality) {
+                    var q = v.getVideoPlaybackQuality();
+                    return Math.max(0, (q.totalVideoFrames || 0) - (q.droppedVideoFrames || 0));
+                  }
+                } catch(e) {}
+                return -1;
+              }
+
+              function nudgeVideoCompositor(v) {
+                if (!v || !v.isConnected) return;
+                try {
+                  v.style.transform = 'translate3d(0,0,0.01px)';
+                  void v.offsetHeight;
+                  requestAnimationFrame(function() {
+                    try { if (v && v.isConnected) v.style.transform = ''; } catch(e) {}
+                  });
+                } catch(e) {}
+              }
+
+              function unfreezeVideoSurface(v, reason, allowDecoderRebind) {
+                if (!v || v.paused || v.ended || isPageHidden() || v.readyState < 2) return;
+                var now = Date.now();
+                if ((now - lastSurfaceUnfreezeMs) < 2200) return;
+                lastSurfaceUnfreezeMs = now;
+                nudgeVideoCompositor(v);
+                try {
+                  if (!isLiveStream(v)) {
+                    var ct = v.currentTime || 0;
+                    var dur = v.duration;
+                    var targetT = (isFinite(dur) && ct + 0.02 < dur) ? (ct + 0.01) : Math.max(0, ct - 0.01);
+                    v.currentTime = targetT;
+                  }
+                  baseSkewMs = null;
+                  baseSkewSamples = 0;
+                  baseSkewAccum = 0;
+                  lastQMediaTime = -1;
+                  lastQRenderedFrames = -1;
+                  armFrameClockMonitor(v);
+                  logSync('surface_unfreeze_seek_' + reason, Math.round((v.currentTime || 0) * 1000), 0);
+                } catch(e) {}
+
+                if (!allowDecoderRebind) return;
+                if (surfaceVerifyTimer) { clearTimeout(surfaceVerifyTimer); surfaceVerifyTimer = null; }
+                var tAfterSeek = v.currentTime || 0;
+                var fAfterSeek = getRenderedFrameCount(v);
+                surfaceVerifyTimer = setTimeout(function() {
+                  surfaceVerifyTimer = null;
+                  if (v !== activeVideo || v.paused || v.ended || isPageHidden() || v.readyState < 2) return;
+                  var tNow = v.currentTime || 0;
+                  var fNow = getRenderedFrameCount(v);
+                  if ((tNow - tAfterSeek) >= 0.25 && fAfterSeek >= 0 && fNow >= 0 && (fNow - fAfterSeek) <= 1) {
+                    // Stage 2: 1-tick pause -> seek -> play forces Chromium VideoFrameSubmitter to re-bind
+                    // its MediaCodec SurfaceTexture to the new Coolwalk VirtualDisplay surface.
+                    surfaceKickUntilMs = Date.now() + 900;
+                    logSync('surface_decoder_rebind_' + reason, Math.round(tNow * 1000), fNow - fAfterSeek);
+                    try { v.pause(); } catch(e) {}
+                    setTimeout(function() {
+                      if (!v || !v.isConnected || isPageHidden()) return;
+                      try {
+                        nudgeVideoCompositor(v);
+                        if (!isLiveStream(v)) {
+                          var ct2 = v.currentTime || 0;
+                          if (!isFinite(v.duration) || ct2 + 0.04 < v.duration) v.currentTime = ct2 + 0.02;
+                        }
+                        if (!v.__permataUserMuted) forceUnmuteVideo(v);
+                        var pr = v.play();
+                        if (pr && pr.catch) pr.catch(function(){});
+                        armFrameClockMonitor(v);
+                      } catch(e) {}
+                    }, 45);
+                  }
+                }, 550);
+              }
+
+              function onSurfaceResumed() {
+                if (isPageHidden()) return;
+                ensureAttached();
+                var v = activeVideo;
+                if (!v || !v.isConnected) {
+                  var vids = document.getElementsByTagName('video');
+                  for (var i = 0; i < vids.length; i++) {
+                    if (!vids[i].paused && getVideoVisibilityScore(vids[i]) > 0) { v = vids[i]; break; }
+                  }
+                }
+                if (!v || v.paused || v.ended) return;
+                nudgeVideoCompositor(v);
+                lastQMediaTime = -1;
+                lastQRenderedFrames = -1;
+                armFrameClockMonitor(v);
+                startQualityMonitor();
+                if (surfaceResumeTimer) { clearTimeout(surfaceResumeTimer); surfaceResumeTimer = null; }
+                var t0 = v.currentTime || 0;
+                var f0 = getRenderedFrameCount(v);
+                surfaceResumeTimer = setTimeout(function() {
+                  surfaceResumeTimer = null;
+                  if (v.paused || v.ended || isPageHidden() || v.readyState < 2) return;
+                  var t1 = v.currentTime || 0;
+                  var f1 = getRenderedFrameCount(v);
+                  if ((t1 - t0) >= 0.20 && f0 >= 0 && f1 >= 0 && (f1 - f0) <= 1) {
+                    unfreezeVideoSurface(v, 'coolwalk', true);
+                  }
+                }, 420);
               }
 
               function scheduleClipAudioClockReanchor(v, reasonTag) {
@@ -1090,6 +1222,10 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (target !== activeVideo) return;
 
                 var now = Date.now();
+                if (now < surfaceKickUntilMs) {
+                  if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
+                  return;
+                }
                 var userTappedRecently = (now - lastUserTapMs) < 1200;
 
                 // Background skip transition guard: Douyin's xgplayer pauses outgoing or newly mounted
@@ -1367,6 +1503,8 @@ public class PermataWebClient extends WebViewClientCompat {
                     baseSkewAccum = 0;
                     skewStreak = 0;
                     frozenFrameStreak = 0;
+                    lastQMediaTime = -1;
+                    lastQRenderedFrames = -1;
                     setSmoothClasses(true, ultraSmoothActive);
                     armFrameClockMonitor(activeVideo);
                     startQualityMonitor();
@@ -1635,6 +1773,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 ver: ENGINE_VER,
                 ensureAttached: ensureAttached,
                 setLayerHidden: setLayerHidden,
+                onSurfaceResumed: onSurfaceResumed,
                 skipBackground: skipBackground,
                 verifyBgSkip: verifyBgSkip,
                 adoptAfterBgSkip: adoptAfterBgSkip
