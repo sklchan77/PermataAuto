@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.2 | 2026-12-15 | Enforce hidden ToolBarView/NavBarView after cold-boot showFragment and FRAGMENT_CONTENT_CHANGED while CockpitFullScreen is active
+// [PERMATA_VER] MAD-v4.3 | 2026-12-15 | Apply setCockpitFullScreen synchronously when already on main handler thread to eliminate two-stage VirtualDisplay bar resize races
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -159,7 +159,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.2";
+    public static final String MODULE_VER = "MAD-v4.3";
 	public static final String INTENT_ACTION_OPEN = "open";
 	public static final String INTENT_ACTION_PLAY = "play";
 	public static final String INTENT_ACTION_UPDATE = "update";
@@ -791,7 +791,11 @@ public class MainActivityDelegate extends ActivityDelegate
 	 * or when navigating away from Cockpit Homepage.
 	 */
 	public void setCockpitFullScreen(boolean fullScreen) {
-		App.get().getHandler().post(() -> applyCockpitFullScreenImmediate(fullScreen, true));
+		if (android.os.Looper.myLooper() == App.get().getHandler().getLooper()) {
+			applyCockpitFullScreenImmediate(fullScreen, true);
+		} else {
+			App.get().getHandler().post(() -> applyCockpitFullScreenImmediate(fullScreen, true));
+		}
 	}
 
 	public void setBarsHidden(boolean barsHidden) {
