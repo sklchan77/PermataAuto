@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.24","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.24: Added world-class free-floating Phone Battery Gauge mini-card (4 EV styles, %, Charging/Discharging, USB/Wireless/AC plug type & phone \u00b0C via native BatteryManager + WebView fallback) as an independent ON/OFF floating overlay across all 6 Element Cards with zero rigid-grid conflict; upgraded Drive Speedometer update rate from 1Hz to 2Hz (500ms) with mid-second IMU velocity fusion and crisp 2Hz digital digits + 60fps needle glide."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.26","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.26: Unified Battery Gauge mini-card text handling & full Typography Studio support across all 6 Element Cards \u2014 inherits Master & Card font scales, adds per-card & per-field Battery Gauge typography controls (50%-200% size, 12 font families, 7 styles) in Settings \u2192 Typography and Visual Inline Typography Dock, plus matching Mini-Card Edit Mode Aa & Position buttons."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -5865,7 +5865,15 @@
       overflow: visible !important;
       border-radius: calc(14px * var(--ui-scale));
       container-type: size;
+      --bat-fs: 1;
+      --card-fs: 1;
     }
+    .mini-card[data-mini-mod="clock"][data-mini-id="battery"]     { --card-fs: var(--fs-clock); }
+    .mini-card[data-mini-mod="weather"][data-mini-id="battery"]   { --card-fs: var(--fs-weather); }
+    .mini-card[data-mini-mod="ethnic"][data-mini-id="battery"]    { --card-fs: var(--fs-ethnic); }
+    .mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] { --card-fs: var(--fs-shortcuts); }
+    .mini-card[data-mini-mod="drive"][data-mini-id="battery"]     { --card-fs: var(--fs-drive); }
+    .mini-card[data-mini-mod="vehicle"][data-mini-id="battery"]   { --card-fs: var(--fs-vehicle); }
     .widget-card.mini-edit-mode .mini-card.mini-card-floating {
       z-index: 44 !important;
       border: 1.5px dashed #38bdf8 !important;
@@ -5993,16 +6001,20 @@
       pointer-events: none;
     }
     .bat-arc-pct {
-      font-size: calc(clamp(10px, min(25cqh, 24cqw), 34px));
+      font-size: calc(clamp(10px, min(25cqh, 24cqw), 34px) * var(--fs-overall) * var(--card-fs, 1) * var(--bat-fs, 1));
       font-weight: 900;
       color: var(--text-primary);
       letter-spacing: -0.03em;
       text-shadow: 0 0 12px var(--bat-glow);
     }
     .bat-arc-bolt {
-      font-size: calc(clamp(8px, min(15cqh, 15cqw), 16px));
+      font-size: calc(clamp(8px, min(15cqh, 15cqw), 16px) * var(--fs-overall) * var(--card-fs, 1) * var(--bat-fs, 1));
       color: var(--bat-col);
       margin-top: 1px;
+    }
+    .bat-bolt-anim {
+      font-size: calc(12px * var(--mc-scale, 1) * var(--fs-overall) * var(--card-fs, 1) * var(--bat-fs, 1));
+      color: var(--bat-col);
     }
     .bat-gauge-shell.is-charging .bat-arc-bolt,
     .bat-gauge-shell.is-charging .bat-bolt-anim {
@@ -6018,7 +6030,7 @@
       overflow: hidden;
     }
     .bat-status-tag {
-      font-size: calc(clamp(7.5px, 9.5px * var(--mc-scale, 1), 13px));
+      font-size: calc(clamp(7.5px, 9.5px * var(--mc-scale, 1), 13px) * var(--fs-overall) * var(--card-fs, 1) * var(--bat-fs, 1));
       font-weight: 900;
       letter-spacing: 0.06em;
       text-transform: uppercase;
@@ -6036,7 +6048,7 @@
     .bat-pill {
       padding: 1px 5px;
       border-radius: 999px;
-      font-size: calc(clamp(7px, 8.6px * var(--mc-scale, 1), 11.5px));
+      font-size: calc(clamp(7px, 8.6px * var(--mc-scale, 1), 11.5px) * var(--fs-overall) * var(--card-fs, 1) * var(--bat-fs, 1));
       font-weight: 800;
       background: rgba(255, 255, 255, 0.08);
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -6046,7 +6058,7 @@
     .bat-pill.temp-warm { background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
     .bat-pill.temp-hot  { background: rgba(244, 63, 94, 0.28);  border-color: rgba(251, 113, 133, 0.68); color: #fecdd3; }
     .bat-sub-txt {
-      font-size: calc(clamp(7px, 8.2px * var(--mc-scale, 1), 11px));
+      font-size: calc(clamp(7px, 8.2px * var(--mc-scale, 1), 11px) * var(--fs-overall) * var(--card-fs, 1) * var(--bat-fs, 1));
       font-weight: 700;
       color: var(--text-secondary);
       white-space: nowrap;
@@ -6071,7 +6083,7 @@
       gap: 5px;
     }
     .bat-blade-pct {
-      font-size: calc(clamp(12px, min(34cqh, 20cqw), 34px));
+      font-size: calc(clamp(12px, min(34cqh, 20cqw), 34px) * var(--fs-overall) * var(--card-fs, 1) * var(--bat-fs, 1));
       font-weight: 900;
       color: var(--text-primary);
       line-height: 1;
@@ -6121,7 +6133,7 @@
     }
     .bat-cap-icon svg { width: 100%; height: 100%; display: block; }
     .bat-cap-pct {
-      font-size: calc(clamp(11px, min(42cqh, 22cqw), 28px));
+      font-size: calc(clamp(11px, min(42cqh, 22cqw), 28px) * var(--fs-overall) * var(--card-fs, 1) * var(--bat-fs, 1));
       font-weight: 900;
       color: var(--text-primary);
       line-height: 1;
@@ -6192,6 +6204,47 @@
       color: #67e8f9;
       margin-left: 4px;
       vertical-align: middle;
+    }
+
+    /* v3.9.25: Self-Aware Quick Launch Hub RESUME Session Badge */
+    .sc-tile.sc-session-active {
+      border-color: rgba(52, 211, 153, 0.72) !important;
+      box-shadow: 0 0 18px rgba(16, 185, 129, 0.28), inset 0 0 0 1px rgba(52, 211, 153, 0.34);
+    }
+    .sc-resume-pill {
+      position: absolute;
+      top: calc(4px * var(--ui-scale));
+      right: calc(4px * var(--ui-scale));
+      z-index: 3;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1.5px 5.5px;
+      border-radius: 999px;
+      font-size: calc(8px * var(--ui-scale));
+      font-weight: 900;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      background: rgba(6, 78, 59, 0.88);
+      border: 1px solid rgba(52, 211, 153, 0.75);
+      color: #6ee7b7;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .sc-resume-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #34d399;
+      box-shadow: 0 0 6px #34d399;
+      animation: pulseDot 1.8s ease-in-out infinite;
+    }
+    body.phone-car-mirror .sc-resume-dot {
+      animation: none !important;
+    }
+    .sc-tile.sc-managing .sc-resume-pill {
+      display: none !important;
     }
 
   </style>
@@ -8208,6 +8261,14 @@
         lastGpsSpeedFixMs: 0,
         lastGpsSpeedKmh: 0,
         lastSpeedoDigitMs: 0,
+        appSession: {
+          hasBackgroundWeb: false,
+          webUrl: '',
+          webHost: '',
+          mediaCrown: '',
+          youtubeActive: false,
+          iptvActive: false
+        },
         battery: {
           level: 85,
           charging: false,
@@ -11942,8 +12003,9 @@
               ` : ''}
               <div class="sc-grid" id="scGridList">
                 ${list.map((item, idx) => `
-                  <div role="button" tabindex="0" class="sc-tile ${managing ? 'sc-managing' : ''}" data-sc-id="${esc(item.id)}" data-launch-url="${esc(item.url)}" data-launch-title="${esc(item.title)}"
+                  <div role="button" tabindex="0" class="sc-tile ${managing ? 'sc-managing' : ''} ${isShortcutSessionActive(item.url) ? 'sc-session-active' : ''}" data-sc-id="${esc(item.id)}" data-launch-url="${esc(item.url)}" data-launch-title="${esc(item.title)}"
                     style="--tile-accent:${item.color};--tile-glow:${item.color}36;--tile-bg:${item.color}24;--tile-border:${item.color}5c;">
+                    ${(!managing && isShortcutSessionActive(item.url)) ? '<span class="sc-resume-pill"><span class="sc-resume-dot"></span>RESUME</span>' : ''}
                     ${managing ? `
                       <div class="sc-mgr-top">
                         <button type="button" class="sc-mini-act" data-sc-edit="${esc(item.id)}" title="Edit shortcut">✎</button>
@@ -19167,7 +19229,111 @@
         }
       }
 
+      function normalizeShortcutHostFamily(url) {
+        if (!url || typeof url !== 'string') return '';
+        try {
+          const u = new URL(url.trim());
+          const hRaw = (u.hostname || '').toLowerCase();
+          if (hRaw === 'permata.local') {
+            const p = (u.pathname || '').toLowerCase();
+            if (p.startsWith('/iptv')) return 'permata_iptv';
+            if (p.startsWith('/favorites')) return 'permata_favorites';
+            if (p.startsWith('/folder')) return 'permata_folder';
+            if (p.startsWith('/playlist')) return 'permata_playlist';
+            return 'permata_local';
+          }
+          let h = hRaw.replace(/^www\./, '').replace(/^m\./, '');
+          if (h === 'tiktok.com' || h.endsWith('.tiktok.com')) return 'tiktok';
+          if (h === 'douyin.com' || h.endsWith('.douyin.com') || h === 'iesdouyin.com' || h.endsWith('.iesdouyin.com')) return 'douyin';
+          if (h === 'instagram.com' || h.endsWith('.instagram.com')) return 'instagram';
+          if (h === 'facebook.com' || h.endsWith('.facebook.com') || h === 'fb.watch' || h.endsWith('.fb.watch') || h === 'fb.com' || h.endsWith('.fb.com')) return 'facebook';
+          if ((h === 'youtube.com' || h.endsWith('.youtube.com') || h === 'youtu.be') && !h.endsWith('tv.youtube.com')) return 'youtube';
+          if (h === 'maps.google.com' || ((h === 'google.com' || h.endsWith('.google.com')) && (u.pathname || '').toLowerCase().startsWith('/maps'))) return 'google_maps';
+          if (h === 'waze.com' || h.endsWith('.waze.com')) return 'waze';
+          return h;
+        } catch (e) {
+          return '';
+        }
+      }
+
+      function getHostFamilyDisplayName(fam) {
+        const map = {
+          tiktok: 'TikTok',
+          douyin: 'Douyin',
+          instagram: 'IG Reels',
+          facebook: 'FB Reels',
+          youtube: 'YouTube',
+          google_maps: 'Maps',
+          waze: 'Waze'
+        };
+        return map[fam] || (fam ? fam.split('.')[0].slice(0, 12) : 'Web');
+      }
+
+      function isShortcutSessionActive(url) {
+        const fam = normalizeShortcutHostFamily(url);
+        if (!fam) return false;
+        const st = RT.appSession || {};
+        if (fam === 'youtube') return !!st.youtubeActive;
+        if (fam === 'permata_iptv') return !!st.iptvActive;
+        if (st.hasBackgroundWeb && st.webHost && fam === st.webHost) return true;
+        return false;
+      }
+
+      function updateShortcutSessionBadges() {
+        document.querySelectorAll('#scGridList .sc-tile[data-launch-url]').forEach(tile => {
+          if (tile.classList.contains('sc-managing')) return;
+          const url = tile.getAttribute('data-launch-url') || '';
+          const active = isShortcutSessionActive(url);
+          tile.classList.toggle('sc-session-active', active);
+          let pill = tile.querySelector('.sc-resume-pill');
+          if (active && !pill) {
+            pill = document.createElement('span');
+            pill.className = 'sc-resume-pill';
+            pill.innerHTML = '<span class="sc-resume-dot"></span>RESUME';
+            tile.insertBefore(pill, tile.firstChild);
+          } else if (!active && pill) {
+            pill.remove();
+          }
+        });
+      }
+
+      function applyAppSessionStatus(info) {
+        if (!info || typeof info !== 'object') return;
+        const st = RT.appSession;
+        st.hasBackgroundWeb = !!info.hasBackgroundWeb;
+        st.webUrl = String(info.webUrl || '');
+        st.webHost = String(info.webHost || '') || normalizeShortcutHostFamily(st.webUrl);
+        st.mediaCrown = String(info.mediaCrown || '');
+        st.youtubeActive = !!info.youtubeActive;
+        st.iptvActive = !!info.iptvActive;
+        const btn = document.getElementById('topResumeWebBtn');
+        if (btn) {
+          btn.style.display = st.hasBackgroundWeb ? 'inline-flex' : 'none';
+          if (st.hasBackgroundWeb) {
+            const lbl = getHostFamilyDisplayName(st.webHost);
+            btn.textContent = `↩ ${lbl}`;
+            btn.title = `Resume ${lbl} session without reloading`;
+          } else {
+            btn.textContent = '↩ Web';
+          }
+        }
+        updateShortcutSessionBadges();
+      }
+      window.applyAppSessionStatus = applyAppSessionStatus;
+
       function syncResumeWebButton() {
+        let handled = false;
+        try {
+          if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.getAppSessionStatusJson === 'function') {
+            const raw = window.PermataStandbyBridge.getAppSessionStatusJson();
+            if (raw) {
+              applyAppSessionStatus(JSON.parse(raw));
+              handled = true;
+            }
+          }
+        } catch (e) {}
+        if (handled) return;
+
         const btn = document.getElementById('topResumeWebBtn');
         if (!btn) return;
         let show = false;
@@ -19176,7 +19342,9 @@
             show = !!window.PermataStandbyBridge.hasBackgroundWebPage();
           }
         } catch (e) {}
+        RT.appSession.hasBackgroundWeb = show;
         btn.style.display = show ? 'inline-flex' : 'none';
+        updateShortcutSessionBadges();
       }
 
       function mergeTripsIntoHistory(records, silentToast) {
@@ -19405,6 +19573,9 @@
         },
         onBatteryUpdate(bObj) {
           if (typeof applyBatteryData === 'function') applyBatteryData(bObj, true);
+        },
+        onAppSessionStatus(info) {
+          if (typeof applyAppSessionStatus === 'function') applyAppSessionStatus(info);
         }
       };
 
@@ -20866,7 +21037,7 @@
                 <div class="bat-blade-top">
                   <div style="display:flex;align-items:baseline;gap:4px;min-width:0;">
                     <span class="bat-blade-pct tabular">${v.lvl}%</span>
-                    ${v.isChg ? '<span class="bat-bolt-anim" style="color:var(--bat-col);font-size:calc(12px * var(--mc-scale,1));">⚡</span>' : ''}
+                    ${v.isChg ? '<span class="bat-bolt-anim">⚡</span>' : ''}
                   </div>
                   <div style="display:flex;align-items:center;gap:3px;flex-shrink:0;">
                     <span class="bat-pill" style="color:var(--bat-col);border-color:var(--bat-col);">${esc(v.statusShort)}</span>
@@ -21003,7 +21174,7 @@
 
           const ov = document.createElement('div');
           ov.className = 'mini-edit-overlay';
-          ov.innerHTML = `<span class="mini-edit-pill">☁ Battery (${fCfg.w}%×${fCfg.h}%)</span><button type="button" class="mini-hide-btn" data-mini-hide="${modId}:battery" title="Hide floating Battery Gauge">✕</button><div class="mini-resize-handle" data-mini-resize="${modId}:battery" title="Drag to resize freely anywhere">⤡</div>`;
+          ov.innerHTML = `<button type="button" class="mini-solo-btn" data-mini-solo="${modId}:battery" title="Set Floating Position, Size & Style">✥</button><button type="button" class="mini-typo-btn" data-v3910-inline-typo="mini:${modId}:battery" title="Edit fonts visually for Battery Gauge">Aa</button><span class="mini-edit-pill">☁ Battery (${fCfg.w}%×${fCfg.h}%)</span><button type="button" class="mini-hide-btn" data-mini-hide="${modId}:battery" title="Hide floating Battery Gauge">✕</button><div class="mini-resize-handle" data-mini-resize="${modId}:battery" title="Drag to resize freely anywhere">⤡</div>`;
           el.appendChild(ov);
           return el;
         }
@@ -21738,9 +21909,12 @@
                 <div class="msz-presets">${styleBtns}</div>
               </div>
               <div class="msz-status ok">☁ Free-floating overlay — place anywhere over ${esc(MOD_COLORS[modId]?.short || modId)} without pushing or conflicting with other mini-cards.</div>
-              <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;">
-                <button type="button" class="btn-ghost" data-close="miniSizeModal" style="height:36px;">Cancel</button>
-                <button type="button" class="btn-primary" id="mszApplyBtn" style="height:36px;">✓ Apply Float</button>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-ghost" data-close="miniSizeModal" data-v3910-inline-typo="mini:${modId}:battery" style="height:36px;">🔤 Edit Fonts</button>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button type="button" class="btn-ghost" data-close="miniSizeModal" style="height:36px;">Cancel</button>
+                  <button type="button" class="btn-primary" id="mszApplyBtn" style="height:36px;">✓ Apply Float</button>
+                </div>
               </div>`;
             modal.classList.add('open');
             return;
@@ -21922,7 +22096,7 @@
             if (isFloat) {
               // Free-Floating Drag (smooth % positioning anywhere over the Element Card — zero collision blocking!)
               ov.onpointerdown = function (e) {
-                if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn')) return;
+                if (!RT.miniEditMode || e.target.closest('.mini-resize-handle') || e.target.closest('.mini-hide-btn') || e.target.closest('.mini-solo-btn') || e.target.closest('.mini-typo-btn')) return;
                 e.preventDefault(); e.stopPropagation();
                 const fCfg = getFloatBatteryCfg(modId);
                 const hRect = host.getBoundingClientRect();
@@ -26122,6 +26296,16 @@
                   { key: 'clock.footer.day',    label: 'Daylight Progress Text', sample: 'Daylight 68%',    sel: '.mini-card[data-mini-mod="clock"] .daylight-wrap' },
                   { key: 'clock.footer.tz',     label: 'Dual Time Zone Pill',    sample: 'Tokyo 21:16',     sel: '#liveDualTz, #liveClockTzBadge' }
                 ]
+              }              ,
+              {
+                miniKey: 'clock.battery', miniLabel: 'Mini-Card: Battery Gauge', miniSel: '.mini-card[data-mini-mod="clock"][data-mini-id="battery"]',
+                fields: [
+                  { key: 'clock.battery.pct',    label: 'Battery % Number',              sample: '85%',              sel: '.mini-card[data-mini-mod="clock"][data-mini-id="battery"] .bat-arc-pct, .mini-card[data-mini-mod="clock"][data-mini-id="battery"] .bat-blade-pct, .mini-card[data-mini-mod="clock"][data-mini-id="battery"] .bat-cap-pct' },
+                  { key: 'clock.battery.status', label: 'Status (Charging/Discharging)', sample: '⚡ USB · CHARGING', sel: '.mini-card[data-mini-mod="clock"][data-mini-id="battery"] .bat-status-tag' },
+                  { key: 'clock.battery.pills',  label: 'Temp (°C), Plug & Current Pills', sample: '34°C · +1.8A',    sel: '.mini-card[data-mini-mod="clock"][data-mini-id="battery"] .bat-pill' },
+                  { key: 'clock.battery.sub',    label: 'Subtitle / Caption Text',       sample: 'Phone Battery',    sel: '.mini-card[data-mini-mod="clock"][data-mini-id="battery"] .bat-sub-txt' },
+                  { key: 'clock.battery.bolt',   label: 'Charge Bolt / Alert Icon',      sample: '⚡',               sel: '.mini-card[data-mini-mod="clock"][data-mini-id="battery"] .bat-arc-bolt, .mini-card[data-mini-mod="clock"][data-mini-id="battery"] .bat-bolt-anim' }
+                ]
               }
             ]
           },
@@ -26161,6 +26345,16 @@
                   { key: 'weather.metrics.lbl', label: 'Metric Titles (Rain/Hum/Wind/hPa)', sample: '💧 RAIN', sel: '.mini-card[data-mini-mod="weather"][data-mini-id="metrics"] .w-m-lbl' },
                   { key: 'weather.metrics.val', label: 'Metric Values',                      sample: '72%',     sel: '#wCardRain, #wCardHum, #wCardWind, #wCardPress' }
                 ]
+              }              ,
+              {
+                miniKey: 'weather.battery', miniLabel: 'Mini-Card: Battery Gauge', miniSel: '.mini-card[data-mini-mod="weather"][data-mini-id="battery"]',
+                fields: [
+                  { key: 'weather.battery.pct',    label: 'Battery % Number',              sample: '85%',              sel: '.mini-card[data-mini-mod="weather"][data-mini-id="battery"] .bat-arc-pct, .mini-card[data-mini-mod="weather"][data-mini-id="battery"] .bat-blade-pct, .mini-card[data-mini-mod="weather"][data-mini-id="battery"] .bat-cap-pct' },
+                  { key: 'weather.battery.status', label: 'Status (Charging/Discharging)', sample: '⚡ USB · CHARGING', sel: '.mini-card[data-mini-mod="weather"][data-mini-id="battery"] .bat-status-tag' },
+                  { key: 'weather.battery.pills',  label: 'Temp (°C), Plug & Current Pills', sample: '34°C · +1.8A',    sel: '.mini-card[data-mini-mod="weather"][data-mini-id="battery"] .bat-pill' },
+                  { key: 'weather.battery.sub',    label: 'Subtitle / Caption Text',       sample: 'Phone Battery',    sel: '.mini-card[data-mini-mod="weather"][data-mini-id="battery"] .bat-sub-txt' },
+                  { key: 'weather.battery.bolt',   label: 'Charge Bolt / Alert Icon',      sample: '⚡',               sel: '.mini-card[data-mini-mod="weather"][data-mini-id="battery"] .bat-arc-bolt, .mini-card[data-mini-mod="weather"][data-mini-id="battery"] .bat-bolt-anim' }
+                ]
               }
             ]
           },
@@ -26197,6 +26391,16 @@
                   { key: 'ethnic.sched.v',    label: 'Prayer / Hour Times',     sample: '05:56',   sel: '.mini-card[data-mini-mod="ethnic"] .e-cell-v' },
                   { key: 'ethnic.sched.chip', label: 'Auspicious / Info Chips', sample: '宜 出行', sel: '.mini-card[data-mini-mod="ethnic"] .ethnic-chip' }
                 ]
+              }              ,
+              {
+                miniKey: 'ethnic.battery', miniLabel: 'Mini-Card: Battery Gauge', miniSel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="battery"]',
+                fields: [
+                  { key: 'ethnic.battery.pct',    label: 'Battery % Number',              sample: '85%',              sel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="battery"] .bat-arc-pct, .mini-card[data-mini-mod="ethnic"][data-mini-id="battery"] .bat-blade-pct, .mini-card[data-mini-mod="ethnic"][data-mini-id="battery"] .bat-cap-pct' },
+                  { key: 'ethnic.battery.status', label: 'Status (Charging/Discharging)', sample: '⚡ USB · CHARGING', sel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="battery"] .bat-status-tag' },
+                  { key: 'ethnic.battery.pills',  label: 'Temp (°C), Plug & Current Pills', sample: '34°C · +1.8A',    sel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="battery"] .bat-pill' },
+                  { key: 'ethnic.battery.sub',    label: 'Subtitle / Caption Text',       sample: 'Phone Battery',    sel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="battery"] .bat-sub-txt' },
+                  { key: 'ethnic.battery.bolt',   label: 'Charge Bolt / Alert Icon',      sample: '⚡',               sel: '.mini-card[data-mini-mod="ethnic"][data-mini-id="battery"] .bat-arc-bolt, .mini-card[data-mini-mod="ethnic"][data-mini-id="battery"] .bat-bolt-anim' }
+                ]
               }
             ]
           },
@@ -26222,6 +26426,16 @@
                 fields: [
                   { key: 'shortcuts.grid.name', label: 'App Tile Names',       sample: 'Google Maps', sel: '.mini-card[data-mini-mod="shortcuts"] .sc-name' },
                   { key: 'shortcuts.grid.sub',  label: 'App Category Subtext', sample: 'REELS',       sel: '.mini-card[data-mini-mod="shortcuts"] .sc-sub' }
+                ]
+              }              ,
+              {
+                miniKey: 'shortcuts.battery', miniLabel: 'Mini-Card: Battery Gauge', miniSel: '.mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"]',
+                fields: [
+                  { key: 'shortcuts.battery.pct',    label: 'Battery % Number',              sample: '85%',              sel: '.mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] .bat-arc-pct, .mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] .bat-blade-pct, .mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] .bat-cap-pct' },
+                  { key: 'shortcuts.battery.status', label: 'Status (Charging/Discharging)', sample: '⚡ USB · CHARGING', sel: '.mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] .bat-status-tag' },
+                  { key: 'shortcuts.battery.pills',  label: 'Temp (°C), Plug & Current Pills', sample: '34°C · +1.8A',    sel: '.mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] .bat-pill' },
+                  { key: 'shortcuts.battery.sub',    label: 'Subtitle / Caption Text',       sample: 'Phone Battery',    sel: '.mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] .bat-sub-txt' },
+                  { key: 'shortcuts.battery.bolt',   label: 'Charge Bolt / Alert Icon',      sample: '⚡',               sel: '.mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] .bat-arc-bolt, .mini-card[data-mini-mod="shortcuts"][data-mini-id="battery"] .bat-bolt-anim' }
                 ]
               }
             ]
@@ -26296,6 +26510,16 @@
                   { key: 'drive.ihu.sub',   label: 'Sensor Readouts/Badges',sample: 'Smooth • READY',  sel: '.mini-card[data-mini-mod="drive"] .ihu-sub, .mini-card[data-mini-mod="drive"] .imu-src-badge' },
                   { key: 'drive.ihu.edges', label: 'Sensor Bar Min/Max',    sample: '-30° / +30°',     sel: '.mini-card[data-mini-mod="drive"] .ihu-sensor-card .vc-bar-edges' }
                 ]
+              }              ,
+              {
+                miniKey: 'drive.battery', miniLabel: 'Mini-Card: Battery Gauge', miniSel: '.mini-card[data-mini-mod="drive"][data-mini-id="battery"]',
+                fields: [
+                  { key: 'drive.battery.pct',    label: 'Battery % Number',              sample: '85%',              sel: '.mini-card[data-mini-mod="drive"][data-mini-id="battery"] .bat-arc-pct, .mini-card[data-mini-mod="drive"][data-mini-id="battery"] .bat-blade-pct, .mini-card[data-mini-mod="drive"][data-mini-id="battery"] .bat-cap-pct' },
+                  { key: 'drive.battery.status', label: 'Status (Charging/Discharging)', sample: '⚡ USB · CHARGING', sel: '.mini-card[data-mini-mod="drive"][data-mini-id="battery"] .bat-status-tag' },
+                  { key: 'drive.battery.pills',  label: 'Temp (°C), Plug & Current Pills', sample: '34°C · +1.8A',    sel: '.mini-card[data-mini-mod="drive"][data-mini-id="battery"] .bat-pill' },
+                  { key: 'drive.battery.sub',    label: 'Subtitle / Caption Text',       sample: 'Phone Battery',    sel: '.mini-card[data-mini-mod="drive"][data-mini-id="battery"] .bat-sub-txt' },
+                  { key: 'drive.battery.bolt',   label: 'Charge Bolt / Alert Icon',      sample: '⚡',               sel: '.mini-card[data-mini-mod="drive"][data-mini-id="battery"] .bat-arc-bolt, .mini-card[data-mini-mod="drive"][data-mini-id="battery"] .bat-bolt-anim' }
+                ]
               }
             ]
           },
@@ -26341,6 +26565,16 @@
                   { key: 'vehicle.ihu.title', label: 'Sensor Titles',         sample: '⛰ PITCH & ROLL', sel: '.mini-card[data-mini-mod="vehicle"] .ihu-title' },
                   { key: 'vehicle.ihu.sub',   label: 'Sensor Readouts/Badges',sample: 'Smooth • READY',  sel: '.mini-card[data-mini-mod="vehicle"] .ihu-sub, .mini-card[data-mini-mod="vehicle"] .imu-src-badge' },
                   { key: 'vehicle.ihu.edges', label: 'Sensor Bar Min/Max',    sample: '-30° / +30°',     sel: '.mini-card[data-mini-mod="vehicle"] .ihu-sensor-card .vc-bar-edges' }
+                ]
+              }              ,
+              {
+                miniKey: 'vehicle.battery', miniLabel: 'Mini-Card: Battery Gauge', miniSel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="battery"]',
+                fields: [
+                  { key: 'vehicle.battery.pct',    label: 'Battery % Number',              sample: '85%',              sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="battery"] .bat-arc-pct, .mini-card[data-mini-mod="vehicle"][data-mini-id="battery"] .bat-blade-pct, .mini-card[data-mini-mod="vehicle"][data-mini-id="battery"] .bat-cap-pct' },
+                  { key: 'vehicle.battery.status', label: 'Status (Charging/Discharging)', sample: '⚡ USB · CHARGING', sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="battery"] .bat-status-tag' },
+                  { key: 'vehicle.battery.pills',  label: 'Temp (°C), Plug & Current Pills', sample: '34°C · +1.8A',    sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="battery"] .bat-pill' },
+                  { key: 'vehicle.battery.sub',    label: 'Subtitle / Caption Text',       sample: 'Phone Battery',    sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="battery"] .bat-sub-txt' },
+                  { key: 'vehicle.battery.bolt',   label: 'Charge Bolt / Alert Icon',      sample: '⚡',               sel: '.mini-card[data-mini-mod="vehicle"][data-mini-id="battery"] .bat-arc-bolt, .mini-card[data-mini-mod="vehicle"][data-mini-id="battery"] .bat-bolt-anim' }
                 ]
               }
             ]
@@ -26411,8 +26645,13 @@
 
             const selectors = meta.sel.split(',').map(s => s.trim()).filter(Boolean);
             if (meta.isContainer) {
+              const isBatteryMini = key.startsWith('mini.') && key.endsWith('.battery');
               if (propDecls.length) {
-                rules.push(`${selectors.map(s => `${s}, ${s} *`).join(', ')} { ${propDecls.join('')} }`);
+                if (isBatteryMini) {
+                  rules.push(`${selectors.map(s => `${s} .bat-gauge-shell, ${s} .bat-gauge-shell *`).join(', ')} { ${propDecls.join('')} }`);
+                } else {
+                  rules.push(`${selectors.map(s => `${s}, ${s} *`).join(', ')} { ${propDecls.join('')} }`);
+                }
               }
               if (hasSize) {
                 if (key === 'global.cockpit') {
@@ -26420,6 +26659,8 @@
                 } else if (key.startsWith('card.')) {
                   const mId = key.slice(5);
                   rules.push(`:root { --fs-${mId}:${mult}; }`);
+                } else if (isBatteryMini) {
+                  rules.push(`${selectors.join(', ')} { --bat-fs:${mult}; }`);
                 } else {
                   rules.push(`${selectors.map(s => `${s} > *`).join(', ')} { zoom:${mult}; }`);
                 }
@@ -27261,6 +27502,8 @@
             } else if (itSpec.startsWith('card:')) {
               openInlineTypoDock(itSpec.slice(5), '');
             } else if (itSpec.startsWith('mini:')) {
+              const closeId = e.target.closest('[data-close]')?.getAttribute('data-close');
+              if (closeId) document.getElementById(closeId)?.classList.remove('open');
               const p = itSpec.split(':');
               openInlineTypoDock(p[1], p[2] || '');
             }
