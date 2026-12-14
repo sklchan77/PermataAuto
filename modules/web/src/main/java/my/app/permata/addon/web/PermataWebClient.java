@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.6 | 2026-12-14 | Background Cockpit steering-wheel Prev/Next engine (skipBackground + verifyBgSkip + adoptAfterBgSkip) & live URL sync for smart shortcut resume
+// [PERMATA_VER] PWC-v6.7 | 2026-12-14 | Guard hidden INVISIBLE layer with setLayerHidden (stops background av_catastrophic_flush & elastic rate warps) + detect Douyin clip transitions to eliminate false pause on background skip
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.6";
+    public static final String MODULE_VER = "PWC-v6.7";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -207,11 +207,16 @@ public class PermataWebClient extends WebViewClientCompat {
               var reconcileTimer2 = null;
               var reconcileTimer3 = null;
               var lastSwipeOrScrollMs = 0;
+              var layerHidden = !!window.__permataLayerHidden;
+              function isPageHidden() {
+                return !!(document.hidden || layerHidden);
+              }
               var lastBgSkipMs = 0;
               var bgSkipBeforeVideo = null;
               var bgSkipBeforeSrc = '';
               var bgSkipBeforeHref = '';
               var bgSkipBeforeScroll = 0;
+              var bgSkipBeforePaused = true;
               var bgSkipScrollEl = null;
               function isBgSkipWindow() {
                 return isAutoUnmuteHost && (Date.now() - lastBgSkipMs) < 5500;
@@ -332,7 +337,7 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function isViewportCollapsed(rootBounds) {
-                if (document.hidden) return true;
+                if (isPageHidden()) return true;
                 var vw = window.innerWidth || document.documentElement.clientWidth || 0;
                 var vh = window.innerHeight || document.documentElement.clientHeight || 0;
                 if (vw < 50 || vh < 50) return true;
@@ -342,7 +347,7 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function forceUnmuteVideo(v) {
                 if (!v || v.tagName !== 'VIDEO' || v.__permataUserMuted) return;
-                if (document.hidden && v !== activeVideo) return;
+                if (isPageHidden() && !isBgSkipWindow() && v !== activeVideo) return;
                 try {
                   if (v.hasAttribute('muted')) v.removeAttribute('muted');
                   if (v.defaultMuted) v.defaultMuted = false;
@@ -361,7 +366,7 @@ public class PermataWebClient extends WebViewClientCompat {
                       get: function() { return nativeMutedDesc.get.call(this); },
                       set: function(val) {
                         var wantMute = !!val;
-                        if (wantMute && !this.__permataAllowMute && this.tagName === 'VIDEO' && (!document.hidden || isBgSkipWindow()) && !this.__permataUserMuted) {
+                        if (wantMute && !this.__permataAllowMute && this.tagName === 'VIDEO' && (!isPageHidden() || isBgSkipWindow()) && !this.__permataUserMuted) {
                           var isFg = (this === activeVideo) || (getVideoVisibilityScore(this) > 0);
                           if (isFg) {
                             if ((Date.now() - lastMuteBtnTapMs) < 700) {
@@ -387,7 +392,7 @@ public class PermataWebClient extends WebViewClientCompat {
                       get: function() { return nativeVolumeDesc.get.call(this); },
                       set: function(val) {
                         var num = Number(val);
-                        if (isFinite(num) && num < 0.05 && !this.__permataAllowMute && this.tagName === 'VIDEO' && (!document.hidden || isBgSkipWindow()) && !this.__permataUserMuted) {
+                        if (isFinite(num) && num < 0.05 && !this.__permataAllowMute && this.tagName === 'VIDEO' && (!isPageHidden() || isBgSkipWindow()) && !this.__permataUserMuted) {
                           var isFg = (this === activeVideo) || (getVideoVisibilityScore(this) > 0);
                           if (isFg && (Date.now() - lastMuteBtnTapMs) >= 700) {
                             nativeVolumeDesc.set.call(this, 1.0);
@@ -416,7 +421,7 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function syncSiteUnmuteUi(v) {
                 if (!(isTikTokHost || isInstagramHost || isFacebookHost)) return;
-                if (!v || v.tagName !== 'VIDEO' || (document.hidden && !isBgSkipWindow()) || v.__permataUserMuted) return;
+                if (!v || v.tagName !== 'VIDEO' || (isPageHidden() && !isBgSkipWindow()) || v.__permataUserMuted) return;
                 if (getVideoVisibilityScore(v) <= 0) return;
                 var now = Date.now();
                 if ((now - lastSiteUnmuteClickMs) < 1200) return;
@@ -496,14 +501,14 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (unmuteSweepTimer2) { clearTimeout(unmuteSweepTimer2); unmuteSweepTimer2 = null; }
                 unmuteSweepTimer1 = setTimeout(function() {
                   unmuteSweepTimer1 = null;
-                  if (v === activeVideo && !v.paused && !document.hidden && !v.__permataUserMuted) {
+                  if (v === activeVideo && !v.paused && (!isPageHidden() || isBgSkipWindow()) && !v.__permataUserMuted) {
                     forceUnmuteVideo(v);
                     syncSiteUnmuteUi(v);
                   }
                 }, 150);
                 unmuteSweepTimer2 = setTimeout(function() {
                   unmuteSweepTimer2 = null;
-                  if (v === activeVideo && !v.paused && !document.hidden && !v.__permataUserMuted) {
+                  if (v === activeVideo && !v.paused && (!isPageHidden() || isBgSkipWindow()) && !v.__permataUserMuted) {
                     forceUnmuteVideo(v);
                     syncSiteUnmuteUi(v);
                   }
@@ -547,6 +552,7 @@ public class PermataWebClient extends WebViewClientCompat {
               function canTakeOverActiveVideo(candidate) {
                 // Allow already-active video to loop/continue smoothly while WebView is hidden in background
                 if (candidate === activeVideo && isViewportCollapsed(null)) return true;
+                if (isBgSkipWindow() && candidate && !candidate.paused) return true;
                 var cand = getVideoVisMetrics(candidate);
                 if (cand.score <= 0) return false;
                 if (!activeVideo || activeVideo === candidate || !activeVideo.isConnected) return true;
@@ -571,13 +577,13 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function notifySmoothState(playing) {
                 if (smoothOffDebounce) { clearTimeout(smoothOffDebounce); smoothOffDebounce = null; }
-                if (playing) {
+                if (playing && !isPageHidden()) {
                   setSmoothClasses(true, ultraSmoothActive);
                   try { if (bridge && bridge.onVideoSmoothState) bridge.onVideoSmoothState(true); } catch(e) {}
-                } else {
+                } else if (!playing) {
                   smoothOffDebounce = setTimeout(function() {
                     smoothOffDebounce = null;
-                    if (!activeVideo || activeVideo.paused || document.hidden) {
+                    if (!activeVideo || activeVideo.paused || isPageHidden()) {
                       setSmoothClasses(false, false);
                       try { if (bridge && bridge.onVideoSmoothState) bridge.onVideoSmoothState(false); } catch(e) {}
                     }
@@ -814,9 +820,9 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function startQualityMonitor() {
-                if (qualityTimer) return;
+                if (qualityTimer || isPageHidden()) return;
                 qualityTimer = setInterval(function() {
-                  if (document.hidden || !activeVideo || activeVideo.paused) {
+                  if (isPageHidden() || !activeVideo || activeVideo.paused) {
                     stopQualityMonitor();
                     return;
                   }
@@ -887,13 +893,13 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function scheduleClipAudioClockReanchor(v, reasonTag) {
-                if (!isCar || !v || v.tagName !== 'VIDEO' || isLiveStream(v)) return;
+                if (!isCar || !v || v.tagName !== 'VIDEO' || isLiveStream(v) || isPageHidden()) return;
                 var srcKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
                 if (v.__permataAnchoredKey === srcKey) return;
                 if (clipAnchorTimer) clearTimeout(clipAnchorTimer);
                 clipAnchorTimer = setTimeout(function() {
                   clipAnchorTimer = null;
-                  if (v !== activeVideo || v.paused || document.hidden || v.readyState < 3 || v.muted) return;
+                  if (v !== activeVideo || v.paused || isPageHidden() || v.readyState < 3 || v.muted) return;
                   var curKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
                   if (v.__permataAnchoredKey === curKey) return;
                   v.__permataAnchoredKey = curKey;
@@ -949,13 +955,17 @@ public class PermataWebClient extends WebViewClientCompat {
                       syncSiteUnmuteUi(target);
                       scheduleUnmuteSweeps(target);
                     }
-                    if ((wasMuted || (switched && wasPreAdvanced)) && !target.__permataUserMuted) {
-                      scheduleClipAudioClockReanchor(target, wasMuted ? 'unmute' : 'prebuf');
+                    if (!isPageHidden()) {
+                      if ((wasMuted || (switched && wasPreAdvanced)) && !target.__permataUserMuted) {
+                        scheduleClipAudioClockReanchor(target, wasMuted ? 'unmute' : 'prebuf');
+                      }
+                      armFrameClockMonitor(target);
+                      startQualityMonitor();
                     }
-                    armFrameClockMonitor(target);
-                    startQualityMonitor();
                   }
-                  notifySmoothState(true);
+                  if (!isPageHidden()) {
+                    notifySmoothState(true);
+                  }
                 } else {
                   if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
                 }
@@ -970,7 +980,7 @@ public class PermataWebClient extends WebViewClientCompat {
               // Pre-unmute visible videos BEFORE play() so Chromium opens real 48kHz AudioTrack on frame 0
               function preUnmuteVisible(e) {
                 var t = e.target;
-                if (t && t.tagName === 'VIDEO' && !document.hidden && !t.__permataUserMuted && getVideoVisibilityScore(t) > 0) {
+                if (t && t.tagName === 'VIDEO' && (!isPageHidden() || isBgSkipWindow()) && !t.__permataUserMuted && getVideoVisibilityScore(t) > 0) {
                   forceUnmuteVideo(t);
                 }
               }
@@ -981,7 +991,7 @@ public class PermataWebClient extends WebViewClientCompat {
               document.addEventListener('volumechange', function(e) {
                 var t = e.target;
                 if (!isAutoUnmuteHost || !t || t.tagName !== 'VIDEO' || t !== activeVideo) return;
-                if (document.hidden || t.__permataUserMuted) return;
+                if ((isPageHidden() && !isBgSkipWindow()) || t.__permataUserMuted) return;
                 if (t.muted || t.volume < 0.05) {
                   var now = Date.now();
                   if ((now - lastMuteBtnTapMs) < 700) {
@@ -1046,14 +1056,14 @@ public class PermataWebClient extends WebViewClientCompat {
                 // first clip within 12s of page load without any user tap, resume it cleanly once.
                 var now = Date.now();
                 var userTappedRecently = (now - lastUserTapMs) < 1200;
-                if (target.tagName === 'VIDEO' && !document.hidden && !userTappedRecently
+                if (target.tagName === 'VIDEO' && !isPageHidden() && !userTappedRecently
                     && (now - engineInitMs) < 12000 && firstClipAutoResumes < 2
                     && !target.ended && getVideoVisibilityScore(target) > 0
                     && (!isFinite(target.duration) || target.currentTime < Math.max(0.5, target.duration - 1.0))) {
                   if (autoResumeTimer) clearTimeout(autoResumeTimer);
                   autoResumeTimer = setTimeout(function() {
                     autoResumeTimer = null;
-                    if (target === activeVideo && target.paused && !target.ended && !document.hidden
+                    if (target === activeVideo && target.paused && !target.ended && !isPageHidden()
                         && (Date.now() - lastUserTapMs) >= 1200 && getVideoVisibilityScore(target) > 0) {
                       firstClipAutoResumes++;
                       logSync('first_clip_auto_resume', Math.round((target.currentTime || 0) * 1000), firstClipAutoResumes);
@@ -1092,7 +1102,7 @@ public class PermataWebClient extends WebViewClientCompat {
               // activeVideo is null/stale or muted, immediately adopt and unmute it.
               document.addEventListener('timeupdate', function(e) {
                 var t = e.target;
-                if (!t || t.tagName !== 'VIDEO' || t.paused || document.hidden) return;
+                if (!t || t.tagName !== 'VIDEO' || t.paused || isPageHidden()) return;
                 var needAdopt = (t !== activeVideo);
                 var needUnmute = isAutoUnmuteHost && !t.__permataUserMuted && (t.muted || t.volume < 0.05);
                 if (!needAdopt && !needUnmute) return;
@@ -1110,7 +1120,7 @@ public class PermataWebClient extends WebViewClientCompat {
               }, true);
 
               function reconcileForegroundVideo(reason) {
-                if (document.hidden) return;
+                if (isPageHidden()) return;
                 var vids = document.getElementsByTagName('video');
                 var best = null;
                 var bestScore = 0;
@@ -1230,7 +1240,7 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function scanVideos() {
                 scanTimer = null;
-                if (document.hidden) return;
+                if (isPageHidden()) return;
                 ensureFrame();
                 var vids = document.getElementsByTagName('video');
                 for (var i = 0; i < vids.length; i++) {
@@ -1246,11 +1256,11 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function scheduleScan() {
-                if (!scanTimer && !document.hidden) scanTimer = setTimeout(scanVideos, 280);
+                if (!scanTimer && !isPageHidden()) scanTimer = setTimeout(scanVideos, 280);
               }
 
               var mutObserver = new MutationObserver(function(mutations) {
-                if (scanTimer || document.hidden) return;
+                if (scanTimer || isPageHidden()) return;
                 for (var i = 0; i < mutations.length; i++) {
                   var added = mutations[i].addedNodes;
                   if (added && added.length > 0) {
@@ -1271,11 +1281,42 @@ public class PermataWebClient extends WebViewClientCompat {
                   mutObserverAttached = true;
                   mutObserver.observe(document.body, { childList: true, subtree: true });
                 }
-                if (isAutoUnmuteHost && activeVideo && !activeVideo.paused && !document.hidden && !activeVideo.__permataUserMuted) {
+                if (isAutoUnmuteHost && activeVideo && !activeVideo.paused && !isPageHidden() && !activeVideo.__permataUserMuted) {
                   forceUnmuteVideo(activeVideo);
                   syncSiteUnmuteUi(activeVideo);
                 }
                 scheduleScan();
+              }
+
+              function setLayerHidden(hidden) {
+                layerHidden = !!hidden;
+                window.__permataLayerHidden = layerHidden;
+                if (isPageHidden()) {
+                  if (activeVideo) stopFrameClockMonitor(activeVideo);
+                  stopQualityMonitor();
+                  if (reconcileTimer1) { clearTimeout(reconcileTimer1); reconcileTimer1 = null; }
+                  if (reconcileTimer2) { clearTimeout(reconcileTimer2); reconcileTimer2 = null; }
+                  if (reconcileTimer3) { clearTimeout(reconcileTimer3); reconcileTimer3 = null; }
+                  if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
+                  try { if (activeVideo && Math.abs(activeVideo.playbackRate - 1.0) <= 0.04) activeVideo.playbackRate = 1.0; } catch(e) {}
+                  setSmoothClasses(false, false);
+                } else {
+                  ensureAttached();
+                  if (activeVideo && !activeVideo.paused) {
+                    // Reset frame-clock skew baseline on foreground return so background frame drops never trigger flush
+                    lastCheckWallMs = 0;
+                    lastPresentedFrames = -1;
+                    lastCheckedMediaTime = -1;
+                    baseSkewMs = null;
+                    baseSkewSamples = 0;
+                    baseSkewAccum = 0;
+                    skewStreak = 0;
+                    frozenFrameStreak = 0;
+                    setSmoothClasses(true, ultraSmoothActive);
+                    armFrameClockMonitor(activeVideo);
+                    startQualityMonitor();
+                  }
+                }
               }
 
               if (document.readyState === 'loading') {
@@ -1284,21 +1325,7 @@ public class PermataWebClient extends WebViewClientCompat {
               ensureAttached();
 
               document.addEventListener('visibilitychange', function() {
-                if (document.hidden) {
-                  if (activeVideo) stopFrameClockMonitor(activeVideo);
-                  stopQualityMonitor();
-                  if (reconcileTimer1) { clearTimeout(reconcileTimer1); reconcileTimer1 = null; }
-                  if (reconcileTimer2) { clearTimeout(reconcileTimer2); reconcileTimer2 = null; }
-                  if (reconcileTimer3) { clearTimeout(reconcileTimer3); reconcileTimer3 = null; }
-                  setSmoothClasses(false, false);
-                } else {
-                  ensureAttached();
-                  if (activeVideo && !activeVideo.paused) {
-                    setSmoothClasses(true, ultraSmoothActive);
-                    armFrameClockMonitor(activeVideo);
-                    startQualityMonitor();
-                  }
-                }
+                setLayerHidden(layerHidden);
               });
 
               function findBgScrollContainer(refEl) {
@@ -1407,6 +1434,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     if (!bgSkipBeforeVideo && allV.length) bgSkipBeforeVideo = allV[0];
                   }
                   bgSkipBeforeSrc = bgSkipBeforeVideo ? (bgSkipBeforeVideo.currentSrc || bgSkipBeforeVideo.src || '') : '';
+                  bgSkipBeforePaused = bgSkipBeforeVideo ? !!bgSkipBeforeVideo.paused : true;
                   bgSkipBeforeHref = location.href || '';
                   bgSkipScrollEl = findBgScrollContainer(bgSkipBeforeVideo);
                   bgSkipBeforeScroll = bgSkipScrollEl ? (bgSkipScrollEl.scrollTop || window.scrollY || 0) : (window.scrollY || 0);
@@ -1462,11 +1490,15 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   }
                   var curSrc = curVid ? (curVid.currentSrc || curVid.src || '') : '';
-                  var videoChanged = (curVid && curVid !== bgSkipBeforeVideo) || (curSrc && curSrc !== bgSkipBeforeSrc);
+                  var prevTransitioned = (!bgSkipBeforePaused && bgSkipBeforeVideo && bgSkipBeforeVideo.paused);
+                  var videoChanged = (curVid && curVid !== bgSkipBeforeVideo)
+                      || (curSrc && curSrc !== bgSkipBeforeSrc)
+                      || prevTransitioned;
 
                   if (scrollMoved || hrefChanged || videoChanged) {
                     adoptAfterBgSkip();
-                    setTimeout(adoptAfterBgSkip, 420);
+                    setTimeout(adoptAfterBgSkip, 380);
+                    if (prevTransitioned) setTimeout(adoptAfterBgSkip, 780);
                     return 'CHANGED';
                   }
 
@@ -1489,6 +1521,7 @@ public class PermataWebClient extends WebViewClientCompat {
               window.__permataMediaEngineV65 = {
                 ver: ENGINE_VER,
                 ensureAttached: ensureAttached,
+                setLayerHidden: setLayerHidden,
                 skipBackground: skipBackground,
                 verifyBgSkip: verifyBgSkip,
                 adoptAfterBgSkip: adoptAfterBgSkip
