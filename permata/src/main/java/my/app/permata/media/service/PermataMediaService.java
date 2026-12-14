@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.7 | 2026-12-14 | Clear stale webAudioPipelinePrimed & CROWN_WEB on WebBrowserFragment destroy and verify live web page before skipping Silent Anchor on Car reconnect
+// [PERMATA_VER] PMS-v6.8 | 2026-12-14 | Gate WEB_PLAYBACK_ACTIVE anchor skip on webAudioPipelinePrimed so onWebMediaPaused cleanly re-engages Silent Anchor while protecting active web playback
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -88,7 +88,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.7";
+    public static final String MODULE_VER = "PMS-v6.8";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -986,9 +986,10 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 
 		// Protect active WebBrowser playback (Douyin/TikTok/Reels) from MainCarActivity.onResume HIJACK_FOCUS
-		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout — ONLY if a real
-		// web page is still alive (never let stale state after Car disconnect block cold-boot anchor!).
-		if (!mirroring && (webAudioPipelinePrimed || PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB)) {
+		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout — ONLY while web audio
+		// is actively primed/playing AND a real web page is still alive (so onWebMediaPaused() can re-engage
+		// Silent Anchor on genuine pause while preventing stale state from blocking cold-boot anchor).
+		if (!mirroring && webAudioPipelinePrimed) {
 			if (hasLiveBrowserWebPage()) {
 				Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Silent Anchor Skipped | reason=WEB_PLAYBACK_ACTIVE");
 				ensureWebAnchorSessionPlaying();
@@ -1000,6 +1001,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) {
 				PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
 			}
+		} else if (!mirroring && PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB && !hasLiveBrowserWebPage()) {
+			Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Clearing Stale Web Crown | reason=NO_LIVE_WEB_PAGE");
+			PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
 		}
 
 		// Protect a paused native/YouTube engine when returning to Car UI (not WebBrowser)
