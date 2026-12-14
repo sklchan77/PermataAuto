@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.3 | 2026-12-13 | Native BatteryManager + ACTION_BATTERY_CHANGED bridge hook (level, USB/Wireless/AC plug, °C temp, mA & health) for floating Cockpit Battery Gauge
+// [PERMATA_VER] SB-v2.4 | 2026-12-14 | Self-aware Quick Launch smart host resume (openUrlSmart) + getAppSessionStatusJson/onAppSessionStatus bridge for live Cockpit session badges
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -66,7 +66,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.3";
+	public static final String MODULE_VER = "SB-v2.4";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -77,7 +77,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	 * index.html files depend on. Hot-updates declaring bridgeApi > BRIDGE_API_VERSION
 	 * are automatically blocked with an APK-upgrade notice.
 	 */
-	public static final int BRIDGE_API_VERSION = 7;
+	public static final int BRIDGE_API_VERSION = 8;
 
 	private static final String ASSET_PREFIX = "standby/";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
@@ -304,6 +304,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 					pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
 					pushFastSensorsToWebView(telemetryEngine.buildFastSensorArgs());
 					pushBatteryToWebView(buildBatteryJson(null));
+					pushAppSessionStatusToWebView(buildAppSessionStatusJson());
 					mainHandler.postDelayed(() -> {
 						if (this.visibilitySeq == seq && this.cockpitVisible && this.standbyOriginActive) {
 							PermataWebView cur = webViewRef.get();
@@ -462,6 +463,69 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			if (view == null || !standbyOriginActive || !cockpitVisible || !isStandbyUrl(view.getUrl())) return;
 			view.evaluateJavascript(
 					"if(window.PermataCockpit&&window.PermataCockpit.onBatteryUpdate){window.PermataCockpit.onBatteryUpdate("
+							+ safeJson + ");}",
+					null);
+		});
+	}
+
+	@NonNull
+	private String buildAppSessionStatusJson() {
+		try {
+			WebBrowserFragment frag = fragmentRef.get();
+			boolean hasBgWeb = (frag != null) && frag.hasBackgroundWebPage();
+			String webUrl = hasBgWeb ? WebBrowserFragment.getActiveBrowserUrl() : null;
+			String webHost = WebBrowserFragment.normalizeHostFamily(webUrl);
+
+			int crownCode = PermataApplication.getMediaCrown();
+			String crownName = (crownCode == PermataApplication.CROWN_WEB) ? "WEB"
+					: (crownCode == PermataApplication.CROWN_NATIVE ? "NATIVE" : "IPTV");
+
+			boolean youtubeActive = false;
+			boolean iptvActive = false;
+			try {
+				PermataWebView wvForCtx = webViewRef.get();
+				Context actCtx = (wvForCtx != null) ? wvForCtx.getContext() : appCtx;
+				MainActivityDelegate del = MainActivityDelegate.getActivityDelegate(actCtx).peek();
+				if (del != null) {
+					my.app.permata.media.service.MediaSessionCallback cb = del.getMediaSessionCallback();
+					if (cb != null) {
+						my.app.permata.media.engine.MediaEngine eng = cb.getEngine();
+						if (eng != null && eng.getSource() != null) {
+							String engCls = eng.getClass().getSimpleName();
+							if (engCls.contains("Youtube")) {
+								youtubeActive = true;
+							} else if (cb.isPlaying()) {
+								iptvActive = true;
+							}
+						}
+					}
+				}
+			} catch (Throwable ignored) {}
+
+			JSONObject o = new JSONObject();
+			o.put("hasBackgroundWeb", hasBgWeb);
+			o.put("webUrl", webUrl != null ? webUrl : "");
+			o.put("webHost", webHost);
+			o.put("mediaCrown", crownName);
+			o.put("youtubeActive", youtubeActive);
+			o.put("iptvActive", iptvActive);
+			o.put("ts", System.currentTimeMillis());
+			return o.toString();
+		} catch (Exception ex) {
+			return "";
+		}
+	}
+
+	private void pushAppSessionStatusToWebView(@NonNull String statusJson) {
+		if (statusJson.isEmpty()) return;
+		PermataWebView wv = webViewRef.get();
+		if (wv == null || !standbyOriginActive || !cockpitVisible) return;
+		final String safeJson = statusJson.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+		mainHandler.post(() -> {
+			PermataWebView view = webViewRef.get();
+			if (view == null || !standbyOriginActive || !cockpitVisible || !isStandbyUrl(view.getUrl())) return;
+			view.evaluateJavascript(
+					"if(window.PermataCockpit&&window.PermataCockpit.onAppSessionStatus){window.PermataCockpit.onAppSessionStatus("
 							+ safeJson + ");}",
 					null);
 		});
@@ -1111,7 +1175,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 					}
 				}
 			}
-			frag.loadUrl(trimmed);
+			frag.openUrlSmart(trimmed);
 		});
 	}
 
@@ -1202,6 +1266,13 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		if (!isTrustedOrigin()) return false;
 		WebBrowserFragment frag = fragmentRef.get();
 		return frag != null && frag.hasBackgroundWebPage();
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String getAppSessionStatusJson() {
+		if (!isTrustedOrigin()) return "";
+		return buildAppSessionStatusJson();
 	}
 
 	@JavascriptInterface
