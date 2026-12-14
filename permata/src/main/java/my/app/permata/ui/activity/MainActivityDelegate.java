@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.3 | 2026-12-15 | Apply setCockpitFullScreen synchronously when already on main handler thread to eliminate two-stage VirtualDisplay bar resize races
+// [PERMATA_VER] MAD-v4.4 | 2026-12-15 | Log fatal uncaught exceptions on CarActivity to Permata.log before chaining default handler while preserving CockpitFullScreen bar enforcement
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -159,7 +159,8 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.3";
+    public static final String MODULE_VER = "MAD-v4.4";
+	private static volatile boolean carCrashHandlerInstalled;
 	public static final String INTENT_ACTION_OPEN = "open";
 	public static final String INTENT_ACTION_PLAY = "play";
 	public static final String INTENT_ACTION_UPDATE = "update";
@@ -427,7 +428,20 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	@Override
 	protected void setUncaughtExceptionHandler() {
-		if (!AUTO || getAppActivity().isCarActivity()) return;
+		if (!AUTO) return;
+		if (getAppActivity().isCarActivity()) {
+			if (!carCrashHandlerInstalled) {
+				carCrashHandlerInstalled = true;
+				Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+				Thread.setDefaultUncaughtExceptionHandler((t, ex) -> {
+					try {
+						Log.e(ex, "[CAR][FATAL_CRASH][" + MODULE_VER + "] Uncaught exception on thread=" + t.getName());
+					} catch (Throwable ignored) {}
+					if (prev != null) prev.uncaughtException(t, ex);
+				});
+			}
+			return;
+		}
 		super.setUncaughtExceptionHandler();
 	}
 
