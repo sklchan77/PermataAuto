@@ -1,10 +1,12 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.4 | 2026-12-16 | Lock fixed-width monospace columns (| xx fps | xxxx ms | xxx % | xxx MB | xx °C | +/-xxxx mA |) with exact paint-measured width & normalize appCpu% across all CPU cores (0..100%) using elapsedRealtime with pause/detach baseline reset
+// [PERMATA_VER] CSRE-v3.5 | 2026-12-16 | Full zero-overhead Customizable Floating Burden Pill: GPU-translated drag-to-move with 2-state lock & 10s auto-lock, 6 snap presets + normalized X/Y, Typography Studio controls, Card/Mini-Card appearance & gradient themes, 1-Row/2-Row/Stack locked-column layouts & per-field toggles
 
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.BatteryManager;
@@ -21,6 +23,7 @@ import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
@@ -37,9 +40,13 @@ import androidx.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -57,7 +64,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.4";
+	public static final String MODULE_VER = "CSRE-v3.5";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -110,18 +117,252 @@ public final class CarSmartRenderEngine {
 	// Burden & Touch-Lag HUD + Auto-Spike Telemetry (Option 3)
 	private static final String BURDEN_PREFS_NAME = "permata_standby_dashboard";
 	private static final String KEY_BURDEN_HUD_ENABLED = "car_burden_hud_enabled";
+	private static final String KEY_BURDEN_HUD_CONFIG = "car_burden_hud_config_json";
 	private static final long TOUCH_LAG_SPIKE_LOG_MS = 100L;
 	private static final long BURDEN_SPIKE_LOG_COOLDOWN_MS = 5_000L;
 	private static final long BURDEN_HUD_MIN_REDRAW_MS = 500L;
 	private static final long HUD_POLL_INTERVAL_MS = 3_000L;
 	private static final long THERMAL_HEADROOM_INTERVAL_MS = 15_000L;
 	private static final long TOUCH_PEAK_HOLD_MS = 3_000L;
-	private static final String HUD_WIDTH_SAMPLE =
-			"● | 88 fps | 8888 ms | 888 % | 888 MB | 88 °C | -8888 mA |";
+	private static final long HUD_MOVE_AUTOLOCK_MS = 10_000L;
+
+	public static final class BurdenHudConfig {
+		public String layoutMode = "row1"; // row1 | row2 | stack
+		public String sepStyle = "pipe";   // pipe | dot | space
+		public boolean showDot = true;
+		public boolean showFps = true;
+		public boolean showMs = true;
+		public boolean showCpu = true;
+		public boolean showHeap = true;
+		public boolean showTemp = true;
+		public boolean showCurr = true;
+
+		public String fontFamily = "monospace"; // monospace | sans | sans_condensed | serif
+		public String fontStyle = "bold";       // normal | bold | italic | bold_italic
+		public float fontSizeDp = 8.8f;         // 7.0..15.0
+		public float letterSpacing = 0.0f;      // -0.04..0.15
+		public String textColor = "#F1F5F9";
+		public boolean textShadow = false;
+
+		public String bgColor = "#0B111E";
+		public String bgColor2 = "";
+		public int bgAlpha = 80;                // 0..100
+		public float cornerRadiusDp = 12.0f;    // 0..24
+		public float borderWidthDp = 1.2f;      // 0..3.0
+		public String borderMode = "auto";      // auto | custom
+		public String borderColor = "#38BDF8";
+		public String dividerColor = "#94A3B8";
+		public int padHDp = 7;                  // 2..18
+		public int padVDp = 4;                  // 2..12
+
+		public String posPreset = "top_right";  // top_left | top_center | top_right | bottom_left | bottom_center | bottom_right | custom
+		public float posX = 1.0f;               // 0..1 normalized travel
+		public float posY = 0.0f;               // 0..1 normalized travel
+		public int marginX = 10;                // 0..48 dp
+		public int marginY = 8;                 // 0..48 dp
+
+		@NonNull
+		public BurdenHudConfig copy() {
+			BurdenHudConfig c = new BurdenHudConfig();
+			c.layoutMode = layoutMode;
+			c.sepStyle = sepStyle;
+			c.showDot = showDot;
+			c.showFps = showFps;
+			c.showMs = showMs;
+			c.showCpu = showCpu;
+			c.showHeap = showHeap;
+			c.showTemp = showTemp;
+			c.showCurr = showCurr;
+			c.fontFamily = fontFamily;
+			c.fontStyle = fontStyle;
+			c.fontSizeDp = fontSizeDp;
+			c.letterSpacing = letterSpacing;
+			c.textColor = textColor;
+			c.textShadow = textShadow;
+			c.bgColor = bgColor;
+			c.bgColor2 = bgColor2;
+			c.bgAlpha = bgAlpha;
+			c.cornerRadiusDp = cornerRadiusDp;
+			c.borderWidthDp = borderWidthDp;
+			c.borderMode = borderMode;
+			c.borderColor = borderColor;
+			c.dividerColor = dividerColor;
+			c.padHDp = padHDp;
+			c.padVDp = padVDp;
+			c.posPreset = posPreset;
+			c.posX = posX;
+			c.posY = posY;
+			c.marginX = marginX;
+			c.marginY = marginY;
+			return c;
+		}
+
+		@NonNull
+		public JSONObject toJsonObject(boolean includeRuntime, boolean enabled, boolean moveMode) {
+			JSONObject o = new JSONObject();
+			try {
+				if (includeRuntime) {
+					o.put("enabled", enabled);
+					o.put("moveMode", moveMode);
+				}
+				o.put("layoutMode", layoutMode);
+				o.put("sepStyle", sepStyle);
+				o.put("showDot", showDot);
+				o.put("showFps", showFps);
+				o.put("showMs", showMs);
+				o.put("showCpu", showCpu);
+				o.put("showHeap", showHeap);
+				o.put("showTemp", showTemp);
+				o.put("showCurr", showCurr);
+				o.put("fontFamily", fontFamily);
+				o.put("fontStyle", fontStyle);
+				o.put("fontSizeDp", Math.round(fontSizeDp * 10f) / 10.0);
+				o.put("letterSpacing", Math.round(letterSpacing * 100f) / 100.0);
+				o.put("textColor", textColor);
+				o.put("textShadow", textShadow);
+				o.put("bgColor", bgColor);
+				o.put("bgColor2", bgColor2);
+				o.put("bgAlpha", bgAlpha);
+				o.put("cornerRadiusDp", Math.round(cornerRadiusDp * 10f) / 10.0);
+				o.put("borderWidthDp", Math.round(borderWidthDp * 10f) / 10.0);
+				o.put("borderMode", borderMode);
+				o.put("borderColor", borderColor);
+				o.put("dividerColor", dividerColor);
+				o.put("padHDp", padHDp);
+				o.put("padVDp", padVDp);
+				o.put("posPreset", posPreset);
+				o.put("posX", Math.round(posX * 1000f) / 1000.0);
+				o.put("posY", Math.round(posY * 1000f) / 1000.0);
+				o.put("marginX", marginX);
+				o.put("marginY", marginY);
+			} catch (Throwable ignored) {}
+			return o;
+		}
+
+		@NonNull
+		public static BurdenHudConfig mergeFromJson(@Nullable BurdenHudConfig base, @Nullable String raw) {
+			BurdenHudConfig c = (base != null) ? base.copy() : new BurdenHudConfig();
+			if (raw == null || raw.trim().isEmpty()) return c;
+			try {
+				JSONObject o = new JSONObject(raw);
+				if (o.has("layoutMode")) {
+					String lm = o.optString("layoutMode", c.layoutMode);
+					if ("row1".equals(lm) || "row2".equals(lm) || "stack".equals(lm)) c.layoutMode = lm;
+				}
+				if (o.has("sepStyle")) {
+					String sp = o.optString("sepStyle", c.sepStyle);
+					if ("pipe".equals(sp) || "dot".equals(sp) || "space".equals(sp)) c.sepStyle = sp;
+				}
+				if (o.has("showDot")) c.showDot = o.optBoolean("showDot", c.showDot);
+				if (o.has("showFps")) c.showFps = o.optBoolean("showFps", c.showFps);
+				if (o.has("showMs")) c.showMs = o.optBoolean("showMs", c.showMs);
+				if (o.has("showCpu")) c.showCpu = o.optBoolean("showCpu", c.showCpu);
+				if (o.has("showHeap")) c.showHeap = o.optBoolean("showHeap", c.showHeap);
+				if (o.has("showTemp")) c.showTemp = o.optBoolean("showTemp", c.showTemp);
+				if (o.has("showCurr")) c.showCurr = o.optBoolean("showCurr", c.showCurr);
+				if (!c.showFps && !c.showMs && !c.showCpu && !c.showHeap && !c.showTemp && !c.showCurr) {
+					c.showFps = true;
+				}
+				if (o.has("fontFamily")) {
+					String ff = o.optString("fontFamily", c.fontFamily);
+					if ("monospace".equals(ff) || "sans".equals(ff) || "sans_condensed".equals(ff) || "serif".equals(ff)) {
+						c.fontFamily = ff;
+					}
+				}
+				if (o.has("fontStyle")) {
+					String fs = o.optString("fontStyle", c.fontStyle);
+					if ("normal".equals(fs) || "bold".equals(fs) || "italic".equals(fs) || "bold_italic".equals(fs)) {
+						c.fontStyle = fs;
+					}
+				}
+				if (o.has("fontSizeDp")) {
+					c.fontSizeDp = Math.max(7.0f, Math.min(15.0f, (float) o.optDouble("fontSizeDp", c.fontSizeDp)));
+				}
+				if (o.has("letterSpacing")) {
+					c.letterSpacing = Math.max(-0.04f, Math.min(0.15f, (float) o.optDouble("letterSpacing", c.letterSpacing)));
+				}
+				if (o.has("textColor")) c.textColor = sanitizeHexColor(o.optString("textColor", c.textColor), c.textColor);
+				if (o.has("textShadow")) c.textShadow = o.optBoolean("textShadow", c.textShadow);
+				if (o.has("bgColor")) c.bgColor = sanitizeHexColor(o.optString("bgColor", c.bgColor), c.bgColor);
+				if (o.has("bgColor2")) {
+					String g2 = o.optString("bgColor2", "").trim();
+					c.bgColor2 = g2.isEmpty() ? "" : sanitizeHexColor(g2, "");
+				}
+				if (o.has("bgAlpha")) c.bgAlpha = Math.max(0, Math.min(100, o.optInt("bgAlpha", c.bgAlpha)));
+				if (o.has("cornerRadiusDp")) {
+					c.cornerRadiusDp = Math.max(0f, Math.min(24f, (float) o.optDouble("cornerRadiusDp", c.cornerRadiusDp)));
+				}
+				if (o.has("borderWidthDp")) {
+					c.borderWidthDp = Math.max(0f, Math.min(3.0f, (float) o.optDouble("borderWidthDp", c.borderWidthDp)));
+				}
+				if (o.has("borderMode")) {
+					String bm = o.optString("borderMode", c.borderMode);
+					if ("auto".equals(bm) || "custom".equals(bm)) c.borderMode = bm;
+				}
+				if (o.has("borderColor")) c.borderColor = sanitizeHexColor(o.optString("borderColor", c.borderColor), c.borderColor);
+				if (o.has("dividerColor")) c.dividerColor = sanitizeHexColor(o.optString("dividerColor", c.dividerColor), c.dividerColor);
+				if (o.has("padHDp")) c.padHDp = Math.max(2, Math.min(18, o.optInt("padHDp", c.padHDp)));
+				if (o.has("padVDp")) c.padVDp = Math.max(2, Math.min(12, o.optInt("padVDp", c.padVDp)));
+				if (o.has("posPreset")) {
+					String pp = o.optString("posPreset", c.posPreset);
+					if ("top_left".equals(pp) || "top_center".equals(pp) || "top_right".equals(pp)
+							|| "bottom_left".equals(pp) || "bottom_center".equals(pp) || "bottom_right".equals(pp)
+							|| "custom".equals(pp)) {
+						c.posPreset = pp;
+					}
+				}
+				if (o.has("posX")) c.posX = Math.max(0f, Math.min(1f, (float) o.optDouble("posX", c.posX)));
+				if (o.has("posY")) c.posY = Math.max(0f, Math.min(1f, (float) o.optDouble("posY", c.posY)));
+				if (o.has("marginX")) c.marginX = Math.max(0, Math.min(48, o.optInt("marginX", c.marginX)));
+				if (o.has("marginY")) c.marginY = Math.max(0, Math.min(48, o.optInt("marginY", c.marginY)));
+			} catch (Throwable ignored) {}
+			return c;
+		}
+	}
+
+	@NonNull
+	private static String sanitizeHexColor(@Nullable String raw, @NonNull String fallback) {
+		if (raw == null) return fallback;
+		String s = raw.trim();
+		if (s.matches("^#[0-9a-fA-F]{6}$")) return s.toUpperCase(java.util.Locale.US);
+		if (s.matches("^#[0-9a-fA-F]{8}$")) return s.toUpperCase(java.util.Locale.US);
+		return fallback;
+	}
+
+	private static int parseColorSafe(@Nullable String hex, int fallback) {
+		if (hex == null || hex.isEmpty()) return fallback;
+		try {
+			return Color.parseColor(hex);
+		} catch (Throwable ignored) {
+			return fallback;
+		}
+	}
+
+	private static int withAlphaPct(int color, int alphaPct) {
+		int a = Math.max(0, Math.min(255, Math.round((Math.max(0, Math.min(100, alphaPct)) * 255f) / 100f)));
+		return (color & 0x00FFFFFF) | (a << 24);
+	}
+
+	@NonNull
+	private static Typeface resolveBurdenTypeface(@NonNull String family, @NonNull String style) {
+		int st;
+		if ("normal".equals(style)) st = Typeface.NORMAL;
+		else if ("italic".equals(style)) st = Typeface.ITALIC;
+		else if ("bold_italic".equals(style)) st = Typeface.BOLD_ITALIC;
+		else st = Typeface.BOLD;
+		if ("sans".equals(family)) return Typeface.create(Typeface.SANS_SERIF, st);
+		if ("sans_condensed".equals(family)) return Typeface.create("sans-serif-condensed", st);
+		if ("serif".equals(family)) return Typeface.create(Typeface.SERIF, st);
+		return Typeface.create(Typeface.MONOSPACE, st);
+	}
 
 	private volatile boolean burdenHudPrefLoaded;
 	private volatile boolean burdenHudEnabled;
+	private volatile boolean burdenHudMoveMode;
+	@NonNull private volatile BurdenHudConfig burdenHudConfig = new BurdenHudConfig();
 	@Nullable private WeakReference<TextView> burdenHudRef;
+	@Nullable private WeakReference<FrameLayout> burdenHudHostRef;
+	@Nullable private View.OnLayoutChangeListener burdenHudHostLayoutListener;
 	@Nullable private GradientDrawable burdenHudBg;
 	private String lastBurdenHudText = "";
 	private int lastBurdenHudSeverity = -1;
@@ -183,6 +424,11 @@ public final class CarSmartRenderEngine {
 	private final Runnable burdenHudRefreshRunnable = () -> {
 		burdenHudRefreshPending = false;
 		updateBurdenHudView(SystemClock.uptimeMillis());
+	};
+	private final Runnable burdenHudMoveAutoLockRunnable = () -> {
+		if (!burdenHudMoveMode) return;
+		Context ctx = (appCtxRef != null) ? appCtxRef.get() : null;
+		setBurdenHudMoveMode(ctx, false);
 	};
 	private final Runnable thermalPollRunnable = new Runnable() {
 		@Override
@@ -636,11 +882,16 @@ public final class CarSmartRenderEngine {
 
 	public void onCarPause() {
 		resumed = false;
+		burdenHudMoveMode = false;
 		lastProcCpuMs = -1L;
 		lastProcWallMs = -1L;
 		stopCallbacks();
 		TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
-		if (hud != null) hud.setVisibility(View.GONE);
+		if (hud != null) {
+			hud.setOnTouchListener(null);
+			hud.setClickable(false);
+			hud.setVisibility(View.GONE);
+		}
 	}
 
 	public void detach() {
@@ -654,6 +905,7 @@ public final class CarSmartRenderEngine {
 		pacing30HzSamples = 0;
 		pacing60HzSamples = 0;
 		profile = RenderProfile.IDLE_STATIC;
+		burdenHudMoveMode = false;
 		lastProcCpuMs = -1L;
 		lastProcWallMs = -1L;
 		stopCallbacks();
@@ -670,7 +922,22 @@ public final class CarSmartRenderEngine {
 			SharedPreferences sp = ctx.getApplicationContext()
 					.getSharedPreferences(BURDEN_PREFS_NAME, Context.MODE_PRIVATE);
 			burdenHudEnabled = sp.getBoolean(KEY_BURDEN_HUD_ENABLED, false);
+			String cfgRaw = sp.getString(KEY_BURDEN_HUD_CONFIG, null);
+			if (cfgRaw != null && !cfgRaw.isEmpty()) {
+				burdenHudConfig = BurdenHudConfig.mergeFromJson(null, cfgRaw);
+			}
 			burdenHudPrefLoaded = true;
+		} catch (Throwable ignored) {}
+	}
+
+	private void persistBurdenHudConfig(@Nullable Context ctx, @NonNull BurdenHudConfig cfg) {
+		if (ctx == null) return;
+		try {
+			ctx.getApplicationContext()
+					.getSharedPreferences(BURDEN_PREFS_NAME, Context.MODE_PRIVATE)
+					.edit()
+					.putString(KEY_BURDEN_HUD_CONFIG, cfg.toJsonObject(false, false, false).toString())
+					.apply();
 		} catch (Throwable ignored) {}
 	}
 
@@ -679,9 +946,92 @@ public final class CarSmartRenderEngine {
 		return burdenHudEnabled;
 	}
 
+	public boolean isBurdenHudMoveMode() {
+		return burdenHudMoveMode;
+	}
+
+	@NonNull
+	public String getBurdenHudConfigJson(@Nullable Context ctx) {
+		loadBurdenHudPrefIfNeeded(ctx);
+		return burdenHudConfig.toJsonObject(true, burdenHudEnabled, burdenHudMoveMode).toString();
+	}
+
+	public void setBurdenHudConfigJson(@Nullable Context ctx, @Nullable String json) {
+		loadBurdenHudPrefIfNeeded(ctx);
+		BurdenHudConfig next = BurdenHudConfig.mergeFromJson(burdenHudConfig, json);
+		burdenHudConfig = next;
+		persistBurdenHudConfig(ctx, next);
+		Runnable apply = () -> {
+			if (!burdenHudEnabled || !attached || !resumed) return;
+			TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+			FrameLayout host = (burdenHudHostRef != null) ? burdenHudHostRef.get() : null;
+			if (hud == null || host == null || hud.getParent() != host) {
+				syncBurdenHudAttachment();
+				return;
+			}
+			applyBurdenHudStyleAndBounds(hud, host);
+			lastBurdenHudText = "";
+			lastBurdenHudSeverity = -1;
+			updateBurdenHudView(SystemClock.uptimeMillis());
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			apply.run();
+		} else {
+			mainHandler.post(apply);
+		}
+	}
+
+	@NonNull
+	public String resetBurdenHudConfig(@Nullable Context ctx) {
+		loadBurdenHudPrefIfNeeded(ctx);
+		BurdenHudConfig fresh = new BurdenHudConfig();
+		burdenHudConfig = fresh;
+		persistBurdenHudConfig(ctx, fresh);
+		Log.i("[CAR][BURDEN][" + MODULE_VER + "] Native Burden HUD config reset to defaults");
+		setBurdenHudConfigJson(ctx, null);
+		return fresh.toJsonObject(true, burdenHudEnabled, burdenHudMoveMode).toString();
+	}
+
+	public void setBurdenHudMoveMode(@Nullable Context ctx, boolean moveMode) {
+		loadBurdenHudPrefIfNeeded(ctx);
+		if (moveMode && !burdenHudEnabled) {
+			setBurdenHudEnabled(ctx, true);
+		}
+		burdenHudMoveMode = moveMode && burdenHudEnabled;
+		Log.i("[CAR][BURDEN][" + MODULE_VER + "] Native Burden HUD Move Mode -> " + (burdenHudMoveMode ? "UNLOCKED" : "LOCKED"));
+		Runnable apply = () -> {
+			mainHandler.removeCallbacks(burdenHudMoveAutoLockRunnable);
+			if (burdenHudMoveMode && attached && resumed) {
+				syncBurdenHudAttachment();
+				TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+				FrameLayout host = (burdenHudHostRef != null) ? burdenHudHostRef.get() : null;
+				if (hud != null && host != null) {
+					applyBurdenHudTouchMode(hud, host);
+					applyBurdenHudBorder(hud, lastBurdenHudSeverity >= 0 ? lastBurdenHudSeverity : 0);
+				}
+				mainHandler.postDelayed(burdenHudMoveAutoLockRunnable, HUD_MOVE_AUTOLOCK_MS);
+			} else {
+				TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+				FrameLayout host = (burdenHudHostRef != null) ? burdenHudHostRef.get() : null;
+				if (hud != null && host != null) {
+					applyBurdenHudTouchMode(hud, host);
+					applyBurdenHudBorder(hud, lastBurdenHudSeverity >= 0 ? lastBurdenHudSeverity : 0);
+				}
+			}
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			apply.run();
+		} else {
+			mainHandler.post(apply);
+		}
+	}
+
 	public void setBurdenHudEnabled(@Nullable Context ctx, boolean enabled) {
 		burdenHudEnabled = enabled;
 		burdenHudPrefLoaded = true;
+		if (!enabled) {
+			burdenHudMoveMode = false;
+		}
 		if (ctx != null) {
 			try {
 				ctx.getApplicationContext()
@@ -693,6 +1043,7 @@ public final class CarSmartRenderEngine {
 		}
 		Log.i("[CAR][BURDEN][" + MODULE_VER + "] Native Burden HUD -> " + (enabled ? "ON" : "OFF"));
 		Runnable apply = () -> {
+			mainHandler.removeCallbacks(burdenHudMoveAutoLockRunnable);
 			if (enabled && attached && resumed) {
 				lastThermalCheckMs = 0L;
 				sampleThermalStatus();
@@ -786,6 +1137,296 @@ public final class CarSmartRenderEngine {
 		}
 	}
 
+	private static final class FormattedHudText {
+		final String text;
+		final int tempStart;
+		final int tempEnd;
+		final int currStart;
+		final int currEnd;
+		final int lineCount;
+
+		FormattedHudText(String text, int tempStart, int tempEnd, int currStart, int currEnd, int lineCount) {
+			this.text = text;
+			this.tempStart = tempStart;
+			this.tempEnd = tempEnd;
+			this.currStart = currStart;
+			this.currEnd = currEnd;
+			this.lineCount = lineCount;
+		}
+	}
+
+	@NonNull
+	private static FormattedHudText formatHudText(@NonNull BurdenHudConfig c,
+			@NonNull String fpsSlot, @NonNull String msSlot, @NonNull String cpuSlot,
+			@NonNull String heapSlot, @NonNull String tempSlot, @NonNull String currSlot) {
+		List<String> slots = new ArrayList<>(6);
+		List<Integer> kinds = new ArrayList<>(6); // 0=other, 1=temp, 2=curr
+		if (c.showFps)  { slots.add(fpsSlot);  kinds.add(0); }
+		if (c.showMs)   { slots.add(msSlot);   kinds.add(0); }
+		if (c.showCpu)  { slots.add(cpuSlot);  kinds.add(0); }
+		if (c.showHeap) { slots.add(heapSlot); kinds.add(0); }
+		if (c.showTemp) { slots.add(tempSlot); kinds.add(1); }
+		if (c.showCurr) { slots.add(currSlot); kinds.add(2); }
+		if (slots.isEmpty()) { slots.add(fpsSlot); kinds.add(0); }
+
+		boolean isPipe = "pipe".equals(c.sepStyle);
+		String sep = isPipe ? " | " : ("dot".equals(c.sepStyle) ? " ��� " : "  ");
+		StringBuilder sb = new StringBuilder(96);
+		int tempStart = -1, tempEnd = -1, currStart = -1, currEnd = -1;
+		int lineCount = 1;
+
+		if ("stack".equals(c.layoutMode)) {
+			lineCount = slots.size();
+			for (int i = 0; i < slots.size(); i++) {
+				if (i > 0) sb.append('\n');
+				if (c.showDot) sb.append(i == 0 ? "��� " : "  ");
+				if (isPipe) sb.append("| ");
+				String val = slots.get(i);
+				// Right-align every stack row to 8 chars ("-8888 mA") so pipes line up vertically
+				int pad = Math.max(0, 8 - val.length());
+				for (int p = 0; p < pad; p++) sb.append(' ');
+				int st = sb.length();
+				sb.append(val);
+				int en = sb.length();
+				if (kinds.get(i) == 1) { tempStart = st; tempEnd = en; }
+				else if (kinds.get(i) == 2) { currStart = st; currEnd = en; }
+				if (isPipe) sb.append(" |");
+			}
+		} else if ("row2".equals(c.layoutMode) && slots.size() > 1) {
+			lineCount = 2;
+			int split = (slots.size() + 1) / 2;
+			for (int row = 0; row < 2; row++) {
+				int from = (row == 0) ? 0 : split;
+				int to = (row == 0) ? split : slots.size();
+				if (row > 0) sb.append('\n');
+				if (c.showDot) sb.append(row == 0 ? "��� " : "  ");
+				if (isPipe) sb.append("| ");
+				for (int i = from; i < to; i++) {
+					if (i > from) sb.append(sep);
+					int st = sb.length();
+					sb.append(slots.get(i));
+					int en = sb.length();
+					if (kinds.get(i) == 1) { tempStart = st; tempEnd = en; }
+					else if (kinds.get(i) == 2) { currStart = st; currEnd = en; }
+				}
+				if (isPipe) sb.append(" |");
+			}
+		} else {
+			lineCount = 1;
+			if (c.showDot) sb.append("��� ");
+			if (isPipe) sb.append("| ");
+			for (int i = 0; i < slots.size(); i++) {
+				if (i > 0) sb.append(sep);
+				int st = sb.length();
+				sb.append(slots.get(i));
+				int en = sb.length();
+				if (kinds.get(i) == 1) { tempStart = st; tempEnd = en; }
+				else if (kinds.get(i) == 2) { currStart = st; currEnd = en; }
+			}
+			if (isPipe) sb.append(" |");
+		}
+		return new FormattedHudText(sb.toString(), tempStart, tempEnd, currStart, currEnd, lineCount);
+	}
+
+	private void applyBurdenHudBorder(@NonNull TextView tv, int severity) {
+		if (burdenHudBg == null) return;
+		BurdenHudConfig c = burdenHudConfig;
+		float density = tv.getResources().getDisplayMetrics().density;
+		if (burdenHudMoveMode) {
+			burdenHudBg.setStroke(Math.max(2, Math.round(2.0f * density)), 0xFF38BDF8);
+			return;
+		}
+		if (c.borderWidthDp <= 0.05f) {
+			burdenHudBg.setStroke(0, Color.TRANSPARENT);
+			return;
+		}
+		int strokePx = Math.max(1, Math.round(c.borderWidthDp * density));
+		int strokeCol;
+		if ("custom".equals(c.borderMode)) {
+			strokeCol = withAlphaPct(parseColorSafe(c.borderColor, 0xFF38BDF8), 85);
+		} else {
+			strokeCol = (severity == 2) ? 0xCCF43F5E : (severity == 1 ? 0xCCF59E0B : 0x9910B981);
+		}
+		burdenHudBg.setStroke(strokePx, strokeCol);
+	}
+
+	private void applyBurdenHudPosition(@NonNull TextView tv, @NonNull FrameLayout host) {
+		BurdenHudConfig c = burdenHudConfig;
+		float density = tv.getResources().getDisplayMetrics().density;
+		ViewGroup.LayoutParams rawLp = tv.getLayoutParams();
+		int pillW = (rawLp != null && rawLp.width > 0) ? rawLp.width : tv.getWidth();
+		int pillH = (rawLp != null && rawLp.height > 0) ? rawLp.height : tv.getHeight();
+		int hostW = host.getWidth();
+		int hostH = host.getHeight();
+		if (hostW <= 0 || hostH <= 0 || pillW <= 0 || pillH <= 0) return;
+
+		float mX = c.marginX * density;
+		float mY = c.marginY * density;
+		float minX = Math.min(mX, Math.max(0f, (hostW - pillW) * 0.5f));
+		float maxX = Math.max(minX, hostW - pillW - mX);
+		float minY = Math.min(mY, Math.max(0f, (hostH - pillH) * 0.5f));
+		float maxY = Math.max(minY, hostH - pillH - mY);
+
+		float fx;
+		float fy;
+		switch (c.posPreset) {
+			case "top_left"      -> { fx = 0.0f; fy = 0.0f; }
+			case "top_center"    -> { fx = 0.5f; fy = 0.0f; }
+			case "top_right"     -> { fx = 1.0f; fy = 0.0f; }
+			case "bottom_left"   -> { fx = 0.0f; fy = 1.0f; }
+			case "bottom_center" -> { fx = 0.5f; fy = 1.0f; }
+			case "bottom_right"  -> { fx = 1.0f; fy = 1.0f; }
+			default              -> { fx = c.posX; fy = c.posY; }
+		}
+		float tx = minX + (maxX - minX) * Math.max(0f, Math.min(1f, fx));
+		float ty = minY + (maxY - minY) * Math.max(0f, Math.min(1f, fy));
+		tv.setTranslationX(tx);
+		tv.setTranslationY(ty);
+	}
+
+	private void applyBurdenHudTouchMode(@NonNull TextView tv, @NonNull FrameLayout host) {
+		if (!burdenHudMoveMode) {
+			tv.setOnTouchListener(null);
+			tv.setClickable(false);
+			tv.setFocusable(false);
+			tv.setLongClickable(false);
+			return;
+		}
+		tv.setClickable(true);
+		tv.setFocusable(false);
+		tv.setLongClickable(false);
+		tv.setOnTouchListener(new View.OnTouchListener() {
+			private float downRawX;
+			private float downRawY;
+			private float startTx;
+			private float startTy;
+
+			@Override
+			public boolean onTouch(View v, MotionEvent ev) {
+				if (!burdenHudMoveMode) return false;
+				int hostW = host.getWidth();
+				int hostH = host.getHeight();
+				int pillW = v.getWidth();
+				int pillH = v.getHeight();
+				float density = v.getResources().getDisplayMetrics().density;
+				BurdenHudConfig c = burdenHudConfig;
+				float mX = c.marginX * density;
+				float mY = c.marginY * density;
+				float minX = Math.min(mX, Math.max(0f, (hostW - pillW) * 0.5f));
+				float maxX = Math.max(minX, hostW - pillW - mX);
+				float minY = Math.min(mY, Math.max(0f, (hostH - pillH) * 0.5f));
+				float maxY = Math.max(minY, hostH - pillH - mY);
+
+				switch (ev.getActionMasked()) {
+					case MotionEvent.ACTION_DOWN -> {
+						mainHandler.removeCallbacks(burdenHudMoveAutoLockRunnable);
+						downRawX = ev.getRawX();
+						downRawY = ev.getRawY();
+						startTx = v.getTranslationX();
+						startTy = v.getTranslationY();
+						return true;
+					}
+					case MotionEvent.ACTION_MOVE -> {
+						float nx = Math.max(minX, Math.min(maxX, startTx + (ev.getRawX() - downRawX)));
+						float ny = Math.max(minY, Math.min(maxY, startTy + (ev.getRawY() - downRawY)));
+						v.setTranslationX(nx);
+						v.setTranslationY(ny);
+						return true;
+					}
+					case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+						float curX = v.getTranslationX();
+						float curY = v.getTranslationY();
+						BurdenHudConfig updated = burdenHudConfig.copy();
+						updated.posPreset = "custom";
+						updated.posX = (maxX > minX) ? Math.max(0f, Math.min(1f, (curX - minX) / (maxX - minX))) : 0.5f;
+						updated.posY = (maxY > minY) ? Math.max(0f, Math.min(1f, (curY - minY) / (maxY - minY))) : 0.0f;
+						burdenHudConfig = updated;
+						Context ctx = (appCtxRef != null) ? appCtxRef.get() : v.getContext();
+						persistBurdenHudConfig(ctx, updated);
+						mainHandler.removeCallbacks(burdenHudMoveAutoLockRunnable);
+						mainHandler.postDelayed(burdenHudMoveAutoLockRunnable, HUD_MOVE_AUTOLOCK_MS);
+						return true;
+					}
+				}
+				return true;
+			}
+		});
+	}
+
+	private void applyBurdenHudStyleAndBounds(@NonNull TextView tv, @NonNull FrameLayout host) {
+		BurdenHudConfig c = burdenHudConfig;
+		float density = tv.getResources().getDisplayMetrics().density;
+		int padHPx = Math.round(c.padHDp * density);
+		int padVPx = Math.round(c.padVDp * density);
+
+		GradientDrawable bg = new GradientDrawable();
+		bg.setShape(GradientDrawable.RECTANGLE);
+		bg.setCornerRadius(c.cornerRadiusDp * density);
+		int bg1 = withAlphaPct(parseColorSafe(c.bgColor, 0xFF0B111E), c.bgAlpha);
+		if (c.bgColor2 != null && !c.bgColor2.isEmpty() && !c.bgColor2.equalsIgnoreCase(c.bgColor)) {
+			int bg2 = withAlphaPct(parseColorSafe(c.bgColor2, 0xFF0B111E), c.bgAlpha);
+			bg.setOrientation(GradientDrawable.Orientation.TL_BR);
+			bg.setColors(new int[]{bg1, bg2});
+		} else {
+			bg.setColor(bg1);
+		}
+		burdenHudBg = bg;
+		tv.setBackground(bg);
+		applyBurdenHudBorder(tv, lastBurdenHudSeverity >= 0 ? lastBurdenHudSeverity : 0);
+
+		tv.setTypeface(resolveBurdenTypeface(c.fontFamily, c.fontStyle));
+		tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, c.fontSizeDp);
+		tv.setTextColor(parseColorSafe(c.textColor, 0xFFF1F5F9));
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+			tv.setLetterSpacing(c.letterSpacing);
+			tv.setElevation(24f * density);
+		}
+		if (c.textShadow) {
+			tv.setShadowLayer(2.2f * density, 0f, 1.0f * density, 0xCC000000);
+		} else {
+			tv.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
+		}
+
+		boolean multiLine = !"row1".equals(c.layoutMode);
+		tv.setSingleLine(!multiLine);
+		tv.setMaxLines(multiLine ? 6 : 1);
+		tv.setLineSpacing(Math.round(2f * density), 1.0f);
+		tv.setGravity("stack".equals(c.layoutMode) ? (Gravity.CENTER_VERTICAL | Gravity.START) : Gravity.CENTER);
+		tv.setIncludeFontPadding(false);
+		tv.setPadding(padHPx, padVPx, padHPx, padVPx);
+
+		// Measure locked worst-case template ONCE so fixed EXACTLY dimensions ensure
+		// live TextView.setText() NEVER triggers requestLayout()!
+		FormattedHudText sample = formatHudText(c, "88 fps", "8888 ms", "888 %", "888 MB", "88 ��C", "-8888 mA");
+		String[] lines = sample.text.split("\n");
+		Paint paint = tv.getPaint();
+		float maxLineW = 0f;
+		for (String line : lines) {
+			float lw = paint.measureText(line);
+			if (lw > maxLineW) maxLineW = lw;
+		}
+		Paint.FontMetrics fm = paint.getFontMetrics();
+		float singleLineH = Math.max(10f * density, (float) Math.ceil(fm.descent - fm.ascent));
+		float extraLineGap = (lines.length > 1) ? ((lines.length - 1) * Math.round(2f * density)) : 0f;
+		int wPx = Math.round(maxLineW) + (padHPx * 2) + Math.round(6f * density);
+		int hPx = Math.max(Math.round(22f * density), Math.round(singleLineH * lines.length + extraLineGap) + (padVPx * 2));
+		if (host.getWidth() > 0) {
+			wPx = Math.min(wPx, Math.round(host.getWidth() * 0.92f));
+		}
+
+		FrameLayout.LayoutParams lp = (tv.getLayoutParams() instanceof FrameLayout.LayoutParams cur)
+				? cur : new FrameLayout.LayoutParams(wPx, hPx, Gravity.TOP | Gravity.START);
+		if (lp.width != wPx || lp.height != hPx || lp.gravity != (Gravity.TOP | Gravity.START)) {
+			lp.width = wPx;
+			lp.height = hPx;
+			lp.gravity = Gravity.TOP | Gravity.START;
+			lp.setMargins(0, 0, 0, 0);
+			tv.setLayoutParams(lp);
+		}
+		applyBurdenHudTouchMode(tv, host);
+		applyBurdenHudPosition(tv, host);
+	}
+
 	private void syncBurdenHudAttachment() {
 		if (!burdenHudEnabled || !attached || !resumed) {
 			detachBurdenHudView();
@@ -802,65 +1443,58 @@ public final class CarSmartRenderEngine {
 		if (existing != null && existing.getParent() == host) {
 			if (existing.getVisibility() != View.VISIBLE) existing.setVisibility(View.VISIBLE);
 			existing.bringToFront();
+			applyBurdenHudStyleAndBounds(existing, host);
 			updateBurdenHudView(SystemClock.uptimeMillis());
 			return;
 		}
 		detachBurdenHudView();
 
 		Context ctx = host.getContext();
-		float density = ctx.getResources().getDisplayMetrics().density;
-		int hPx = Math.round(24f * density);
-		int padHPx = Math.round(7f * density);
-		int marginTop = Math.round(8f * density);
-		int marginEnd = Math.round(10f * density);
-
-		GradientDrawable bg = new GradientDrawable();
-		bg.setShape(GradientDrawable.RECTANGLE);
-		bg.setCornerRadius(12f * density);
-		bg.setColor(0xCC0B111E);
-		bg.setStroke(Math.max(1, Math.round(1.2f * density)), 0x9910B981);
-		burdenHudBg = bg;
-
 		TextView tv = new TextView(ctx);
-		tv.setBackground(bg);
-		tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-		tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 8.8f);
-		tv.setTextColor(0xFFF1F5F9);
-		tv.setGravity(Gravity.CENTER);
-		tv.setSingleLine(true);
-		tv.setIncludeFontPadding(false);
-		tv.setPadding(padHPx, 0, padHPx, 0);
-		tv.setClickable(false);
-		tv.setFocusable(false);
-		tv.setLongClickable(false);
 		tv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-			tv.setElevation(24f * density);
-		}
 
-		// Measure locked worst-case template ONCE so pill hugs content tightly and
-		// fixed EXACTLY dimensions ensure TextView.setText() NEVER triggers requestLayout()!
-		int measuredW = Math.round(tv.getPaint().measureText(HUD_WIDTH_SAMPLE))
-				+ (padHPx * 2) + Math.round(6f * density);
-		int minW = Math.round(290f * density);
-		int wPx = Math.max(minW, measuredW);
-		if (host.getWidth() > 0) {
-			wPx = Math.min(wPx, Math.round(host.getWidth() * 0.78f));
-		}
-		FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(wPx, hPx, Gravity.TOP | Gravity.END);
-		lp.topMargin = marginTop;
-		lp.rightMargin = marginEnd;
+		FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+				FrameLayout.LayoutParams.WRAP_CONTENT,
+				FrameLayout.LayoutParams.WRAP_CONTENT,
+				Gravity.TOP | Gravity.START);
 		host.addView(tv, lp);
 		tv.bringToFront();
+
 		burdenHudRef = new WeakReference<>(tv);
+		burdenHudHostRef = new WeakReference<>(host);
+		burdenHudHostLayoutListener = (v, l, t, r, b, ol, ot, or_, ob) -> {
+			if ((r - l) != (or_ - ol) || (b - t) != (ob - ot)) {
+				TextView curHud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+				if (curHud != null && curHud.getParent() == host) {
+					applyBurdenHudPosition(curHud, host);
+				}
+			}
+		};
+		host.addOnLayoutChangeListener(burdenHudHostLayoutListener);
+
 		lastBurdenHudText = "";
 		lastBurdenHudSeverity = -1;
+		applyBurdenHudStyleAndBounds(tv, host);
+		host.post(() -> {
+			TextView curHud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+			if (curHud != null && curHud.getParent() == host) {
+				applyBurdenHudPosition(curHud, host);
+			}
+		});
 		updateBurdenHudView(SystemClock.uptimeMillis());
 	}
 
 	private void detachBurdenHudView() {
 		burdenHudRefreshPending = false;
+		burdenHudMoveMode = false;
 		mainHandler.removeCallbacks(burdenHudRefreshRunnable);
+		mainHandler.removeCallbacks(burdenHudMoveAutoLockRunnable);
+		FrameLayout host = (burdenHudHostRef != null) ? burdenHudHostRef.get() : null;
+		if (host != null && burdenHudHostLayoutListener != null) {
+			try { host.removeOnLayoutChangeListener(burdenHudHostLayoutListener); } catch (Throwable ignored) {}
+		}
+		burdenHudHostLayoutListener = null;
+		burdenHudHostRef = null;
 		TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
 		burdenHudRef = null;
 		burdenHudBg = null;
@@ -868,6 +1502,7 @@ public final class CarSmartRenderEngine {
 		lastBurdenHudSeverity = -1;
 		if (hud != null) {
 			try {
+				hud.setOnTouchListener(null);
 				if (hud.getParent() instanceof ViewGroup p) {
 					p.removeView(hud);
 				}
@@ -909,65 +1544,64 @@ public final class CarSmartRenderEngine {
 		long clampedMs = Math.max(0L, Math.min(9999L, touchLag));
 		int clampedHeap = (lastAppHeapMb >= 0) ? Math.max(0, Math.min(999, lastAppHeapMb)) : -1;
 
-		String fpsNum = String.format(java.util.Locale.US, "%2d", clampedFps);
-		String msNum = String.format(java.util.Locale.US, "%4d", clampedMs);
-		String cpuNum = (lastAppCpuTotalPct >= 0)
-				? String.format(java.util.Locale.US, "%3d", Math.max(0, Math.min(100, lastAppCpuTotalPct)))
-				: " --";
-		String heapNum = (clampedHeap >= 0)
-				? String.format(java.util.Locale.US, "%3d", clampedHeap)
-				: " --";
-		String tempNum = Float.isNaN(lastBatteryTempC)
-				? "--"
-				: String.format(java.util.Locale.US, "%2d", Math.max(0, Math.min(99, Math.round(lastBatteryTempC))));
-		String currNum;
+		String fpsSlot = String.format(java.util.Locale.US, "%2d fps", clampedFps);
+		String msSlot = String.format(java.util.Locale.US, "%4d ms", clampedMs);
+		String cpuSlot = (lastAppCpuTotalPct >= 0)
+				? String.format(java.util.Locale.US, "%3d %%", Math.max(0, Math.min(100, lastAppCpuTotalPct)))
+				: " -- %";
+		String heapSlot = (clampedHeap >= 0)
+				? String.format(java.util.Locale.US, "%3d MB", clampedHeap)
+				: " -- MB";
+		String tempSlot = Float.isNaN(lastBatteryTempC)
+				? "-- ��C"
+				: String.format(java.util.Locale.US, "%2d ��C", Math.max(0, Math.min(99, Math.round(lastBatteryTempC))));
+		String currSlot;
 		if (lastBatteryCurrentMa == Integer.MIN_VALUE) {
-			currNum = "   --";
+			currSlot = "   -- mA";
 		} else {
 			int clampedCurr = Math.max(-9999, Math.min(9999, lastBatteryCurrentMa));
-			currNum = (clampedCurr == 0)
-					? "    0"
-					: String.format(java.util.Locale.US, "%+5d", clampedCurr);
+			currSlot = (clampedCurr == 0)
+					? "    0 mA"
+					: String.format(java.util.Locale.US, "%+5d mA", clampedCurr);
 		}
 
-		// Strictly locked 58-char monospace template:
-		// "● | xx fps | xxxx ms | xxx % | xxx MB | xx °C | +/-xxxx mA |"
-		String tempSlot = tempNum + " °C";
-		String currSlot = currNum + " mA";
-		String prefixBeforeTemp = "● | " + fpsNum + " fps | " + msNum + " ms | "
-				+ cpuNum + " % | " + heapNum + " MB | ";
-		int tempStart = prefixBeforeTemp.length();
-		int tempEnd = tempStart + tempSlot.length();
-		int currStart = tempEnd + 3; // skips " | "
-		int currEnd = currStart + currSlot.length();
-		String text = prefixBeforeTemp + tempSlot + " | " + currSlot + " |";
+		BurdenHudConfig c = burdenHudConfig;
+		FormattedHudText fmt = formatHudText(c, fpsSlot, msSlot, cpuSlot, heapSlot, tempSlot, currSlot);
+		String text = fmt.text;
 		int dotCol = (severity == 2) ? 0xFFF43F5E : (severity == 1 ? 0xFFF59E0B : 0xFF10B981);
 
 		if (!text.equals(lastBurdenHudText) || severity != lastBurdenHudSeverity) {
 			lastBurdenHudText = text;
 			SpannableString span = new SpannableString(text);
-			span.setSpan(new ForegroundColorSpan(dotCol), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-			for (int p = text.indexOf('|'); p >= 0; p = text.indexOf('|', p + 1)) {
-				span.setSpan(new ForegroundColorSpan(0x7794A3B8), p, p + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+			if (c.showDot && text.length() > 0 && text.charAt(0) == '���') {
+				span.setSpan(new ForegroundColorSpan(dotCol), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 			}
-			if (hot) {
-				span.setSpan(new ForegroundColorSpan(0xFFF43F5E), tempStart, tempEnd,
-						Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-			} else if (warm) {
-				span.setSpan(new ForegroundColorSpan(0xFFF59E0B), tempStart, tempEnd,
-						Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+			int divCol = withAlphaPct(parseColorSafe(c.dividerColor, 0xFF94A3B8), 55);
+			char sepChar = "pipe".equals(c.sepStyle) ? '|' : ("dot".equals(c.sepStyle) ? '���' : '\0');
+			if (sepChar != '\0') {
+				for (int p = text.indexOf(sepChar); p >= 0; p = text.indexOf(sepChar, p + 1)) {
+					span.setSpan(new ForegroundColorSpan(divCol), p, p + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+				}
 			}
-			if (lastBatteryCurrentMa != Integer.MIN_VALUE && lastBatteryCurrentMa > 0) {
-				span.setSpan(new ForegroundColorSpan(0xFF34D399), currStart, currEnd,
+			if (fmt.tempStart >= 0 && fmt.tempEnd <= text.length()) {
+				if (hot) {
+					span.setSpan(new ForegroundColorSpan(0xFFF43F5E), fmt.tempStart, fmt.tempEnd,
+							Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+				} else if (warm) {
+					span.setSpan(new ForegroundColorSpan(0xFFF59E0B), fmt.tempStart, fmt.tempEnd,
+							Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+				}
+			}
+			if (fmt.currStart >= 0 && fmt.currEnd <= text.length()
+					&& lastBatteryCurrentMa != Integer.MIN_VALUE && lastBatteryCurrentMa > 0) {
+				span.setSpan(new ForegroundColorSpan(0xFF34D399), fmt.currStart, fmt.currEnd,
 						Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 			}
 			hud.setText(span);
 		}
 		if (severity != lastBurdenHudSeverity && burdenHudBg != null) {
 			lastBurdenHudSeverity = severity;
-			float density = hud.getResources().getDisplayMetrics().density;
-			int strokeCol = (severity == 2) ? 0xCCF43F5E : (severity == 1 ? 0xCCF59E0B : 0x9910B981);
-			burdenHudBg.setStroke(Math.max(1, Math.round(1.2f * density)), strokeCol);
+			applyBurdenHudBorder(hud, severity);
 		}
 	}
 
