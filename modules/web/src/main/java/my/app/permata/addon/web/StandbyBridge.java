@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.5 | 2026-12-15 | Batch Cockpit resume hydration into single evaluateJavascript IPC and restrict forced DOM reflow + 180ms Coolwalk repaint strictly to Car sessions
+// [PERMATA_VER] SB-v2.6 | 2026-12-15 | Expose isBurdenHudEnabled/setBurdenHudEnabled bridge hooks for Option 3 Native AA Burden & Touch-Lag HUD pill
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -56,6 +56,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import my.app.permata.PermataApplication;
+import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.permata.ui.theme.CustomThemeManager;
 import my.app.utils.log.Log;
@@ -66,7 +67,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.5";
+	public static final String MODULE_VER = "SB-v2.6";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -1356,6 +1357,18 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	public void resetPerfTimer() {
 		if (!isTrustedOrigin()) return;
 		telemetryEngine.resetPerfTimer();
+	}
+
+	@JavascriptInterface
+	public boolean isBurdenHudEnabled() {
+		if (!isTrustedOrigin()) return false;
+		return CarSmartRenderEngine.get().isBurdenHudEnabled(appCtx);
+	}
+
+	@JavascriptInterface
+	public void setBurdenHudEnabled(boolean enabled) {
+		if (!isTrustedOrigin()) return;
+		CarSmartRenderEngine.get().setBurdenHudEnabled(appCtx, enabled);
 	}
 
 	public boolean isCockpitFullScreenPref() {
