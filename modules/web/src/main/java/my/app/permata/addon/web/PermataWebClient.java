@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.11 | 2026-12-15 | Override onRenderProcessGone to rebuild dead PermataWebView in-place instead of terminating host app process
+// [PERMATA_VER] PWC-v6.12 | 2026-12-15 | Fix TikTok background skip: exclude carousel arrow-right/left buttons, add TikTok active-card & ArrowKey/Wheel retry, remove smooth-scroll/touch collision, and guard detached activeVideo
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.11";
+    public static final String MODULE_VER = "PWC-v6.12";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -220,6 +220,8 @@ public class PermataWebClient extends WebViewClientCompat {
               var bgSkipBeforePaused = true;
               var bgSkipBeforeDuration = 0;
               var bgSkipBeforeContainer = null;
+              var bgSkipBeforeCardKey = '';
+              var bgSkipStep1Mode = '';
               var bgSkipScrollEl = null;
               var bgSkipWheelRetried = false;
               var bgSkipPauseResumes = 0;
@@ -249,6 +251,47 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   return best || containers[0];
                 } catch(e) { return null; }
+              }
+
+              function getTikTokActiveCard() {
+                if (!isTikTokHost) return null;
+                try {
+                  var cards = document.querySelectorAll('article[data-e2e="recommend-list-item-container"], [data-e2e="recommend-list-item-container"], article[data-scroll-index], div[id^="column-item-video-container-"]');
+                  if (!cards || !cards.length) return null;
+                  var vw = window.innerWidth || document.documentElement.clientWidth || 1000;
+                  var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+                  var best = null;
+                  var bestScore = -1;
+                  for (var i = 0; i < cards.length; i++) {
+                    var c = cards[i];
+                    if (!c || !c.isConnected) continue;
+                    var r = c.getBoundingClientRect();
+                    if (r.width < 120 || r.height < 120) continue;
+                    var visW = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+                    var visH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+                    var ratio = (visW * visH) / Math.max(1, r.width * r.height);
+                    if (ratio < 0.25) continue;
+                    var cy = r.top + r.height * 0.5;
+                    var dy = Math.abs(cy - vh * 0.5) / Math.max(1, vh * 0.5);
+                    var v = c.querySelector('video, audio');
+                    var playB = (v && !v.paused) ? 0.35 : 0;
+                    var tot = ratio + Math.max(0, 0.5 - dy * 0.4) + playB;
+                    if (tot > bestScore) { bestScore = tot; best = c; }
+                  }
+                  return best;
+                } catch(e) { return null; }
+              }
+
+              function getTikTokCardKey(card) {
+                if (!card) return '';
+                try {
+                  var idx = card.getAttribute('data-scroll-index') || card.id || '';
+                  var a = card.querySelector('a[href*="/video/"], a[href*="/photo/"]');
+                  var href = a ? (a.getAttribute('href') || '') : '';
+                  var v = card.querySelector('video, audio');
+                  var src = v ? (v.currentSrc || v.src || '') : '';
+                  return idx + '|' + href + '|' + src;
+                } catch(e) { return ''; }
               }
               var lastTimeUpdateCheckMs = 0;
               var downX = 0;
@@ -1234,7 +1277,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 // Background skip transition guard: Douyin's xgplayer pauses outgoing or newly mounted
                 // hidden-layer clips ~1s after slide swap. Adopt/resume the active clip cleanly unless
                 // the user or another media producer explicitly paused playback.
-                if (target.tagName === 'VIDEO' && isPageHidden() && isBgSkipWindow()
+                if ((target.tagName === 'VIDEO' || target.tagName === 'AUDIO') && isPageHidden() && isBgSkipWindow()
                     && !isUserPausedRecently() && !target.ended && bgSkipPauseResumes < 3) {
                   if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
                   if (bgSkipPauseResumeTimer) clearTimeout(bgSkipPauseResumeTimer);
@@ -1528,7 +1571,8 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function findBgScrollContainer(refEl) {
                 try {
-                  var cur = refEl ? refEl.parentElement : null;
+                  var startEl = (refEl && refEl.isConnected) ? refEl : (isTikTokHost ? getTikTokActiveCard() : null);
+                  var cur = startEl ? startEl.parentElement : null;
                   while (cur && cur !== document.body && cur !== document.documentElement) {
                     var cs = window.getComputedStyle(cur);
                     var ov = cs ? (cs.overflowY || cs.overflow || '') : '';
@@ -1537,6 +1581,10 @@ public class PermataWebClient extends WebViewClientCompat {
                       return cur;
                     }
                     cur = cur.parentElement;
+                  }
+                  if (isTikTokHost) {
+                    var ttList = document.querySelector('#column-list-container, [data-e2e="recommend-list-container"], [class*="DivColumnListContainer"]');
+                    if (ttList && ttList.scrollHeight > ttList.clientHeight + 80) return ttList;
                   }
                 } catch(e) {}
                 return document.scrollingElement || document.documentElement || document.body;
@@ -1549,9 +1597,11 @@ public class PermataWebClient extends WebViewClientCompat {
                     ? ['.xgplayer-playswitch-next', '[data-e2e="video-switch-next-arrow"]', 'button[data-e2e*="switch-next"]', 'button[aria-label*="下一个"]', '[class*="playswitch-next"]']
                     : ['.xgplayer-playswitch-prev', '[data-e2e="video-switch-prev-arrow"]', 'button[data-e2e*="switch-prev"]', 'button[aria-label*="上一个"]', '[class*="playswitch-prev"]'];
                 } else if (isTikTokHost) {
+                  // Only match TikTok's vertical For You feed buttons; NEVER match arrow-right/arrow-left
+                  // (those are horizontal photo-carousel arrows that trap photo posts and fail to advance the feed).
                   sels = isNext
-                    ? ['button[data-e2e="arrow-right"]', 'button[data-e2e="browse-next"]', 'button[aria-label*="Go to next video" i]', 'button[aria-label*="Next video" i]']
-                    : ['button[data-e2e="arrow-left"]', 'button[data-e2e="browse-prev"]', 'button[aria-label*="Go to previous video" i]', 'button[aria-label*="Previous video" i]'];
+                    ? ['button[aria-label*="Go to next video" i]', 'button[aria-label*="Next video" i]', '[role="button"][aria-label*="Go to next video" i]', 'button[data-e2e="arrow-down"]', 'button[data-e2e="browse-next"]']
+                    : ['button[aria-label*="Go to previous video" i]', 'button[aria-label*="Previous video" i]', '[role="button"][aria-label*="Go to previous video" i]', 'button[data-e2e="arrow-up"]', 'button[data-e2e="browse-prev"]'];
                 } else if (isFacebookHost) {
                   sels = isNext
                     ? ['[aria-label="Next Card" i]', '[aria-label*="Next reel" i]', '[aria-label*="Next video" i]', '[aria-label="Next" i]']
@@ -1567,6 +1617,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     for (var j = 0; j < list.length; j++) {
                       var el = list[j];
                       if (!el || !el.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+                      if (!isElementOnScreen(el)) continue;
                       var r = el.getBoundingClientRect();
                       if (r.width >= 6 && r.height >= 6) return el;
                     }
@@ -1575,26 +1626,41 @@ public class PermataWebClient extends WebViewClientCompat {
                 return null;
               }
 
+              function dispatchFeedArrowKey(isNext, targetEl) {
+                var keyName = isNext ? 'ArrowDown' : 'ArrowUp';
+                var keyCode = isNext ? 40 : 38;
+                var keyTarget = targetEl
+                    || ((document.activeElement && document.activeElement !== document.body) ? document.activeElement : null)
+                    || document.body || document.documentElement;
+                try {
+                  var kd = new KeyboardEvent('keydown', { key: keyName, code: keyName, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true });
+                  var ku = new KeyboardEvent('keyup', { key: keyName, code: keyName, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true });
+                  keyTarget.dispatchEvent(kd);
+                  keyTarget.dispatchEvent(ku);
+                } catch(e) {}
+              }
+
               function adoptAfterBgSkip() {
                 try {
                   if (isUserPausedRecently()) return 'USER_PAUSED';
-                  var vids = Array.prototype.slice.call(document.querySelectorAll('video'));
-                  if (!vids.length) return 'NO_VIDEO';
                   var dyContainer = getDouyinActiveContainer();
                   var dyVid = dyContainer ? dyContainer.querySelector('video') : null;
+                  var ttCard = getTikTokActiveCard();
+                  var ttMedia = ttCard ? (ttCard.querySelector('video') || ttCard.querySelector('audio')) : null;
+                  var vids = Array.prototype.slice.call(document.querySelectorAll('video'));
                   var best = null;
                   var bestScore = -1;
                   for (var i = 0; i < vids.length; i++) {
                     var v = vids[i];
                     var m = getVideoVisMetrics(v);
                     var normVis = (m && m.ratio > 0) ? m.ratio : 0;
-                    var isDyActive = !!(dyVid && v === dyVid);
-                    if (normVis <= 0 && !isDyActive) continue;
+                    var isCardActive = !!(dyVid && v === dyVid) || !!(ttMedia && v === ttMedia);
+                    if (normVis <= 0 && !isCardActive) continue;
                     var isNewEl = (v !== bgSkipBeforeVideo);
                     var srcNow = v.currentSrc || v.src || '';
                     var isNewSrc = !!(srcNow && srcNow !== bgSkipBeforeSrc);
                     var total = normVis
-                        + (isDyActive ? 1.20 : 0)
+                        + (isCardActive ? 1.20 : 0)
                         + (isNewEl ? 0.65 : 0)
                         + (isNewSrc ? 0.45 : 0)
                         + (!v.paused ? 0.40 : 0);
@@ -1604,6 +1670,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   }
                   if (!best && dyVid && dyVid.isConnected) best = dyVid;
+                  if (!best && ttMedia && ttMedia.isConnected) best = ttMedia;
                   if (!best) {
                     for (var k = 0; k < vids.length; k++) {
                       if (!vids[k].paused && vids[k] !== bgSkipBeforeVideo) { best = vids[k]; break; }
@@ -1614,14 +1681,23 @@ public class PermataWebClient extends WebViewClientCompat {
                       if (!vids[pIdx].paused) { best = vids[pIdx]; break; }
                     }
                   }
-                  if (!best) best = vids[0];
+                  if (!best && vids.length) best = vids[0];
+                  if (!best) {
+                    var auds = document.querySelectorAll('audio');
+                    if (auds && auds.length) best = auds[0];
+                  }
                   if (!best) return 'NO_BEST';
                   if (bgSkipBeforeVideo && bgSkipBeforeVideo !== best && !bgSkipBeforeVideo.paused) {
                     try { bgSkipBeforeVideo.pause(); } catch(e) {}
                   }
                   if (!best.__permataUserMuted) {
-                    forceUnmuteVideo(best);
-                    syncSiteUnmuteUi(best);
+                    if (best.tagName === 'VIDEO') {
+                      forceUnmuteVideo(best);
+                      syncSiteUnmuteUi(best);
+                    } else {
+                      setNativeMuted(best, false);
+                      setNativeVolume(best, 1.0);
+                    }
                   }
                   if (best.paused) {
                     try {
@@ -1643,12 +1719,20 @@ public class PermataWebClient extends WebViewClientCompat {
                   lastSwipeOrScrollMs = lastBgSkipMs;
                   bgSkipWheelRetried = false;
                   bgSkipPauseResumes = 0;
+                  bgSkipStep1Mode = '';
                   if (bgSkipPauseResumeTimer) { clearTimeout(bgSkipPauseResumeTimer); bgSkipPauseResumeTimer = null; }
-                  bgSkipBeforeContainer = getDouyinActiveContainer();
-                  var dyInitVid = bgSkipBeforeContainer ? bgSkipBeforeContainer.querySelector('video') : null;
-                  bgSkipBeforeVideo = (isDouyinHost && dyInitVid && dyInitVid.isConnected) ? dyInitVid : (activeVideo || null);
+                  bgSkipBeforeContainer = isDouyinHost ? getDouyinActiveContainer() : (isTikTokHost ? getTikTokActiveCard() : null);
+                  bgSkipBeforeCardKey = isTikTokHost ? getTikTokCardKey(bgSkipBeforeContainer) : '';
+                  var cardInitMedia = bgSkipBeforeContainer ? (bgSkipBeforeContainer.querySelector('video') || bgSkipBeforeContainer.querySelector('audio')) : null;
+                  if (cardInitMedia && cardInitMedia.isConnected) {
+                    bgSkipBeforeVideo = cardInitMedia;
+                  } else if (activeVideo && activeVideo.isConnected) {
+                    bgSkipBeforeVideo = activeVideo;
+                  } else {
+                    bgSkipBeforeVideo = null;
+                  }
                   if (!bgSkipBeforeVideo) {
-                    var allV = document.querySelectorAll('video');
+                    var allV = document.querySelectorAll('video, audio');
                     for (var i = 0; i < allV.length; i++) {
                       if (!allV[i].paused) { bgSkipBeforeVideo = allV[i]; break; }
                     }
@@ -1659,39 +1743,33 @@ public class PermataWebClient extends WebViewClientCompat {
                       ? Math.round(bgSkipBeforeVideo.duration * 10) : 0;
                   bgSkipBeforePaused = bgSkipBeforeVideo ? !!bgSkipBeforeVideo.paused : true;
                   bgSkipBeforeHref = location.href || '';
-                  bgSkipScrollEl = findBgScrollContainer(bgSkipBeforeVideo);
+                  bgSkipScrollEl = findBgScrollContainer(bgSkipBeforeVideo || bgSkipBeforeContainer);
                   bgSkipBeforeScroll = bgSkipScrollEl ? (bgSkipScrollEl.scrollTop || window.scrollY || 0) : (window.scrollY || 0);
 
-                  // Strategy 1: Native platform Next/Prev button (exact 1-clip step, zero double-skip)
+                  // Strategy 1: Native vertical feed Next/Prev button (exact 1-clip step, zero double-skip).
+                  // Do NOT run premature adoptAfterBgSkip() before verifyBgSkip() so we never re-play the outgoing clip mid-scroll.
                   var btn = findPlatformSkipButton(!!isNext);
                   if (btn) {
                     try { btn.click(); } catch(e) {}
-                    setTimeout(adoptAfterBgSkip, 260);
-                    setTimeout(adoptAfterBgSkip, 720);
+                    bgSkipStep1Mode = 'BTN';
                     return 'BTN';
                   }
 
-                  // Strategy 2: Single bubbling KeyboardEvent (avoids 3x duplicate bubble collisions).
-                  // On Douyin, send ArrowKey alone first and defer WheelEvent to verifyBgSkip() so
-                  // simultaneous key+wheel never collide with Douyin's slide-transition lock.
-                  var keyName = isNext ? 'ArrowDown' : 'ArrowUp';
-                  var keyCode = isNext ? 40 : 38;
-                  var keyTarget = (document.activeElement && document.activeElement !== document.body)
-                      ? document.activeElement
+                  // Strategy 2: Single bubbling ArrowDown/ArrowUp KeyboardEvent.
+                  // On Douyin and TikTok, defer WheelEvent/scroll retry to verifyBgSkip() to avoid double-skips.
+                  var keyTarget = isTikTokHost
+                      ? (document.body || document.documentElement)
                       : (bgSkipBeforeContainer || (bgSkipBeforeVideo && bgSkipBeforeVideo.parentElement) || document.body || document.documentElement);
-                  try {
-                    var kd = new KeyboardEvent('keydown', { key: keyName, code: keyName, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true });
-                    var ku = new KeyboardEvent('keyup', { key: keyName, code: keyName, keyCode: keyCode, which: keyCode, bubbles: true, cancelable: true });
-                    keyTarget.dispatchEvent(kd);
-                    keyTarget.dispatchEvent(ku);
-                  } catch(e) {}
-                  if (isDouyinHost) {
+                  dispatchFeedArrowKey(!!isNext, keyTarget);
+                  if (isDouyinHost || isTikTokHost) {
+                    bgSkipStep1Mode = 'KEY_ONLY';
                     return 'KEY_ONLY';
                   }
                   try {
                     var wh = new WheelEvent('wheel', { deltaY: isNext ? 420 : -420, deltaMode: 0, bubbles: true, cancelable: true });
                     (bgSkipScrollEl || keyTarget).dispatchEvent(wh);
                   } catch(e) {}
+                  bgSkipStep1Mode = 'KEY_WHEEL';
                   return 'KEY_WHEEL';
                 } catch(e) {
                   return 'ERR:' + e.message;
@@ -1703,11 +1781,13 @@ public class PermataWebClient extends WebViewClientCompat {
                   var curScroll = bgSkipScrollEl ? (bgSkipScrollEl.scrollTop || window.scrollY || 0) : (window.scrollY || 0);
                   var scrollMoved = Math.abs(curScroll - bgSkipBeforeScroll) > 60;
                   var hrefChanged = (location.href || '') !== bgSkipBeforeHref;
-                  var dyContainer = getDouyinActiveContainer();
-                  var containerChanged = !!(dyContainer && bgSkipBeforeContainer && dyContainer !== bgSkipBeforeContainer);
-                  var dyVid = dyContainer ? dyContainer.querySelector('video') : null;
+                  var curContainer = isDouyinHost ? getDouyinActiveContainer() : (isTikTokHost ? getTikTokActiveCard() : null);
+                  var curCardKey = isTikTokHost ? getTikTokCardKey(curContainer) : '';
+                  var containerChanged = !!(curContainer && bgSkipBeforeContainer && curContainer !== bgSkipBeforeContainer)
+                      || !!(isTikTokHost && curCardKey && bgSkipBeforeCardKey && curCardKey !== bgSkipBeforeCardKey);
+                  var containerMedia = curContainer ? (curContainer.querySelector('video') || curContainer.querySelector('audio')) : null;
 
-                  var curVid = (isDouyinHost && dyVid && dyVid.isConnected) ? dyVid : null;
+                  var curVid = (containerMedia && containerMedia.isConnected) ? containerMedia : null;
                   if (!curVid) {
                     var vids = document.querySelectorAll('video');
                     var bestRatio = -1;
@@ -1726,8 +1806,10 @@ public class PermataWebClient extends WebViewClientCompat {
                   var curSrc = curVid ? (curVid.currentSrc || curVid.src || '') : '';
                   var curDur = (curVid && isFinite(curVid.duration)) ? Math.round(curVid.duration * 10) : 0;
                   var durChanged = (curDur > 0 && bgSkipBeforeDuration > 0 && curDur !== bgSkipBeforeDuration);
+                  var prevDisconnected = !!(bgSkipBeforeVideo && !bgSkipBeforeVideo.isConnected);
                   var prevTransitioned = (!bgSkipBeforePaused && bgSkipBeforeVideo && bgSkipBeforeVideo.paused);
                   var videoChanged = containerChanged
+                      || prevDisconnected
                       || (curVid && curVid !== bgSkipBeforeVideo)
                       || (curSrc && curSrc !== bgSkipBeforeSrc)
                       || durChanged
@@ -1736,37 +1818,41 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (scrollMoved || hrefChanged || videoChanged) {
                     adoptAfterBgSkip();
                     setTimeout(adoptAfterBgSkip, 420);
-                    if (isDouyinHost || prevTransitioned) setTimeout(adoptAfterBgSkip, 950);
+                    if (isDouyinHost || isTikTokHost || prevTransitioned) setTimeout(adoptAfterBgSkip, 950);
                     return 'CHANGED';
                   }
 
-                  // On Douyin, if ArrowKey alone did not advance, try ONE clean WheelEvent before touch swipe
-                  if (isDouyinHost && !bgSkipWheelRetried) {
+                  // Stage-2 JS retry before falling back to synthetic Android MotionEvent swipe:
+                  // - Douyin: one clean WheelEvent after ArrowKey.
+                  // - TikTok: ArrowDown/ArrowUp + WheelEvent (or direct sibling card snap) after BTN/KEY.
+                  if ((isDouyinHost || isTikTokHost) && !bgSkipWheelRetried) {
                     bgSkipWheelRetried = true;
                     try {
-                      var wTarget = dyContainer || bgSkipBeforeContainer || bgSkipScrollEl || document.body || document.documentElement;
-                      var whRetry = new WheelEvent('wheel', { deltaY: isNext ? 480 : -480, deltaMode: 0, bubbles: true, cancelable: true });
+                      if (isTikTokHost && bgSkipStep1Mode === 'BTN') {
+                        dispatchFeedArrowKey(!!isNext, document.body || document.documentElement);
+                      }
+                      var wTarget = curContainer || bgSkipBeforeContainer || bgSkipScrollEl || document.body || document.documentElement;
+                      var whRetry = new WheelEvent('wheel', { deltaY: isNext ? 520 : -520, deltaMode: 0, bubbles: true, cancelable: true });
                       wTarget.dispatchEvent(whRetry);
+                      if (isTikTokHost) {
+                        var stepTt = Math.max(360, (bgSkipScrollEl && bgSkipScrollEl.clientHeight) || window.innerHeight || 720);
+                        if (bgSkipScrollEl && bgSkipScrollEl.scrollHeight > bgSkipScrollEl.clientHeight + 80) {
+                          bgSkipScrollEl.scrollTop = Math.max(0, bgSkipScrollEl.scrollTop + (isNext ? stepTt : -stepTt));
+                        } else {
+                          window.scrollBy(0, isNext ? stepTt : -stepTt);
+                        }
+                      }
                     } catch(e) {}
                     return 'NEED_WHEEL_RETRY';
                   }
 
-                  // If still unchanged at feed boundary (e.g. PREV at clip #0) and paused, ensure current clip stays playing
-                  if (isDouyinHost && curVid && curVid.paused && !isUserPausedRecently()) {
+                  // If still unchanged at feed boundary (e.g. PREV at clip #0) and paused, keep current clip playing
+                  if ((isDouyinHost || isTikTokHost) && curVid && curVid.paused && !isUserPausedRecently()) {
                     adoptAfterBgSkip();
                   }
 
-                  // Non-Douyin fallback scroll before requesting Android MotionEvent swipe
-                  if (!isDouyinHost) {
-                    try {
-                      var step = Math.max(360, (bgSkipScrollEl && bgSkipScrollEl.clientHeight) || window.innerHeight || 720);
-                      if (bgSkipScrollEl && bgSkipScrollEl.scrollHeight > bgSkipScrollEl.clientHeight + 80) {
-                        bgSkipScrollEl.scrollBy({ top: isNext ? step : -step, behavior: 'smooth' });
-                      } else {
-                        window.scrollBy({ top: isNext ? step : -step, behavior: 'smooth' });
-                      }
-                    } catch(e) {}
-                  }
+                  // Never fire behavior:'smooth' scrollBy right before NEED_TOUCH_SWIPE: Android ACTION_DOWN
+                  // immediately aborts smooth scrolling and turns the gesture into a center tap-to-pause.
                   return 'NEED_TOUCH_SWIPE';
                 } catch(e) {
                   return 'NEED_TOUCH_SWIPE';
