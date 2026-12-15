@@ -1,14 +1,26 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.1 | 2026-12-15 | Eliminate false 30Hz Coolwalk Jank Shield bursts with 60Hz promotion hysteresis and O(1) top-container pre-draw/watchdog dirty checks when unstalled
+// [PERMATA_VER] CSRE-v3.2 | 2026-12-15 | Add Option 3 zero-overhead native AA Burden & Touch-Lag HUD pill across all tabs + rate-limited [CAR][BURDEN] spike logging to Permata.log
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.Process;
 import android.os.SystemClock;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,6 +28,8 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -43,7 +57,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.1";
+	public static final String MODULE_VER = "CSRE-v3.2";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -93,6 +107,33 @@ public final class CarSmartRenderEngine {
 	private long lastTouchNotifyMs;
 	private long lastActivityMs;
 
+	// Burden & Touch-Lag HUD + Auto-Spike Telemetry (Option 3)
+	private static final String BURDEN_PREFS_NAME = "permata_standby_dashboard";
+	private static final String KEY_BURDEN_HUD_ENABLED = "car_burden_hud_enabled";
+	private static final long TOUCH_LAG_SPIKE_LOG_MS = 100L;
+	private static final long BURDEN_SPIKE_LOG_COOLDOWN_MS = 5_000L;
+	private static final long BURDEN_HUD_MIN_REDRAW_MS = 500L;
+	private static final long TOUCH_PEAK_HOLD_MS = 3_000L;
+
+	private volatile boolean burdenHudPrefLoaded;
+	private volatile boolean burdenHudEnabled;
+	@Nullable private WeakReference<TextView> burdenHudRef;
+	@Nullable private GradientDrawable burdenHudBg;
+	private String lastBurdenHudText = "";
+	private int lastBurdenHudSeverity = -1;
+	private long lastBurdenHudDrawMs;
+	private boolean burdenHudRefreshPending;
+
+	private long lastTouchLagMs;
+	private long recentPeakTouchLagMs;
+	private long recentPeakTouchLagAtMs;
+	private long lastBurdenSpikeLogMs;
+	private float thermalHeadroom = Float.NaN;
+	private float lastBatteryTempC = Float.NaN;
+	private long lastProcCpuMs = -1L;
+	private long lastProcWallMs = -1L;
+	private int lastAppCpuCorePct = -1;
+
 	// Thermal & Jank Shield state
 	private int thermalLevel; // 0=normal, 1=elevated(moderate), 2=critical(severe+)
 	private long lastThermalCheckMs;
@@ -130,11 +171,18 @@ public final class CarSmartRenderEngine {
 
 	private final Runnable touchBoostExpiryRunnable = this::recomputeProfileAndSchedule;
 	private final Runnable idleTransitionRunnable = this::recomputeProfileAndSchedule;
+	private final Runnable burdenHudRefreshRunnable = () -> {
+		burdenHudRefreshPending = false;
+		updateBurdenHudView(SystemClock.uptimeMillis());
+	};
 	private final Runnable thermalPollRunnable = new Runnable() {
 		@Override
 		public void run() {
 			if (!attached || !resumed) return;
 			sampleThermalStatus();
+			if (burdenHudEnabled) {
+				updateBurdenHudView(SystemClock.uptimeMillis());
+			}
 			mainHandler.postDelayed(this, THERMAL_POLL_INTERVAL_MS);
 		}
 	};
@@ -218,6 +266,8 @@ public final class CarSmartRenderEngine {
 										+ "ms, last=" + String.format(java.util.Locale.US, "%.1f", dtMs)
 										+ "ms, thresh=" + String.format(java.util.Locale.US, "%.1f", jankThresholdMs)
 										+ "ms, profile=" + profile);
+								maybeLogBurdenSpike(nowMs, "jank_shield", getEffectiveTouchLagMs(nowMs));
+								scheduleBurdenHudRefresh(nowMs);
 							}
 						}
 					} else {
@@ -487,11 +537,15 @@ public final class CarSmartRenderEngine {
 			Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Display cadence synced | hz="
 					+ Math.round(clamped) + ", jankThresh="
 					+ String.format(java.util.Locale.US, "%.1f", jankThresholdMs) + "ms (" + src + ")");
+			if (burdenHudEnabled) {
+				scheduleBurdenHudRefresh(SystemClock.uptimeMillis());
+			}
 		}
 	}
 
 	public void attach(@NonNull Context ctx, @Nullable View decorView) {
 		appCtxRef = new WeakReference<>(ctx.getApplicationContext());
+		loadBurdenHudPrefIfNeeded(ctx);
 		attached = true;
 		adaptive30HzActive = false;
 		pacing30HzSamples = 0;
@@ -546,10 +600,12 @@ public final class CarSmartRenderEngine {
 		resumed = true;
 		loggedCurrentStall = false;
 		lastPreDrawDeepScanMs = 0L;
+		loadBurdenHudPrefIfNeeded(ctx);
 		attachDecorView(decorView);
 		detectDisplayRefreshRate(decorView);
 		notifyUserInteraction("car_resume");
 		sampleThermalStatus();
+		syncBurdenHudAttachment();
 
 		mainHandler.removeCallbacks(watchdogPollRunnable);
 		mainHandler.postDelayed(watchdogPollRunnable, WATCHDOG_TOUCH_MS);
@@ -570,6 +626,8 @@ public final class CarSmartRenderEngine {
 	public void onCarPause() {
 		resumed = false;
 		stopCallbacks();
+		TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+		if (hud != null) hud.setVisibility(View.GONE);
 	}
 
 	public void detach() {
@@ -584,10 +642,248 @@ public final class CarSmartRenderEngine {
 		pacing60HzSamples = 0;
 		profile = RenderProfile.IDLE_STATIC;
 		stopCallbacks();
+		detachBurdenHudView();
 		removePreDrawGuard();
 		decorRef = null;
 		deferredQueue.clear();
 		Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Engine detached");
+	}
+
+	private void loadBurdenHudPrefIfNeeded(@Nullable Context ctx) {
+		if (burdenHudPrefLoaded || ctx == null) return;
+		try {
+			SharedPreferences sp = ctx.getApplicationContext()
+					.getSharedPreferences(BURDEN_PREFS_NAME, Context.MODE_PRIVATE);
+			burdenHudEnabled = sp.getBoolean(KEY_BURDEN_HUD_ENABLED, false);
+			burdenHudPrefLoaded = true;
+		} catch (Throwable ignored) {}
+	}
+
+	public boolean isBurdenHudEnabled(@Nullable Context ctx) {
+		loadBurdenHudPrefIfNeeded(ctx);
+		return burdenHudEnabled;
+	}
+
+	public void setBurdenHudEnabled(@Nullable Context ctx, boolean enabled) {
+		burdenHudEnabled = enabled;
+		burdenHudPrefLoaded = true;
+		if (ctx != null) {
+			try {
+				ctx.getApplicationContext()
+						.getSharedPreferences(BURDEN_PREFS_NAME, Context.MODE_PRIVATE)
+						.edit()
+						.putBoolean(KEY_BURDEN_HUD_ENABLED, enabled)
+						.apply();
+			} catch (Throwable ignored) {}
+		}
+		Log.i("[CAR][BURDEN][" + MODULE_VER + "] Native Burden HUD -> " + (enabled ? "ON" : "OFF"));
+		Runnable apply = () -> {
+			if (enabled && attached && resumed) {
+				lastThermalCheckMs = 0L;
+				sampleThermalStatus();
+				syncBurdenHudAttachment();
+				updateBurdenHudView(SystemClock.uptimeMillis());
+			} else {
+				detachBurdenHudView();
+			}
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			apply.run();
+		} else {
+			mainHandler.post(apply);
+		}
+	}
+
+	/**
+	 * Records touch-to-app delivery latency (SystemClock.uptimeMillis() - eventTime)
+	 * on Car sessions. Runs O(1) with zero allocations, auto-logs spikes >= 100ms
+	 * to Permata.log (rate-limited), and refreshes the optional Native Burden Pill.
+	 */
+	public void recordTouchEvent(long eventTimeMs, @NonNull String source) {
+		if (!attached || !resumed) return;
+		long now = SystemClock.uptimeMillis();
+		if (eventTimeMs > 0L && now >= eventTimeMs) {
+			long lagMs = Math.min(5_000L, now - eventTimeMs);
+			lastTouchLagMs = lagMs;
+			if ((now - recentPeakTouchLagAtMs) > TOUCH_PEAK_HOLD_MS || lagMs >= recentPeakTouchLagMs) {
+				recentPeakTouchLagMs = lagMs;
+				recentPeakTouchLagAtMs = now;
+			}
+			if (lagMs >= TOUCH_LAG_SPIKE_LOG_MS) {
+				maybeLogBurdenSpike(now, source, lagMs);
+			}
+			if (burdenHudEnabled) {
+				scheduleBurdenHudRefresh(now);
+			}
+		}
+		notifyUserInteraction(source);
+	}
+
+	private long getEffectiveTouchLagMs(long nowMs) {
+		if ((nowMs - recentPeakTouchLagAtMs) <= TOUCH_PEAK_HOLD_MS) {
+			return recentPeakTouchLagMs;
+		}
+		return lastTouchLagMs;
+	}
+
+	private void maybeLogBurdenSpike(long nowMs, @NonNull String source, long touchLagMs) {
+		if (!attached || !resumed) return;
+		if ((nowMs - lastBurdenSpikeLogMs) < BURDEN_SPIKE_LOG_COOLDOWN_MS) return;
+		lastBurdenSpikeLogMs = nowMs;
+		String hrStr = Float.isNaN(thermalHeadroom)
+				? "n/a" : String.format(java.util.Locale.US, "%.2f", thermalHeadroom);
+		String batStr = Float.isNaN(lastBatteryTempC)
+				? "n/a" : String.format(java.util.Locale.US, "%.1fC", lastBatteryTempC);
+		String cpuStr = (lastAppCpuCorePct >= 0) ? (lastAppCpuCorePct + "%") : "n/a";
+		Log.w("[CAR][BURDEN][" + MODULE_VER + "] Spike | touchLag=" + touchLagMs
+				+ "ms, frame=" + String.format(java.util.Locale.US, "%.1f", ewmaFrameMs)
+				+ "ms(" + Math.round(displayRefreshHz) + "Hz), thermal=" + thermalLevel
+				+ "(hr=" + hrStr + "), bat=" + batStr
+				+ ", appCpu=" + cpuStr
+				+ ", profile=" + profile
+				+ ", jankShield=" + isJankShieldActive()
+				+ ", src=" + source);
+	}
+
+	private void scheduleBurdenHudRefresh(long nowMs) {
+		if (!burdenHudEnabled || !attached || !resumed) return;
+		long elapsed = nowMs - lastBurdenHudDrawMs;
+		if (elapsed >= BURDEN_HUD_MIN_REDRAW_MS) {
+			burdenHudRefreshPending = false;
+			mainHandler.removeCallbacks(burdenHudRefreshRunnable);
+			updateBurdenHudView(nowMs);
+		} else if (!burdenHudRefreshPending) {
+			burdenHudRefreshPending = true;
+			mainHandler.postDelayed(burdenHudRefreshRunnable, BURDEN_HUD_MIN_REDRAW_MS - elapsed);
+		}
+	}
+
+	private void syncBurdenHudAttachment() {
+		if (!burdenHudEnabled || !attached || !resumed) {
+			detachBurdenHudView();
+			return;
+		}
+		View decor = getDecorView();
+		if (decor == null) return;
+		FrameLayout host = (decor instanceof FrameLayout fl)
+				? fl
+				: (decor.findViewById(android.R.id.content) instanceof FrameLayout fl2 ? fl2 : null);
+		if (host == null) return;
+
+		TextView existing = (burdenHudRef != null) ? burdenHudRef.get() : null;
+		if (existing != null && existing.getParent() == host) {
+			if (existing.getVisibility() != View.VISIBLE) existing.setVisibility(View.VISIBLE);
+			existing.bringToFront();
+			updateBurdenHudView(SystemClock.uptimeMillis());
+			return;
+		}
+		detachBurdenHudView();
+
+		Context ctx = host.getContext();
+		float density = ctx.getResources().getDisplayMetrics().density;
+		int wPx = Math.round(188f * density);
+		int hPx = Math.round(24f * density);
+		int padHPx = Math.round(8f * density);
+		int marginTop = Math.round(8f * density);
+		int marginEnd = Math.round(10f * density);
+
+		GradientDrawable bg = new GradientDrawable();
+		bg.setShape(GradientDrawable.RECTANGLE);
+		bg.setCornerRadius(12f * density);
+		bg.setColor(0xCC0B111E);
+		bg.setStroke(Math.max(1, Math.round(1.2f * density)), 0x9910B981);
+		burdenHudBg = bg;
+
+		TextView tv = new TextView(ctx);
+		tv.setBackground(bg);
+		tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+		tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+		tv.setTextColor(0xFFF1F5F9);
+		tv.setGravity(Gravity.CENTER);
+		tv.setSingleLine(true);
+		tv.setIncludeFontPadding(false);
+		tv.setPadding(padHPx, 0, padHPx, 0);
+		tv.setClickable(false);
+		tv.setFocusable(false);
+		tv.setLongClickable(false);
+		tv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+			tv.setElevation(24f * density);
+		}
+
+		// Fixed EXACTLY dimensions ensure TextView.setText() NEVER triggers requestLayout()!
+		FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(wPx, hPx, Gravity.TOP | Gravity.END);
+		lp.topMargin = marginTop;
+		lp.rightMargin = marginEnd;
+		host.addView(tv, lp);
+		tv.bringToFront();
+		burdenHudRef = new WeakReference<>(tv);
+		lastBurdenHudText = "";
+		lastBurdenHudSeverity = -1;
+		updateBurdenHudView(SystemClock.uptimeMillis());
+	}
+
+	private void detachBurdenHudView() {
+		burdenHudRefreshPending = false;
+		mainHandler.removeCallbacks(burdenHudRefreshRunnable);
+		TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+		burdenHudRef = null;
+		burdenHudBg = null;
+		lastBurdenHudText = "";
+		lastBurdenHudSeverity = -1;
+		if (hud != null) {
+			try {
+				if (hud.getParent() instanceof ViewGroup p) {
+					p.removeView(hud);
+				}
+			} catch (Throwable ignored) {}
+		}
+	}
+
+	private void updateBurdenHudView(long nowMs) {
+		if (!burdenHudEnabled || !attached || !resumed) return;
+		TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+		if (hud == null || !hud.isAttachedToWindow()) return;
+
+		lastBurdenHudDrawMs = nowMs;
+		long touchLag = getEffectiveTouchLagMs(nowMs);
+		int hz = (int) Math.round(displayRefreshHz);
+		boolean jank = isJankShieldActive();
+		boolean hot = thermalLevel >= 1 || (!Float.isNaN(thermalHeadroom) && thermalHeadroom >= 0.95f)
+				|| (!Float.isNaN(lastBatteryTempC) && lastBatteryTempC >= 42.0f);
+		boolean warm = (!hot) && ((!Float.isNaN(thermalHeadroom) && thermalHeadroom >= 0.80f)
+				|| (!Float.isNaN(lastBatteryTempC) && lastBatteryTempC >= 40.0f));
+
+		int severity;
+		if (touchLag >= 110L || jank || hot) {
+			severity = 2; // Red
+		} else if (touchLag >= 45L || warm || (ewmaFrameMs > targetFrameMs * 1.35)) {
+			severity = 1; // Amber
+		} else {
+			severity = 0; // Green
+		}
+
+		String tempPart = Float.isNaN(lastBatteryTempC)
+				? "--°C" : (Math.round(lastBatteryTempC) + "°C");
+		String text = "● " + hz + "Hz · " + touchLag + "ms · " + tempPart + (hot ? " HOT" : "");
+		int dotCol = (severity == 2) ? 0xFFF43F5E : (severity == 1 ? 0xFFF59E0B : 0xFF10B981);
+
+		if (!text.equals(lastBurdenHudText) || severity != lastBurdenHudSeverity) {
+			lastBurdenHudText = text;
+			SpannableString span = new SpannableString(text);
+			span.setSpan(new ForegroundColorSpan(dotCol), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+			if (hot && text.endsWith(" HOT")) {
+				span.setSpan(new ForegroundColorSpan(0xFFF43F5E), text.length() - 3, text.length(),
+						Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+			}
+			hud.setText(span);
+		}
+		if (severity != lastBurdenHudSeverity && burdenHudBg != null) {
+			lastBurdenHudSeverity = severity;
+			float density = hud.getResources().getDisplayMetrics().density;
+			int strokeCol = (severity == 2) ? 0xCCF43F5E : (severity == 1 ? 0xCCF59E0B : 0x9910B981);
+			burdenHudBg.setStroke(Math.max(1, Math.round(1.2f * density)), strokeCol);
+		}
 	}
 
 	public void notifyUserInteraction(@NonNull String source) {
@@ -706,27 +1002,67 @@ public final class CarSmartRenderEngine {
 	}
 
 	private void sampleThermalStatus() {
-		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
 		long now = SystemClock.uptimeMillis();
 		if ((now - lastThermalCheckMs) < 5_000L) return;
 		lastThermalCheckMs = now;
 		Context ctx = (appCtxRef != null) ? appCtxRef.get() : null;
 		if (ctx == null) return;
+
+		// 1) App process CPU% (100% = 1 full CPU core, matches adb shell top)
+		try {
+			long cpuMs = Process.getElapsedCpuTime();
+			if (lastProcCpuMs >= 0L && lastProcWallMs > 0L) {
+				long dWall = now - lastProcWallMs;
+				long dCpu = cpuMs - lastProcCpuMs;
+				if (dWall >= 1_000L && dCpu >= 0L) {
+					lastAppCpuCorePct = (int) Math.min(999L, Math.round((dCpu * 100.0) / dWall));
+				}
+			}
+			lastProcCpuMs = cpuMs;
+			lastProcWallMs = now;
+		} catch (Throwable ignored) {}
+
+		// 2) Battery temperature via sticky intent (zero BroadcastReceiver registration)
+		try {
+			Intent bi = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+			if (bi != null) {
+				int tempTenths = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+				if (tempTenths != Integer.MIN_VALUE && tempTenths > -500 && tempTenths < 1200) {
+					lastBatteryTempC = tempTenths / 10.0f;
+				}
+			}
+		} catch (Throwable ignored) {}
+
+		// 3) OS Thermal Status (API 29+) & Thermal Headroom forecast (API 30+)
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
 		try {
 			PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
 			if (pm == null) return;
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+				try {
+					float hr = pm.getThermalHeadroom(10);
+					if (!Float.isNaN(hr) && hr >= 0f) {
+						thermalHeadroom = hr;
+					}
+				} catch (Throwable ignored) {}
+			}
 			int status = pm.getCurrentThermalStatus();
 			int nextLevel = (status >= PowerManager.THERMAL_STATUS_SEVERE) ? 2
 					: (status >= PowerManager.THERMAL_STATUS_MODERATE ? 1 : 0);
 			if (nextLevel != thermalLevel) {
-				Log.i("[CAR][SMART_RENDER] Thermal Governor | level=" + thermalLevel + " -> " + nextLevel
-						+ " (osStatus=" + status + ")");
+				int prevLevel = thermalLevel;
 				thermalLevel = nextLevel;
+				Log.i("[CAR][SMART_RENDER] Thermal Governor | level=" + prevLevel + " -> " + nextLevel
+						+ " (osStatus=" + status + ")");
+				if (nextLevel >= 1) {
+					maybeLogBurdenSpike(now, "thermal_throttle", getEffectiveTouchLagMs(now));
+				}
 			}
 		} catch (Throwable ignored) {}
 	}
 
 	private void stopCallbacks() {
+		burdenHudRefreshPending = false;
 		mainHandler.removeCallbacksAndMessages(null);
 		if (stallCheckScheduled) {
 			Choreographer.getInstance().removeFrameCallback(stallCheckCallback);
@@ -858,8 +1194,10 @@ public final class CarSmartRenderEngine {
 	}
 
 	@Nullable
-	private static View findFirstDirtyVisibleView(@NonNull View v) {
+	private View findFirstDirtyVisibleView(@NonNull View v) {
 		if (v.getVisibility() != View.VISIBLE) return null;
+		TextView hud = (burdenHudRef != null) ? burdenHudRef.get() : null;
+		if (v == hud) return null;
 		if (v.isLayoutRequested()) return v;
 		if (v instanceof ViewGroup vg) {
 			for (int i = 0, n = vg.getChildCount(); i < n; i++) {
