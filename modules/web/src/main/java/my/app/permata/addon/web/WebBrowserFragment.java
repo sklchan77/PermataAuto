@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.12 | 2026-12-15 | Always enforce true full-screen (hide URL/Nav/Status/Control/Floating bars) whenever Cockpit Homepage is active on Car IHU and Phone
+// [PERMATA_VER] WBF-v5.13 | 2026-12-15 | Demote idle paused hidden browserWebView (INVISIBLE -> GONE) after 60s on Cockpit, restrict forced DOM reflow to Car Coolwalk, and deduplicate cold-boot theme/visibility sync
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.12";
+	public static final String MODULE_VER = "WBF-v5.13";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -96,6 +96,8 @@ public class WebBrowserFragment extends MainActivityFragment
 	private StandbyBridge cockpitBridge;
 	private static final long COCKPIT_HEARTBEAT_TIMEOUT_MS = 1500L;
 	private static final long COCKPIT_HEAL_COOLDOWN_MS = 15_000L;
+	private static final long BG_BROWSER_IDLE_DEMOTE_MS = 60_000L;
+	@Nullable private Runnable bgBrowserIdleDemoteRunnable;
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private boolean showingCockpit;
 	private boolean cockpitWebViewPaused;
@@ -323,9 +325,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (wasSuspended) {
 			Log.i("[" + MODULE_VER + "] WebBrowserFragment: Cockpit PermataWebView RESUMED");
 			verifyCockpitResponsive(cWv, gen);
-			// Guarded post-resume surface repaint for Android Auto Coolwalk VirtualDisplay re-attach
-			mainHandler.postDelayed(() -> kickCockpitSurfaceRepaint(cWv, gen, false), 60L);
-			mainHandler.postDelayed(() -> kickCockpitSurfaceRepaint(cWv, gen, true), 220L);
+			if (cWv.isCar()) {
+				// Guarded post-resume surface repaint strictly for Android Auto Coolwalk VirtualDisplay re-attach
+				mainHandler.postDelayed(() -> kickCockpitSurfaceRepaint(cWv, gen, false), 60L);
+				mainHandler.postDelayed(() -> kickCockpitSurfaceRepaint(cWv, gen, true), 220L);
+			}
 		}
 	}
 
@@ -392,6 +396,49 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 	}
 
+	private void cancelBgBrowserIdleDemote() {
+		if (bgBrowserIdleDemoteRunnable != null) {
+			mainHandler.removeCallbacks(bgBrowserIdleDemoteRunnable);
+			bgBrowserIdleDemoteRunnable = null;
+		}
+	}
+
+	private void scheduleBgBrowserIdleDemote(@NonNull PermataWebView bWv, int expectedGen) {
+		cancelBgBrowserIdleDemote();
+		if (!browserHasLoadedUrl) return;
+		Runnable task = () -> {
+			bgBrowserIdleDemoteRunnable = null;
+			if (!showingCockpit || isHidden() || !browserHasLoadedUrl || browserResumeGen != expectedGen) {
+				return;
+			}
+			PermataWebView cur = getBrowserWebView();
+			if (cur == null || cur != bWv || !cur.isAttachedToWindow() || cur.getVisibility() != View.INVISIBLE) {
+				return;
+			}
+			try {
+				cur.evaluateJavascript(
+						"(function(){var m=document.querySelectorAll('video,audio');" +
+						"for(var i=0;i<m.length;i++){if(!m[i].paused&&!m[i].ended)return 'PLAYING';}" +
+						"return 'IDLE';})();",
+						val -> {
+							if (!showingCockpit || isHidden() || browserResumeGen != expectedGen
+									|| !cur.isAttachedToWindow() || cur.getVisibility() != View.INVISIBLE) {
+								return;
+							}
+							if (val != null && val.contains("PLAYING")) {
+								scheduleBgBrowserIdleDemote(cur, expectedGen);
+							} else {
+								cur.setWebRendererPriority(false);
+								cur.setVisibility(View.GONE);
+								Log.i("[" + MODULE_VER + "] WebBrowserFragment: Hidden browserWebView idle >60s -> demoted INVISIBLE -> GONE");
+							}
+						});
+			} catch (Exception ignored) {}
+		};
+		bgBrowserIdleDemoteRunnable = task;
+		mainHandler.postDelayed(task, BG_BROWSER_IDLE_DEMOTE_MS);
+	}
+
 	private void showCockpitLayer() {
 		if (this instanceof YoutubeFragment) return;
 		PermataWebView cWv = this.cockpitWebView;
@@ -420,7 +467,10 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 		}
 
-		browserResumeGen++;
+		final int bgDemoteGen = ++browserResumeGen;
+		if (bWv != null && browserHasLoadedUrl && bWv.getVisibility() == View.INVISIBLE) {
+			scheduleBgBrowserIdleDemote(bWv, bgDemoteGen);
+		}
 		exitWebFullScreenOnly(cWv, false);
 		cWv.setWebRendererPriority(true);
 		resumeCockpitWebView(cWv);
@@ -428,15 +478,18 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		StandbyBridge sb = this.cockpitBridge;
 		if (sb != null) {
+			boolean cockpitLiveNow = !isHidden() && isResumed();
 			if (sb.consumePendingReload()) {
 				cWv.clearCache(false);
 				cWv.loadUrl(StandbyBridge.STANDBY_URL);
-			} else {
+			} else if (cockpitLiveNow) {
 				MainActivityDelegate.getActivityDelegate(getContext())
 						.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(cWv, a));
 			}
-			boolean cockpitLiveNow = !isHidden() && isResumed();
-			sb.onCockpitVisibilityChanged(cockpitLiveNow);
+			// Skip duplicate cold-boot onCockpitVisibilityChanged(false) before onResume() runs
+			if (cockpitLiveNow) {
+				sb.onCockpitVisibilityChanged(true);
+			}
 		}
 		if (!isHidden()) {
 			forceCockpitFullScreen(true);
@@ -456,6 +509,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		boolean wasCockpitFullScreen = (del != null && del.isCockpitFullScreen())
 				|| (cockpitBridge != null && cockpitBridge.isEffectiveCockpitFullScreen());
 
+		cancelBgBrowserIdleDemote();
 		showingCockpit = false;
 		CarSmartRenderEngine.get().setCockpitVisible(false);
 		CarSmartRenderEngine.get().notifyUserInteraction("web_layer");
@@ -847,6 +901,7 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void onDestroyView() {
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
+		cancelBgBrowserIdleDemote();
 		cockpitStateGen++;
 		browserResumeGen++;
 		cockpitWebViewPaused = false;
@@ -955,11 +1010,16 @@ public class WebBrowserFragment extends MainActivityFragment
 			PermataWebView bWvHidden = getBrowserWebView();
 			int hiddenVis = browserHasLoadedUrl ? View.INVISIBLE : View.GONE;
 			if (bWvHidden != null) {
-				if (bWvHidden.getVisibility() != hiddenVis) {
+				boolean alreadyDemotedGone = browserHasLoadedUrl && bWvHidden.getVisibility() == View.GONE
+						&& PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB;
+				if (!alreadyDemotedGone && bWvHidden.getVisibility() != hiddenVis) {
 					bWvHidden.setVisibility(hiddenVis);
 				}
 				if (browserHasLoadedUrl) {
 					notifyBrowserMediaLayerHidden(bWvHidden, true);
+					if (bWvHidden.getVisibility() == View.INVISIBLE) {
+						scheduleBgBrowserIdleDemote(bWvHidden, browserResumeGen);
+					}
 				}
 			}
 			cockpitWebView.setWebRendererPriority(true);
@@ -1031,6 +1091,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		PermataWebView cWv = this.cockpitWebView;
 
 		if (hidden) {
+			cancelBgBrowserIdleDemote();
 			browserResumeGen++;
 			// Option #3: Keep CockpitTelemetryEngine running in background & cockpitWebView alive in RAM;
 			// flush active trip checkpoint and suspend Cockpit WebView cleanly.
