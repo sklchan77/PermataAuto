@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.12 | 2026-12-15 | Fix TikTok background skip: exclude carousel arrow-right/left buttons, add TikTok active-card & ArrowKey/Wheel retry, remove smooth-scroll/touch collision, and guard detached activeVideo
+// [PERMATA_VER] PWC-v6.13 | 2026-12-15 | Prevent AA projection freeze on TikTok/IG: scope GPU layer promotion to activeVideo only, disable per-clip MediaCodec flush reanchor after initial unmute, set preload=none on offscreen videos, short-circuit syncSiteUnmuteUi when unmuted, and remove TikTok BG scrollTop/wheel multi-event barrage
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.12";
+    public static final String MODULE_VER = "PWC-v6.13";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -174,7 +174,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 var st = document.createElement('style');
                 st.id = 'permata-video-smooth-css';
                 st.textContent =
-                  'video { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
+                  'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
                   'html.permata-video-playing * { scroll-behavior: auto !important; }' +
                   'html.permata-video-playing *:not(video) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
                   'html.permata-ultra-smooth *:not(video) { box-shadow: none !important; text-shadow: none !important; animation-play-state: paused !important; }';
@@ -335,6 +335,7 @@ public class PermataWebClient extends WebViewClientCompat {
               var clipTelemetrySent = false;
               var clipStartWallMs = 0;
               var clipWasMutedOrPre = false;
+              var pageAudioClockAnchored = false;
 
               function isMuteControlElement(el) {
                 try {
@@ -515,8 +516,18 @@ public class PermataWebClient extends WebViewClientCompat {
                 var btn = null;
                 var stillMuted = !!v.muted || v.volume < 0.05;
 
+                // Fast-path: when audio is already unmuted, avoid full-DOM getComputedStyle/getBoundingClientRect
+                // scans on TikTok & Instagram (only check explicit TikTok video-unmute overlay if present).
+                if (!stillMuted) {
+                  if (isTikTokHost) {
+                    var ttOverlay = rootScope.querySelector('[data-e2e="video-unmute"]');
+                    if (ttOverlay && isElementOnScreen(ttOverlay)) btn = ttOverlay;
+                  }
+                  if (!btn) return;
+                }
+
                 // 1. Strict unambiguous unmute-only labels/overlays (never matches an already-unmuted "Mute" button)
-                var explicitCandidates = rootScope.querySelectorAll(
+                var explicitCandidates = btn ? [] : rootScope.querySelectorAll(
                   '[data-e2e="video-unmute"], button[aria-label], [role="button"][aria-label], button[title], [role="button"][title]'
                 );
                 for (var i = 0; i < explicitCandidates.length; i++) {
@@ -577,6 +588,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (!isAutoUnmuteHost || !v || v.tagName !== 'VIDEO') return;
                 if (unmuteSweepTimer1) { clearTimeout(unmuteSweepTimer1); unmuteSweepTimer1 = null; }
                 if (unmuteSweepTimer2) { clearTimeout(unmuteSweepTimer2); unmuteSweepTimer2 = null; }
+                if (pageAudioClockAnchored && !v.muted && v.volume >= 0.05) return;
                 unmuteSweepTimer1 = setTimeout(function() {
                   unmuteSweepTimer1 = null;
                   if (v === activeVideo && !v.paused && (!isPageHidden() || isBgSkipWindow()) && !v.__permataUserMuted) {
@@ -698,18 +710,32 @@ public class PermataWebClient extends WebViewClientCompat {
                 var all = document.querySelectorAll('video, audio');
                 for (var i = 0; i < all.length; i++) {
                   var m = all[i];
-                  if (m !== keepMedia) {
+                  if (m === keepMedia) {
+                    try {
+                      if (m.tagName === 'VIDEO' && !isPageHidden()) {
+                        m.classList.add('permata-active-gpu');
+                      }
+                    } catch(e) {}
+                  } else {
                     try {
                       if (m.tagName === 'VIDEO') {
+                        if (m.classList.contains('permata-active-gpu')) {
+                          m.classList.remove('permata-active-gpu');
+                        }
                         // During background skip transition, never pause an incoming active slide video
                         if (inBgSkip && ((dyActiveVid && m === dyActiveVid)
                             || (keepMedia === bgSkipBeforeVideo && m !== bgSkipBeforeVideo && !m.paused))) {
                           continue;
                         }
-                        // Only pause off-screen or audible competing videos; never break muted in-viewport layers
-                        if (getVideoVisibilityScore(m) <= 0 || !m.muted) {
+                        // Only pause off-screen or audible competing videos; demote preload on Car IHU
+                        // so TikTok/Instagram off-screen videos do not saturate the shared hardware MediaCodec pool.
+                        var visScore = getVideoVisibilityScore(m);
+                        if (visScore <= 0 || !m.muted) {
                           if (!m.paused) m.pause();
                           if (!m.muted) muteVideoInternally(m);
+                        }
+                        if (isCar && visScore <= 0 && m.preload !== 'none') {
+                          m.preload = 'none';
                         }
                       } else if (!m.paused) {
                         m.pause();
@@ -1107,19 +1133,22 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function scheduleClipAudioClockReanchor(v, reasonTag) {
+                // Only perform the one-time initial unmute MediaCodec clock anchor per page session.
+                // Flushing MediaCodec (v.currentTime = ct) on every subsequent TikTok/Reels swipe
+                // triggers burst hardware re-decoding that can starve Android Auto's H.264 encoder.
+                if (pageAudioClockAnchored) return;
                 if (!isCar || !v || v.tagName !== 'VIDEO' || isLiveStream(v) || isPageHidden()) return;
                 var srcKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
                 if (v.__permataAnchoredKey === srcKey) return;
                 if (clipAnchorTimer) clearTimeout(clipAnchorTimer);
                 clipAnchorTimer = setTimeout(function() {
                   clipAnchorTimer = null;
-                  if (v !== activeVideo || v.paused || isPageHidden() || v.readyState < 3 || v.muted) return;
+                  if (pageAudioClockAnchored || v !== activeVideo || v.paused || isPageHidden() || v.readyState < 3 || v.muted) return;
                   var curKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
                   if (v.__permataAnchoredKey === curKey) return;
                   v.__permataAnchoredKey = curKey;
+                  pageAudioClockAnchored = true;
                   try {
-                    // Single clean micro-seek after AudioTrack opens: flushes Chromium MediaCodec +
-                    // AudioRendererImpl off the 0ms NullAudioSink clock onto the real 48kHz AA clock.
                     var ct = v.currentTime || 0;
                     if (ct >= 0 && (!isFinite(v.duration) || ct < v.duration - 0.5)) {
                       v.currentTime = ct;
@@ -1171,8 +1200,12 @@ public class PermataWebClient extends WebViewClientCompat {
                       scheduleUnmuteSweeps(target);
                     }
                     if (!isPageHidden()) {
-                      if ((wasMuted || (switched && wasPreAdvanced)) && !target.__permataUserMuted) {
-                        scheduleClipAudioClockReanchor(target, wasMuted ? 'unmute' : 'prebuf');
+                      if (!pageAudioClockAnchored && !target.__permataUserMuted) {
+                        if (wasMuted || (switched && wasPreAdvanced)) {
+                          scheduleClipAudioClockReanchor(target, wasMuted ? 'unmute' : 'prebuf');
+                        } else {
+                          pageAudioClockAnchored = true;
+                        }
                       }
                       armFrameClockMonitor(target);
                       startQualityMonitor();
@@ -1461,6 +1494,8 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                     try {
                       if (!v.paused) v.pause();
+                      if (v.classList.contains('permata-active-gpu')) v.classList.remove('permata-active-gpu');
+                      if (isCar && v.preload !== 'none') v.preload = 'none';
                     } catch(e) {}
                     if (activeVideo === v) {
                       stopFrameClockMonitor(v);
@@ -1531,7 +1566,10 @@ public class PermataWebClient extends WebViewClientCompat {
                 layerHidden = !!hidden;
                 window.__permataLayerHidden = layerHidden;
                 if (isPageHidden()) {
-                  if (activeVideo) stopFrameClockMonitor(activeVideo);
+                  if (activeVideo) {
+                    stopFrameClockMonitor(activeVideo);
+                    try { activeVideo.classList.remove('permata-active-gpu'); } catch(e) {}
+                  }
                   stopQualityMonitor();
                   if (reconcileTimer1) { clearTimeout(reconcileTimer1); reconcileTimer1 = null; }
                   if (reconcileTimer2) { clearTimeout(reconcileTimer2); reconcileTimer2 = null; }
@@ -1553,6 +1591,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     frozenFrameStreak = 0;
                     lastQMediaTime = -1;
                     lastQRenderedFrames = -1;
+                    try { activeVideo.classList.add('permata-active-gpu'); } catch(e) {}
                     setSmoothClasses(true, ultraSmoothActive);
                     armFrameClockMonitor(activeVideo);
                     startQualityMonitor();
@@ -1822,26 +1861,15 @@ public class PermataWebClient extends WebViewClientCompat {
                     return 'CHANGED';
                   }
 
-                  // Stage-2 JS retry before falling back to synthetic Android MotionEvent swipe:
-                  // - Douyin: one clean WheelEvent after ArrowKey.
-                  // - TikTok: ArrowDown/ArrowUp + WheelEvent (or direct sibling card snap) after BTN/KEY.
-                  if ((isDouyinHost || isTikTokHost) && !bgSkipWheelRetried) {
+                  // Stage-2 JS retry on Douyin ONLY: one clean WheelEvent after ArrowKey.
+                  // On TikTok, avoid WheelEvent + scrollTop jumps (which caused multi-decoder churn);
+                  // if BTN/KEY did not advance after 420ms, fall straight through to one clean touch swipe.
+                  if (isDouyinHost && !bgSkipWheelRetried) {
                     bgSkipWheelRetried = true;
                     try {
-                      if (isTikTokHost && bgSkipStep1Mode === 'BTN') {
-                        dispatchFeedArrowKey(!!isNext, document.body || document.documentElement);
-                      }
                       var wTarget = curContainer || bgSkipBeforeContainer || bgSkipScrollEl || document.body || document.documentElement;
-                      var whRetry = new WheelEvent('wheel', { deltaY: isNext ? 520 : -520, deltaMode: 0, bubbles: true, cancelable: true });
+                      var whRetry = new WheelEvent('wheel', { deltaY: isNext ? 480 : -480, deltaMode: 0, bubbles: true, cancelable: true });
                       wTarget.dispatchEvent(whRetry);
-                      if (isTikTokHost) {
-                        var stepTt = Math.max(360, (bgSkipScrollEl && bgSkipScrollEl.clientHeight) || window.innerHeight || 720);
-                        if (bgSkipScrollEl && bgSkipScrollEl.scrollHeight > bgSkipScrollEl.clientHeight + 80) {
-                          bgSkipScrollEl.scrollTop = Math.max(0, bgSkipScrollEl.scrollTop + (isNext ? stepTt : -stepTt));
-                        } else {
-                          window.scrollBy(0, isNext ? stepTt : -stepTt);
-                        }
-                      }
                     } catch(e) {}
                     return 'NEED_WHEEL_RETRY';
                   }
