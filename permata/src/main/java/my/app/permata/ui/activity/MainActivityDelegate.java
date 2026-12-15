@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.4 | 2026-12-15 | Log fatal uncaught exceptions on CarActivity to Permata.log before chaining default handler while preserving CockpitFullScreen bar enforcement
+// [PERMATA_VER] MAD-v4.5 | 2026-12-15 | Enforce true edge-to-edge Cockpit full-screen (hide URL bar, NavBar, ControlPanel, FloatingButton, progressBar, OS status/navigation bars & display cutout padding)
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -68,6 +68,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.EditText;
 
 import androidx.annotation.LayoutRes;
@@ -78,7 +80,9 @@ import androidx.appcompat.widget.AppCompatImageView;
 import androidx.appcompat.widget.LinearLayoutCompat;
 import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.widget.ContentLoadingProgressBar;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.RecyclerView;
@@ -159,7 +163,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.4";
+    public static final String MODULE_VER = "MAD-v4.5";
 	private static volatile boolean carCrashHandlerInstalled;
 	public static final String INTENT_ACTION_OPEN = "open";
 	public static final String INTENT_ACTION_PLAY = "play";
@@ -179,6 +183,8 @@ public class MainActivityDelegate extends ActivityDelegate
 	@Nullable private Runnable progressHideGuard;
 	private boolean barsHidden;
 	private boolean cockpitFullScreen;
+	private boolean floatingButtonHiddenByCockpit;
+	private int savedCutoutMode = -1;
 	private boolean pendingCockpitAutoStart;
 	private boolean videoMode;
 	private int brightness = 255;
@@ -465,6 +471,11 @@ public class MainActivityDelegate extends ActivityDelegate
 		super.onActivityResume();
 		checkMirroringMode(true);
 		CustomThemeManager.applyIfCustom(this);
+		if (cockpitFullScreen) {
+			enforceCockpitFullScreenBars();
+			applyCockpitSystemBars(true);
+			setSystemUiVisibility();
+		}
 		for (PermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof PermataActivityAddon)
 				((PermataActivityAddon) addon).onActivityResume(this);
@@ -726,11 +737,12 @@ public class MainActivityDelegate extends ActivityDelegate
 		return true;
 	}
 
-	private void enforceCockpitFullScreenBars() {
+	public void enforceCockpitFullScreenBars() {
 		if (!this.cockpitFullScreen) return;
 		ControlPanelView cp = getControlPanel();
 		if (cp != null) {
 			cp.setCockpitFullScreenHidden(true);
+			if (cp.getVisibility() != GONE) cp.setVisibility(GONE);
 		}
 		ToolBarView tb = getToolBar();
 		if (tb != null) {
@@ -744,18 +756,64 @@ public class MainActivityDelegate extends ActivityDelegate
 			nb.setAlpha(1f);
 			if (nb.getVisibility() != GONE) nb.setVisibility(GONE);
 		}
+		FloatingButton fb = getFloatingButton();
+		if (fb != null && fb.getVisibility() != GONE) {
+			if (fb.getVisibility() == VISIBLE) floatingButtonHiddenByCockpit = true;
+			fb.setVisibility(GONE);
+		}
+		if (progressBar != null && progressBar.getVisibility() != GONE) {
+			progressBar.setVisibility(GONE);
+		}
+		View root = findViewById(R.id.main_activity);
+		if (root != null && (root.getPaddingLeft() != 0 || root.getPaddingTop() != 0
+				|| root.getPaddingRight() != 0 || root.getPaddingBottom() != 0)) {
+			root.setPadding(0, 0, 0, 0);
+		}
+	}
+
+	private void applyCockpitSystemBars(boolean fullScreen) {
+		try {
+			Window w = getWindow();
+			if (w == null) return;
+			View decor = w.getDecorView();
+			if (VERSION.SDK_INT >= VERSION_CODES.P && !getAppActivity().isCarActivity()) {
+				WindowManager.LayoutParams lp = w.getAttributes();
+				if (fullScreen) {
+					if (savedCutoutMode < 0) savedCutoutMode = lp.layoutInDisplayCutoutMode;
+					lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+					w.setAttributes(lp);
+				} else if (savedCutoutMode >= 0) {
+					lp.layoutInDisplayCutoutMode = savedCutoutMode;
+					savedCutoutMode = -1;
+					w.setAttributes(lp);
+				}
+			}
+			WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(w, decor);
+			if (controller != null) {
+				if (fullScreen) {
+					controller.setSystemBarsBehavior(
+							WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+					controller.hide(WindowInsetsCompat.Type.systemBars());
+				} else if (!isFullScreen()) {
+					controller.show(WindowInsetsCompat.Type.systemBars());
+				}
+			}
+		} catch (Throwable ignored) {}
 	}
 
 	private void applyCockpitFullScreenImmediate(boolean fullScreen, boolean broadcast) {
 		if (this.cockpitFullScreen == fullScreen) {
-			if (fullScreen) enforceCockpitFullScreenBars();
+			if (fullScreen) {
+				enforceCockpitFullScreenBars();
+				applyCockpitSystemBars(true);
+			}
 			return;
 		}
 		this.cockpitFullScreen = fullScreen;
 		if (isCarActivity()) {
 			CarSmartRenderEngine.get().setCockpitVisible(fullScreen);
 		}
-		Log.i(sessionTag() + "[DECISION] CockpitFullScreen Changed | enabled=" + fullScreen);
+		Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] CockpitFullScreen Changed | enabled=" + fullScreen);
 
 		ControlPanelView cp = getControlPanel();
 		if (cp != null) {
@@ -782,16 +840,29 @@ public class MainActivityDelegate extends ActivityDelegate
 				nb.setVisibility(VISIBLE);
 			}
 		}
-
-		if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !getAppActivity().isCarActivity()) {
-			View root = findViewById(R.id.main_activity);
+		FloatingButton fb = getFloatingButton();
+		if (fb != null) {
 			if (fullScreen) {
-				if (root != null) root.setPadding(0, 0, 0, 0);
-			} else if (tb != null) {
-				ViewCompat.requestApplyInsets(tb);
+				if (fb.getVisibility() == VISIBLE) {
+					floatingButtonHiddenByCockpit = true;
+					fb.setVisibility(GONE);
+				}
+			} else if (floatingButtonHiddenByCockpit) {
+				floatingButtonHiddenByCockpit = false;
+				fb.setVisibility(VISIBLE);
 			}
 		}
 
+		View root = findViewById(R.id.main_activity);
+		if (root != null) {
+			if (fullScreen) {
+				root.setPadding(0, 0, 0, 0);
+			} else if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !getAppActivity().isCarActivity()) {
+				ViewCompat.requestApplyInsets(root);
+			}
+		}
+
+		applyCockpitSystemBars(fullScreen);
 		setSystemUiVisibility();
 		if (broadcast) fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
 		if (fullScreen) enforceCockpitFullScreenBars();
@@ -817,10 +888,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			if (this.barsHidden == barsHidden) return;
 			this.barsHidden = barsHidden;
 			if (this.cockpitFullScreen) {
-				ToolBarView tbFs = getToolBar();
-				NavBarView nbFs = getNavBar();
-				if (tbFs != null) tbFs.setVisibility(GONE);
-				if (nbFs != null) nbFs.setVisibility(GONE);
+				enforceCockpitFullScreenBars();
 				return;
 			}
 			ToolBarView tb = getToolBar();
@@ -989,7 +1057,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			hideContentLoadingBar();
 			return;
 		}
-		if (progressBar != null) {
+		if (progressBar != null && !cockpitFullScreen) {
 			progressBar.show();
 		}
 
@@ -1458,20 +1526,20 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 
 		if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !a.isCarActivity()) {
-			ViewCompat.setOnApplyWindowInsetsListener(toolBar, (v, insets) -> {
-				var bars = insets.getInsets(
-						WindowInsetsCompat.Type.systemBars()
-				);
-				View root = a.findViewById(R.id.main_activity);
-				if (root != null) {
+			View root = a.findViewById(R.id.main_activity);
+			if (root != null) {
+				ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+					var bars = insets.getInsets(
+							WindowInsetsCompat.Type.systemBars()
+					);
 					if (cockpitFullScreen) {
-						root.setPadding(0, 0, 0, 0);
+						v.setPadding(0, 0, 0, 0);
 					} else {
-						root.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+						v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
 					}
-				}
-				return WindowInsetsCompat.CONSUMED;
-			});
+					return WindowInsetsCompat.CONSUMED;
+				});
+			}
 		}
 	}
 
