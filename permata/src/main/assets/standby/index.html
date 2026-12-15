@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.26","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.26: Unified Battery Gauge mini-card text handling & full Typography Studio support across all 6 Element Cards \u2014 inherits Master & Card font scales, adds per-card & per-field Battery Gauge typography controls (50%-200% size, 12 font families, 7 styles) in Settings \u2192 Typography and Visual Inline Typography Dock, plus matching Mini-Card Edit Mode Aa & Position buttons."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.27","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.27: Zero-compromise Cockpit efficiency & responsiveness hardening \u2014 Option A Smart Hybrid backdrop blur (frosted blur when static, blur-free crisp translucent glass while ambient particles animate), 18fps decoupled ambient backdrop canvas while keeping 60fps VSync dials, GPU scaleX clock/G-force/pedal bars, cached DOM & Intl.DateTimeFormat, minute/day-gated clock metadata, lazy timezone & world atlas indexing, LRU globe cache, parked globe throttle, in-place Malay countdown updates, and 0 idle background JS timers."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -574,6 +574,23 @@
       -webkit-backdrop-filter: none;
       box-shadow: inset 0 0 0 1px var(--border-subtle);
     }
+    /* v3.9.27 Option A Smart Hybrid: avoid 6x full-screen GPU Gaussian blur readbacks per frame while ambient particles animate; full frosted blur stays active automatically when backdrop is static */
+    body.cockpit-motion-hybrid .widget-card,
+    body.cockpit-motion-hybrid .cockpit-topbar,
+    body.cockpit-motion-hybrid .gforce-scene-pill,
+    body.cockpit-motion-hybrid .bat-gauge-shell {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+    body.cockpit-motion-hybrid:not(.glass-clear) .widget-card {
+      background: rgba(var(--bg-card-rgb), max(0.84, var(--card-alpha)));
+    }
+    body.cockpit-motion-hybrid .cockpit-topbar {
+      background: rgba(8, 13, 24, 0.86);
+    }
+    body.cockpit-motion-hybrid.theme-light .cockpit-topbar {
+      background: rgba(248, 250, 252, 0.90);
+    }
     .widget-card > * { position: relative; z-index: 1; }
     .widget-card:hover { border-color: rgba(255, 255, 255, 0.18); }
     .card-scene-art {
@@ -860,11 +877,14 @@
     }
     .sec-sweep-fill {
       height: 100%;
-      width: 0%;
+      width: 100%;
+      transform-origin: left center;
+      transform: scaleX(0);
       border-radius: 999px;
       background: linear-gradient(90deg, var(--accent), var(--accent-2));
       box-shadow: 0 0 10px var(--accent-glow);
-      transition: width 0.35s linear;
+      transition: transform 0.35s linear;
+      will-change: transform;
     }
     .clock-info-pills {
       display: flex;
@@ -4215,18 +4235,22 @@
       right: 50%;
       top: 0;
       bottom: 0;
-      width: 0%;
+      width: 50%;
+      transform-origin: right center;
+      transform: scaleX(0);
       background: linear-gradient(270deg, #f59e0b, #f43f5e);
-      transition: width 0.08s linear;
+      will-change: transform;
     }
     .ihu-pedal-accel {
       position: absolute;
       left: 50%;
       top: 0;
       bottom: 0;
-      width: 0%;
+      width: 50%;
+      transform-origin: left center;
+      transform: scaleX(0);
       background: linear-gradient(90deg, #10b981, #38bdf8);
-      transition: width 0.08s linear;
+      will-change: transform;
     }
     .ihu-rough-track {
       width: 100%;
@@ -4855,17 +4879,24 @@
       left: 0;
       width: 0%;
       border-radius: 999px;
-      will-change: width, left;
     }
     .vc-bar-fill.neg {
       left: auto;
       right: 50%;
+      width: 50%;
+      transform-origin: right center;
+      transform: scaleX(0);
       border-radius: 999px 0 0 999px;
+      will-change: transform;
     }
     .vc-bar-fill.pos {
       left: 50%;
       right: auto;
+      width: 50%;
+      transform-origin: left center;
+      transform: scaleX(0);
       border-radius: 0 999px 999px 0;
+      will-change: transform;
     }
     .vc-xyz-bars {
       display: grid;
@@ -7133,12 +7164,25 @@
         return items;
       }
 
-      const DUAL_TIMEZONES = buildAllTimeZones();
-      const DUAL_TZ_MAP = new Map(DUAL_TIMEZONES.map(tz => [tz.id, tz]));
+      let _dualTimeZonesCache = null;
+      let _dualTzMapCache = null;
+      function getDualTimeZones() {
+        if (!_dualTimeZonesCache) {
+          _dualTimeZonesCache = buildAllTimeZones();
+          _dualTzMapCache = new Map(_dualTimeZonesCache.map(tz => [tz.id, tz]));
+        }
+        return _dualTimeZonesCache;
+      }
+      function getDualTzMap() {
+        if (!_dualTzMapCache) getDualTimeZones();
+        return _dualTzMapCache;
+      }
 
       function buildDualTzOptionsHtml(selectedId, query) {
+        const allTzs = getDualTimeZones();
+        const tzMap = getDualTzMap();
         const q = String(query || '').trim().toLowerCase();
-        const filtered = q ? DUAL_TIMEZONES.filter(tz => tz.searchKey.includes(q)) : DUAL_TIMEZONES;
+        const filtered = q ? allTzs.filter(tz => tz.searchKey.includes(q)) : allTzs;
         if (!filtered.length) {
           return `<option value="" disabled selected>No matching time zones for "${esc(query)}"</option>`;
         }
@@ -7149,7 +7193,7 @@
         }
         if (!q) {
           const popOpts = POPULAR_TZ_IDS
-            .map(id => DUAL_TZ_MAP.get(id))
+            .map(id => tzMap.get(id))
             .filter(Boolean)
             .map(tz => `<option value="${esc(tz.id)}" ${tz.id === selectedId ? 'selected' : ''}>${esc(tz.label)}</option>`)
             .join('');
@@ -8419,10 +8463,24 @@
         return DEVICE_LOCAL_TZ || null;
       }
 
+      const INTL_FMT_CACHE = new Map();
+      function getCachedDateTimeFormat(cacheKey, locale, opts) {
+        let fmt = INTL_FMT_CACHE.get(cacheKey);
+        if (!fmt) {
+          fmt = new Intl.DateTimeFormat(locale, opts);
+          if (INTL_FMT_CACHE.size > 48) {
+            const firstKey = INTL_FMT_CACHE.keys().next().value;
+            INTL_FMT_CACHE.delete(firstKey);
+          }
+          INTL_FMT_CACHE.set(cacheKey, fmt);
+        }
+        return fmt;
+      }
+
       function getZonedWallDate(now, tzId) {
         if (!tzId) return now;
         try {
-          const parts = new Intl.DateTimeFormat('en-US', {
+          const parts = getCachedDateTimeFormat('wall|' + tzId, 'en-US', {
             timeZone: tzId,
             year: 'numeric', month: '2-digit', day: '2-digit',
             hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -8955,8 +9013,12 @@
         const wrap = document.getElementById('cockpitBackdrop');
         const art = document.getElementById('backdropArt');
         const effId = resolveEffectiveBackdropId();
+        const isSaverProfile = !!(S.telemetry && S.telemetry.powerProfile === 'saver');
+        const inPhoneMirror = (typeof RT !== 'undefined' && !!RT.phoneMirrorActive);
+        const motionLive = !!S.backdropMotion && effId !== 'none' && op > 0 && !isSaverProfile;
+        document.body.classList.toggle('cockpit-motion-hybrid', motionLive && !inPhoneMirror);
         if (wrap) {
-          wrap.classList.toggle('motion-on', !!S.backdropMotion && effId !== 'none');
+          wrap.classList.toggle('motion-on', motionLive);
         }
         if (art) {
           art.innerHTML = buildBackdropSvg(effId);
@@ -9030,7 +9092,7 @@
 
       function getHijri(date) {
         try {
-          const fmt = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { day:'numeric', month:'numeric', year:'numeric' });
+          const fmt = getCachedDateTimeFormat('hijri', 'en-u-ca-islamic-umalqura', { day:'numeric', month:'numeric', year:'numeric' });
           const p = fmt.formatToParts(date);
           const d = parseInt(p.find(x=>x.type==='day')?.value, 10) || 1;
           const m = parseInt(p.find(x=>x.type==='month')?.value, 10) || 1;
@@ -9087,7 +9149,7 @@
         const nextSt = SOLAR_TERMS[(stIdx + 1) % 24];
         let lunarDay = '廿二', lunarMonth = '十月', yearName = '丙午', zodiac = '马';
         try {
-          const fmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { year:'numeric', month:'long', day:'numeric' });
+          const fmt = getCachedDateTimeFormat('chinese', 'zh-CN-u-ca-chinese', { year:'numeric', month:'long', day:'numeric' });
           const p = fmt.formatToParts(date);
           yearName = p.find(x=>x.type==='yearName')?.value || '丙午';
           lunarMonth = p.find(x=>x.type==='month')?.value || '十月';
@@ -10272,22 +10334,27 @@
       const WORLD_ATLAS_CITIES = [["Vatican City",12.45,41.9],["San Marino",12.44,43.94],["Vaduz",9.52,47.13],["Lobamba",31.2,-26.47],["Luxembourg",6.13,49.61],["Palikir",158.15,6.92],["Majuro",171.38,7.1],["Funafuti",179.22,-8.52],["Melekeok",134.63,7.49],["Bir Lehlou",-9.65,26.12],["Monaco",7.41,43.74],["Tarawa",173.02,1.34],["Moroni",43.24,-11.7],["Andorra",1.53,42.51],["Port-of-Spain",-61.52,10.65],["Kigali",30.06,-1.95],["Mbabane",31.13,-26.32],["Juba",31.58,4.83],["The Hague",4.27,52.08],["Ljubljana",14.51,46.06],["Bratislava",17.12,48.15],["Doha",51.53,25.29],["Podgorica",19.27,42.47],["Sri Jayawardenepura Kotte",79.95,6.9],["Baguio",120.57,16.43],["Dodoma",35.75,-6.18],["Bern",7.47,46.92],["Laayoune",-13.2,27.15],["Pristina",21.17,42.67],["Roseau",-61.39,15.3],["Djibouti",43.15,11.6],["Putrajaya",101.7,2.93],["Kyoto",135.75,35.03],["Banjul",-16.59,13.45],["Skopje",21.43,42.0],["Bridgetown",-59.62,13.1],["Porto-Novo",2.62,6.48],["Bujumbura",29.36,-3.38],["Kingstown",-61.22,13.16],["Castries",-60.99,14.01],["Basseterre",-62.72,17.3],["Port Louis",57.5,-20.17],["Saint George's",-61.74,12.05],["Manama",50.58,26.24],["Saint John's",-61.85,17.12],["Montevideo",-56.19,-34.91],["Lom\ufffd",1.22,6.13],["Tunis",10.18,36.8],["Abu Dhabi",54.37,24.47],["Ashgabat",58.38,37.95],["Lusaka",28.28,-15.41],["Harare",31.04,-17.82],["Dili",125.58,-8.56],["Port Vila",168.32,-17.73],["Tegucigalpa",-87.22,14.1],["Georgetown",-58.17,6.8],["Reykjav\ufffdk",-21.94,64.14],["Port-au-Prince",-72.34,18.54],["Kampala",32.58,0.32],["Paramaribo",-55.17,5.84],["Niamey",2.11,13.52],["Dushanbe",68.77,38.56],["Asunci\ufffdn",-57.63,-25.29],["Managua",-86.27,12.15],["Freetown",-13.24,8.47],["Islamabad",73.08,33.69],["Kathmandu",85.31,27.72],["Bloemfontein",26.23,-29.12],["Pretoria",28.23,-25.7],["Port Moresby",147.19,-9.46],["Honiara",159.95,-9.44],["Panama City",-79.53,8.97],["Rabat",-6.84,34.03],["Chi?in?u",28.86,47.01],["Maputo",32.59,-25.95],["Mogadishu",45.36,2.07],["Muscat",58.38,23.59],["Colombo",79.86,6.93],["Ulaanbaatar",106.91,47.92],["Windhoek",17.08,-22.57],["Abuja",7.49,9.05],["Bissau",-15.6,11.87],["Amman",35.93,31.95],["Vilnius",25.32,54.68],["Riga",24.1,56.95],["Bishkek",74.58,42.88],["Maseru",27.48,-29.32],["Antananarivo",47.51,-18.91],["Quito",-78.5,-0.21],["San Jos\ufffd",-84.08,9.93],["San Salvador",-89.22,13.7],["Kingston",-76.77,17.98],["N'Djamena",15.05,12.12],["Malabo",8.78,3.75],["Asmara",38.93,15.33],["Zagreb",16.0,45.8],["Tallinn",24.73,59.43],["Lilongwe",33.78,-13.98],["Guatemala City",-90.53,14.62],["Libreville",9.46,0.39],["Suva",178.44,-18.13],["Valpara\ufffdso",-71.62,-33.05],["Nouakchott",-15.98,18.09],["Bamako",-8.0,12.65],["Beirut",35.51,33.87],["Tbilisi",44.79,41.73],["Nur-Sultan",71.43,51.18],["Vientiane",102.6,17.97],["Brazzaville",15.28,-4.26],["Conakry",-13.68,9.53],["Yamoussoukro",-5.28,6.82],["Ottawa",-75.7,45.42],["Belgrade",20.47,44.82],["Bandar Seri Begawan",114.93,4.88],["Sucre",-65.26,-19.04],["Belmopan",-88.77,17.25],["Bangui",18.56,4.37],["Yaound\ufffd",11.51,3.87],["Tirana",19.82,41.33],["Yerevan",44.51,40.18],["Baku",49.86,40.4],["Phnom Penh",104.91,11.55],["La Paz",-68.15,-16.5],["Cotonou",2.4,6.36],["Sofia",23.31,42.69],["Minsk",27.56,53.9],["Thimphu",89.64,27.47],["Gaborone",25.91,-24.65],["Canberra",149.13,-35.28],["Ouagadougou",-1.53,12.37],["Sarajevo",18.38,43.85],["Naypyidaw",96.12,19.77],["Nuku'alofa",-175.22,-21.14],["Hargeisa",44.07,9.56],["Victoria",55.45,-4.62],["S\ufffdo Tom\ufffd",6.73,0.34],["Apia",-171.77,-13.84],["Valletta",14.51,35.9],["Mal\ufffd",73.51,4.17],["Jerusalem",35.21,31.78],["Praia",-23.52,14.92],["Nassau",-77.35,25.08],["Nicosia",33.37,35.17],["Wellington",174.78,-41.29],["Hanoi",105.85,21.04],["Ankara",32.86,39.93],["Budapest",19.08,47.5],["Sanaa",44.2,15.36],["Bucharest",26.1,44.44],["Damascus",36.3,33.5],["Lisbon",-9.15,38.72],["Khartoum",32.53,15.59],["Oslo",10.75,59.92],["Warsaw",21.01,52.23],["Pyongyang",125.75,39.02],["Dar es Salaam",39.27,-6.8],["Dublin",-6.26,53.35],["Monrovia",-10.8,6.31],["Kuala Lumpur",101.69,3.14],["Havana",-82.37,23.13],["Prague",14.42,50.09],["Kuwait City",47.98,29.37],["Santo Domingo",-69.93,18.47],["Accra",-0.22,5.55],["Tripoli",13.18,32.89],["Tel Aviv",34.77,32.08],["Helsinki",24.93,60.16],["K\ufffdbenhavn",12.56,55.68],["Abidjan",-4.02,5.32],["Bras\ufffdlia",-47.92,-15.78],["Brussels",4.33,50.84],["Dhaka",90.41,23.73],["Luanda",13.23,-8.84],["Algiers",3.05,36.77],["Yangon",96.16,16.79],["San Francisco",-122.4,37.78],["Denver",-104.99,39.74],["Houston",-95.35,29.74],["Miami",-80.23,25.79],["Atlanta",-84.37,33.74],["Chicago",-87.64,41.85],["Caracas",-66.92,10.5],["Kyiv",30.51,50.44],["Dubai",55.29,25.21],["Tashkent",69.27,41.3],["Madrid",-3.69,40.4],["Geneva",6.14,46.21],["Stockholm",18.07,59.32],["Bangkok",100.51,13.75],["Lima",-77.05,-12.05],["Dakar",-17.48,14.72],["Johannesburg",28.03,-26.17],["Amsterdam",4.91,52.35],["Casablanca",-7.62,33.6],["Seoul",127.0,37.57],["Manila",120.98,14.61],["Monterrey",-100.33,25.67],["Berlin",13.4,52.52],["\ufffdr\ufffdmqi",87.57,43.81],["Chengdu",104.07,30.67],["?saka",135.5,34.69],["Kinshasa",15.31,-4.33],["New Delhi",77.2,28.6],["Bengaluru",77.56,12.97],["Athens",23.73,37.99],["Baghdad",44.39,33.34],["Addis Ababa",38.7,9.04],["Tehran",51.42,35.67],["Vancouver",-123.12,49.28],["Toronto",-79.39,43.66],["Buenos Aires",-58.43,-34.61],["Kabul",69.18,34.52],["Vienna",16.36,48.2],["Melbourne",144.97,-37.82],["Taipei",121.57,25.04],["Auckland",174.76,-36.85],["Los Angeles",-118.23,34.05],["Washington,  D.C.",-77.01,38.9],["New York",-74.0,40.72],["London",-0.12,51.5],["Istanbul",28.97,41.02],["Riyadh",46.72,24.63],["Cape Town",18.43,-33.92],["Moscow",37.61,55.75],["Mexico City",-99.13,19.44],["Lagos",3.39,6.45],["Rome",12.48,41.9],["Beijing",116.39,39.9],["Nairobi",36.81,-1.28],["Jakarta",106.83,-6.17],["Bogota",-74.09,4.6],["Cairo",31.25,30.05],["Shanghai",121.43,31.22],["Tokyo",139.75,35.69],["Mumbai",72.88,19.07],["Paris",2.35,48.86],["Santiago",-70.65,-33.44],["Kolkata",88.37,22.57],["Rio de Janeiro",-43.21,-22.91],["S\ufffdo Paulo",-46.63,-23.56],["Sydney",151.21,-33.87],["Singapore",103.85,1.29],["Hong Kong",114.18,22.31],["George Town",100.33,5.41],["Johor Bahru",103.74,1.49],["Ipoh",101.09,4.6],["Kota Kinabalu",116.07,5.98],["Kuching",110.36,1.55],["Melaka",102.25,2.19],["Kuantan",103.33,3.81],["Kota Bharu",102.24,6.13],["Alor Setar",100.37,6.12],["Kuala Terengganu",103.14,5.33],["Seremban",101.94,2.73],["Shah Alam",101.52,3.07],["Miri",113.99,4.4],["Sandakan",118.12,5.84],["Tawau",117.89,4.24],["Osaka",135.5,34.69],["Shenzhen",114.06,22.54]];
       const MY_STATES_POLY = {"Perlis":[[100.42,6.557,100.42,6.28,100.182,6.28,100.086,6.464,100.26,6.643]],"Penang":[[100.372,5.581,100.415,5.568,100.46,5.556,100.502,5.534,100.525,5.495,100.531,5.45,100.542,5.402,100.545,5.355,100.534,5.31,100.522,5.265,100.515,5.218,100.509,5.172,100.495,5.134,100.456,5.125,100.418,5.132,100.405,5.158,100.413,5.188,100.422,5.215,100.428,5.238,100.415,5.252,100.402,5.274,100.398,5.302,100.393,5.33,100.386,5.355,100.376,5.378,100.369,5.398,100.373,5.422,100.376,5.45,100.375,5.482,100.365,5.518,100.351,5.552,100.341,5.576],[100.1945,5.473,100.209,5.466,100.2225,5.4655,100.2375,5.4728,100.253,5.4765,100.268,5.472,100.281,5.4685,100.294,5.464,100.3055,5.4615,100.3118,5.451,100.3132,5.441,100.3208,5.4355,100.3315,5.4295,100.343,5.422,100.3468,5.415,100.3422,5.406,100.3355,5.398,100.3268,5.3885,100.321,5.3775,100.317,5.3655,100.3135,5.3545,100.3145,5.3445,100.3115,5.3355,100.3095,5.3265,100.306,5.3175,100.3025,5.308,100.298,5.298,100.2945,5.2885,100.2918,5.2795,100.289,5.2725,100.282,5.265,100.273,5.2675,100.265,5.276,100.2565,5.2795,100.246,5.283,100.236,5.285,100.226,5.2835,100.217,5.279,100.207,5.2765,100.197,5.279,100.1915,5.2865,100.192,5.298,100.1965,5.309,100.199,5.321,100.1955,5.334,100.1915,5.347,100.189,5.36,100.1865,5.3735,100.184,5.387,100.182,5.401,100.1805,5.415,100.18,5.429,100.1785,5.4425,100.1765,5.456,100.178,5.4655,100.1815,5.4695]],"Kedah":[[100.62,5.55,100.55,5.25,100.543,5.244,100.55,5.56,100.32,5.58,100.32,5.126,100.324,5.12,100.197,5.312,100.306,6.041,100.182,6.28,100.42,6.28,100.42,6.35,100.805,6.35,101.062,6.212,100.98,5.58],[99.78,6.45,99.89,6.42,99.86,6.3,99.72,6.27,99.64,6.31,99.63,6.38]],"Melaka":[[101.95,2.45,102.58,2.45,102.58,2.04,102.465,2.04,101.95,2.386]],"Negeri Sembilan":[[101.62,2.62,101.88,2.62,101.88,3.15,102.55,3.15,102.62,2.38,102.58,2.38,102.58,2.45,101.95,2.45,101.95,2.386,101.958,2.38,101.62,2.607]],"Selangor":[[101.274,3.27,100.885,3.72,101.65,3.72,101.88,3.25,101.88,3.15,101.88,2.62,101.62,2.62,101.62,2.607,101.63,2.6,101.391,2.761]],"Johor":[[104.248,1.631,104.229,1.293,103.52,1.226,102.574,1.967,102.465,2.04,102.58,2.04,102.58,2.38,102.62,2.38,102.595,2.65,103.683,2.65,103.855,2.515]],"Terengganu":[[103.381,4.855,103.439,4.182,103.384,3.95,102.45,3.95,102.45,5.1,102.52,5.95,102.545,5.95,102.962,5.524]],"Kelantan":[[102.141,6.222,102.371,6.128,102.516,5.98,102.535,5.95,102.52,5.95,102.45,5.1,102.45,4.62,101.28,4.62,101.35,5.35,101.35,5.727,101.814,5.811]],"Perak":[[101.35,5.727,101.35,5.35,101.28,4.62,101.48,4.62,101.546,3.72,100.885,3.72,100.937,3.66,100.695,3.939,100.557,4.767,100.324,5.12,100.54,5.12,100.62,5.55,100.98,5.58,101.14,5.783,101.154,5.691]],"Pahang":[[104.21,2.85,104.21,2.73,104.14,2.74,104.13,2.87],[103.502,2.791,103.683,2.65,102.595,2.65,102.55,3.15,101.88,3.15,101.88,3.25,101.65,3.72,101.546,3.72,101.48,4.62,102.45,4.62,102.45,3.95,103.384,3.95,103.332,3.727,103.429,3.383]],"Kuala Lumpur":[[101.62,3.23,101.75,3.23,101.76,3.12,101.72,3.05,101.64,3.06,101.61,3.15]],"Putrajaya":[[101.66,2.97,101.73,2.97,101.73,2.89,101.66,2.89]],"Sabah":[[117.015,4.306,115.866,4.307,115.803,4.1,115.2,4.1,115.2,4.326,115.347,4.317,115.406,4.955,115.451,5.448,116.221,6.143,116.725,6.925,117.13,6.928,117.643,6.422,117.689,5.987,118.348,5.709,119.182,5.408,119.111,5.016,118.44,4.967,118.618,4.478,117.882,4.138]],"Sarawak":[[115.519,3.169,115.134,2.821,114.621,1.431,113.806,1.218,112.86,1.498,112.38,1.41,111.798,0.904,111.159,0.976,110.514,0.773,109.83,1.338,109.663,2.006,110.396,1.664,111.169,1.851,111.37,2.697,111.797,2.886,112.996,3.102,113.713,3.894,114.204,4.526,114.66,4.008,114.87,4.348,115.2,4.326,115.2,4.1,115.803,4.1]],"Labuan":[[115.17,5.38,115.27,5.38,115.27,5.24,115.18,5.24]]};
 
-      // Precompute bounding boxes & centroids for fast culling and point-in-country lookup
-      const WORLD_ATLAS_INDEX = WORLD_ATLAS_COUNTRIES.map((c, idx) => {
-        let minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
-        const ringMeta = c[3].map(flat => {
-          let rMinLo = 180, rMaxLo = -180, rMinLa = 90, rMaxLa = -90;
-          for (let i = 0; i < flat.length; i += 2) {
-            const lo = flat[i], la = flat[i + 1];
-            if (lo < rMinLo) rMinLo = lo; if (lo > rMaxLo) rMaxLo = lo;
-            if (la < rMinLa) rMinLa = la; if (la > rMaxLa) rMaxLa = la;
-          }
-          if (rMinLo < minLon) minLon = rMinLo; if (rMaxLo > maxLon) maxLon = rMaxLo;
-          if (rMinLa < minLat) minLat = rMinLa; if (rMaxLa > maxLat) maxLat = rMaxLa;
-          return { flat, minLo: rMinLo, maxLo: rMaxLo, minLa: rMinLa, maxLa: rMaxLa, cLo: (rMinLo + rMaxLo) / 2, cLa: (rMinLa + rMaxLa) / 2 };
+      // Lazy-computed bounding boxes & centroids for fast culling and point-in-country lookup (zero cold-boot cost)
+      let _worldAtlasIndexCache = null;
+      function getWorldAtlasIndex() {
+        if (_worldAtlasIndexCache) return _worldAtlasIndexCache;
+        _worldAtlasIndexCache = WORLD_ATLAS_COUNTRIES.map((c, idx) => {
+          let minLon = 180, maxLon = -180, minLat = 90, maxLat = -90;
+          const ringMeta = c[3].map(flat => {
+            let rMinLo = 180, rMaxLo = -180, rMinLa = 90, rMaxLa = -90;
+            for (let i = 0; i < flat.length; i += 2) {
+              const lo = flat[i], la = flat[i + 1];
+              if (lo < rMinLo) rMinLo = lo; if (lo > rMaxLo) rMaxLo = lo;
+              if (la < rMinLa) rMinLa = la; if (la > rMaxLa) rMaxLa = la;
+            }
+            if (rMinLo < minLon) minLon = rMinLo; if (rMaxLo > maxLon) maxLon = rMaxLo;
+            if (rMinLa < minLat) minLat = rMinLa; if (rMaxLa > maxLat) maxLat = rMaxLa;
+            return { flat, minLo: rMinLo, maxLo: rMaxLo, minLa: rMinLa, maxLa: rMaxLa, cLo: (rMinLo + rMaxLo) / 2, cLa: (rMinLa + rMaxLa) / 2 };
+          });
+          return { idx, name: c[0], iso: c[1], biome: c[2], minLon, maxLon, minLat, maxLat, rings: ringMeta };
         });
-        return { idx, name: c[0], iso: c[1], biome: c[2], minLon, maxLon, minLat, maxLat, rings: ringMeta };
-      });
+        return _worldAtlasIndexCache;
+      }
 
       const MY_HIGHWAYS_DETAIL = [
         // North-South Expressway (E1 / E2)
@@ -10464,8 +10531,9 @@
       }
 
       function findCountryAt(lat, lon) {
-        for (let i = 0; i < WORLD_ATLAS_INDEX.length; i++) {
-          const c = WORLD_ATLAS_INDEX[i];
+        const atlas = getWorldAtlasIndex();
+        for (let i = 0; i < atlas.length; i++) {
+          const c = atlas[i];
           if (lon < c.minLon || lon > c.maxLon || lat < c.minLat || lat > c.maxLat) continue;
           for (let r = 0; r < c.rings.length; r++) {
             const rm = c.rings[r];
@@ -10475,8 +10543,8 @@
         }
         // Nearest country fallback for coastal GPS coordinates
         let best = null, bestD = 99999;
-        for (let i = 0; i < WORLD_ATLAS_INDEX.length; i++) {
-          const c = WORLD_ATLAS_INDEX[i];
+        for (let i = 0; i < atlas.length; i++) {
+          const c = atlas[i];
           const d = haversineKm(lat, lon, (c.minLat + c.maxLat) / 2, (c.minLon + c.maxLon) / 2);
           if (d < bestD) { bestD = d; best = c; }
         }
@@ -10492,7 +10560,7 @@
             if (d < bestD) { bestD = d; best = st; }
           });
           const stName = best.name.split(' (')[0];
-          const myCountry = WORLD_ATLAS_INDEX.find(c => c.iso === 'MYS') || findCountryAt(lat, lon);
+          const myCountry = getWorldAtlasIndex().find(c => c.iso === 'MYS') || findCountryAt(lat, lon);
           return {
             country: 'Malaysia',
             countryObj: myCountry,
@@ -10782,8 +10850,9 @@
           const minLaVis = centerLat - spanLon * 0.85, maxLaVis = centerLat + spanLon * 0.85;
           const activeIso = info.countryObj ? info.countryObj.iso : (info.isMalaysia ? 'MYS' : '');
 
-          for (let i = 0; i < WORLD_ATLAS_INDEX.length; i++) {
-            const c = WORLD_ATLAS_INDEX[i];
+          const atlas = getWorldAtlasIndex();
+          for (let i = 0; i < atlas.length; i++) {
+            const c = atlas[i];
             if (c.maxLon < minLoVis || c.minLon > maxLoVis || c.maxLat < minLaVis || c.minLat > maxLaVis) continue;
             const isAct = (c.iso === activeIso);
             for (let r = 0; r < c.rings.length; r++) {
@@ -11002,7 +11071,10 @@
           mode = origMode;
           octx.restore();
 
-          if (GLOBE_BASE_CACHE.size > 16) GLOBE_BASE_CACHE.clear();
+          if (GLOBE_BASE_CACHE.size >= 16) {
+            const firstKey = GLOBE_BASE_CACHE.keys().next().value;
+            GLOBE_BASE_CACHE.delete(firstKey);
+          }
           cached = off;
           GLOBE_BASE_CACHE.set(cKey, cached);
         }
@@ -11379,8 +11451,9 @@
           const biomeFills = gSc.biomes;
           const biomeStrokes = gSc.strokes;
 
-          for (let i = 0; i < WORLD_ATLAS_INDEX.length; i++) {
-            const c = WORLD_ATLAS_INDEX[i];
+          const atlas = getWorldAtlasIndex();
+          for (let i = 0; i < atlas.length; i++) {
+            const c = atlas[i];
             const fillCol = biomeFills[c.biome] || biomeFills[0];
             const strokeCol = biomeStrokes[c.biome] || biomeStrokes[0];
             for (let r = 0; r < c.rings.length; r++) {
@@ -11455,8 +11528,15 @@
           octx.beginPath(); octx.arc(cx, cy, R, 0, Math.PI * 2); octx.stroke();
           octx.restore();
 
-          if (GLOBE_BASE_CACHE.size > 16) GLOBE_BASE_CACHE.clear();
+          if (GLOBE_BASE_CACHE.size >= 16) {
+            const firstKey = GLOBE_BASE_CACHE.keys().next().value;
+            GLOBE_BASE_CACHE.delete(firstKey);
+          }
           cached = off;
+          GLOBE_BASE_CACHE.set(gKey, cached);
+        } else {
+          // Refresh LRU recency
+          GLOBE_BASE_CACHE.delete(gKey);
           GLOBE_BASE_CACHE.set(gKey, cached);
         }
 
@@ -11480,10 +11560,15 @@
           ctx.save();
           ctx.translate(gpsP.x, gpsP.y);
           ctx.rotate((smoothHdg - 90) * Math.PI / 180);
-          const coneR = Math.max(12, R * 0.42);
-          const coneGrad = ctx.createRadialGradient(0, 0, 1.5, 0, 0, coneR);
-          coneGrad.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
-          coneGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          const coneR = Math.round(Math.max(12, R * 0.42));
+          let coneGrad = canvas.__coneGradR === coneR ? canvas.__coneGrad : null;
+          if (!coneGrad) {
+            coneGrad = ctx.createRadialGradient(0, 0, 1.5, 0, 0, coneR);
+            coneGrad.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
+            coneGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+            canvas.__coneGradR = coneR;
+            canvas.__coneGrad = coneGrad;
+          }
           ctx.fillStyle = coneGrad;
           ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, coneR, -0.42, 0.42); ctx.closePath(); ctx.fill();
           ctx.restore();
@@ -12159,7 +12244,10 @@
 
         const isSmoothClock = !RT.phoneMirrorActive && !(S.telemetry && S.telemetry.powerProfile === 'saver');
         const sweepEl = document.getElementById('liveSecSweep');
-        if (sweepEl && !isSmoothClock) sweepEl.style.width = `${((s + 1) / 60 * 100).toFixed(1)}%`;
+        if (sweepEl && !isSmoothClock) {
+          if (sweepEl.style.transition) sweepEl.style.transition = '';
+          sweepEl.style.transform = `scaleX(${((s + 1) / 60).toFixed(4)})`;
+        }
 
         // Analog hands (smooth 60fps mechanical second sweep handled in animLoop on Car Screen)
         const anaH = document.getElementById('anaHour');
@@ -12167,8 +12255,8 @@
           const hDeg = ((h24 % 12) + m / 60) * 30;
           const mDeg = (m + s / 60) * 6;
           const sDeg = s * 6;
-          anaH.setAttribute('transform', `rotate(${hDeg} 100 100)`);
-          document.getElementById('anaMin')?.setAttribute('transform', `rotate(${mDeg} 100 100)`);
+          anaH.setAttribute('transform', `rotate(${hDeg.toFixed(2)} 100 100)`);
+          document.getElementById('anaMin')?.setAttribute('transform', `rotate(${mDeg.toFixed(2)} 100 100)`);
           if (!isSmoothClock) {
             document.getElementById('anaSec')?.setAttribute('transform', `rotate(${sDeg} 100 100)`);
           }
@@ -12176,73 +12264,81 @@
           if (anaMini) anaMini.textContent = S.use24h ? hhmmss : `${hhmmss} ${ampm}`;
         }
 
-        // Date & Exclusive Ethnic Line
-        const gregOpts = { weekday:'short', day:'numeric', month:'short', year:'numeric' };
-        if (activeTz) gregOpts.timeZone = activeTz;
-        let greg = '';
-        try { greg = new Intl.DateTimeFormat('en-MY', gregOpts).format(now); } catch (e) { greg = wall.toDateString(); }
-        const gEl = document.getElementById('liveGregDate');
-        if (gEl) gEl.textContent = greg;
-        const anaD = document.getElementById('anaDateBig');
-        if (anaD) anaD.textContent = greg;
+        // Minute/day-gated clock metadata (avoids re-running 4 Intl formatters + holiday sort every second)
+        const dayKey = `${wall.getFullYear()}-${wall.getMonth()}-${wall.getDate()}|${activeTz || ''}|${S.ethnic}|${S.holidayCountry}`;
+        const alarmSig = Array.isArray(S.alarms) ? S.alarms.map(a => (a && a.on ? `${a.time}:${a.label}` : '')).join('|') : '';
+        const metaKey = `${dayKey}|${h24}:${m}|${S.use24h ? 1 : 0}|${S.dualTzOn ? S.dualTz : ''}|${S.autoTzOn ? 1 : 0}|${alarmSig}|${S.clockMode}`;
+        const domGen = RT._matrixDomGen || 0;
+        if (RT._lastClockMetaKey !== metaKey || RT._lastClockDomGen !== domGen) {
+          RT._lastClockMetaKey = metaKey;
+          RT._lastClockDomGen = domGen;
 
-        let ethLine = '';
-        if (S.ethnic === 'malay') ethLine = getHijri(wall).full;
-        else if (S.ethnic === 'chinese') ethLine = getChinese(wall).full;
-        else if (S.ethnic === 'tamil') ethLine = getTamil(wall).full;
-        const eEl = document.getElementById('liveEthnicDate');
-        if (eEl) eEl.textContent = ethLine;
-        const aEth = document.getElementById('anaEthnicSub');
-        if (aEth) aEth.textContent = ethLine;
-
-        // Next Holiday & Alarm pills + Daylight bar
-        const holPill = document.getElementById('liveNextHolPill');
-        if (holPill) {
-          const nh = getNextHolidaySummary(wall);
-          if (nh) {
-            holPill.textContent = nh.days === 0 ? `🎉 Today: ${nh.name}` : `🎉 ${nh.name} · ${nh.days}d`;
-            holPill.style.display = 'inline-flex';
-          } else {
-            holPill.style.display = 'none';
+          if (RT._lastClockDayKey !== dayKey) {
+            RT._lastClockDayKey = dayKey;
+            const gregOpts = { weekday:'short', day:'numeric', month:'short', year:'numeric' };
+            if (activeTz) gregOpts.timeZone = activeTz;
+            try { RT._cachedGregDate = getCachedDateTimeFormat('greg|' + (activeTz || ''), 'en-MY', gregOpts).format(now); } catch (e) { RT._cachedGregDate = wall.toDateString(); }
+            if (S.ethnic === 'malay') RT._cachedEthLine = getHijri(wall).full;
+            else if (S.ethnic === 'chinese') RT._cachedEthLine = getChinese(wall).full;
+            else if (S.ethnic === 'tamil') RT._cachedEthLine = getTamil(wall).full;
+            else RT._cachedEthLine = '';
+            RT._cachedNextHol = getNextHolidaySummary(wall);
           }
-        }
-        const almPill = document.getElementById('liveNextAlarmPill');
-        if (almPill) {
-          const na = getNextActiveAlarm();
-          if (na) {
-            almPill.textContent = `⏰ ${na.time} · ${na.label}`;
-            almPill.style.display = 'inline-flex';
-          } else {
-            almPill.style.display = 'none';
-          }
-        }
-        const dlFill = document.getElementById('liveDaylightFill');
-        if (dlFill) {
-          const dl = getDaylightProgress(wall);
-          dlFill.style.width = `${dl.pct}%`;
-        }
 
-        // Subtle GPS TZ badge when crossing into a different country TZ
-        const tzBadge = document.getElementById('liveClockTzBadge');
-        if (tzBadge) {
-          if (S.autoTzOn && activeTz && DEVICE_LOCAL_TZ && activeTz !== DEVICE_LOCAL_TZ) {
-            tzBadge.textContent = `📍 ${getTimeZoneShortName(activeTz)}`;
-            tzBadge.style.display = 'inline-flex';
-          } else {
-            tzBadge.style.display = 'none';
-          }
-        }
+          const gEl = document.getElementById('liveGregDate');
+          if (gEl) gEl.textContent = RT._cachedGregDate || '';
+          const anaD = document.getElementById('anaDateBig');
+          if (anaD) anaD.textContent = RT._cachedGregDate || '';
+          const eEl = document.getElementById('liveEthnicDate');
+          if (eEl) eEl.textContent = RT._cachedEthLine || '';
+          const aEth = document.getElementById('anaEthnicSub');
+          if (aEth) aEth.textContent = RT._cachedEthLine || '';
 
-        // Dual Time Zone
-        const tzEl = document.getElementById('liveDualTz');
-        if (tzEl && S.dualTzOn) {
-          try {
-            const tzInfo = DUAL_TZ_MAP.get(S.dualTz) || DUAL_TZ_MAP.get('Asia/Tokyo') || DUAL_TIMEZONES[0];
-            const tzId = tzInfo ? tzInfo.id : 'UTC';
-            const shortName = tzInfo ? tzInfo.shortName : getTimeZoneShortName(tzId);
-            const tStr = new Intl.DateTimeFormat('en-GB', { timeZone: tzId, hour:'2-digit', minute:'2-digit', hour12: !S.use24h }).format(now).toUpperCase();
-            tzEl.textContent = `${shortName} ${tStr}`;
-          } catch (e) {}
+          const holPill = document.getElementById('liveNextHolPill');
+          if (holPill) {
+            const nh = RT._cachedNextHol;
+            if (nh) {
+              holPill.textContent = nh.days === 0 ? `🎉 Today: ${nh.name}` : `🎉 ${nh.name} · ${nh.days}d`;
+              holPill.style.display = 'inline-flex';
+            } else {
+              holPill.style.display = 'none';
+            }
+          }
+          const almPill = document.getElementById('liveNextAlarmPill');
+          if (almPill) {
+            const na = getNextActiveAlarm();
+            if (na) {
+              almPill.textContent = `⏰ ${na.time} · ${na.label}`;
+              almPill.style.display = 'inline-flex';
+            } else {
+              almPill.style.display = 'none';
+            }
+          }
+          const dlFill = document.getElementById('liveDaylightFill');
+          if (dlFill) {
+            const dl = getDaylightProgress(wall);
+            dlFill.style.width = `${dl.pct}%`;
+          }
+
+          const tzBadge = document.getElementById('liveClockTzBadge');
+          if (tzBadge) {
+            if (S.autoTzOn && activeTz && DEVICE_LOCAL_TZ && activeTz !== DEVICE_LOCAL_TZ) {
+              tzBadge.textContent = `📍 ${getTimeZoneShortName(activeTz)}`;
+              tzBadge.style.display = 'inline-flex';
+            } else {
+              tzBadge.style.display = 'none';
+            }
+          }
+
+          const tzEl = document.getElementById('liveDualTz');
+          if (tzEl && S.dualTzOn) {
+            try {
+              const tzId = isValidTimeZone(S.dualTz) ? S.dualTz : 'Asia/Tokyo';
+              const shortName = getTimeZoneShortName(tzId);
+              const tStr = getCachedDateTimeFormat(`dtz|${tzId}|${S.use24h ? 24 : 12}`, 'en-GB', { timeZone: tzId, hour:'2-digit', minute:'2-digit', hour12: !S.use24h }).format(now).toUpperCase();
+              tzEl.textContent = `${shortName} ${tStr}`;
+            } catch (e) {}
+          }
         }
       }
 
@@ -12419,6 +12515,17 @@
           const span = Math.max(1, targetM - prevM);
           const elapsed = Math.max(0, Math.min(span, (found ? nowM : nowM) - prevM));
           const progPct = Math.round((elapsed / span) * 100);
+          const malaySig = `malay|${sol.zone.code}|${hijri.full}|${nextK}|${nextT}`;
+          const badgeEl = body.querySelector('#ethMalayBadge');
+          const progEl = body.querySelector('#ethMalayProgFill');
+          if (body.getAttribute('data-eth-sig') === malaySig && badgeEl && progEl) {
+            badgeEl.textContent = `in ${Math.floor(diffM/60)}h ${pad2(diffM%60)}m`;
+            progEl.style.width = `${progPct}%`;
+            body.__ethInPlace = true;
+            return;
+          }
+          body.__ethInPlace = false;
+          body.setAttribute('data-eth-sig', malaySig);
 
           body.innerHTML = `
             <div class="ethnic-banner malay">
@@ -12426,11 +12533,11 @@
                 <div class="ethnic-banner-kicker" style="color:#6ee7b7;text-transform:uppercase;">${sol.zone.code} • ${sol.zone.name}</div>
                 <div class="ethnic-banner-main">${nextName} • ${nextT}</div>
               </div>
-              <div class="ethnic-banner-badge tabular" style="color:#a7f3d0;background:rgba(6,78,59,0.65);">
+              <div class="ethnic-banner-badge tabular" id="ethMalayBadge" style="color:#a7f3d0;background:rgba(6,78,59,0.65);">
                 in ${Math.floor(diffM/60)}h ${pad2(diffM%60)}m
               </div>
             </div>
-            <div class="ethnic-progress-bar"><div class="ethnic-progress-fill" style="width:${progPct}%;"></div></div>
+            <div class="ethnic-progress-bar"><div class="ethnic-progress-fill" id="ethMalayProgFill" style="width:${progPct}%;"></div></div>
             <div class="ethnic-facts-grid">
               <div class="e-fact-box">
                 <span class="e-fact-k">Tarikh Hijrah</span>
@@ -12454,6 +12561,13 @@
           const al = getTongShuAlmanac(now);
           const curIdx = Math.floor(((now.getHours() + 1) % 24) / 2);
           const curShichen = al.shichen[curIdx];
+          const zhSig = `chinese|${al.yearName}|${al.lunarMonth}|${al.lunarDay}|${al.solarTerm.zh}|${curIdx}`;
+          if (body.getAttribute('data-eth-sig') === zhSig && body.querySelector('.ethnic-banner.chinese')) {
+            body.__ethInPlace = true;
+            return;
+          }
+          body.__ethInPlace = false;
+          body.setAttribute('data-eth-sig', zhSig);
 
           body.innerHTML = `
             <div class="ethnic-banner chinese">
@@ -12491,6 +12605,13 @@
           const rahuByDay = ['16:30–18:00','07:30–09:00','15:00–16:30','12:00–13:30','13:30–15:00','10:30–12:00','09:00–10:30'];
           const yamaByDay = ['12:00–13:30','10:30–12:00','09:00–10:30','07:30–09:00','06:00–07:30','15:00–16:30','13:30–15:00'];
           const dow = now.getDay();
+          const taSig = `tamil|${tm.monthEn}|${tm.day}|${tm.tithi}|${dow}`;
+          if (body.getAttribute('data-eth-sig') === taSig && body.querySelector('.ethnic-banner.tamil')) {
+            body.__ethInPlace = true;
+            return;
+          }
+          body.__ethInPlace = false;
+          body.setAttribute('data-eth-sig', taSig);
 
           body.innerHTML = `
             <div class="ethnic-banner tamil">
@@ -13598,7 +13719,7 @@
           const shifts = Math.abs(viewCenterLon) < 0.5 ? [0] : [-360, 0, 360];
           shifts.forEach(sh => {
             const pFn = (lo, la) => projShift(lo, la, sh);
-            WORLD_ATLAS_INDEX.forEach(c => {
+            getWorldAtlasIndex().forEach(c => {
               const xMin = ((c.minLon + sh - viewCenterLon + 180) / 360) * w;
               const xMax = ((c.maxLon + sh - viewCenterLon + 180) / 360) * w;
               if (xMax < -4 || xMin > w + 4) return;
@@ -13755,8 +13876,9 @@
         const activeIso = viewInfo.countryObj ? viewInfo.countryObj.iso : (viewInfo.isMalaysia ? 'MYS' : '');
         const dnBiomes = ['rgba(24, 112, 92, 0.72)', 'rgba(16, 126, 94, 0.76)', 'rgba(128, 112, 76, 0.68)', 'rgba(160, 192, 214, 0.70)'];
 
-        for (let i = 0; i < WORLD_ATLAS_INDEX.length; i++) {
-          const c = WORLD_ATLAS_INDEX[i];
+        const atlas = getWorldAtlasIndex();
+        for (let i = 0; i < atlas.length; i++) {
+          const c = atlas[i];
           if (c.maxLat < minLaVis || c.minLat > maxLaVis) continue;
           const isAct = (c.iso === activeIso);
           for (let r = 0; r < c.rings.length; r++) {
@@ -15051,8 +15173,9 @@
           // 4. Natural Earth Country Polygons (100% offline base + vector coastline highlight)
           const minLoVis = centerLon - spanLon * 0.9, maxLoVis = centerLon + spanLon * 0.9;
           const minLaVis = centerLat - spanLon * 0.9, maxLaVis = centerLat + spanLon * 0.9;
-          for (let i = 0; i < WORLD_ATLAS_INDEX.length; i++) {
-            const c = WORLD_ATLAS_INDEX[i];
+          const atlas = getWorldAtlasIndex();
+          for (let i = 0; i < atlas.length; i++) {
+            const c = atlas[i];
             if (c.maxLon < minLoVis || c.minLon > maxLoVis || c.maxLat < minLaVis || c.minLat > maxLaVis) continue;
             for (let r = 0; r < c.rings.length; r++) {
               const rm = c.rings[r];
@@ -16546,7 +16669,7 @@
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                   <div>
                     <div style="font-size:calc(13px * var(--page-fs));font-weight:700;">Dual Time Zone Pill</div>
-                    <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);" id="setDualTzCount">${DUAL_TIMEZONES.length} World Time Zones (All IANA + UTC)</div>
+                    <div style="font-size:calc(11px * var(--page-fs));color:var(--text-secondary);" id="setDualTzCount">${getDualTimeZones().length} World Time Zones (All IANA + UTC)</div>
                   </div>
                   <div style="display:flex;gap:8px;align-items:center;">
                     <button type="button" class="${S.dualTzOn?'btn-primary':'btn-ghost'}" id="setDualTzToggle" style="height:34px;">${S.dualTzOn?'ON':'OFF'}</button>
@@ -16865,6 +16988,8 @@
         vx: (Math.random() - 0.5) * 0.0007, vy: 0.0004 + Math.random() * 0.0014, a: Math.random() * Math.PI * 2
       }));
       let lastBgDrawMs = 0;
+      let lastBackdropDrawMs = 0;
+      let lastGlobeDrawMs = 0;
 
       function needsBackdropAnim() {
         return !document.hidden && !RT.cockpitHiddenNative && !!S.backdropMotion && resolveEffectiveBackdropId() !== 'none' && Number(S.backdropOpacity || 0) > 0;
@@ -16890,7 +17015,7 @@
         const sweepEl = document.getElementById('liveSecSweep');
         if (sweepEl) {
           if (sweepEl.style.transition !== 'none') sweepEl.style.transition = 'none';
-          sweepEl.style.width = `${((secFloat / 60) * 100).toFixed(2)}%`;
+          sweepEl.style.transform = `scaleX(${(secFloat / 60).toFixed(4)})`;
         }
       }
 
@@ -17112,35 +17237,62 @@
 
         if (clkSweepOn) stepSmoothClockSweep();
 
-        // v3.9.23: Native 60fps VSync Canvas Engine on Car Screen (Balanced/Performance = 0ms native VSync,
-        // Battery Saver = 50ms/20fps, Phone Mirror idle = 250ms anti-flicker preserved 100%)
+        // v3.9.27: Decoupled Multi-Rate VSync Canvas Engine:
+        // - Gauges/Needles/Horizon (stepMotionPhysicsFrame) stay native 60fps VSync
+        // - Ambient backdrop particles run at smooth 18fps (55ms) and pause when a full modal covers the stage
+        // - Globe runs at native 60fps while driving/dragging, and throttles cleanly to ~10fps (100ms) when parked
         const isSaver = S.telemetry && S.telemetry.powerProfile === 'saver';
         const inPhoneMirror = !!RT.phoneMirrorActive;
-        const bgFrameMs = (inPhoneMirror && !RT.globeDragging && !wOpen && !eOpen) ? 250 : (isSaver ? 50 : 0);
+        const modalCovering = wOpen || eOpen
+          || !!document.getElementById('settingsModal')?.classList.contains('open')
+          || !!document.getElementById('timeModal')?.classList.contains('open')
+          || !!document.getElementById('driveModal')?.classList.contains('open')
+          || !!document.getElementById('vehicleModal')?.classList.contains('open')
+          || !!document.getElementById('gforceModal')?.classList.contains('open');
+
+        // 1) Modal canvas cadence (Weather / Ethnic animated modal backdrops)
+        const modalFrameMs = isSaver ? 55 : 33;
         const prevBgDrawMs = lastBgDrawMs;
-        const shouldDrawBgOrModal = !prevBgDrawMs || bgFrameMs === 0 || (frameNow - prevBgDrawMs >= bgFrameMs);
+        const shouldDrawBgOrModal = (wOpen || eOpen) && (!prevBgDrawMs || (frameNow - prevBgDrawMs >= modalFrameMs));
         const dtScale = prevBgDrawMs > 0 ? Math.min(2.5, Math.max(0.15, (frameNow - prevBgDrawMs) / 42.0)) : 1.0;
         if (shouldDrawBgOrModal) {
           lastBgDrawMs = frameNow;
-          if (bgOn && !isSaver) {
-            if (!inPhoneMirror) {
-              drawBackdropParticles(lastBgDrawMs, dtScale);
-            } else if (!RT.phoneMirrorBgDrawn) {
-              RT.phoneMirrorBgDrawn = true;
-              drawBackdropParticles(lastBgDrawMs, 1.0);
+        }
+
+        // 2) Ambient cockpit backdrop particles (18fps Car, static once in Phone Mirror, paused under modals)
+        if (bgOn && !isSaver && !modalCovering) {
+          if (!inPhoneMirror) {
+            const bdCadenceMs = 55;
+            if (!lastBackdropDrawMs || (frameNow - lastBackdropDrawMs >= bdCadenceMs)) {
+              const bdDt = lastBackdropDrawMs > 0 ? Math.min(2.5, Math.max(0.15, (frameNow - lastBackdropDrawMs) / 42.0)) : 1.0;
+              lastBackdropDrawMs = frameNow;
+              drawBackdropParticles(frameNow, bdDt);
             }
+          } else if (!RT.phoneMirrorBgDrawn) {
+            RT.phoneMirrorBgDrawn = true;
+            lastBackdropDrawMs = frameNow;
+            drawBackdropParticles(frameNow, 1.0);
           }
-          if (globeOn) {
-            if (!RT.globeDragging) {
-              if (Math.abs(RT.globeVelLon) > 0.04 || Math.abs(RT.globeVelLat) > 0.04) {
-                const damp = Math.pow(0.90, dtScale);
-                RT.globeDragLon += RT.globeVelLon * dtScale;
-                RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + RT.globeVelLat * dtScale));
-                RT.globeVelLon *= damp;
-                RT.globeVelLat *= damp;
-              }
+        }
+
+        // 3) Interactive 3D Globe / Flat Zoom Map (60fps when driving/dragging, 10fps when parked & stationary)
+        if (globeOn) {
+          const globeInertial = Math.abs(RT.globeVelLon) > 0.04 || Math.abs(RT.globeVelLat) > 0.04;
+          const globeMoving = RT.globeDragging || globeInertial || RT.demoDrive || (Number(RT.speedKmh || 0) >= 1.5);
+          const globeCadenceMs = inPhoneMirror
+            ? (RT.globeDragging ? 33 : 250)
+            : (isSaver ? (globeMoving ? 50 : 140) : (globeMoving ? 0 : 100));
+          if (!lastGlobeDrawMs || globeCadenceMs === 0 || (frameNow - lastGlobeDrawMs >= globeCadenceMs)) {
+            const gDt = lastGlobeDrawMs > 0 ? Math.min(2.5, Math.max(0.15, (frameNow - lastGlobeDrawMs) / 42.0)) : 1.0;
+            lastGlobeDrawMs = frameNow;
+            if (!RT.globeDragging && globeInertial) {
+              const damp = Math.pow(0.90, gDt);
+              RT.globeDragLon += RT.globeVelLon * gDt;
+              RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + RT.globeVelLat * gDt));
+              RT.globeVelLon *= damp;
+              RT.globeVelLat *= damp;
             }
-            drawAllVisibleGlobes(lastBgDrawMs);
+            drawAllVisibleGlobes(frameNow);
           }
         }
 
@@ -18243,10 +18395,11 @@
           const q = t.value.trim();
           sel.innerHTML = buildDualTzOptionsHtml(S.dualTz, q);
           if (cnt) {
-            const matchCount = q ? DUAL_TIMEZONES.filter(tz => tz.searchKey.includes(q.toLowerCase())).length : DUAL_TIMEZONES.length;
+            const allTzs = getDualTimeZones();
+            const matchCount = q ? allTzs.filter(tz => tz.searchKey.includes(q.toLowerCase())).length : allTzs.length;
             cnt.textContent = q
-              ? `${matchCount} of ${DUAL_TIMEZONES.length} Time Zones matched`
-              : `${DUAL_TIMEZONES.length} World Time Zones (All IANA + UTC)`;
+              ? `${matchCount} of ${allTzs.length} Time Zones matched`
+              : `${allTzs.length} World Time Zones (All IANA + UTC)`;
           }
           const hasCurrent = Array.from(sel.options).some(o => o.value === S.dualTz);
           if (hasCurrent) sel.value = S.dualTz;
@@ -18534,6 +18687,7 @@
         if (window.PermataStandbyBridge) {
           const onCar = isRunningOnCarScreen();
           RT.phoneMirrorActive = !onCar;
+          if (typeof applyBackdropVisuals === 'function') applyBackdropVisuals();
           document.body.classList.toggle('is-car-screen', onCar);
           document.body.classList.toggle('phone-car-mirror', !onCar);
           syncPhoneNativeOverlayHost(!onCar);
@@ -18553,6 +18707,7 @@
           return;
         }
         RT.phoneMirrorActive = false;
+        if (typeof applyBackdropVisuals === 'function') applyBackdropVisuals();
         RT.phoneMirrorScale = 1;
         document.body.classList.remove('phone-car-mirror', 'is-car-screen');
         syncPhoneNativeOverlayHost(false);
@@ -18914,6 +19069,9 @@
                 }
               }
             }
+            if (typeof window.tickVehicleCare1Hz === 'function') {
+              window.tickVehicleCare1Hz();
+            }
             // Passive staleness check for 15-min weather refresh (zero extra timers)
             if (wallNow.getSeconds() === 0) {
               refreshStaleWeather(false);
@@ -18961,13 +19119,17 @@
                   if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
                 }
               }
-              // Crisp 2 Hz (500 ms) digital speedometer readout refresh
-              RT.lastSpeedoDigitMs = performance.now();
+              // Crisp 2 Hz (500 ms) digital speedometer readout refresh (dirty-checked when parked)
               const sp2 = fmtSpeed(Math.max(0, RT.speedKmh || 0));
-              const el2 = document.getElementById('dCardSpeed');
-              if (el2) el2.textContent = sp2.val;
-              const m2 = document.getElementById('dmSpeedVal');
-              if (m2) m2.textContent = sp2.val;
+              const sp2Txt = String(sp2.val);
+              if (RT._last2HzSpeedTxt !== sp2Txt || Number(RT.speedKmh || 0) > 0.1) {
+                RT._last2HzSpeedTxt = sp2Txt;
+                RT.lastSpeedoDigitMs = performance.now();
+                const el2 = document.getElementById('dCardSpeed');
+                if (el2 && el2.textContent !== sp2Txt) el2.textContent = sp2Txt;
+                const m2 = document.getElementById('dmSpeedVal');
+                if (m2 && m2.textContent !== sp2Txt) m2.textContent = sp2Txt;
+              }
             }
           }, 500);
         }
@@ -22356,6 +22518,8 @@
           const _origEthnicUpd = updateLiveEthnicCard;
           updateLiveEthnicCard = function () {
             _origEthnicUpd();
+            const body = document.getElementById('ethnicCardBody');
+            if (body && body.__ethInPlace) return;
             const card = document.querySelector('#matrixGrid .widget-card[data-mod="ethnic"]');
             if (card) {
               convertElementCardToMiniCards(card, 'ethnic');
@@ -22802,6 +22966,9 @@
         if (typeof renderMatrix === 'function') {
           const _origRenderMatrix = renderMatrix;
           renderMatrix = function () {
+            RT._matrixDomGen = (RT._matrixDomGen || 0) + 1;
+            RT._last2HzSpeedTxt = null;
+            if (typeof window.clearHotGaugeDomCache === 'function') window.clearHotGaugeDomCache();
             _origRenderMatrix();
             decorateCardsWithColorDotsAndPanZoom();
             refreshAllCardsMiniEngine();
@@ -24262,7 +24429,7 @@
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                     <div>
                       <div class="set-row-lbl">Dual Time Zone Pill</div>
-                      <div class="set-row-desc" id="setDualTzCount">${DUAL_TIMEZONES.length} World Time Zones (All IANA + UTC)</div>
+                      <div class="set-row-desc" id="setDualTzCount">${getDualTimeZones().length} World Time Zones (All IANA + UTC)</div>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;">
                       <button type="button" class="${S.dualTzOn?'btn-primary':'btn-ghost'}" id="setDualTzToggle" style="height:34px;">${S.dualTzOn?'ON':'OFF'}</button>
@@ -25441,12 +25608,48 @@
           return [nextVal, nextVel];
         }
 
+        const HOT_DOM_CACHE = new Map();
+        function hotEl(id) {
+          const cached = HOT_DOM_CACHE.get(id);
+          if (cached !== undefined) {
+            if (cached === null || cached.isConnected) return cached;
+          }
+          const el = document.getElementById(id);
+          if (el) HOT_DOM_CACHE.set(id, el);
+          else HOT_DOM_CACHE.delete(id);
+          return el;
+        }
+        window.clearHotGaugeDomCache = function () { HOT_DOM_CACHE.clear(); };
+
+        function setAttrFast(el, attr, val) {
+          if (!el) return;
+          const pv = el.__pv || (el.__pv = Object.create(null));
+          if (pv[attr] === val) return;
+          pv[attr] = val;
+          el.setAttribute(attr, val);
+        }
+        function setTextFast(el, val) {
+          if (!el) return;
+          const pv = el.__pv || (el.__pv = Object.create(null));
+          if (pv._txt === val) return;
+          pv._txt = val;
+          el.textContent = val;
+        }
+        function setStyleFast(el, prop, val) {
+          if (!el) return;
+          const pv = el.__pv || (el.__pv = Object.create(null));
+          const k = 's_' + prop;
+          if (pv[k] === val) return;
+          pv[k] = val;
+          el.style[prop] = val;
+        }
+
         function setBiBar(negId, posId, val, maxAbs) {
           const frac = Math.max(-1, Math.min(1, Number(val || 0) / Math.max(0.001, maxAbs)));
-          const neg = document.getElementById(negId);
-          const pos = document.getElementById(posId);
-          if (neg) neg.style.width = (frac < 0 ? Math.abs(frac) * 50 : 0).toFixed(1) + '%';
-          if (pos) pos.style.width = (frac > 0 ? frac * 50 : 0).toFixed(1) + '%';
+          const neg = hotEl(negId);
+          const pos = hotEl(posId);
+          if (neg) setStyleFast(neg, 'transform', `scaleX(${(frac < 0 ? Math.abs(frac) : 0).toFixed(3)})`);
+          if (pos) setStyleFast(pos, 'transform', `scaleX(${(frac > 0 ? frac : 0).toFixed(3)})`);
         }
 
         function computeTargetZ() {
@@ -25511,33 +25714,33 @@
           const perfNowSpd = performance.now();
           const shouldTick2HzDigits = !RT.lastSpeedoDigitMs || (perfNowSpd - RT.lastSpeedoDigitMs) >= 480;
           if (shouldTick2HzDigits) RT.lastSpeedoDigitMs = perfNowSpd;
+          const driveModalOpen = !!hotEl('driveModal')?.classList.contains('open');
+          const vehModalOpen = !!hotEl('vehicleModal')?.classList.contains('open');
+          const gfModalOpen = !!hotEl('gforceModal')?.classList.contains('open');
+
           if (shouldTick2HzDigits) {
-            const elSpd60 = document.getElementById('dCardSpeed');
-            if (elSpd60) elSpd60.textContent = spNow.val;
+            setTextFast(hotEl('dCardSpeed'), String(spNow.val));
           }
-          const arc60 = document.getElementById('speedArcPath');
-          if (arc60) arc60.setAttribute('stroke-dashoffset', spOff);
-          const ndl60 = document.getElementById('speedNeedleG');
-          if (ndl60) ndl60.setAttribute('transform', spRot);
-          const mSp60 = document.getElementById('dmSpeedVal');
-          if (mSp60) {
-            if (shouldTick2HzDigits) mSp60.textContent = spNow.val;
-            const mArc60 = document.getElementById('dmSpeedArcPath');
-            if (mArc60) mArc60.setAttribute('stroke-dashoffset', spOff);
-            const mNdl60 = document.getElementById('dmSpeedNeedleG');
-            if (mNdl60) mNdl60.setAttribute('transform', spRot);
+          setAttrFast(hotEl('speedArcPath'), 'stroke-dashoffset', spOff);
+          setAttrFast(hotEl('speedNeedleG'), 'transform', spRot);
+          if (driveModalOpen) {
+            const mSp60 = hotEl('dmSpeedVal');
+            if (mSp60) {
+              if (shouldTick2HzDigits) setTextFast(mSp60, String(spNow.val));
+              setAttrFast(hotEl('dmSpeedArcPath'), 'stroke-dashoffset', spOff);
+              setAttrFast(hotEl('dmSpeedNeedleG'), 'transform', spRot);
+            }
           }
 
           // 1) Linear Critically-Damped 3D Half-Cut Compass + Turn-Rate Visual Bar
           const rotCss = `rotate(${(-PHYS.hdg).toFixed(2)}deg)`;
-          const dRing = document.getElementById('dCardCompassRing');
-          if (dRing) dRing.style.transform = rotCss;
-          const mRing = document.getElementById('dmCompassRing');
-          if (mRing) mRing.style.transform = rotCss;
-          const elHdg = document.getElementById('dCardHeading');
-          if (elHdg) elHdg.textContent = `${hDeg}° ${card}${hTag}`;
-          const mHdg = document.getElementById('dmHeading');
-          if (mHdg) mHdg.textContent = `${hDeg}° ${card}${hTag}`;
+          const hdgFullTxt = `${hDeg}° ${card}${hTag}`;
+          setStyleFast(hotEl('dCardCompassRing'), 'transform', rotCss);
+          setTextFast(hotEl('dCardHeading'), hdgFullTxt);
+          if (driveModalOpen) {
+            setStyleFast(hotEl('dmCompassRing'), 'transform', rotCss);
+            setTextFast(hotEl('dmHeading'), hdgFullTxt);
+          }
           setBiBar('dCardTurnNeg', 'dCardTurnPos', PHYS.hdgVel, 35.0);
 
           // 2) BIG All-in-One Integrated Cockpit Dial (Vehicle 'veh' + Drive 'drv' + Vehicle Modal 'vm')
@@ -25576,52 +25779,70 @@
           const rollPtrTf = `rotate(${roll.toFixed(2)} 130 130)`;
           const hudCompTf = `rotate(${(-PHYS.hdg).toFixed(2)} 130 130)`;
 
-          ['veh', 'drv', 'vm', 'gf'].forEach(p => {
-            const cRing = document.getElementById(p + 'HudCompassRing');
-            if (!cRing) return;
-            cRing.setAttribute('transform', hudCompTf);
-            const horG = document.getElementById(p + 'HudHorizonG');
-            if (horG) horG.setAttribute('transform', horTf);
-            const rPtr = document.getElementById(p + 'HudRollPtr');
-            if (rPtr) rPtr.setAttribute('transform', rollPtrTf);
-            const dot = document.getElementById(p + 'GBallDot');
-            const glow = document.getElementById(p + 'GBallGlow');
-            const trail = document.getElementById(p + 'GTrail');
-            if (dot) { dot.setAttribute('cx', hudGx); dot.setAttribute('cy', hudGy); dot.setAttribute('fill', gCol); }
-            if (glow) { glow.setAttribute('cx', hudGx); glow.setAttribute('cy', hudGy); glow.setAttribute('fill', gCol); }
-            if (trail) { trail.setAttribute('x2', hudGx); trail.setAttribute('y2', hudGy); trail.setAttribute('stroke', gCol); }
-            const pkR = document.getElementById(p + 'HudPeakRing');
-            if (pkR) pkR.setAttribute('r', peakR);
+          const zTagTxt = 'Z ' + zG.toFixed(2);
+          const totalGTxt = totalG.toFixed(2) + ' G';
+          const zOp = zFrac > 0.01 ? '1' : '0';
+          const accOp = accFrac > 0.005 ? '1' : '0';
+          const brkOp = brkFrac > 0.005 ? '1' : '0';
+          const clbOp = clbFrac > 0.005 ? '1' : '0';
+          const dscOp = dscFrac > 0.005 ? '1' : '0';
+          const hudPrefixes = ['veh', 'drv'];
+          if (vehModalOpen) hudPrefixes.push('vm');
+          if (gfModalOpen) hudPrefixes.push('gf');
 
-            const aa = document.getElementById(p + 'HudAccelArc');
-            if (aa) { aa.setAttribute('stroke-dashoffset', accOff); aa.setAttribute('stroke-opacity', accFrac > 0.005 ? '1' : '0'); }
-            const ba = document.getElementById(p + 'HudBrakeArc');
-            if (ba) { ba.setAttribute('stroke-dashoffset', brkOff); ba.setAttribute('stroke-opacity', brkFrac > 0.005 ? '1' : '0'); }
-            const ca = document.getElementById(p + 'HudClimbArc');
-            if (ca) { ca.setAttribute('stroke-dashoffset', clbOff); ca.setAttribute('stroke-opacity', clbFrac > 0.005 ? '1' : '0'); }
-            const da = document.getElementById(p + 'HudDescArc');
-            if (da) { da.setAttribute('stroke-dashoffset', dscOff); da.setAttribute('stroke-opacity', dscFrac > 0.005 ? '1' : '0'); }
-            const zl = document.getElementById(p + 'HudZArcL');
-            const zr = document.getElementById(p + 'HudZArcR');
-            const zOp = zFrac > 0.01 ? '1' : '0';
-            if (zl) { zl.setAttribute('stroke-dashoffset', zOff); zl.setAttribute('stroke', zCol); zl.setAttribute('stroke-opacity', zOp); }
-            if (zr) { zr.setAttribute('stroke-dashoffset', zOff); zr.setAttribute('stroke', zCol); zr.setAttribute('stroke-opacity', zOp); }
-            const zt = document.getElementById(p + 'HudZTag');
-            if (zt) { zt.textContent = 'Z ' + zG.toFixed(2); zt.setAttribute('fill', zCol); }
+          for (let hi = 0; hi < hudPrefixes.length; hi++) {
+            const p = hudPrefixes[hi];
+            const cRing = hotEl(p + 'HudCompassRing');
+            if (!cRing) continue;
+            setAttrFast(cRing, 'transform', hudCompTf);
+            setAttrFast(hotEl(p + 'HudHorizonG'), 'transform', horTf);
+            setAttrFast(hotEl(p + 'HudRollPtr'), 'transform', rollPtrTf);
+            const dot = hotEl(p + 'GBallDot');
+            const glow = hotEl(p + 'GBallGlow');
+            const trail = hotEl(p + 'GTrail');
+            if (dot) { setAttrFast(dot, 'cx', hudGx); setAttrFast(dot, 'cy', hudGy); setAttrFast(dot, 'fill', gCol); }
+            if (glow) { setAttrFast(glow, 'cx', hudGx); setAttrFast(glow, 'cy', hudGy); setAttrFast(glow, 'fill', gCol); }
+            if (trail) { setAttrFast(trail, 'x2', hudGx); setAttrFast(trail, 'y2', hudGy); setAttrFast(trail, 'stroke', gCol); }
+            setAttrFast(hotEl(p + 'HudPeakRing'), 'r', peakR);
 
-            const ht = document.getElementById(p + 'HudHdgTxt');
-            if (ht) ht.textContent = hdgShort;
-            const tg = document.getElementById(p + 'HudTotalG');
-            if (tg) { tg.textContent = totalG.toFixed(2) + ' G'; tg.setAttribute('fill', gCol); }
-          });
+            const aa = hotEl(p + 'HudAccelArc');
+            if (aa) { setAttrFast(aa, 'stroke-dashoffset', accOff); setAttrFast(aa, 'stroke-opacity', accOp); }
+            const ba = hotEl(p + 'HudBrakeArc');
+            if (ba) { setAttrFast(ba, 'stroke-dashoffset', brkOff); setAttrFast(ba, 'stroke-opacity', brkOp); }
+            const ca = hotEl(p + 'HudClimbArc');
+            if (ca) { setAttrFast(ca, 'stroke-dashoffset', clbOff); setAttrFast(ca, 'stroke-opacity', clbOp); }
+            const da = hotEl(p + 'HudDescArc');
+            if (da) { setAttrFast(da, 'stroke-dashoffset', dscOff); setAttrFast(da, 'stroke-opacity', dscOp); }
+            const zl = hotEl(p + 'HudZArcL');
+            const zr = hotEl(p + 'HudZArcR');
+            if (zl) { setAttrFast(zl, 'stroke-dashoffset', zOff); setAttrFast(zl, 'stroke', zCol); setAttrFast(zl, 'stroke-opacity', zOp); }
+            if (zr) { setAttrFast(zr, 'stroke-dashoffset', zOff); setAttrFast(zr, 'stroke', zCol); setAttrFast(zr, 'stroke-opacity', zOp); }
+            const zt = hotEl(p + 'HudZTag');
+            if (zt) { setTextFast(zt, zTagTxt); setAttrFast(zt, 'fill', zCol); }
+
+            setTextFast(hotEl(p + 'HudHdgTxt'), hdgShort);
+            const tg = hotEl(p + 'HudTotalG');
+            if (tg) { setTextFast(tg, totalGTxt); setAttrFast(tg, 'fill', gCol); }
+          }
 
           // 3) Visual-Candy Reactive Min/Max Bars + Live Compact Numeric Readouts
-          const setMiniTxt = (id, txt, col) => { const el = document.getElementById(id); if (el) { el.textContent = txt; if (col) el.style.color = col; } };
+          const setMiniTxt = (id, txt, col) => { const el = hotEl(id); if (el) { setTextFast(el, txt); if (col) setStyleFast(el, 'color', col); } };
           const clbRndMini = Math.round(climb);
           const pMiniCol = Math.abs(pitch) > 10 ? '#fbbf24' : '#e2e8f0';
           const rMiniCol = Math.abs(roll) > 10 ? '#f472b6' : '#e2e8f0';
           const pedMiniCol = lonG > 0.05 ? '#6ee7b7' : (lonG < -0.05 ? '#fda4af' : '#cbd5e1');
           const clbMiniCol = clbRndMini > 3 ? '#6ee7b7' : (clbRndMini < -3 ? '#fdba74' : '#cbd5e1');
+          const zBarW = Math.min(100, (zG / 0.35) * 100).toFixed(1) + '%';
+          const pCarTf = `rotate(${(-pitch).toFixed(1)} 20 15)`;
+          const rCarTf = `rotate(${roll.toFixed(1)} 20 15)`;
+          const pitchMiniTxt = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}°`;
+          const rollMiniTxt = `${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
+          const pedMiniTxt = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}G`;
+          const clbMiniTxt = `${clbRndMini >= 0 ? '+' : ''}${clbRndMini}`;
+          const xMiniTxt = `${latG >= 0 ? '+' : ''}${latG.toFixed(2)}`;
+          const yMiniTxt = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
+          const zMiniTxt = zG.toFixed(2);
+
           ['veh', 'drv'].forEach(p => {
             setBiBar(p + 'BarPitchNeg', p + 'BarPitchPos', pitch, 30.0);
             setBiBar(p + 'BarRollNeg',  p + 'BarRollPos',  roll,  30.0);
@@ -25629,50 +25850,45 @@
             setBiBar(p + 'BarClimbNeg', p + 'BarClimbPos', climb, 90.0);
             setBiBar(p + 'BarXNeg',     p + 'BarXPos',     latG,  1.0);
             setBiBar(p + 'BarYNeg',     p + 'BarYPos',     lonG,  1.0);
-            const zf = document.getElementById(p + 'BarZFill');
-            if (zf) zf.style.width = Math.min(100, (zG / 0.35) * 100).toFixed(1) + '%';
-            setMiniTxt(p + 'ValPitchMini', `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}°`, pMiniCol);
-            setMiniTxt(p + 'ValRollMini',  `${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`, rMiniCol);
-            setMiniTxt(p + 'ValPedalMini', `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}G`, pedMiniCol);
-            setMiniTxt(p + 'ValClimbMini', `${clbRndMini >= 0 ? '+' : ''}${clbRndMini}`, clbMiniCol);
-            setMiniTxt(p + 'ValXMini', `${latG >= 0 ? '+' : ''}${latG.toFixed(2)}`);
-            setMiniTxt(p + 'ValYMini', `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`);
-            setMiniTxt(p + 'ValZMini', zG.toFixed(2));
+            setStyleFast(hotEl(p + 'BarZFill'), 'width', zBarW);
+            setMiniTxt(p + 'ValPitchMini', pitchMiniTxt, pMiniCol);
+            setMiniTxt(p + 'ValRollMini',  rollMiniTxt,  rMiniCol);
+            setMiniTxt(p + 'ValPedalMini', pedMiniTxt,   pedMiniCol);
+            setMiniTxt(p + 'ValClimbMini', clbMiniTxt,   clbMiniCol);
+            setMiniTxt(p + 'ValXMini', xMiniTxt);
+            setMiniTxt(p + 'ValYMini', yMiniTxt);
+            setMiniTxt(p + 'ValZMini', zMiniTxt);
 
-            const pc = document.getElementById(p + 'PitchCarG');
-            if (pc) pc.setAttribute('transform', `rotate(${(-pitch).toFixed(1)} 20 15)`);
-            const rc = document.getElementById(p + 'RollCarG');
-            if (rc) rc.setAttribute('transform', `rotate(${roll.toFixed(1)} 20 15)`);
+            setAttrFast(hotEl(p + 'PitchCarG'), 'transform', pCarTf);
+            setAttrFast(hotEl(p + 'RollCarG'), 'transform', rCarTf);
             setBiBar(p + 'SlopePitchNeg', p + 'SlopePitchPos', pitch, 30.0);
             setBiBar(p + 'SlopeRollNeg',  p + 'SlopeRollPos',  roll,  30.0);
             setBiBar(p + 'PedalBrakeBar', p + 'PedalAccelBar', lonG,  0.5);
             setBiBar(p + 'BaroClimbNeg',  p + 'BaroClimbPos',  climb, 90.0);
           });
 
-          // Vehicle Modal detailed readouts
+          // Vehicle Modal & G-Force Modal detailed readouts (skipped completely when closed)
+          if (!vehModalOpen && !gfModalOpen) return;
           const pedalTxt = lonG > 0.04 ? `Accel +${lonG.toFixed(2)}G` : (lonG < -0.04 ? `Brake ${lonG.toFixed(2)}G` : 'Coast 0.00G');
           const pedalCol = lonG > 0.04 ? '#6ee7b7' : (lonG < -0.04 ? '#fda4af' : '#7dd3fc');
           const climbRound = Math.round(climb);
           const climbTxt = climbRound > 2 ? `▲ +${climbRound} m/m` : (climbRound < -2 ? `▼ ${climbRound} m/m` : 'Level 0 m/m');
           const climbCol = climbRound > 2 ? '#6ee7b7' : (climbRound < -2 ? '#fdba74' : '#7dd3fc');
           const baroSideTxt = (s.hasBaro && s.baroHpa > 300) ? `${s.baroHpa.toFixed(0)} hPa · ${fmtAlt(RT.altM)}` : fmtAlt(RT.altM);
-          const vmSa = document.getElementById('vmSideAtt');
-          if (vmSa) vmSa.textContent = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° · ${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`;
-          const vmSp = document.getElementById('vmSidePedal');
-          if (vmSp) { vmSp.textContent = pedalTxt; vmSp.style.color = pedalCol; }
-          const vmSb = document.getElementById('vmSideBaro');
-          if (vmSb) vmSb.textContent = baroSideTxt;
-          const vmSc = document.getElementById('vmSideClimb');
-          if (vmSc) { vmSc.textContent = climbTxt; vmSc.style.color = climbCol; }
-          const vmSx = document.getElementById('vmSideX');
-          if (vmSx) vmSx.textContent = `${latG >= 0 ? '+' : ''}${latG.toFixed(2)} G`;
-          const vmSy = document.getElementById('vmSideY');
-          if (vmSy) vmSy.textContent = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G`;
-          const vmSz = document.getElementById('vmSideZ');
-          if (vmSz) vmSz.textContent = `${zG.toFixed(2)} G`;
+          if (vehModalOpen) {
+            setTextFast(hotEl('vmSideAtt'), `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° · ${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`);
+            const vmSp = hotEl('vmSidePedal');
+            if (vmSp) { setTextFast(vmSp, pedalTxt); setStyleFast(vmSp, 'color', pedalCol); }
+            setTextFast(hotEl('vmSideBaro'), baroSideTxt);
+            const vmSc = hotEl('vmSideClimb');
+            if (vmSc) { setTextFast(vmSc, climbTxt); setStyleFast(vmSc, 'color', climbCol); }
+            setTextFast(hotEl('vmSideX'), `${latG >= 0 ? '+' : ''}${latG.toFixed(2)} G`);
+            setTextFast(hotEl('vmSideY'), `${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)} G`);
+            setTextFast(hotEl('vmSideZ'), `${zG.toFixed(2)} G`);
+          }
 
           // 4) Dedicated G-Force Mini-Card Details Page ('gf' 60 fps live bars & exact telemetry)
-          if (document.getElementById('gforceModal')?.classList.contains('open')) {
+          if (gfModalOpen) {
             setBiBar('gfBarPitchNeg', 'gfBarPitchPos', pitch, 30.0);
             setBiBar('gfBarRollNeg',  'gfBarRollPos',  roll,  30.0);
             setBiBar('gfBarPedalNeg', 'gfBarPedalPos', lonG,  0.5);
@@ -25950,7 +26166,7 @@
 
         let prevSpd = RT.speedKmh || 0;
         let prevHdg = RT.heading || 0;
-        setInterval(function () {
+        window.tickVehicleCare1Hz = function () {
           if (document.hidden || RT.cockpitHiddenNative) return;
           const nativeFastFresh = RT.nativeEngineActive && !RT.demoDrive && (Date.now() - Number(RT.sensors.lastFastMs || 0)) < 2500;
           const curSpd = Number(RT.speedKmh || 0);
@@ -26031,7 +26247,7 @@
             pill.style.borderColor = st.bd;
             pill.style.color = st.col;
           }
-        }, 1000);
+        };
 
         document.addEventListener('change', function (e) {
           const t = e.target;
