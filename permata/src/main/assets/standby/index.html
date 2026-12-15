@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.29","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.29: Full Native AA Burden Pill Studio in both Cockpit Edit HUD and Settings \u2192 Sensors & Drive (GPU drag-to-move with 2-state pass-through lock, 6 snap presets + fine X/Y, 1-Row/2-Row/Stack locked columns, per-field toggles, Typography Studio controls, Card/Gradient appearance & Cockpit Theme sync)."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.30","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.30: Fixes JS Temporal Dead Zone crash that prevented Move Pill & Customize Pill clicks from registering, auto-closes Settings when unlocking drag-to-move on Car screen, and opens the Position Snap/Slider editor directly when tapping Move Pill on Phone."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -22892,7 +22892,7 @@
           if (hudMiniBtn) {
             hudMiniBtn.textContent = RT.miniEditMode ? '⊞ Back to Grid' : '🧩 Mini-Cards';
           }
-          if (typeof syncBurdenHudQuickButtons === 'function') syncBurdenHudQuickButtons();
+          if (typeof window.syncBurdenHudQuickButtons === 'function') window.syncBurdenHudQuickButtons();
           if (!RT.editMode) return;
 
           let ghost = document.getElementById('matrixSnapGhost');
@@ -27994,20 +27994,11 @@
           if (driveCard) applyControlledMax2xGraphicsStretch(driveCard);
         }, 120);
 
-        applyGranularTypography();
-
-        applyFontScales();
-        applySpacingVars();
-        renderMatrix();
-        updateFastCockpitIndicators();
-        applyPhysicsToCockpitDials();
-        wakeMotionPhysics();
-        resetCardHeadAutoHideTimer();
         // =========================================================================
         // v3.9.29: Native AA Burden Pill Studio (Edit HUD Dock + Settings Panel)
         // Zero driving overhead: executes ONLY when user opens Studio or edits a control.
         // =========================================================================
-        const BP_DEFAULTS = {
+        var BP_DEFAULTS = {
           enabled: false,
           moveMode: false,
           layoutMode: 'row1',
@@ -28042,7 +28033,7 @@
           marginY: 8
         };
 
-        const BP_STATE = {
+        var BP_STATE = {
           dockOpen: false,
           dockTop: false,
           tab: 'layout',
@@ -28412,6 +28403,7 @@
             dockFlip.textContent = BP_STATE.dockTop ? '⬇ Bottom' : '⬆ Top';
           }
         }
+        window.syncBurdenHudQuickButtons = syncBurdenHudQuickButtons;
 
         function refreshBurdenPillUi() {
           syncBurdenHudQuickButtons();
@@ -28524,6 +28516,19 @@
               return;
             }
             if (act === 'toggleMove') {
+              const onCar = !!(br && typeof br.isCarMode === 'function' && br.isCarMode());
+              if (!onCar) {
+                BP_STATE.tab = 'pos';
+                const inSettings = !!document.getElementById('settingsModal')?.classList.contains('open');
+                if (inSettings) {
+                  window.__bpSettingsExpanded = true;
+                  refreshAllSettingsAndModals();
+                } else {
+                  openBurdenPillDock();
+                }
+                showToast('✥ Live drag activates on Car screen — use Snap Grid or X/Y sliders here to pre-position!');
+                return;
+              }
               const cur = readBurdenHudConfig();
               const nextMove = !cur.moveMode;
               if (br && typeof br.setBurdenHudMoveMode === 'function') {
@@ -28531,6 +28536,9 @@
               }
               BP_STATE.cfg.moveMode = nextMove;
               if (nextMove) BP_STATE.cfg.enabled = true;
+              if (nextMove && document.getElementById('settingsModal')?.classList.contains('open')) {
+                closeModal('settingsModal');
+              }
               refreshBurdenPillUi();
               if (RT.settingsTab === 'sensors') refreshAllSettingsAndModals();
               showToast(nextMove
@@ -28682,6 +28690,15 @@
           }
         }, true);
 
+        applyGranularTypography();
+
+        applyFontScales();
+        applySpacingVars();
+        renderMatrix();
+        updateFastCockpitIndicators();
+        applyPhysicsToCockpitDials();
+        wakeMotionPhysics();
+        resetCardHeadAutoHideTimer();
         // Cold-boot handshake: notify native StandbyBridge immediately so frame-1 GPS & 15 Hz sensors stream right away
         if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.onCockpitReady === 'function') {
           try { window.PermataStandbyBridge.onCockpitReady(); } catch (e) {}
