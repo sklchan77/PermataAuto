@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.27","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.27: Zero-compromise Cockpit efficiency & responsiveness hardening \u2014 Option A Smart Hybrid backdrop blur (frosted blur when static, blur-free crisp translucent glass while ambient particles animate), 18fps decoupled ambient backdrop canvas while keeping 60fps VSync dials, GPU scaleX clock/G-force/pedal bars, cached DOM & Intl.DateTimeFormat, minute/day-gated clock metadata, lazy timezone & world atlas indexing, LRU globe cache, parked globe throttle, in-place Malay countdown updates, and 0 idle background JS timers."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.28","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.28: Adds 1-tap toggle for the Option 3 Native Android Auto Burden & Touch-Lag HUD Pill (Hz, touch latency ms & thermal °C across all Permata tabs + auto-spike logging) in Settings \u2192 Sensors & Drive, building on all v3.9.27 efficiency optimizations."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -24551,6 +24551,15 @@
                   <button type="button" class="btn-ghost" data-ihu-act="resetPerf" style="height:34px;">↺ Reset Counters</button>
                 </div>
                 <div class="set-row">
+                  <div><div class="set-row-lbl">AA Burden &amp; Touch-Lag HUD (Native Pill)</div><div class="set-row-desc">Shows live Hz, touch delay (ms) &amp; thermal °C across all Car tabs; auto-logs ≥100ms spikes to Permata.log</div></div>
+                  ${(() => {
+                    const hasHudBridge = !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isBurdenHudEnabled === 'function');
+                    let hudOn = false;
+                    if (hasHudBridge) { try { hudOn = !!window.PermataStandbyBridge.isBurdenHudEnabled(); } catch (e) {} }
+                    return `<button type="button" class="${hudOn?'btn-primary':'btn-ghost'}" data-ihu-act="toggleBurdenHud" style="height:34px;" ${hasHudBridge ? '' : 'disabled title="Requires updated Permata Auto APK"'}>📊 Burden HUD: ${hudOn?'ON':'OFF'}</button>`;
+                  })()}
+                </div>
+                <div class="set-row">
                   <div><div class="set-row-lbl">Demo Drive Simulation</div><div class="set-row-desc">Preview live mechanical compass inertia, horizon pitch/roll, G-force &amp; speed</div></div>
                   <button type="button" class="${RT.demoDrive?'btn-primary':'btn-ghost'}" id="setDemoDriveToggle" style="height:34px;">🚗 Demo Drive: ${RT.demoDrive?'ON':'OFF'}</button>
                 </div>
@@ -25059,6 +25068,21 @@
               PHYS.jsBiasLat = 0; PHYS.jsBiasLon = 0; PHYS.jsZeroPitch = 0; PHYS.jsZeroRoll = 0;
               if (typeof updateFastCockpitIndicators === 'function') updateFastCockpitIndicators();
               showToast('🎯 Zero-leveled Pitch/Roll & Re-Aligning mount on next straight drive');
+              return;
+            }
+            if (ihuAct === 'toggleBurdenHud') {
+              if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.setBurdenHudEnabled === 'function') {
+                try {
+                  const cur = !!(typeof window.PermataStandbyBridge.isBurdenHudEnabled === 'function' && window.PermataStandbyBridge.isBurdenHudEnabled());
+                  const next = !cur;
+                  window.PermataStandbyBridge.setBurdenHudEnabled(next);
+                  const onCar = !!(typeof window.PermataStandbyBridge.isCarMode === 'function' && window.PermataStandbyBridge.isCarMode());
+                  showToast(next
+                    ? (onCar ? '📊 Native AA Burden & Touch-Lag HUD ON' : '📊 AA Burden HUD ON (activates on Car screen)')
+                    : '📊 Native AA Burden HUD OFF');
+                } catch (ex) {}
+              }
+              refreshAllSettingsAndModals();
               return;
             }
             if (ihuAct === 'resetPerf') {
