@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.11 | 2026-12-15 | Always keep WebToolBarMediator attached so Quick Launch Douyin never crashes on missing ToolBar mediator; enforce ToolBarView GONE while CockpitFullScreen is active
+// [PERMATA_VER] WBF-v5.12 | 2026-12-15 | Always enforce true full-screen (hide URL/Nav/Status/Control/Floating bars) whenever Cockpit Homepage is active on Car IHU and Phone
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.11";
+	public static final String MODULE_VER = "WBF-v5.12";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -117,6 +117,13 @@ public class WebBrowserFragment extends MainActivityFragment
 	private final View.OnLayoutChangeListener toolBarLayoutListener =
 			(v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
 				if (this instanceof YoutubeFragment) return;
+				if (showingCockpit && !isHidden() && isAdded() && v instanceof ToolBarView tb) {
+					MainActivityDelegate del = MainActivityDelegate.getActivityDelegate(v.getContext()).peek();
+					if (del != null && del.isCockpitFullScreen() && tb.getVisibility() != View.GONE) {
+						tb.setVisibility(View.GONE);
+					}
+					return;
+				}
 				if (!showingCockpit && !isHidden() && isAdded() && v instanceof ToolBarView tb) {
 					if (tb.findViewById(URL_BAR_HOME_BTN_ID) == null && tb.getChildCount() > 0) {
 						tb.post(() -> {
@@ -360,6 +367,31 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 	}
 
+	private void forceCockpitFullScreen(boolean enable) {
+		StandbyBridge sb = this.cockpitBridge;
+		if (sb != null) {
+			if (enable) {
+				sb.setCockpitFullScreen(true);
+			}
+			sb.syncCockpitFullScreenToActivity(enable);
+		}
+		Context ctx = getContext();
+		if (ctx != null) {
+			MainActivityDelegate del = MainActivityDelegate.getActivityDelegate(ctx).peek();
+			if (del != null) {
+				del.setCockpitFullScreen(enable);
+				if (enable) del.enforceCockpitFullScreenBars();
+			} else {
+				MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> {
+					if (!enable || (showingCockpit && !isHidden() && a.getActiveFragment() == this)) {
+						a.setCockpitFullScreen(enable);
+						if (enable) a.enforceCockpitFullScreenBars();
+					}
+				});
+			}
+		}
+	}
+
 	private void showCockpitLayer() {
 		if (this instanceof YoutubeFragment) return;
 		PermataWebView cWv = this.cockpitWebView;
@@ -405,11 +437,9 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 			boolean cockpitLiveNow = !isHidden() && isResumed();
 			sb.onCockpitVisibilityChanged(cockpitLiveNow);
-			// Avoid posting a false CockpitFullScreen=false during onViewCreated() before onResume() runs
-			// (prevents cold-boot true -> false -> true bar flicker on Car auto-start).
-			if (cockpitLiveNow) {
-				sb.syncCockpitFullScreenToActivity(true);
-			}
+		}
+		if (!isHidden()) {
+			forceCockpitFullScreen(true);
 		}
 
 		updateUrlBarHomeButton(false);
@@ -430,9 +460,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		CarSmartRenderEngine.get().setCockpitVisible(false);
 		CarSmartRenderEngine.get().notifyUserInteraction("web_layer");
 
-		if (cockpitBridge != null) {
-			cockpitBridge.syncCockpitFullScreenToActivity(false);
-		}
+		forceCockpitFullScreen(false);
 		if (cWv != null) {
 			exitWebFullScreenOnly(cWv, false);
 			cWv.setWebRendererPriority(false);
@@ -946,8 +974,8 @@ public class WebBrowserFragment extends MainActivityFragment
 							.onSuccess(a -> StandbyBridge.applyCurrentPermataTheme(cockpitWebView, a));
 				}
 				cockpitBridge.onCockpitVisibilityChanged(true);
-				cockpitBridge.syncCockpitFullScreenToActivity(true);
 			}
+			forceCockpitFullScreen(true);
 			updateUrlBarHomeButton(false);
 			return;
 		}
@@ -1009,9 +1037,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			CarSmartRenderEngine.get().setCockpitVisible(false);
 			CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
 			updateUrlBarHomeButton(false);
-			if (cockpitBridge != null) {
-				cockpitBridge.syncCockpitFullScreenToActivity(false);
-			}
+			forceCockpitFullScreen(false);
 			if (cWv != null) {
 				cWv.setWebRendererPriority(false);
 				if (cWv.getVisibility() != View.GONE) {
@@ -1107,10 +1133,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		} else if (!(this instanceof YoutubeFragment)
 				&& (e == FRAGMENT_CONTENT_CHANGED || e == FRAGMENT_CHANGED)) {
 			if (showingCockpit && a.isCockpitFullScreen()) {
-				ToolBarView tb = a.getToolBar();
-				if (tb != null && tb.getVisibility() != View.GONE) {
-					tb.setVisibility(View.GONE);
-				}
+				a.enforceCockpitFullScreenBars();
 			}
 			boolean showHome = (a.getActiveFragment() == this) && !showingCockpit && !isHidden() && isAdded();
 			updateUrlBarHomeButton(showHome);
