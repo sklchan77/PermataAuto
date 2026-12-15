@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.2 | 2026-12-15 | Add Option 3 zero-overhead native AA Burden & Touch-Lag HUD pill across all tabs + rate-limited [CAR][BURDEN] spike logging to Permata.log
+// [PERMATA_VER] CSRE-v3.3 | 2026-12-15 | Expand Native Burden HUD pill to 6 live fields (fps•ms•appcpu•heap•batt temp•live current) with consistent 9.5dp typography, 3s HUD-only refresh, OEM current-sign normalization & rate-limited thermalHeadroom
 
 import android.content.Context;
 import android.content.Intent;
@@ -57,7 +57,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.2";
+	public static final String MODULE_VER = "CSRE-v3.3";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -113,6 +113,8 @@ public final class CarSmartRenderEngine {
 	private static final long TOUCH_LAG_SPIKE_LOG_MS = 100L;
 	private static final long BURDEN_SPIKE_LOG_COOLDOWN_MS = 5_000L;
 	private static final long BURDEN_HUD_MIN_REDRAW_MS = 500L;
+	private static final long HUD_POLL_INTERVAL_MS = 3_000L;
+	private static final long THERMAL_HEADROOM_INTERVAL_MS = 15_000L;
 	private static final long TOUCH_PEAK_HOLD_MS = 3_000L;
 
 	private volatile boolean burdenHudPrefLoaded;
@@ -129,10 +131,13 @@ public final class CarSmartRenderEngine {
 	private long recentPeakTouchLagAtMs;
 	private long lastBurdenSpikeLogMs;
 	private float thermalHeadroom = Float.NaN;
+	private long lastHeadroomCheckMs;
 	private float lastBatteryTempC = Float.NaN;
+	private int lastBatteryCurrentMa = Integer.MIN_VALUE;
 	private long lastProcCpuMs = -1L;
 	private long lastProcWallMs = -1L;
 	private int lastAppCpuCorePct = -1;
+	private int lastAppHeapMb = -1;
 
 	// Thermal & Jank Shield state
 	private int thermalLevel; // 0=normal, 1=elevated(moderate), 2=critical(severe+)
@@ -183,7 +188,8 @@ public final class CarSmartRenderEngine {
 			if (burdenHudEnabled) {
 				updateBurdenHudView(SystemClock.uptimeMillis());
 			}
-			mainHandler.postDelayed(this, THERMAL_POLL_INTERVAL_MS);
+			long nextMs = burdenHudEnabled ? HUD_POLL_INTERVAL_MS : THERMAL_POLL_INTERVAL_MS;
+			mainHandler.postDelayed(this, nextMs);
 		}
 	};
 
@@ -610,7 +616,8 @@ public final class CarSmartRenderEngine {
 		mainHandler.removeCallbacks(watchdogPollRunnable);
 		mainHandler.postDelayed(watchdogPollRunnable, WATCHDOG_TOUCH_MS);
 		mainHandler.removeCallbacks(thermalPollRunnable);
-		mainHandler.postDelayed(thermalPollRunnable, THERMAL_POLL_INTERVAL_MS);
+		mainHandler.postDelayed(thermalPollRunnable,
+				burdenHudEnabled ? HUD_POLL_INTERVAL_MS : THERMAL_POLL_INTERVAL_MS);
 
 		if (viewRootLayoutStalled) {
 			View decor = getDecorView();
@@ -683,8 +690,14 @@ public final class CarSmartRenderEngine {
 				sampleThermalStatus();
 				syncBurdenHudAttachment();
 				updateBurdenHudView(SystemClock.uptimeMillis());
+				mainHandler.removeCallbacks(thermalPollRunnable);
+				mainHandler.postDelayed(thermalPollRunnable, HUD_POLL_INTERVAL_MS);
 			} else {
 				detachBurdenHudView();
+				if (attached && resumed) {
+					mainHandler.removeCallbacks(thermalPollRunnable);
+					mainHandler.postDelayed(thermalPollRunnable, THERMAL_POLL_INTERVAL_MS);
+				}
 			}
 		};
 		if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -735,11 +748,16 @@ public final class CarSmartRenderEngine {
 		String batStr = Float.isNaN(lastBatteryTempC)
 				? "n/a" : String.format(java.util.Locale.US, "%.1fC", lastBatteryTempC);
 		String cpuStr = (lastAppCpuCorePct >= 0) ? (lastAppCpuCorePct + "%") : "n/a";
+		String heapStr = (lastAppHeapMb >= 0) ? (lastAppHeapMb + "M") : "n/a";
+		String currStr = (lastBatteryCurrentMa == Integer.MIN_VALUE)
+				? "n/a" : ((lastBatteryCurrentMa > 0 ? "+" : "") + lastBatteryCurrentMa + "mA");
 		Log.w("[CAR][BURDEN][" + MODULE_VER + "] Spike | touchLag=" + touchLagMs
 				+ "ms, frame=" + String.format(java.util.Locale.US, "%.1f", ewmaFrameMs)
 				+ "ms(" + Math.round(displayRefreshHz) + "Hz), thermal=" + thermalLevel
 				+ "(hr=" + hrStr + "), bat=" + batStr
+				+ ", curr=" + currStr
 				+ ", appCpu=" + cpuStr
+				+ ", heap=" + heapStr
 				+ ", profile=" + profile
 				+ ", jankShield=" + isJankShieldActive()
 				+ ", src=" + source);
@@ -781,9 +799,9 @@ public final class CarSmartRenderEngine {
 
 		Context ctx = host.getContext();
 		float density = ctx.getResources().getDisplayMetrics().density;
-		int wPx = Math.round(188f * density);
+		int wPx = Math.round(236f * density);
 		int hPx = Math.round(24f * density);
-		int padHPx = Math.round(8f * density);
+		int padHPx = Math.round(6f * density);
 		int marginTop = Math.round(8f * density);
 		int marginEnd = Math.round(10f * density);
 
@@ -797,7 +815,7 @@ public final class CarSmartRenderEngine {
 		TextView tv = new TextView(ctx);
 		tv.setBackground(bg);
 		tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-		tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+		tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 9.5f);
 		tv.setTextColor(0xFFF1F5F9);
 		tv.setGravity(Gravity.CENTER);
 		tv.setSingleLine(true);
@@ -848,6 +866,13 @@ public final class CarSmartRenderEngine {
 		lastBurdenHudDrawMs = nowMs;
 		long touchLag = getEffectiveTouchLagMs(nowMs);
 		int hz = (int) Math.round(displayRefreshHz);
+		int fps = (ewmaFrameMs > 4.0)
+				? Math.max(1, Math.min(hz, (int) Math.round(1000.0 / ewmaFrameMs)))
+				: hz;
+		if (lastAppHeapMb < 0) {
+			Runtime rt = Runtime.getRuntime();
+			lastAppHeapMb = (int) Math.max(0L, (rt.totalMemory() - rt.freeMemory()) >> 20);
+		}
 		boolean jank = isJankShieldActive();
 		boolean hot = thermalLevel >= 1 || (!Float.isNaN(thermalHeadroom) && thermalHeadroom >= 0.95f)
 				|| (!Float.isNaN(lastBatteryTempC) && lastBatteryTempC >= 42.0f);
@@ -863,17 +888,35 @@ public final class CarSmartRenderEngine {
 			severity = 0; // Green
 		}
 
+		String fpsPart = fps + "fps";
+		String msPart = touchLag + "ms";
+		String cpuPart = (lastAppCpuCorePct >= 0) ? (lastAppCpuCorePct + "%") : "--%";
+		String heapPart = (lastAppHeapMb >= 0) ? (lastAppHeapMb + "M") : "--M";
 		String tempPart = Float.isNaN(lastBatteryTempC)
-				? "--°C" : (Math.round(lastBatteryTempC) + "°C");
-		String text = "● " + hz + "Hz · " + touchLag + "ms · " + tempPart + (hot ? " HOT" : "");
+				? "--°C" : (Math.round(lastBatteryTempC) + "°C" + (hot ? "!" : ""));
+		String currPart = (lastBatteryCurrentMa == Integer.MIN_VALUE)
+				? "--mA" : ((lastBatteryCurrentMa > 0 ? "+" : "") + lastBatteryCurrentMa + "mA");
+
+		String prefixBeforeTemp = "● " + fpsPart + "•" + msPart + "•" + cpuPart + "•" + heapPart + "•";
+		int tempStart = prefixBeforeTemp.length();
+		int tempEnd = tempStart + tempPart.length();
+		int currStart = tempEnd + 1;
+		String text = prefixBeforeTemp + tempPart + "•" + currPart;
 		int dotCol = (severity == 2) ? 0xFFF43F5E : (severity == 1 ? 0xFFF59E0B : 0xFF10B981);
 
 		if (!text.equals(lastBurdenHudText) || severity != lastBurdenHudSeverity) {
 			lastBurdenHudText = text;
 			SpannableString span = new SpannableString(text);
 			span.setSpan(new ForegroundColorSpan(dotCol), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-			if (hot && text.endsWith(" HOT")) {
-				span.setSpan(new ForegroundColorSpan(0xFFF43F5E), text.length() - 3, text.length(),
+			if (hot) {
+				span.setSpan(new ForegroundColorSpan(0xFFF43F5E), tempStart, tempEnd,
+						Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+			} else if (warm) {
+				span.setSpan(new ForegroundColorSpan(0xFFF59E0B), tempStart, tempEnd,
+						Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+			}
+			if (lastBatteryCurrentMa != Integer.MIN_VALUE && lastBatteryCurrentMa > 0) {
+				span.setSpan(new ForegroundColorSpan(0xFF34D399), currStart, text.length(),
 						Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 			}
 			hud.setText(span);
@@ -1003,12 +1046,13 @@ public final class CarSmartRenderEngine {
 
 	private void sampleThermalStatus() {
 		long now = SystemClock.uptimeMillis();
-		if ((now - lastThermalCheckMs) < 5_000L) return;
+		long minGapMs = burdenHudEnabled ? 1_500L : 5_000L;
+		if ((now - lastThermalCheckMs) < minGapMs) return;
 		lastThermalCheckMs = now;
 		Context ctx = (appCtxRef != null) ? appCtxRef.get() : null;
 		if (ctx == null) return;
 
-		// 1) App process CPU% (100% = 1 full CPU core, matches adb shell top)
+		// 1) App process CPU% (100% = 1 full CPU core) & JVM Heap (MB)
 		try {
 			long cpuMs = Process.getElapsedCpuTime();
 			if (lastProcCpuMs >= 0L && lastProcWallMs > 0L) {
@@ -1020,25 +1064,46 @@ public final class CarSmartRenderEngine {
 			}
 			lastProcCpuMs = cpuMs;
 			lastProcWallMs = now;
+			Runtime rt = Runtime.getRuntime();
+			lastAppHeapMb = (int) Math.max(0L, (rt.totalMemory() - rt.freeMemory()) >> 20);
 		} catch (Throwable ignored) {}
 
-		// 2) Battery temperature via sticky intent (zero BroadcastReceiver registration)
+		// 2) Battery temperature (sticky intent) & live current draw/charge (mA, OEM-normalized)
+		int battStatus = BatteryManager.BATTERY_STATUS_UNKNOWN;
 		try {
 			Intent bi = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
 			if (bi != null) {
+				battStatus = bi.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
 				int tempTenths = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
 				if (tempTenths != Integer.MIN_VALUE && tempTenths > -500 && tempTenths < 1200) {
 					lastBatteryTempC = tempTenths / 10.0f;
 				}
 			}
 		} catch (Throwable ignored) {}
+		try {
+			BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
+			if (bm != null) {
+				int rawCurr = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+				if (rawCurr != Integer.MIN_VALUE && rawCurr != Integer.MAX_VALUE && rawCurr != 0) {
+					int ma = (Math.abs(rawCurr) > 10_000) ? Math.round(rawCurr / 1000f) : rawCurr;
+					if (battStatus == BatteryManager.BATTERY_STATUS_DISCHARGING && ma > 0) {
+						ma = -ma;
+					} else if (battStatus == BatteryManager.BATTERY_STATUS_CHARGING && ma < 0) {
+						ma = -ma;
+					}
+					lastBatteryCurrentMa = ma;
+				}
+			}
+		} catch (Throwable ignored) {}
 
-		// 3) OS Thermal Status (API 29+) & Thermal Headroom forecast (API 30+)
+		// 3) OS Thermal Status (API 29+) & rate-limited Thermal Headroom forecast (API 30+)
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
 		try {
 			PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
 			if (pm == null) return;
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+					&& (lastHeadroomCheckMs == 0L || (now - lastHeadroomCheckMs) >= THERMAL_HEADROOM_INTERVAL_MS)) {
+				lastHeadroomCheckMs = now;
 				try {
 					float hr = pm.getThermalHeadroom(10);
 					if (!Float.isNaN(hr) && hr >= 0f) {
