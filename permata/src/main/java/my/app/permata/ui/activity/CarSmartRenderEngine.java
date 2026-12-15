@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.5.1 | 2026-12-16 | Pure-ASCII \uXXXX Unicode escapes for dot/bullet/degree literals so javac compiles cleanly under any CI charset without unclosed char literals or mojibake
+// [PERMATA_VER] CSRE-v3.5.2 | 2026-12-16 | Pure-ASCII Unicode escapes for dot/bullet/degree literals (no raw backslash-u in comments) so javac compiles cleanly under any CI charset
 
 import android.content.Context;
 import android.content.Intent;
@@ -64,7 +64,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.5.1";
+	public static final String MODULE_VER = "CSRE-v3.5.2";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
