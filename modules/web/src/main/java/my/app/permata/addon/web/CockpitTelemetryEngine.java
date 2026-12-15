@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] CTE-v4.2 | 2026-12-13 | Per-listener multi-client visibility registry prevents Phone/Car bridge hijack + guaranteed Cockpit gauge resume push
+// [PERMATA_VER] CTE-v4.3 | 2026-12-15 | Pause Phone non-driving background GNSS, zero-alloc sensor basis & fast-arg StringBuilder, cached completed-trip flag, deduplicated GPS fast push & 5s parked heartbeat
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -56,7 +56,7 @@ import my.app.utils.log.Log;
  */
 @Keep
 public final class CockpitTelemetryEngine {
-	public static final String MODULE_VER = "CTE-v4.2";
+	public static final String MODULE_VER = "CTE-v4.3";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
 	private static final String KEY_STATE_JSON = "state_json";
 	private static final String KEY_NATIVE_ACTIVE_TRIP = "native_active_trip_json";
@@ -115,7 +115,11 @@ public final class CockpitTelemetryEngine {
 
 	private final Object lock = new Object();
 	private final Set<Integer> activeActivityTokens = new HashSet<>();
+	private final Set<Integer> carActivityTokens = new HashSet<>();
 	private volatile boolean carMode;
+	private boolean cachedHasCompletedTrips;
+	private final double[] scratchBasis = new double[6];
+	private final StringBuilder fastArgsSb = new StringBuilder(160);
 	private volatile boolean locationUpdatesActive;
 	private boolean bootRecovered;
 
@@ -430,7 +434,7 @@ public final class CockpitTelemetryEngine {
 				}
 
 				long elapsed = nowMs - lastFastPushMs;
-				long heartbeatMs = parkedQuiet ? 1000L : 500L;
+				long heartbeatMs = parkedQuiet ? 5000L : 500L;
 				boolean sigDelta = Math.abs(liveSpeedKmh - lastPushedSpeed) >= 0.20
 						|| Math.abs(wrap180(liveHeading - lastPushedHeading)) >= 0.30
 						|| Math.abs(curPitchDeg - lastPushedPitch) >= 0.10
@@ -484,6 +488,8 @@ public final class CockpitTelemetryEngine {
 		this.sensorHandler = new Handler(this.sensorThread.getLooper());
 		this.imuEnabled = prefs.getBoolean(KEY_IMU_ENABLED, true);
 		this.mountYawLocked = prefs.getBoolean(KEY_IMU_YAW_LOCKED, false);
+		String initCompleted = prefs.getString(KEY_NATIVE_COMPLETED_TRIPS, "");
+		this.cachedHasCompletedTrips = (initCompleted != null && initCompleted.length() > 2);
 		if (this.mountYawLocked) {
 			this.mountYawRad = Double.longBitsToDouble(prefs.getLong(KEY_IMU_YAW_RAD, 0L));
 		}
@@ -568,14 +574,27 @@ public final class CockpitTelemetryEngine {
 		getInstance(ctx).onActivityDestroyedInternal(activityToken);
 	}
 
+	private boolean shouldRunLocationLocked() {
+		return carMode || cockpitVisible
+				|| "driving".equals(tripState) || "arming".equals(tripState)
+				|| liveSpeedKmh >= 3.0;
+	}
+
 	private void onActivityActiveInternal(int activityToken, boolean isCarMode) {
 		sensorHandler.post(() -> {
+			boolean needGps;
 			synchronized (lock) {
 				activeActivityTokens.add(activityToken);
-				if (isCarMode) this.carMode = true;
+				if (isCarMode) carActivityTokens.add(activityToken);
+				this.carMode = !carActivityTokens.isEmpty();
+				needGps = shouldRunLocationLocked();
 			}
 			recoverPersistedTripOnStart(isCarMode);
-			startLocationUpdatesInternal();
+			if (needGps) {
+				startLocationUpdatesInternal();
+			} else {
+				pauseLocationForPhoneIdleInternal();
+			}
 		});
 	}
 
@@ -583,12 +602,20 @@ public final class CockpitTelemetryEngine {
 		flushActiveTripNow();
 		sensorHandler.post(() -> {
 			boolean shouldStop;
+			boolean pausePhoneIdle = false;
 			synchronized (lock) {
 				activeActivityTokens.remove(activityToken);
+				carActivityTokens.remove(activityToken);
+				this.carMode = !carActivityTokens.isEmpty();
 				shouldStop = activeActivityTokens.isEmpty();
+				if (!shouldStop) {
+					pausePhoneIdle = !shouldRunLocationLocked();
+				}
 			}
 			if (shouldStop) {
 				stopLocationUpdatesInternal();
+			} else if (pausePhoneIdle) {
+				pauseLocationForPhoneIdleInternal();
 			}
 		});
 	}
@@ -638,7 +665,13 @@ public final class CockpitTelemetryEngine {
 		}
 		sensorHandler.post(() -> {
 			recoverPersistedTripOnStart(isCarMode);
-			startLocationUpdatesInternal();
+			boolean needGps;
+			synchronized (lock) {
+				needGps = shouldRunLocationLocked();
+			}
+			if (needGps) {
+				startLocationUpdatesInternal();
+			}
 		});
 	}
 
@@ -717,7 +750,15 @@ public final class CockpitTelemetryEngine {
 			} else if (!cockpitVisible) {
 				sensorHandler.removeCallbacks(fastPushLoop);
 				syncSensorRegistrationInternal();
-				updateAdaptiveLocationRateInternal();
+				boolean needGps;
+				synchronized (lock) {
+					needGps = shouldRunLocationLocked();
+				}
+				if (!needGps) {
+					pauseLocationForPhoneIdleInternal();
+				} else {
+					updateAdaptiveLocationRateInternal();
+				}
 			}
 		});
 	}
@@ -855,6 +896,21 @@ public final class CockpitTelemetryEngine {
 			syncSensorRegistrationInternal();
 			Log.i("[" + MODULE_VER + "] CockpitTelemetryEngine: native 2 Hz GPS/Fused + IMU sensor engine started (background HandlerThread)");
 		}
+	}
+
+	private void pauseLocationForPhoneIdleInternal() {
+		if (!locationUpdatesActive) return;
+		locationUpdatesActive = false;
+		sensorHandler.removeCallbacks(dwellWatchdog);
+		try {
+			LocationManager lm = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
+			if (lm != null) {
+				lm.removeUpdates(locationListener);
+			}
+		} catch (Exception ex) {
+			Log.d(ex, "CockpitTelemetryEngine: failed pausing phone-idle location updates");
+		}
+		Log.i("[" + MODULE_VER + "] CockpitTelemetryEngine: [PWR] GNSS paused (phone non-driving background)");
 	}
 
 	private void stopLocationUpdatesInternal() {
@@ -1180,12 +1236,12 @@ public final class CockpitTelemetryEngine {
 				}
 
 				if (hasUpPhone && !phoneDisturbed) {
-					double[] refUp = hasZeroUp ? new double[]{zeroUpPhone[0], zeroUpPhone[1], zeroUpPhone[2]}
-							: new double[]{upPhone[0], upPhone[1], upPhone[2]};
+					float[] refUp = hasZeroUp ? zeroUpPhone : upPhone;
 					double rawYawRate = -(wx * refUp[0] + wy * refUp[1] + wz * refUp[2]);
 					yawRateRadSec = yawRateRadSec * 0.72 + rawYawRate * 0.28;
 
-					double[] basis = computeHorizontalBasis(hasZeroUp ? zeroUpPhone : upPhone);
+					computeHorizontalBasisInto(refUp, scratchBasis);
+					double[] basis = scratchBasis;
 					double c = Math.cos(mountYawRad);
 					double s = Math.sin(mountYawRad);
 					double fx = basis[0] * c + basis[3] * s;
@@ -1447,7 +1503,8 @@ public final class CockpitTelemetryEngine {
 							// Uses separate Roll & Pitch time constants + GPS road grade so real climbs are NEVER zeroed out!
 							double dtCruise = (lastSteadyCruiseNs > 0L) ? clamp((tsNs - lastSteadyCruiseNs) * 1e-9, 0.005, 0.12) : 0.02;
 							lastSteadyCruiseNs = tsNs;
-							double[] bZ = computeHorizontalBasis(zeroUpPhone);
+							computeHorizontalBasisInto(zeroUpPhone, scratchBasis);
+							double[] bZ = scratchBasis;
 							double cY = Math.cos(mountYawRad), sY = Math.sin(mountYawRad);
 							double fx = bZ[0] * cY + bZ[3] * sY;
 							double fy = bZ[1] * cY + bZ[4] * sY;
@@ -1510,7 +1567,8 @@ public final class CockpitTelemetryEngine {
 
 				// Project linear acceleration into true horizontal plane perpendicular to calibrated gravity axis
 				float[] refUp = hasZeroUp ? zeroUpPhone : upPhone;
-				double[] basis = computeHorizontalBasis(refUp);
+				computeHorizontalBasisInto(refUp, scratchBasis);
+				double[] basis = scratchBasis;
 				double aFwd0 = ax * basis[0] + ay * basis[1] + az * basis[2];
 				double aRight0 = ax * basis[3] + ay * basis[4] + az * basis[5];
 				double aUp = ax * refUp[0] + ay * refUp[1] + az * refUp[2];
@@ -1622,7 +1680,8 @@ public final class CockpitTelemetryEngine {
 	}
 
 	private void updatePitchAndRollLocked(float ux, float uy, float uz) {
-		double[] basis = computeHorizontalBasis(zeroUpPhone);
+		computeHorizontalBasisInto(zeroUpPhone, scratchBasis);
+		double[] basis = scratchBasis;
 		double c = Math.cos(mountYawRad);
 		double s = Math.sin(mountYawRad);
 		double fx = basis[0] * c + basis[3] * s;
@@ -1650,8 +1709,7 @@ public final class CockpitTelemetryEngine {
 		curRollDeg = clamp(curRollDeg * (1.0 - gBlend) + rawRoll * gBlend, -30.0, 30.0);
 	}
 
-	@NonNull
-	private static double[] computeHorizontalBasis(@NonNull float[] up) {
+	private static void computeHorizontalBasisInto(@NonNull float[] up, @NonNull double[] out) {
 		double ux = up[0], uy = up[1], uz = up[2];
 		double rx = 0.0, ry = (Math.abs(uy) < 0.85) ? 1.0 : 0.0, rz = (Math.abs(uy) < 0.85) ? 0.0 : -1.0;
 		double dot = rx * ux + ry * uy + rz * uz;
@@ -1661,10 +1719,12 @@ public final class CockpitTelemetryEngine {
 		double fn = Math.sqrt(fx * fx + fy * fy + fz * fz);
 		if (fn < 1e-4) { fx = 1.0; fy = 0.0; fz = 0.0; fn = 1.0; }
 		fx /= fn; fy /= fn; fz /= fn;
-		double rgtX = fy * uz - fz * uy;
-		double rgtY = fz * ux - fx * uz;
-		double rgtZ = fx * uy - fy * ux;
-		return new double[]{fx, fy, fz, rgtX, rgtY, rgtZ};
+		out[0] = fx;
+		out[1] = fy;
+		out[2] = fz;
+		out[3] = fy * uz - fz * uy;
+		out[4] = fz * ux - fx * uz;
+		out[5] = fx * uy - fy * ux;
 	}
 
 	private static double clamp(double v, double lo, double hi) {
@@ -1775,7 +1835,15 @@ public final class CockpitTelemetryEngine {
 			}
 		}
 		if (locationUpdatesActive) {
-			updateAdaptiveLocationRateInternal();
+			boolean needGps;
+			synchronized (lock) {
+				needGps = shouldRunLocationLocked();
+			}
+			if (!needGps) {
+				pauseLocationForPhoneIdleInternal();
+			} else {
+				updateAdaptiveLocationRateInternal();
+			}
 			syncSensorRegistrationInternal();
 		}
 		if (changed) {
@@ -2278,7 +2346,19 @@ public final class CockpitTelemetryEngine {
 		}
 		maybeReverseGeocode(loc);
 		notifyListenerIfVisible();
-		pushFastSensorFrameIfVisible();
+		if (cockpitVisible) {
+			synchronized (lock) {
+				fastPushDirty = false;
+				lastFastPushMs = System.currentTimeMillis();
+				lastPushedSpeed = liveSpeedKmh;
+				lastPushedHeading = liveHeading;
+				lastPushedPitch = curPitchDeg;
+				lastPushedRoll = curRollDeg;
+				lastPushedLonG = curLonG;
+				lastPushedLatG = curLatG;
+			}
+			pushFastSensorFrameIfVisible();
+		}
 	}
 
 	private void pushPreTripSampleLocked(double lat, double lon, double spd, String place, long tsMs) {
@@ -2547,6 +2627,7 @@ public final class CockpitTelemetryEngine {
 				}
 			}
 			prefs.edit().putString(KEY_NATIVE_COMPLETED_TRIPS, out.toString()).apply();
+			cachedHasCompletedTrips = true;
 		} catch (Exception ex) {
 			Log.w(ex, "CockpitTelemetryEngine: failed enqueueing completed trip");
 		}
@@ -2555,6 +2636,7 @@ public final class CockpitTelemetryEngine {
 	@NonNull
 	public String consumeCompletedTripsJson() {
 		synchronized (lock) {
+			cachedHasCompletedTrips = false;
 			String raw = prefs.getString(KEY_NATIVE_COMPLETED_TRIPS, "[]");
 			if (raw == null || raw.isEmpty() || "[]".equals(raw)) return "[]";
 			prefs.edit().remove(KEY_NATIVE_COMPLETED_TRIPS).apply();
@@ -2563,8 +2645,7 @@ public final class CockpitTelemetryEngine {
 	}
 
 	private boolean hasCompletedTripsLocked() {
-		String raw = prefs.getString(KEY_NATIVE_COMPLETED_TRIPS, "");
-		return raw != null && raw.length() > 2;
+		return cachedHasCompletedTrips;
 	}
 
 	@Nullable
@@ -2730,6 +2811,29 @@ public final class CockpitTelemetryEngine {
 		}
 	}
 
+	private static void appendFixed(@NonNull StringBuilder sb, double val, int decimals) {
+		if (Double.isNaN(val) || Double.isInfinite(val)) val = 0.0;
+		if (decimals <= 0) {
+			sb.append(Math.round(val));
+			return;
+		}
+		long scale = (decimals == 1) ? 10L : (decimals == 2 ? 100L : 1000L);
+		long scaled = Math.round(val * scale);
+		if (scaled < 0L) {
+			sb.append('-');
+			scaled = -scaled;
+		}
+		long whole = scaled / scale;
+		long frac = scaled % scale;
+		sb.append(whole).append('.');
+		if (decimals == 2 && frac < 10L) sb.append('0');
+		else if (decimals == 3) {
+			if (frac < 10L) sb.append("00");
+			else if (frac < 100L) sb.append('0');
+		}
+		sb.append(frac);
+	}
+
 	@NonNull
 	public String buildFastSensorArgs() {
 		synchronized (lock) {
@@ -2737,31 +2841,32 @@ public final class CockpitTelemetryEngine {
 			double elNow = (perfStateCode == 2 && perfStartMs > 0L)
 					? Math.max(0.0, (System.currentTimeMillis() - perfStartMs) / 1000.0)
 					: perfElapsedSec;
-			return String.format(Locale.US,
-					"%.2f,%.1f,%.3f,%.3f,%.3f,%.2f,%d,%.1f,%.1f,%.0f,%.1f,%.1f,%.1f,%d,%d,%d,%.1f,%.1f,%.1f,%.1f,%d,%d,%d",
-					liveSpeedKmh,
-					liveHeading,
-					curLatG,
-					curLonG,
-					curTotalG,
-					peakG,
-					Math.round(ecoScore),
-					curPitchDeg,
-					curRollDeg,
-					curRoughness,
-					baroHpa,
-					altOut,
-					climbRateMpm,
-					harshBrakeCount,
-					hardAccelCount,
-					perfStateCode,
-					perf060Sec,
-					perf0100Sec,
-					perfBest0100Sec,
-					elNow,
-					imuModeCode,
-					hasBarometer ? 1 : 0,
-					headingSrcCode);
+			StringBuilder sb = fastArgsSb;
+			sb.setLength(0);
+			appendFixed(sb, liveSpeedKmh, 2); sb.append(',');
+			appendFixed(sb, liveHeading, 1); sb.append(',');
+			appendFixed(sb, curLatG, 3); sb.append(',');
+			appendFixed(sb, curLonG, 3); sb.append(',');
+			appendFixed(sb, curTotalG, 3); sb.append(',');
+			appendFixed(sb, peakG, 2); sb.append(',');
+			sb.append(Math.round(ecoScore)).append(',');
+			appendFixed(sb, curPitchDeg, 1); sb.append(',');
+			appendFixed(sb, curRollDeg, 1); sb.append(',');
+			appendFixed(sb, curRoughness, 0); sb.append(',');
+			appendFixed(sb, baroHpa, 1); sb.append(',');
+			appendFixed(sb, altOut, 1); sb.append(',');
+			appendFixed(sb, climbRateMpm, 1); sb.append(',');
+			sb.append(harshBrakeCount).append(',');
+			sb.append(hardAccelCount).append(',');
+			sb.append(perfStateCode).append(',');
+			appendFixed(sb, perf060Sec, 1); sb.append(',');
+			appendFixed(sb, perf0100Sec, 1); sb.append(',');
+			appendFixed(sb, perfBest0100Sec, 1); sb.append(',');
+			appendFixed(sb, elNow, 1); sb.append(',');
+			sb.append(imuModeCode).append(',');
+			sb.append(hasBarometer ? 1 : 0).append(',');
+			sb.append(headingSrcCode);
+			return sb.toString();
 		}
 	}
 
