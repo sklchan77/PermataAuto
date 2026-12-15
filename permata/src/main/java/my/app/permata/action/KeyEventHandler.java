@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.6 | 2026-12-14 | Support Douyin NEED_WHEEL_RETRY verify pass + bgSkipSeq overlap guard and stamp __permataUserPausedMs on explicit transport pause
+// [PERMATA_VER] KEH-v4.7 | 2026-12-15 | Align TikTok background skip settle window (420ms), Stage-2 ArrowKey/Wheel/Scroll retry, and foreground-matched fallback fling dynamics
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.6";
+    public static final String MODULE_VER = "KEH-v4.7";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1313,7 +1313,7 @@ public class KeyEventHandler {
         scrollTimestamps.put(bgWv, now);
 
         if (!bgWv.getSettings().getJavaScriptEnabled()) {
-            if (isMediaHost) executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG No-JS Swipe");
+            if (isMediaHost) executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG No-JS Swipe", isTikTok);
             return;
         }
 
@@ -1331,7 +1331,7 @@ public class KeyEventHandler {
 
             if ("NO_ENGINE".equals(res) || res.startsWith("ERR:")) {
                 if (isMediaHost) {
-                    executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Fallback Swipe");
+                    executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Fallback Swipe", isTikTok);
                 } else {
                     String fallJs = "window.scrollBy({ top: " + (isNext ? 1 : -1) + " * (window.innerHeight * 0.85), behavior: 'smooth' });";
                     bgWv.evaluateJavascript(fallJs, null);
@@ -1340,15 +1340,16 @@ public class KeyEventHandler {
             }
 
             // Step 2: Verify whether platform button / ArrowKey / Wheel actually advanced the clip.
-            // Douyin's vertical feed slide animation takes ~350-420ms; wait 460ms on Douyin so we never
-            // fire a redundant fallback swipe mid-transition (which Douyin treats as tap-to-pause).
-            long verifyDelayMs = isDouyin ? 460L : 260L;
-            scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, verifyDelayMs, true);
+            // Both Douyin and TikTok vertical feed transitions take ~350-420ms; wait long enough
+            // so we never fire a redundant fallback swipe mid-animation (which triggers tap-to-pause).
+            long verifyDelayMs = isDouyin ? 460L : (isTikTok ? 420L : 260L);
+            scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, verifyDelayMs, true);
         });
     }
 
     private static void scheduleBackgroundSkipVerify(final WebView bgWv, final int seq, final boolean isNext,
                                                      final String hostTag, final boolean isMediaHost,
+                                                     final boolean isTikTok,
                                                      final long delayMs, final boolean allowWheelRetry) {
         bgWv.postDelayed(() -> {
             if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
@@ -1362,25 +1363,26 @@ public class KeyEventHandler {
                 String vr = (vRes != null) ? vRes.replace("\"", "") : "";
                 Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Verify -> " + vr);
                 if ("NEED_WHEEL_RETRY".equals(vr) && allowWheelRetry) {
-                    scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, 460L, false);
+                    long retryDelayMs = isTikTok ? 420L : 460L;
+                    scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, retryDelayMs, false);
                     return;
                 }
                 if ("NEED_TOUCH_SWIPE".equals(vr) && isMediaHost && bgWv.isAttachedToWindow()) {
-                    executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Hidden-WebView Swipe");
+                    executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Hidden-WebView Swipe", isTikTok);
                     bgWv.postDelayed(() -> {
                         if (bgWv.isAttachedToWindow() && seq == bgSkipSeq.get()) {
                             bgWv.evaluateJavascript(
                                     "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
                                     null);
                         }
-                    }, 340);
+                    }, 380);
                     bgWv.postDelayed(() -> {
                         if (bgWv.isAttachedToWindow() && seq == bgSkipSeq.get()) {
                             bgWv.evaluateJavascript(
                                     "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
                                     null);
                         }
-                    }, 780);
+                    }, 850);
                 }
             });
         }, delayMs);
@@ -1390,7 +1392,7 @@ public class KeyEventHandler {
      * Dispatches a synthetic vertical swipe directly into the hidden (View.INVISIBLE) browserWebView
      * without touching cockpitWebView or window decorView.
      */
-    private static void executeBackgroundTouchSwipe(final WebView bgWv, boolean up, final String hostTag, final String contextLog) {
+    private static void executeBackgroundTouchSwipe(final WebView bgWv, boolean up, final String hostTag, final String contextLog, boolean isTikTok) {
         if (bgWv == null || !bgWv.isAttachedToWindow()) return;
         int w = bgWv.getWidth();
         int h = bgWv.getHeight();
@@ -1405,7 +1407,7 @@ public class KeyEventHandler {
 
         final float actionX = w * 0.50f;
         final float centerY = h * 0.50f;
-        final float span = h * 0.34f;
+        final float span = h * (isTikTok ? 0.24f : 0.34f);
         final float yStart = up ? (centerY - span / 2f) : (centerY + span / 2f);
         final float yEnd = up ? (centerY + span / 2f) : (centerY - span / 2f);
 
@@ -1421,7 +1423,7 @@ public class KeyEventHandler {
             }
 
             final int stepCount = 8;
-            final long swipeDuration = up ? 95 : 80;
+            final long swipeDuration = up ? 90 : (isTikTok ? 70 : 80);
             for (int i = 1; i <= stepCount; i++) {
                 final float linearT = (float) i / stepCount;
                 final float currentY = yStart + (yEnd - yStart) * linearT;
