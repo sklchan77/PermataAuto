@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.6 | 2026-12-15 | Cache CockpitTelemetryEngine lifecycle reflection Method handles statically (zero per-lifecycle Class.forName/getMethod overhead) while preserving Cockpit true full-screen
+// [PERMATA_VER] MAD-v4.7 | 2026-12-15 | Forward Car touch event timestamps to CarSmartRenderEngine.recordTouchEvent for Option 3 Burden HUD & [CAR][BURDEN] spike telemetry
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -163,7 +163,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.6";
+    public static final String MODULE_VER = "MAD-v4.7";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -635,7 +635,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		if (isCarActivity() && e != null) {
 			int act = e.getActionMasked();
 			if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
-				CarSmartRenderEngine.get().notifyUserInteraction("car_touch");
+				CarSmartRenderEngine.get().recordTouchEvent(e.getEventTime(), "car_touch");
 			}
 		}
 		if (AUTO && (e.getAction() == MotionEvent.ACTION_DOWN)) {
