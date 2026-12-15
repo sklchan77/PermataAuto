@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.4 | 2026-12-14 | Self-aware Quick Launch smart host resume (openUrlSmart) + getAppSessionStatusJson/onAppSessionStatus bridge for live Cockpit session badges
+// [PERMATA_VER] SB-v2.5 | 2026-12-15 | Batch Cockpit resume hydration into single evaluateJavascript IPC and restrict forced DOM reflow + 180ms Coolwalk repaint strictly to Car sessions
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -66,7 +66,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.4";
+	public static final String MODULE_VER = "SB-v2.5";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -120,22 +120,20 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			Pattern.CASE_INSENSITIVE
 	);
 	private static final String COCKPIT_VISIBILITY_JS_PREFIX =
-			"(function(v){" +
+			"(function(v,c){" +
 			"try{" +
 			"var id='permata-cockpit-pause-css';" +
 			"var st=document.getElementById(id);" +
 			"if(!st){" +
 			"st=document.createElement('style');" +
 			"st.id=id;" +
-			"(document.head||document.documentElement).appendChild(st);" +
-			"}" +
 			"st.textContent='html.permata-cockpit-paused *,html.permata-cockpit-paused *::before,html.permata-cockpit-paused *::after{" +
 			"animation-play-state:paused !important;transition:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;}';" +
-			"if(document.documentElement&&document.documentElement.style){document.documentElement.style.contentVisibility='';}" +
-			"if(document.body&&document.body.style){document.body.style.contentVisibility='';}" +
+			"(document.head||document.documentElement).appendChild(st);" +
+			"}" +
 			"document.documentElement.classList.toggle('permata-cockpit-paused',!v);" +
 			"if(window.PermataCockpit&&window.PermataCockpit.onVisibility){window.PermataCockpit.onVisibility(v);}" +
-			"if(v&&document.documentElement){" +
+			"if(v&&c&&document.documentElement){" +
 			"var r=document.documentElement;" +
 			"r.style.opacity='0.999';" +
 			"void r.offsetHeight;" +
@@ -271,7 +269,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 				if (!isVis && onHiddenComplete != null) onHiddenComplete.run();
 				return;
 			}
-			String js = COCKPIT_VISIBILITY_JS_PREFIX + (isVis ? "true" : "false") + ");";
+			String js = COCKPIT_VISIBILITY_JS_PREFIX + (isVis ? "true" : "false") + "," + (carWebView ? "true" : "false") + ");";
 			if (!isVis && onHiddenComplete != null) {
 				final AtomicBoolean done = new AtomicBoolean(false);
 				final Runnable finish = () -> {
@@ -301,21 +299,25 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 					}
 				});
 				if (isVis) {
-					pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
-					pushFastSensorsToWebView(telemetryEngine.buildFastSensorArgs());
-					pushBatteryToWebView(buildBatteryJson(null));
-					pushAppSessionStatusToWebView(buildAppSessionStatusJson());
-					mainHandler.postDelayed(() -> {
-						if (this.visibilitySeq == seq && this.cockpitVisible && this.standbyOriginActive) {
-							PermataWebView cur = webViewRef.get();
-							if (cur != null && cur.isAttachedToWindow()) {
-								cur.invalidate();
-								cur.postInvalidateOnAnimation();
+					pushResumeHydrationBatch(view);
+					if (carWebView) {
+						mainHandler.postDelayed(() -> {
+							if (this.visibilitySeq == seq && this.cockpitVisible && this.standbyOriginActive) {
+								PermataWebView cur = webViewRef.get();
+								if (cur != null && cur.isAttachedToWindow()) {
+									cur.invalidate();
+									cur.postInvalidateOnAnimation();
+									String snap = sanitizeJsonForJs(telemetryEngine.buildTelemetrySnapshotJson());
+									String fast = telemetryEngine.buildFastSensorArgs();
+									cur.evaluateJavascript(
+											"(function(){var c=window.PermataCockpit;if(!c)return;" +
+											"if(c.onNativeSync)c.onNativeSync(" + snap + ");" +
+											"if(c.onFastSensors)c.onFastSensors(" + fast + ");})();",
+											null);
+								}
 							}
-							pushTelemetrySnapshotToWebView(telemetryEngine.buildTelemetrySnapshotJson());
-							pushFastSensorsToWebView(telemetryEngine.buildFastSensorArgs());
-						}
-					}, 180L);
+						}, 180L);
+					}
 				}
 			}
 		};
@@ -325,6 +327,28 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		} else {
 			mainHandler.post(dispatch);
 		}
+	}
+
+	@NonNull
+	private static String sanitizeJsonForJs(@Nullable String json) {
+		if (json == null || json.isEmpty()) return "";
+		return json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+	}
+
+	private void pushResumeHydrationBatch(@NonNull PermataWebView view) {
+		if (!standbyOriginActive || !cockpitVisible || !view.isAttachedToWindow()) return;
+		String snap = sanitizeJsonForJs(telemetryEngine.buildTelemetrySnapshotJson());
+		String fast = telemetryEngine.buildFastSensorArgs();
+		String bat = sanitizeJsonForJs(buildBatteryJson(null));
+		String sess = sanitizeJsonForJs(buildAppSessionStatusJson());
+		StringBuilder sb = new StringBuilder(snap.length() + fast.length() + bat.length() + sess.length() + 260);
+		sb.append("(function(){var c=window.PermataCockpit;if(!c)return;");
+		if (!snap.isEmpty()) sb.append("if(c.onNativeSync)c.onNativeSync(").append(snap).append(");");
+		if (!fast.isEmpty()) sb.append("if(c.onFastSensors)c.onFastSensors(").append(fast).append(");");
+		if (!bat.isEmpty()) sb.append("if(c.onBatteryUpdate)c.onBatteryUpdate(").append(bat).append(");");
+		if (!sess.isEmpty()) sb.append("if(c.onAppSessionStatus)c.onAppSessionStatus(").append(sess).append(");");
+		sb.append("})();");
+		view.evaluateJavascript(sb.toString(), null);
 	}
 
 	public void flushActiveTripOnly() {
