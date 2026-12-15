@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.8 | 2026-12-14 | Gate WEB_PLAYBACK_ACTIVE anchor skip on webAudioPipelinePrimed so onWebMediaPaused cleanly re-engages Silent Anchor while protecting active web playback
+// [PERMATA_VER] PMS-v6.9 | 2026-12-15 | Deduplicate redundant back-to-back AUDIOFOCUS_GAIN Binder requests when Silent Anchor and audio focus are already active
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -88,7 +88,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.8";
+    public static final String MODULE_VER = "PMS-v6.9";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -1039,6 +1039,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
 		webAudioPipelinePrimed = false;
+		AudioTrack liveTrack = silentAudioTrackRef.get();
+		if (serviceHoldsAudioFocus && anchorDesired && liveTrack != null
+				&& liveTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+			return;
+		}
 		anchorDesired = true;
 		resumeAnchorOnFocusGain = false;
 		final long gen = anchorGeneration.incrementAndGet();
@@ -1096,30 +1101,32 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 							};
 						}
 
-						Log.i(sessionTag() + "[AUDIO] Requesting AUDIOFOCUS_GAIN for Silent Anchor | " + connectionSnapshot());
-						if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-							if (audioFocusRequestOreo == null) {
-								AudioAttributes playbackAttributes = new AudioAttributes.Builder()
-										.setUsage(AudioAttributes.USAGE_MEDIA)
-										.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-										.build();
-								audioFocusRequestOreo = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-										.setAudioAttributes(playbackAttributes)
-										.setAcceptsDelayedFocusGain(true)
-										.setWillPauseWhenDucked(false)
-										.setOnAudioFocusChangeListener(focusChangeListener)
-										.build();
+						if (!serviceHoldsAudioFocus) {
+							Log.i(sessionTag() + "[AUDIO] Requesting AUDIOFOCUS_GAIN for Silent Anchor | " + connectionSnapshot());
+							if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+								if (audioFocusRequestOreo == null) {
+									AudioAttributes playbackAttributes = new AudioAttributes.Builder()
+											.setUsage(AudioAttributes.USAGE_MEDIA)
+											.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+											.build();
+									audioFocusRequestOreo = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+											.setAudioAttributes(playbackAttributes)
+											.setAcceptsDelayedFocusGain(true)
+											.setWillPauseWhenDucked(false)
+											.setOnAudioFocusChangeListener(focusChangeListener)
+											.build();
+								}
+								int res = audioManager.requestAudioFocus(audioFocusRequestOreo);
+								serviceHoldsAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+							} else {
+								//noinspection deprecation
+								int res = audioManager.requestAudioFocus(
+										focusChangeListener,
+										AudioManager.STREAM_MUSIC,
+										AudioManager.AUDIOFOCUS_GAIN
+								);
+								serviceHoldsAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
 							}
-							int res = audioManager.requestAudioFocus(audioFocusRequestOreo);
-							serviceHoldsAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-						} else {
-							//noinspection deprecation
-							int res = audioManager.requestAudioFocus(
-									focusChangeListener,
-									AudioManager.STREAM_MUSIC,
-									AudioManager.AUDIOFOCUS_GAIN
-							);
-							serviceHoldsAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
 						}
 					}
 
