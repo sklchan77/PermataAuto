@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.6 | 2026-12-15 | Expose isBurdenHudEnabled/setBurdenHudEnabled bridge hooks for Option 3 Native AA Burden & Touch-Lag HUD pill
+// [PERMATA_VER] SB-v2.7 | 2026-12-16 | Expose full Burden Pill Studio bridge (getBurdenHudConfig/setBurdenHudConfig/resetBurdenHudConfig/isBurdenHudMoveMode/setBurdenHudMoveMode) for Edit HUD & Settings
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -67,7 +67,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.6";
+	public static final String MODULE_VER = "SB-v2.7";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -1369,6 +1369,36 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	public void setBurdenHudEnabled(boolean enabled) {
 		if (!isTrustedOrigin()) return;
 		CarSmartRenderEngine.get().setBurdenHudEnabled(appCtx, enabled);
+	}
+
+	@JavascriptInterface
+	public String getBurdenHudConfig() {
+		if (!isTrustedOrigin()) return "{}";
+		return CarSmartRenderEngine.get().getBurdenHudConfigJson(appCtx);
+	}
+
+	@JavascriptInterface
+	public void setBurdenHudConfig(String json) {
+		if (!isTrustedOrigin()) return;
+		CarSmartRenderEngine.get().setBurdenHudConfigJson(appCtx, json);
+	}
+
+	@JavascriptInterface
+	public String resetBurdenHudConfig() {
+		if (!isTrustedOrigin()) return "{}";
+		return CarSmartRenderEngine.get().resetBurdenHudConfig(appCtx);
+	}
+
+	@JavascriptInterface
+	public boolean isBurdenHudMoveMode() {
+		if (!isTrustedOrigin()) return false;
+		return CarSmartRenderEngine.get().isBurdenHudMoveMode();
+	}
+
+	@JavascriptInterface
+	public void setBurdenHudMoveMode(boolean moveMode) {
+		if (!isTrustedOrigin()) return;
+		CarSmartRenderEngine.get().setBurdenHudMoveMode(appCtx, moveMode);
 	}
 
 	public boolean isCockpitFullScreenPref() {
