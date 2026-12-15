@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.0 | 2026-12-13 | Full 60fps Android Auto rendering engine: bidirectional 60Hz/30Hz cadence tracker + shared 60Hz Window/Surface hints
+// [PERMATA_VER] CSRE-v3.1 | 2026-12-15 | Eliminate false 30Hz Coolwalk Jank Shield bursts with 60Hz promotion hysteresis and O(1) top-container pre-draw/watchdog dirty checks when unstalled
 
 import android.content.Context;
 import android.os.Build;
@@ -43,7 +43,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.0";
+	public static final String MODULE_VER = "CSRE-v3.1";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -97,8 +97,8 @@ public final class CarSmartRenderEngine {
 	private int thermalLevel; // 0=normal, 1=elevated(moderate), 2=critical(severe+)
 	private long lastThermalCheckMs;
 	public static final float TARGET_CAR_FPS = 60.0f;
-	private static final int SAMPLES_TO_ADAPT_30HZ = 8;
-	private static final int SAMPLES_TO_PROMOTE_60HZ = 4;
+	private static final int SAMPLES_TO_ADAPT_30HZ = 6;
+	private static final int SAMPLES_TO_PROMOTE_60HZ = 12;
 
 	private double displayRefreshHz = 60.0;
 	private double targetFrameMs = 16.67;
@@ -146,7 +146,10 @@ public final class CarSmartRenderEngine {
 			View decor = getDecorView();
 			if (decor != null && decor.isAttachedToWindow()
 					&& decor.getWidth() > 0 && decor.getHeight() > 0) {
-				if (decor.isLayoutRequested() || findFirstDirtyVisibleView(decor) != null) {
+				boolean isDirty = viewRootLayoutStalled
+						? (decor.isLayoutRequested() || findFirstDirtyVisibleView(decor) != null)
+						: hasTopContainerLayoutRequest(decor);
+				if (isDirty) {
 					if (viewRootLayoutStalled) {
 						startLayoutPump();
 					} else {
@@ -177,10 +180,11 @@ public final class CarSmartRenderEngine {
 			if (lastPacerFrameNs > 0L) {
 				double dtMs = (frameTimeNanos - lastPacerFrameNs) / 1_000_000.0;
 				if (dtMs > 4.0 && dtMs < 250.0) {
-					// Bidirectional 60Hz-first VSync cadence tracker:
-					// - Adapt smoothly to 30Hz only after 8 consecutive ~33.3ms frames (true 30Hz IHU)
-					// - Immediately promote back to 60Hz after 4 consecutive <22ms frames (60Hz IHU)
-					if (displayRefreshHz > 40.0 && dtMs >= 31.0 && dtMs <= 36.5) {
+					// Bidirectional 60Hz-first VSync cadence tracker with 30Hz Coolwalk hysteresis:
+					// - Adapt cleanly to 30Hz after 6 consecutive ~33.3ms frames without tripping Jank Shield
+					// - Require 12 consecutive <22ms frames before promoting back to 60Hz to stop ping-pong
+					boolean isClean30HzVSync = (displayRefreshHz > 40.0 && dtMs >= 31.0 && dtMs <= 36.5);
+					if (isClean30HzVSync) {
 						pacing30HzSamples++;
 						pacing60HzSamples = 0;
 						if (pacing30HzSamples >= SAMPLES_TO_ADAPT_30HZ) {
@@ -201,7 +205,7 @@ public final class CarSmartRenderEngine {
 						pacing60HzSamples = 0;
 					}
 					ewmaFrameMs = (ewmaFrameMs * 0.82) + (dtMs * 0.18);
-					if (dtMs >= jankThresholdMs) {
+					if (dtMs >= jankThresholdMs && !isClean30HzVSync) {
 						recentJankBurst++;
 						pacerCleanFrames = 0;
 						if (recentJankBurst >= JANK_SHIELD_TRIGGER_COUNT) {
@@ -521,7 +525,9 @@ public final class CarSmartRenderEngine {
 						? PREDRAW_DEEP_SCAN_VIDEO_MS : PREDRAW_DEEP_SCAN_NORMAL_MS;
 				if ((now - lastPreDrawDeepScanMs) < minScanMs) return true;
 				lastPreDrawDeepScanMs = now;
-				dirty = (findFirstDirtyVisibleView(decorView) != null);
+				dirty = viewRootLayoutStalled
+						? (findFirstDirtyVisibleView(decorView) != null)
+						: hasTopContainerLayoutRequest(decorView);
 			}
 			if (!dirty) return true;
 			if (viewRootLayoutStalled) {
@@ -834,6 +840,21 @@ public final class CarSmartRenderEngine {
 		} finally {
 			forcingLayout = false;
 		}
+	}
+
+	private static final int[] TOP_CONTAINER_IDS = new int[]{
+			R.id.frame_layout, R.id.tool_bar, R.id.nav_bar, R.id.control_panel
+	};
+
+	private static boolean hasTopContainerLayoutRequest(@NonNull View decor) {
+		if (decor.isLayoutRequested()) return true;
+		for (int id : TOP_CONTAINER_IDS) {
+			View sub = decor.findViewById(id);
+			if (sub != null && sub.getVisibility() == View.VISIBLE && sub.isLayoutRequested()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Nullable
