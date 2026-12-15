@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.28","bridgeApi":4,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.28: Adds 1-tap toggle for the Option 3 Native Android Auto Burden & Touch-Lag HUD Pill (Hz, touch latency ms & thermal °C across all Permata tabs + auto-spike logging) in Settings \u2192 Sensors & Drive, building on all v3.9.27 efficiency optimizations."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.29","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.29: Full Native AA Burden Pill Studio in both Cockpit Edit HUD and Settings \u2192 Sensors & Drive (GPU drag-to-move with 2-state pass-through lock, 6 snap presets + fine X/Y, 1-Row/2-Row/Stack locked columns, per-field toggles, Typography Studio controls, Card/Gradient appearance & Cockpit Theme sync)."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpolygon points='12,2 22,9 18,22 6,22 2,9' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -5385,6 +5385,121 @@
     }
     .inline-typo-body::-webkit-scrollbar { width: 5px; }
     .inline-typo-body::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.35); border-radius: 99px; }
+    /* v3.9.29: Native Burden Pill Studio (Edit HUD Dock + Settings Panel) */
+    .bp-preview-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.78), rgba(2, 6, 23, 0.92));
+      border: 1px dashed rgba(148, 163, 184, 0.28);
+      overflow-x: auto;
+    }
+    .bp-preview-pill {
+      white-space: pre;
+      line-height: 1.22;
+      box-sizing: border-box;
+      user-select: none;
+      transition: background 0.14s ease, border-color 0.14s ease, border-radius 0.14s ease;
+    }
+    .bp-tabs {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .bp-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 7px;
+    }
+    .bp-card-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .bp-box-lbl {
+      font-size: calc(10.5px * var(--page-fs, 1));
+      font-weight: 800;
+      color: var(--text-secondary);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .bp-chip-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .bp-chip {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 999px;
+      font-size: calc(11px * var(--page-fs, 1));
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text-primary);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .bp-chip.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .bp-slider-row {
+      display: grid;
+      grid-template-columns: minmax(82px, 110px) 1fr 48px;
+      align-items: center;
+      gap: 8px;
+      font-size: calc(11px * var(--page-fs, 1));
+      font-weight: 700;
+    }
+    .bp-slider-val {
+      text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--accent);
+      font-weight: 800;
+      font-size: calc(11px * var(--page-fs, 1));
+    }
+    .bp-color-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .bp-swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+      cursor: pointer;
+      padding: 0;
+    }
+    .bp-swatch.active {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .bp-color-input {
+      width: 30px;
+      height: 24px;
+      padding: 0;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 6px;
+      background: transparent;
+      cursor: pointer;
+    }
+    .bp-snap-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
+    }
     .typo-live-highlight {
       outline: 2.5px solid #c084fc !important;
       outline-offset: -2px;
@@ -6688,6 +6803,8 @@
             <span style="font-size:11.5px;font-weight:900;color:var(--accent);padding:0 4px;" id="matrixEditHudTitle">⊞ 24×16 Grid • Drag Cards or ⤡ Resize (1×1–24×16)</span>
             <button type="button" class="hud-chip-btn" data-v375-toggle-miniedit="1" id="hudMiniEditBtn">🧩 Mini-Cards</button>
             <button type="button" class="hud-chip-btn" data-v3910-inline-typo="auto" id="hudInlineTypoBtn">🔤 Fonts</button>
+            <button type="button" class="hud-chip-btn" data-bp-act="toggleDock" id="hudBurdenStudioBtn">📊 Pill Studio</button>
+            <button type="button" class="hud-chip-btn" data-bp-act="toggleMove" id="hudBurdenMoveBtn">✥ Move Pill</button>
             <button type="button" class="hud-chip-btn" data-v374-toggle-panzoom="1" id="hudPanZoomBtn">🔍 Pan &amp; Zoom</button>
             <button type="button" class="hud-chip-btn" data-v373-hud-save="1">💾 Save Preset</button>
             <button type="button" class="hud-chip-btn" data-v373-hud-pack="1">↺ Fix Overlaps</button>
@@ -6709,6 +6826,24 @@
             </div>
             <div class="inline-typo-pills" id="inlineTypoPills"></div>
             <div class="inline-typo-body" id="inlineTypoBody"></div>
+          </div>
+
+          <!-- FLOATING LIVE NATIVE BURDEN PILL STUDIO DOCK (EDIT HUD) -->
+          <div class="inline-typo-dock" id="burdenPillDock" role="dialog" aria-label="Native Burden Pill Studio">
+            <div class="inline-typo-head">
+              <div style="min-width:0;">
+                <div style="font-size:13px;font-weight:900;color:var(--accent);">📊 Native Burden Pill Studio</div>
+                <div style="font-size:10.5px;color:var(--text-secondary);">Live zero-overhead overlay • Changes apply immediately on Car screen</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="hud-chip-btn" data-bp-act="toggleEnabled" id="bpDockEnableBtn">📊 Pill: OFF</button>
+                <button type="button" class="hud-chip-btn" data-bp-act="toggleMove" id="bpDockMoveBtn">✥ Move Pill</button>
+                <button type="button" class="hud-chip-btn" data-bp-act="flipDock" id="bpDockFlipBtn" title="Flip dock between top and bottom">⬆ Top</button>
+                <button type="button" class="hud-chip-btn" data-bp-act="resetConfig" title="Reset Burden Pill to defaults">↺ Reset</button>
+                <button type="button" class="hud-chip-btn primary" data-bp-act="closeDock">✕ Done</button>
+              </div>
+            </div>
+            <div class="inline-typo-body" id="burdenPillDockBody"></div>
           </div>
 
           <!-- NON-INTRUSIVE TOAST -->
@@ -18558,11 +18693,11 @@
         const host = document.getElementById('phoneNativeOverlayHost');
         if (!host || !cockpitShellEl) return;
         if (enable) {
-          cockpitShellEl.querySelectorAll(':scope > .modal-backdrop, :scope > #matrixEditHud, :scope > #inlineTypoDock, :scope > #toastEl').forEach(el => {
+          cockpitShellEl.querySelectorAll(':scope > .modal-backdrop, :scope > #matrixEditHud, :scope > #inlineTypoDock, :scope > #burdenPillDock, :scope > #toastEl').forEach(el => {
             host.appendChild(el);
           });
         } else {
-          host.querySelectorAll(':scope > .modal-backdrop, :scope > #matrixEditHud, :scope > #inlineTypoDock, :scope > #toastEl').forEach(el => {
+          host.querySelectorAll(':scope > .modal-backdrop, :scope > #matrixEditHud, :scope > #inlineTypoDock, :scope > #burdenPillDock, :scope > #toastEl').forEach(el => {
             cockpitShellEl.appendChild(el);
           });
         }
@@ -22757,6 +22892,7 @@
           if (hudMiniBtn) {
             hudMiniBtn.textContent = RT.miniEditMode ? '⊞ Back to Grid' : '🧩 Mini-Cards';
           }
+          if (typeof syncBurdenHudQuickButtons === 'function') syncBurdenHudQuickButtons();
           if (!RT.editMode) return;
 
           let ghost = document.getElementById('matrixSnapGhost');
@@ -24550,14 +24686,30 @@
                   <div><div class="set-row-lbl">Performance Counters</div><div class="set-row-desc">Reset 0–60 / 0–100 Sprint Timer, Peak G, Eco Score &amp; Harsh Brake/Accel counters</div></div>
                   <button type="button" class="btn-ghost" data-ihu-act="resetPerf" style="height:34px;">↺ Reset Counters</button>
                 </div>
-                <div class="set-row">
-                  <div><div class="set-row-lbl">AA Burden &amp; Touch-Lag HUD (Native Pill)</div><div class="set-row-desc">Shows live Hz, touch delay (ms) &amp; thermal °C across all Car tabs; auto-logs ≥100ms spikes to Permata.log</div></div>
-                  ${(() => {
-                    const hasHudBridge = !!(window.PermataStandbyBridge && typeof window.PermataStandbyBridge.isBurdenHudEnabled === 'function');
-                    let hudOn = false;
-                    if (hasHudBridge) { try { hudOn = !!window.PermataStandbyBridge.isBurdenHudEnabled(); } catch (e) {} }
-                    return `<button type="button" class="${hudOn?'btn-primary':'btn-ghost'}" data-ihu-act="toggleBurdenHud" style="height:34px;" ${hasHudBridge ? '' : 'disabled title="Requires updated Permata Auto APK"'}>📊 Burden HUD: ${hudOn?'ON':'OFF'}</button>`;
-                  })()}
+                <div class="set-row" style="align-items:flex-start;flex-direction:column;gap:8px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;flex-wrap:wrap;">
+                    <div style="min-width:0;flex:1;">
+                      <div class="set-row-lbl">AA Burden &amp; Touch-Lag HUD (Customizable Native Pill)</div>
+                      <div class="set-row-desc">Zero-overhead native overlay (FPS, ms, CPU%, Heap, °C, mA) • Drag-to-move, locked columns, Typography &amp; Card appearance</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      ${(() => {
+                        const br = window.PermataStandbyBridge;
+                        const hasHudBridge = !!(br && typeof br.isBurdenHudEnabled === 'function');
+                        const hasStudioBridge = !!(br && typeof br.getBurdenHudConfig === 'function');
+                        let hudOn = false, moveOn = false;
+                        if (hasHudBridge) { try { hudOn = !!br.isBurdenHudEnabled(); } catch (e) {} }
+                        if (br && typeof br.isBurdenHudMoveMode === 'function') { try { moveOn = !!br.isBurdenHudMoveMode(); } catch (e) {} }
+                        return `
+                          <button type="button" class="${hudOn?'btn-primary':'btn-ghost'}" data-ihu-act="toggleBurdenHud" style="height:34px;" ${hasHudBridge ? '' : 'disabled title="Requires updated Permata Auto APK"'}>📊 Burden HUD: ${hudOn?'ON':'OFF'}</button>
+                          <button type="button" class="${moveOn?'btn-primary':'btn-ghost'}" data-bp-act="toggleMove" style="height:34px;" ${hasStudioBridge ? '' : 'disabled title="Requires updated Permata Auto APK"'}>${moveOn?'🔒 Lock Pos':'✥ Move Pill'}</button>
+                          <button type="button" class="${(window.__bpSettingsExpanded)?'btn-primary':'btn-ghost'}" data-bp-act="toggleSettingsStudio" style="height:34px;">🎨 ${window.__bpSettingsExpanded?'Hide Studio':'Customize Pill'}</button>`;
+                      })()}
+                    </div>
+                  </div>
+                  <div id="settingsBurdenPillStudioHost" style="width:100%;${window.__bpSettingsExpanded ? '' : 'display:none;'}">
+                    ${typeof window.buildBurdenPillStudioInnerHtml === 'function' ? window.buildBurdenPillStudioInnerHtml('settings') : ''}
+                  </div>
                 </div>
                 <div class="set-row">
                   <div><div class="set-row-lbl">Demo Drive Simulation</div><div class="set-row-desc">Preview live mechanical compass inertia, horizon pitch/roll, G-force &amp; speed</div></div>
@@ -27787,6 +27939,7 @@
           }
           if (e.target.closest('[data-v373-hud-done]')) {
             closeInlineTypoDock();
+            if (typeof window.closeBurdenPillDock === 'function') window.closeBurdenPillDock(true);
           }
         }, true);
 
@@ -27850,6 +28003,685 @@
         applyPhysicsToCockpitDials();
         wakeMotionPhysics();
         resetCardHeadAutoHideTimer();
+        // =========================================================================
+        // v3.9.29: Native AA Burden Pill Studio (Edit HUD Dock + Settings Panel)
+        // Zero driving overhead: executes ONLY when user opens Studio or edits a control.
+        // =========================================================================
+        const BP_DEFAULTS = {
+          enabled: false,
+          moveMode: false,
+          layoutMode: 'row1',
+          sepStyle: 'pipe',
+          showDot: true,
+          showFps: true,
+          showMs: true,
+          showCpu: true,
+          showHeap: true,
+          showTemp: true,
+          showCurr: true,
+          fontFamily: 'monospace',
+          fontStyle: 'bold',
+          fontSizeDp: 8.8,
+          letterSpacing: 0.0,
+          textColor: '#F1F5F9',
+          textShadow: false,
+          bgColor: '#0B111E',
+          bgColor2: '',
+          bgAlpha: 80,
+          cornerRadiusDp: 12.0,
+          borderWidthDp: 1.2,
+          borderMode: 'auto',
+          borderColor: '#38BDF8',
+          dividerColor: '#94A3B8',
+          padHDp: 7,
+          padVDp: 4,
+          posPreset: 'top_right',
+          posX: 1.0,
+          posY: 0.0,
+          marginX: 10,
+          marginY: 8
+        };
+
+        const BP_STATE = {
+          dockOpen: false,
+          dockTop: false,
+          tab: 'layout',
+          cfg: Object.assign({}, BP_DEFAULTS)
+        };
+        window.__bpSettingsExpanded = false;
+
+        function bpHexWithAlpha(hex, alphaPct) {
+          const clean = String(hex || '#0B111E').replace('#', '');
+          const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean.slice(0, 6);
+          const n = parseInt(full, 16);
+          if (isNaN(n)) return 'rgba(11,17,30,0.8)';
+          const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+          const a = Math.max(0, Math.min(1, (Number(alphaPct) || 0) / 100)).toFixed(2);
+          return `rgba(${r},${g},${b},${a})`;
+        }
+
+        function bpColorToHex(colorStr, fallback) {
+          if (!colorStr || typeof colorStr !== 'string') return fallback;
+          const s = colorStr.trim();
+          if (/^#[0-9a-f]{6}$/i.test(s)) return s.toUpperCase();
+          if (/^#[0-9a-f]{3}$/i.test(s)) {
+            return ('#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toUpperCase();
+          }
+          const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+          if (m) {
+            const h = v => Math.max(0, Math.min(255, parseInt(v, 10) || 0)).toString(16).padStart(2, '0');
+            return ('#' + h(m[1]) + h(m[2]) + h(m[3])).toUpperCase();
+          }
+          return fallback;
+        }
+
+        function readBurdenHudConfig() {
+          const br = window.PermataStandbyBridge;
+          const merged = Object.assign({}, BP_DEFAULTS, BP_STATE.cfg);
+          try {
+            if (br && typeof br.getBurdenHudConfig === 'function') {
+              const raw = br.getBurdenHudConfig();
+              if (raw && raw.length > 2) {
+                Object.assign(merged, JSON.parse(raw));
+              }
+            }
+            if (br && typeof br.isBurdenHudEnabled === 'function') {
+              merged.enabled = !!br.isBurdenHudEnabled();
+            }
+            if (br && typeof br.isBurdenHudMoveMode === 'function') {
+              merged.moveMode = !!br.isBurdenHudMoveMode();
+            }
+          } catch (e) {}
+          BP_STATE.cfg = merged;
+          return merged;
+        }
+
+        function pushBurdenHudPatch(patch, toastMsg) {
+          const cur = readBurdenHudConfig();
+          const next = Object.assign({}, cur, patch);
+          if (!next.showFps && !next.showMs && !next.showCpu && !next.showHeap && !next.showTemp && !next.showCurr) {
+            next.showFps = true;
+          }
+          BP_STATE.cfg = next;
+          const br = window.PermataStandbyBridge;
+          try {
+            if (br && typeof br.setBurdenHudConfig === 'function') {
+              br.setBurdenHudConfig(JSON.stringify(patch));
+            }
+          } catch (e) {}
+          refreshBurdenPillUi();
+          if (toastMsg) showToast(toastMsg);
+        }
+
+        function formatBpPreviewHtml(c) {
+          const slots = [];
+          if (c.showFps) slots.push({ txt: '60 fps', kind: 'norm' });
+          if (c.showMs) slots.push({ txt: '  12 ms', kind: 'norm' });
+          if (c.showCpu) slots.push({ txt: '  9 %', kind: 'norm' });
+          if (c.showHeap) slots.push({ txt: ' 34 MB', kind: 'norm' });
+          if (c.showTemp) slots.push({ txt: '31 °C', kind: 'temp' });
+          if (c.showCurr) slots.push({ txt: ' -480 mA', kind: 'curr' });
+          if (!slots.length) slots.push({ txt: '60 fps', kind: 'norm' });
+
+          const isPipe = c.sepStyle === 'pipe';
+          const divCol = bpHexWithAlpha(c.dividerColor || '#94A3B8', 58);
+          const sepHtml = isPipe
+            ? ` <span style="color:${divCol}">|</span> `
+            : (c.sepStyle === 'dot' ? ` <span style="color:${divCol}">•</span> ` : '  ');
+          const openP = isPipe ? `<span style="color:${divCol}">|</span> ` : '';
+          const closeP = isPipe ? ` <span style="color:${divCol}">|</span>` : '';
+          const dotSpan = '<span style="color:#10B981">●</span> ';
+
+          const renderSlot = sl => esc(sl.txt);
+          const rows = [];
+          if (c.layoutMode === 'stack') {
+            slots.forEach((sl, idx) => {
+              const pad = ' '.repeat(Math.max(0, 8 - sl.txt.length));
+              rows.push((c.showDot ? (idx === 0 ? dotSpan : '  ') : '') + openP + pad + renderSlot(sl) + closeP);
+            });
+          } else if (c.layoutMode === 'row2' && slots.length > 1) {
+            const sp = Math.ceil(slots.length / 2);
+            const r1 = slots.slice(0, sp), r2 = slots.slice(sp);
+            rows.push((c.showDot ? dotSpan : '') + openP + r1.map(renderSlot).join(sepHtml) + closeP);
+            rows.push((c.showDot ? '  ' : '') + openP + r2.map(renderSlot).join(sepHtml) + closeP);
+          } else {
+            rows.push((c.showDot ? dotSpan : '') + openP + slots.map(renderSlot).join(sepHtml) + closeP);
+          }
+
+          const bg1 = bpHexWithAlpha(c.bgColor, c.bgAlpha);
+          const bgCss = (c.bgColor2 && c.bgColor2.toUpperCase() !== c.bgColor.toUpperCase())
+            ? `linear-gradient(135deg, ${bg1}, ${bpHexWithAlpha(c.bgColor2, c.bgAlpha)})`
+            : bg1;
+          const bCol = c.moveMode
+            ? '#38BDF8'
+            : (c.borderMode === 'custom' ? bpHexWithAlpha(c.borderColor, 85) : 'rgba(16,185,129,0.75)');
+          const bWidth = c.moveMode ? 2 : Number(c.borderWidthDp || 0);
+          const ff = c.fontFamily === 'sans'
+            ? 'system-ui, -apple-system, sans-serif'
+            : (c.fontFamily === 'sans_condensed'
+              ? '"Roboto Condensed", "Arial Narrow", sans-serif'
+              : (c.fontFamily === 'serif' ? 'Georgia, serif' : 'ui-monospace, SFMono-Regular, Menlo, monospace'));
+          const fw = (c.fontStyle === 'bold' || c.fontStyle === 'bold_italic') ? '700' : '400';
+          const fs = (c.fontStyle === 'italic' || c.fontStyle === 'bold_italic') ? 'italic' : 'normal';
+          const sh = c.textShadow ? '0 1px 3px rgba(0,0,0,0.85)' : 'none';
+          const ta = c.layoutMode === 'stack' ? 'left' : 'center';
+          const pxSz = Math.round(Number(c.fontSizeDp || 8.8) * 1.25 * 10) / 10;
+
+          return `
+            <div class="bp-preview-stage">
+              <div class="bp-preview-pill" style="
+                background:${bgCss};
+                border:${bWidth}px solid ${bCol};
+                border-radius:${Number(c.cornerRadiusDp || 0)}px;
+                padding:${Number(c.padVDp || 4)}px ${Number(c.padHDp || 7)}px;
+                color:${esc(c.textColor || '#F1F5F9')};
+                font-family:${ff};
+                font-weight:${fw};
+                font-style:${fs};
+                font-size:${pxSz}px;
+                letter-spacing:${Number(c.letterSpacing || 0)}em;
+                text-shadow:${sh};
+                text-align:${ta};
+              ">${rows.join('<br>')}</div>
+            </div>`;
+        }
+
+        function buildBurdenPillStudioInnerHtml(source) {
+          const c = readBurdenHudConfig();
+          const t = BP_STATE.tab || 'layout';
+          const tabBtn = (id, label) =>
+            `<button type="button" class="bp-chip ${t === id ? 'active' : ''}" data-bp-tab="${id}">${label}</button>`;
+          const choiceBtn = (key, val, label) =>
+            `<button type="button" class="bp-chip ${c[key] === val ? 'active' : ''}" data-bp-set="${key}:${val}">${label}</button>`;
+          const flagBtn = (key, label) =>
+            `<button type="button" class="bp-chip ${c[key] ? 'active' : ''}" data-bp-toggle="${key}">${c[key] ? '✓ ' : ''}${label}</button>`;
+          const swatchRow = (key, palette) => {
+            const cur = String(c[key] || '').toUpperCase();
+            return `<div class="bp-color-row">
+              ${palette.map(hex => `<button type="button" class="bp-swatch ${cur === hex.toUpperCase() ? 'active' : ''}" style="background:${hex};" data-bp-set="${key}:${hex}" title="${hex}"></button>`).join('')}
+              <input type="color" class="bp-color-input" data-bp-color="${key}" value="${cur || '#0B111E'}" title="Custom color">
+            </div>`;
+          };
+
+          let bodyHtml = '';
+          if (t === 'layout') {
+            bodyHtml = `
+              <div class="bp-grid-2">
+                <div class="bp-card-box">
+                  <div class="bp-box-lbl">Layout Mode</div>
+                  <div class="bp-chip-row">
+                    ${choiceBtn('layoutMode', 'row1', '▬ 1-Row Pill')}
+                    ${choiceBtn('layoutMode', 'row2', '⊞ 2-Row Mini-Card')}
+                    ${choiceBtn('layoutMode', 'stack', '▮ Vertical Stack')}
+                  </div>
+                  <div class="bp-box-lbl" style="margin-top:4px;">Column Divider</div>
+                  <div class="bp-chip-row">
+                    ${choiceBtn('sepStyle', 'pipe', '| Locked Pipe')}
+                    ${choiceBtn('sepStyle', 'dot', '• Dot')}
+                    ${choiceBtn('sepStyle', 'space', '␣ Clean Space')}
+                  </div>
+                </div>
+                <div class="bp-card-box">
+                  <div class="bp-box-lbl">Visible Indicators (Locked Digit Width)</div>
+                  <div class="bp-chip-row">
+                    ${flagBtn('showDot', '● Status Dot')}
+                    ${flagBtn('showFps', 'FPS')}
+                    ${flagBtn('showMs', 'Touch ms')}
+                    ${flagBtn('showCpu', 'App CPU %')}
+                    ${flagBtn('showHeap', 'Heap MB')}
+                    ${flagBtn('showTemp', 'Batt °C')}
+                    ${flagBtn('showCurr', 'Live mA')}
+                  </div>
+                </div>
+              </div>`;
+          } else if (t === 'typo') {
+            bodyHtml = `
+              <div class="bp-grid-2">
+                <div class="bp-card-box">
+                  <div class="bp-box-lbl">Font Family &amp; Style</div>
+                  <div class="bp-chip-row">
+                    ${choiceBtn('fontFamily', 'monospace', 'Monospace')}
+                    ${choiceBtn('fontFamily', 'sans', 'Sans')}
+                    ${choiceBtn('fontFamily', 'sans_condensed', 'Condensed')}
+                    ${choiceBtn('fontFamily', 'serif', 'Serif')}
+                  </div>
+                  <div class="bp-chip-row">
+                    ${choiceBtn('fontStyle', 'normal', 'Normal')}
+                    ${choiceBtn('fontStyle', 'bold', 'Bold')}
+                    ${choiceBtn('fontStyle', 'italic', 'Italic')}
+                    ${choiceBtn('fontStyle', 'bold_italic', 'Bold Italic')}
+                    ${flagBtn('textShadow', 'Drop Shadow')}
+                  </div>
+                </div>
+                <div class="bp-card-box">
+                  <div class="bp-box-lbl">Scale, Tracking &amp; Text Color</div>
+                  <div class="bp-slider-row">
+                    <span>Font Size</span>
+                    <input type="range" class="cockpit-range" data-bp-range="fontSizeDp" min="7.0" max="15.0" step="0.2" value="${Number(c.fontSizeDp || 8.8)}">
+                    <span class="bp-slider-val" data-bp-val="fontSizeDp">${Number(c.fontSizeDp || 8.8).toFixed(1)} dp</span>
+                  </div>
+                  <div class="bp-slider-row">
+                    <span>Spacing</span>
+                    <input type="range" class="cockpit-range" data-bp-range="letterSpacing" min="-0.04" max="0.15" step="0.01" value="${Number(c.letterSpacing || 0)}">
+                    <span class="bp-slider-val" data-bp-val="letterSpacing">${Number(c.letterSpacing || 0).toFixed(2)}</span>
+                  </div>
+                  ${swatchRow('textColor', ['#F1F5F9', '#FFFFFF', '#38BDF8', '#34D399', '#FBBF24', '#F472B6'])}
+                </div>
+              </div>`;
+          } else if (t === 'style') {
+            bodyHtml = `
+              <div class="bp-grid-2">
+                <div class="bp-card-box">
+                  <div class="bp-box-lbl">Quick Card Themes</div>
+                  <div class="bp-chip-row">
+                    <button type="button" class="bp-chip" data-bp-theme="sync_cockpit">✨ Sync Cockpit Theme</button>
+                    <button type="button" class="bp-chip" data-bp-theme="glass">💎 Classic Glass</button>
+                    <button type="button" class="bp-chip" data-bp-theme="stealth">🕶 Stealth</button>
+                    <button type="button" class="bp-chip" data-bp-theme="cyber">⚡ Cyber Cyan</button>
+                    <button type="button" class="bp-chip" data-bp-theme="sakura">🌸 Sakura</button>
+                    <button type="button" class="bp-chip" data-bp-theme="amalfi">🌅 Amalfi</button>
+                    <button type="button" class="bp-chip" data-bp-theme="hud_clear">👻 Clear HUD</button>
+                  </div>
+                  <div class="bp-box-lbl" style="margin-top:4px;">Fill &amp; Optional Gradient Stop 2</div>
+                  ${swatchRow('bgColor', ['#0B111E', '#000000', '#0F172A', '#1E1B4B', '#2E103A', '#1A0A12'])}
+                  <div class="bp-color-row">
+                    <span style="font-size:10.5px;color:var(--text-secondary);font-weight:700;">Grad 2:</span>
+                    <input type="color" class="bp-color-input" data-bp-color="bgColor2" value="${c.bgColor2 || '#1E293B'}" title="Gradient 2nd color">
+                    <button type="button" class="bp-chip ${!c.bgColor2 ? 'active' : ''}" data-bp-set="bgColor2:">Solid (No Grad)</button>
+                  </div>
+                </div>
+                <div class="bp-card-box">
+                  <div class="bp-box-lbl">Opacity, Radius, Border &amp; Padding</div>
+                  <div class="bp-slider-row">
+                    <span>Opacity</span>
+                    <input type="range" class="cockpit-range" data-bp-range="bgAlpha" min="0" max="100" step="5" value="${Number(c.bgAlpha ?? 80)}">
+                    <span class="bp-slider-val" data-bp-val="bgAlpha">${Number(c.bgAlpha ?? 80)}%</span>
+                  </div>
+                  <div class="bp-slider-row">
+                    <span>Radius</span>
+                    <input type="range" class="cockpit-range" data-bp-range="cornerRadiusDp" min="0" max="24" step="1" value="${Number(c.cornerRadiusDp ?? 12)}">
+                    <span class="bp-slider-val" data-bp-val="cornerRadiusDp">${Math.round(Number(c.cornerRadiusDp ?? 12))} dp</span>
+                  </div>
+                  <div class="bp-slider-row">
+                    <span>Border</span>
+                    <input type="range" class="cockpit-range" data-bp-range="borderWidthDp" min="0" max="3.0" step="0.2" value="${Number(c.borderWidthDp ?? 1.2)}">
+                    <span class="bp-slider-val" data-bp-val="borderWidthDp">${Number(c.borderWidthDp ?? 1.2).toFixed(1)} dp</span>
+                  </div>
+                  <div class="bp-chip-row">
+                    ${choiceBtn('borderMode', 'auto', '🚦 Auto Severity')}
+                    ${choiceBtn('borderMode', 'custom', '🎨 Custom Border')}
+                    <input type="color" class="bp-color-input" data-bp-color="borderColor" value="${c.borderColor || '#38BDF8'}" title="Custom border color">
+                    <span style="font-size:10.5px;color:var(--text-secondary);font-weight:700;">Div:</span>
+                    <input type="color" class="bp-color-input" data-bp-color="dividerColor" value="${c.dividerColor || '#94A3B8'}" title="Divider color">
+                  </div>
+                  <div class="bp-slider-row">
+                    <span>Pad H / V</span>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                      <input type="range" class="cockpit-range" data-bp-range="padHDp" min="2" max="18" step="1" value="${Number(c.padHDp ?? 7)}">
+                      <input type="range" class="cockpit-range" data-bp-range="padVDp" min="2" max="12" step="1" value="${Number(c.padVDp ?? 4)}">
+                    </div>
+                    <span class="bp-slider-val" data-bp-val="padHV">${Number(c.padHDp ?? 7)}/${Number(c.padVDp ?? 4)}</span>
+                  </div>
+                </div>
+              </div>`;
+          } else {
+            const snapBtn = (id, label) =>
+              `<button type="button" class="bp-chip ${c.posPreset === id ? 'active' : ''}" data-bp-snap="${id}">${label}</button>`;
+            bodyHtml = `
+              <div class="bp-grid-2">
+                <div class="bp-card-box">
+                  <div class="bp-box-lbl">Live Drag-to-Move &amp; 6-Point Snap</div>
+                  <div class="bp-chip-row">
+                    <button type="button" class="bp-chip ${c.moveMode ? 'active' : ''}" data-bp-act="toggleMove" style="flex:1;">
+                      ${c.moveMode ? '🔒 Lock Position (Restore Touch Pass-Through)' : '✥ Unlock Drag-to-Move on Car Screen (10s Auto-Lock)'}
+                    </button>
+                  </div>
+                  <div class="bp-snap-grid">
+                    ${snapBtn('top_left', '↖ Top-Left')}
+                    ${snapBtn('top_center', '⬆ Top-Center')}
+                    ${snapBtn('top_right', '↗ Top-Right')}
+                    ${snapBtn('bottom_left', '↙ Bot-Left')}
+                    ${snapBtn('bottom_center', '⬇ Bot-Center')}
+                    ${snapBtn('bottom_right', '↘ Bot-Right')}
+                  </div>
+                </div>
+                <div class="bp-card-box">
+                  <div class="bp-box-lbl">Fine Position &amp; Edge Margins</div>
+                  <div class="bp-slider-row">
+                    <span>X Pos</span>
+                    <input type="range" class="cockpit-range" data-bp-range="posX" min="0" max="100" step="1" value="${Math.round(Number(c.posX ?? 1) * 100)}">
+                    <span class="bp-slider-val" data-bp-val="posX">${Math.round(Number(c.posX ?? 1) * 100)}%</span>
+                  </div>
+                  <div class="bp-slider-row">
+                    <span>Y Pos</span>
+                    <input type="range" class="cockpit-range" data-bp-range="posY" min="0" max="100" step="1" value="${Math.round(Number(c.posY ?? 0) * 100)}">
+                    <span class="bp-slider-val" data-bp-val="posY">${Math.round(Number(c.posY ?? 0) * 100)}%</span>
+                  </div>
+                  <div class="bp-slider-row">
+                    <span>Margin X/Y</span>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                      <input type="range" class="cockpit-range" data-bp-range="marginX" min="0" max="48" step="2" value="${Number(c.marginX ?? 10)}">
+                      <input type="range" class="cockpit-range" data-bp-range="marginY" min="0" max="48" step="2" value="${Number(c.marginY ?? 8)}">
+                    </div>
+                    <span class="bp-slider-val" data-bp-val="marginXY">${Number(c.marginX ?? 10)}/${Number(c.marginY ?? 8)}</span>
+                  </div>
+                  <div class="bp-chip-row" style="justify-content:flex-end;">
+                    <button type="button" class="bp-chip" data-bp-act="resetConfig">↺ Reset Pill Defaults</button>
+                  </div>
+                </div>
+              </div>`;
+          }
+
+          return `
+            <div style="display:flex;flex-direction:column;gap:7px;">
+              ${formatBpPreviewHtml(c)}
+              <div class="bp-tabs">
+                ${tabBtn('layout', '⊞ Layout &amp; Fields')}
+                ${tabBtn('typo', '🔤 Typography')}
+                ${tabBtn('style', '🎨 Appearance')}
+                ${tabBtn('pos', '✥ Position')}
+              </div>
+              ${bodyHtml}
+            </div>`;
+        }
+        window.buildBurdenPillStudioInnerHtml = buildBurdenPillStudioInnerHtml;
+
+        function syncBurdenHudQuickButtons() {
+          const c = readBurdenHudConfig();
+          const hudMoveBtn = document.getElementById('hudBurdenMoveBtn');
+          if (hudMoveBtn) {
+            hudMoveBtn.textContent = c.moveMode ? '🔒 Lock Pill' : '✥ Move Pill';
+            hudMoveBtn.classList.toggle('primary', !!c.moveMode);
+          }
+          const hudStudioBtn = document.getElementById('hudBurdenStudioBtn');
+          if (hudStudioBtn) {
+            hudStudioBtn.classList.toggle('primary', !!BP_STATE.dockOpen);
+          }
+          const dockEn = document.getElementById('bpDockEnableBtn');
+          if (dockEn) {
+            dockEn.textContent = c.enabled ? '📊 Pill: ON' : '📊 Pill: OFF';
+            dockEn.classList.toggle('primary', !!c.enabled);
+          }
+          const dockMv = document.getElementById('bpDockMoveBtn');
+          if (dockMv) {
+            dockMv.textContent = c.moveMode ? '🔒 Lock Pos' : '✥ Move Pill';
+            dockMv.classList.toggle('primary', !!c.moveMode);
+          }
+          const dockFlip = document.getElementById('bpDockFlipBtn');
+          if (dockFlip) {
+            dockFlip.textContent = BP_STATE.dockTop ? '⬇ Bottom' : '⬆ Top';
+          }
+        }
+
+        function refreshBurdenPillUi() {
+          syncBurdenHudQuickButtons();
+          if (BP_STATE.dockOpen) {
+            const dockBody = document.getElementById('burdenPillDockBody');
+            if (dockBody) dockBody.innerHTML = buildBurdenPillStudioInnerHtml('dock');
+          }
+          const setHost = document.getElementById('settingsBurdenPillStudioHost');
+          if (setHost) {
+            setHost.style.display = window.__bpSettingsExpanded ? '' : 'none';
+            if (window.__bpSettingsExpanded) {
+              setHost.innerHTML = buildBurdenPillStudioInnerHtml('settings');
+            }
+          }
+        }
+
+        function openBurdenPillDock() {
+          if (typeof closeInlineTypoDock === 'function') closeInlineTypoDock();
+          BP_STATE.dockOpen = true;
+          const dock = document.getElementById('burdenPillDock');
+          if (dock) {
+            dock.classList.add('open');
+            dock.classList.toggle('dock-top', !!BP_STATE.dockTop);
+          }
+          refreshBurdenPillUi();
+        }
+
+        function closeBurdenPillDock(autoLockMove) {
+          BP_STATE.dockOpen = false;
+          const dock = document.getElementById('burdenPillDock');
+          if (dock) dock.classList.remove('open');
+          if (autoLockMove && BP_STATE.cfg.moveMode) {
+            const br = window.PermataStandbyBridge;
+            if (br && typeof br.setBurdenHudMoveMode === 'function') {
+              try { br.setBurdenHudMoveMode(false); } catch (e) {}
+            }
+            BP_STATE.cfg.moveMode = false;
+          }
+          syncBurdenHudQuickButtons();
+        }
+        window.closeBurdenPillDock = closeBurdenPillDock;
+
+        function applyBurdenThemePreset(presetId) {
+          if (presetId === 'sync_cockpit') {
+            const cs = getComputedStyle(document.documentElement);
+            const accent = bpColorToHex(cs.getPropertyValue('--accent') || cachedAccentColor, '#38BDF8');
+            const accent2 = bpColorToHex(cs.getPropertyValue('--accent-2'), '#818CF8');
+            const bg1 = bpColorToHex((activePaletteRef && activePaletteRef.bg) || cs.getPropertyValue('--bg-surface'), '#0B111E');
+            const txt = bpColorToHex(cs.getPropertyValue('--text-primary'), '#F1F5F9');
+            pushBurdenHudPatch({
+              bgColor: bg1,
+              bgColor2: accent2,
+              bgAlpha: 82,
+              borderMode: 'custom',
+              borderColor: accent,
+              borderWidthDp: 1.4,
+              cornerRadiusDp: 12,
+              textColor: txt,
+              dividerColor: accent
+            }, '✨ Burden Pill synced to active Cockpit theme');
+            return;
+          }
+          const presets = {
+            glass:     { bgColor: '#0B111E', bgColor2: '',        bgAlpha: 80, cornerRadiusDp: 12, borderWidthDp: 1.2, borderMode: 'auto',   borderColor: '#38BDF8', textColor: '#F1F5F9', dividerColor: '#94A3B8', textShadow: false },
+            stealth:   { bgColor: '#000000', bgColor2: '',        bgAlpha: 92, cornerRadiusDp: 8,  borderWidthDp: 0.8, borderMode: 'custom', borderColor: '#334155', textColor: '#CBD5E1', dividerColor: '#475569', textShadow: false },
+            cyber:     { bgColor: '#041224', bgColor2: '#0B2447', bgAlpha: 85, cornerRadiusDp: 10, borderWidthDp: 1.4, borderMode: 'custom', borderColor: '#38BDF8', textColor: '#E0F2FE', dividerColor: '#38BDF8', textShadow: true },
+            sakura:    { bgColor: '#2E103A', bgColor2: '#10081E', bgAlpha: 86, cornerRadiusDp: 14, borderWidthDp: 1.4, borderMode: 'custom', borderColor: '#F472B6', textColor: '#FDF2F8', dividerColor: '#F472B6', textShadow: true },
+            amalfi:    { bgColor: '#521C16', bgColor2: '#1A0A12', bgAlpha: 86, cornerRadiusDp: 14, borderWidthDp: 1.4, borderMode: 'custom', borderColor: '#FB923C', textColor: '#FFF7ED', dividerColor: '#FB923C', textShadow: true },
+            hud_clear: { bgColor: '#000000', bgColor2: '',        bgAlpha: 25, cornerRadiusDp: 6,  borderWidthDp: 0.0, borderMode: 'auto',   borderColor: '#38BDF8', textColor: '#FFFFFF', dividerColor: '#CBD5E1', textShadow: true }
+          };
+          const p = presets[presetId];
+          if (p) pushBurdenHudPatch(p, '🎨 Applied Burden Pill preset');
+        }
+
+        document.addEventListener('click', e => {
+          const actEl = e.target.closest('[data-bp-act]');
+          if (actEl) {
+            e.preventDefault(); e.stopPropagation();
+            const act = actEl.getAttribute('data-bp-act');
+            const br = window.PermataStandbyBridge;
+            if (act === 'toggleDock') {
+              if (BP_STATE.dockOpen) closeBurdenPillDock(false);
+              else openBurdenPillDock();
+              return;
+            }
+            if (act === 'closeDock') { closeBurdenPillDock(true); return; }
+            if (act === 'flipDock') {
+              BP_STATE.dockTop = !BP_STATE.dockTop;
+              const dock = document.getElementById('burdenPillDock');
+              if (dock) dock.classList.toggle('dock-top', !!BP_STATE.dockTop);
+              syncBurdenHudQuickButtons();
+              return;
+            }
+            if (act === 'toggleSettingsStudio') {
+              window.__bpSettingsExpanded = !window.__bpSettingsExpanded;
+              refreshAllSettingsAndModals();
+              return;
+            }
+            if (act === 'toggleEnabled') {
+              const cur = readBurdenHudConfig();
+              const next = !cur.enabled;
+              if (br && typeof br.setBurdenHudEnabled === 'function') {
+                try { br.setBurdenHudEnabled(next); } catch (ex) {}
+              }
+              BP_STATE.cfg.enabled = next;
+              if (!next) BP_STATE.cfg.moveMode = false;
+              refreshBurdenPillUi();
+              if (RT.settingsTab === 'sensors') refreshAllSettingsAndModals();
+              showToast(next ? '📊 Native AA Burden Pill ON' : '📊 Native AA Burden Pill OFF');
+              return;
+            }
+            if (act === 'toggleMove') {
+              const cur = readBurdenHudConfig();
+              const nextMove = !cur.moveMode;
+              if (br && typeof br.setBurdenHudMoveMode === 'function') {
+                try { br.setBurdenHudMoveMode(nextMove); } catch (ex) {}
+              }
+              BP_STATE.cfg.moveMode = nextMove;
+              if (nextMove) BP_STATE.cfg.enabled = true;
+              refreshBurdenPillUi();
+              if (RT.settingsTab === 'sensors') refreshAllSettingsAndModals();
+              showToast(nextMove
+                ? '✥ Drag the blue-bordered Burden Pill anywhere on Car screen (auto-locks in 10s)'
+                : '🔒 Burden Pill locked (100% touch pass-through)');
+              return;
+            }
+            if (act === 'resetConfig') {
+              if (br && typeof br.resetBurdenHudConfig === 'function') {
+                try {
+                  const freshRaw = br.resetBurdenHudConfig();
+                  if (freshRaw) BP_STATE.cfg = Object.assign({}, BP_DEFAULTS, JSON.parse(freshRaw));
+                } catch (ex) {
+                  BP_STATE.cfg = Object.assign({}, BP_DEFAULTS, { enabled: BP_STATE.cfg.enabled });
+                }
+              } else {
+                BP_STATE.cfg = Object.assign({}, BP_DEFAULTS, { enabled: BP_STATE.cfg.enabled });
+              }
+              refreshBurdenPillUi();
+              showToast('↺ Burden Pill reset to default style & top-right');
+              return;
+            }
+          }
+
+          const tabEl = e.target.closest('[data-bp-tab]');
+          if (tabEl) {
+            e.preventDefault(); e.stopPropagation();
+            BP_STATE.tab = tabEl.getAttribute('data-bp-tab') || 'layout';
+            refreshBurdenPillUi();
+            return;
+          }
+
+          const setEl = e.target.closest('[data-bp-set]');
+          if (setEl) {
+            e.preventDefault(); e.stopPropagation();
+            const spec = setEl.getAttribute('data-bp-set') || '';
+            const sepIdx = spec.indexOf(':');
+            if (sepIdx > 0) {
+              const k = spec.slice(0, sepIdx);
+              const v = spec.slice(sepIdx + 1);
+              const patch = {};
+              patch[k] = v;
+              pushBurdenHudPatch(patch);
+            }
+            return;
+          }
+
+          const togEl = e.target.closest('[data-bp-toggle]');
+          if (togEl) {
+            e.preventDefault(); e.stopPropagation();
+            const k = togEl.getAttribute('data-bp-toggle');
+            if (k) {
+              const cur = readBurdenHudConfig();
+              const patch = {};
+              patch[k] = !cur[k];
+              pushBurdenHudPatch(patch);
+            }
+            return;
+          }
+
+          const snapEl = e.target.closest('[data-bp-snap]');
+          if (snapEl) {
+            e.preventDefault(); e.stopPropagation();
+            const preset = snapEl.getAttribute('data-bp-snap') || 'top_right';
+            const snapCoords = {
+              top_left:      { posX: 0.0, posY: 0.0 },
+              top_center:    { posX: 0.5, posY: 0.0 },
+              top_right:     { posX: 1.0, posY: 0.0 },
+              bottom_left:   { posX: 0.0, posY: 1.0 },
+              bottom_center: { posX: 0.5, posY: 1.0 },
+              bottom_right:  { posX: 1.0, posY: 1.0 }
+            };
+            const xy = snapCoords[preset] || { posX: 1.0, posY: 0.0 };
+            pushBurdenHudPatch({ posPreset: preset, posX: xy.posX, posY: xy.posY }, '✥ Snapped Burden Pill -> ' + preset.replace('_', ' '));
+            return;
+          }
+
+          const thEl = e.target.closest('[data-bp-theme]');
+          if (thEl) {
+            e.preventDefault(); e.stopPropagation();
+            applyBurdenThemePreset(thEl.getAttribute('data-bp-theme'));
+            return;
+          }
+        }, true);
+
+        document.addEventListener('input', e => {
+          const rng = e.target.closest('[data-bp-range]');
+          if (rng) {
+            const k = rng.getAttribute('data-bp-range');
+            let val = parseFloat(rng.value);
+            if (!isFinite(val)) return;
+            const patch = {};
+            if (k === 'posX' || k === 'posY') {
+              patch.posPreset = 'custom';
+              patch[k] = Math.max(0, Math.min(1, val / 100));
+            } else if (k === 'bgAlpha' || k === 'padHDp' || k === 'padVDp' || k === 'marginX' || k === 'marginY') {
+              patch[k] = Math.round(val);
+            } else {
+              patch[k] = val;
+            }
+            // Live update native overlay & preview without re-rendering slider DOM (smooth drag!)
+            BP_STATE.cfg = Object.assign({}, BP_STATE.cfg, patch);
+            const br = window.PermataStandbyBridge;
+            if (br && typeof br.setBurdenHudConfig === 'function') {
+              try { br.setBurdenHudConfig(JSON.stringify(patch)); } catch (ex) {}
+            }
+            const container = rng.closest('#burdenPillDockBody, #settingsBurdenPillStudioHost');
+            if (container) {
+              const stage = container.querySelector('.bp-preview-stage');
+              if (stage) stage.outerHTML = formatBpPreviewHtml(BP_STATE.cfg);
+              const vEl = container.querySelector(`[data-bp-val="${k}"]`);
+              if (vEl) {
+                if (k === 'fontSizeDp' || k === 'borderWidthDp') vEl.textContent = val.toFixed(1) + ' dp';
+                else if (k === 'letterSpacing') vEl.textContent = val.toFixed(2);
+                else if (k === 'bgAlpha' || k === 'posX' || k === 'posY') vEl.textContent = Math.round(val) + '%';
+                else if (k === 'cornerRadiusDp') vEl.textContent = Math.round(val) + ' dp';
+              }
+              const padEl = container.querySelector('[data-bp-val="padHV"]');
+              if (padEl && (k === 'padHDp' || k === 'padVDp')) {
+                padEl.textContent = `${BP_STATE.cfg.padHDp}/${BP_STATE.cfg.padVDp}`;
+              }
+              const mEl = container.querySelector('[data-bp-val="marginXY"]');
+              if (mEl && (k === 'marginX' || k === 'marginY')) {
+                mEl.textContent = `${BP_STATE.cfg.marginX}/${BP_STATE.cfg.marginY}`;
+              }
+            }
+            return;
+          }
+
+          const col = e.target.closest('[data-bp-color]');
+          if (col) {
+            const k = col.getAttribute('data-bp-color');
+            const hex = String(col.value || '').toUpperCase();
+            if (/^#[0-9A-F]{6}$/.test(hex)) {
+              const patch = {};
+              patch[k] = hex;
+              if (k === 'borderColor') patch.borderMode = 'custom';
+              BP_STATE.cfg = Object.assign({}, BP_STATE.cfg, patch);
+              const br = window.PermataStandbyBridge;
+              if (br && typeof br.setBurdenHudConfig === 'function') {
+                try { br.setBurdenHudConfig(JSON.stringify(patch)); } catch (ex) {}
+              }
+              const container = col.closest('#burdenPillDockBody, #settingsBurdenPillStudioHost');
+              if (container) {
+                const stage = container.querySelector('.bp-preview-stage');
+                if (stage) stage.outerHTML = formatBpPreviewHtml(BP_STATE.cfg);
+              }
+            }
+          }
+        }, true);
+
         // Cold-boot handshake: notify native StandbyBridge immediately so frame-1 GPS & 15 Hz sensors stream right away
         if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.onCockpitReady === 'function') {
           try { window.PermataStandbyBridge.onCockpitReady(); } catch (e) {}
