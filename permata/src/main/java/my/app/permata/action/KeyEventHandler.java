@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.7 | 2026-12-15 | Align TikTok background skip settle window (420ms), Stage-2 ArrowKey/Wheel/Scroll retry, and foreground-matched fallback fling dynamics
+// [PERMATA_VER] KEH-v4.8 | 2026-12-15 | Remove duplicate Instagram video/play DOM scan storm in JS_UNIVERSAL_PAYLOAD and add 420ms TikTok/Instagram foreground swipe throttle to prevent hardware MediaCodec saturation on AA
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.7";
+    public static final String MODULE_VER = "KEH-v4.8";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -222,46 +222,23 @@ public class KeyEventHandler {
             "      if (!window.__igAudioFix) { " +
             "        window.__igAudioFix = true; " +
             "        var igRun = function(){ " +
-            "          var wh = window.innerHeight; var halfW = window.innerWidth * 0.5; " +
-            "          var vids = document.getElementsByTagName('video'); " +
-            "          var maxH = 0; var primary = null; " +
-            "          for (var i = 0; i < vids.length; i++) { " +
-            "            var v = vids[i]; " +
-            "            var r = v.getBoundingClientRect(); " +
-            "            var vis = Math.max(0, Math.min(r.bottom, wh) - Math.max(r.top, 0)); " +
-            "            if (vis > maxH) { maxH = vis; primary = v; } " +
-            "          } " +
-            "          for (var k = 0; k < vids.length; k++) { " +
-            "            var v2 = vids[k]; " +
-            "            if (v2 !== primary && !v2.paused) { v2.pause(); v2.muted = true; } " +
-            "          } " +
-            "          if (primary && primary.muted) { primary.muted = false; primary.volume = 1.0; } " +
+            "          var halfW = window.innerWidth * 0.5; " +
             "          var toHide = []; " +
-            "          var els = document.querySelectorAll('button, [role=\"button\"], a'); " +
+            "          var els = document.querySelectorAll('button, [role=\"button\"]'); " +
             "          for (var m = 0; m < els.length; m++) { " +
             "            var e = els[m]; " +
             "            if (e.__permataHidden || e.childElementCount > 1) continue; " +
             "            var t = e.textContent ? e.textContent.trim() : ''; " +
             "            if (t === 'Follow' && e.getBoundingClientRect().left < halfW) toHide.push(e); " +
             "          } " +
-            "          var imgs = document.querySelectorAll('img'); " +
-            "          for (var n = 0; n < imgs.length; n++) { " +
-            "            var img = imgs[n]; " +
-            "            if (img.__permataHidden) continue; " +
-            "            var ir = img.getBoundingClientRect(); " +
-            "            if (ir.width >= 20 && ir.width <= 60 && ir.left < 100 && ir.top > wh * 0.2) { " +
-            "              toHide.push(img.closest('a') || img); " +
-            "            } " +
-            "          } " +
             "          for (var j = 0; j < toHide.length; j++) { " +
             "            toHide[j].__permataHidden = true; " +
             "            toHide[j].style.display = 'none'; " +
             "          } " +
             "        }; " +
-            "        var igSchedule = observeDom(igRun, 500); " +
-            "        document.addEventListener('play', igSchedule, true); " +
+            "        observeDom(igRun, 4000); " +
             "      } " +
-            "      return 'INSTAGRAM: ' + injectSpecificWipe(igCss, 'permata-ig-css') + ' | Spatial Audio, Auto-Unmute & UI Surgery Armed.'; " +
+            "      return 'INSTAGRAM: ' + injectSpecificWipe(igCss, 'permata-ig-css') + ' | Lightweight UI Surgery Armed.'; " +
             "    }}," +
             "    {name:\"facebook\",match:/facebook/,execute:function(){" +
             "      if (!window.__fbUISurgery) { " +
@@ -1202,8 +1179,10 @@ public class KeyEventHandler {
         Long lastClickTime = scrollTimestamps.get(wv);
         if (lastClickTime == null) lastClickTime = 0L;
         
-        if (now - lastClickTime < 250) {
-            Log.w("[CHECK] " + hostTag + "Scroll [Anti-Spam]: Event dropped (Throttle window < 250ms).");
+        boolean isHeavyFeed = isTikTok || (hostTag != null && hostTag.toLowerCase().contains("instagram"));
+        long minScrollGapMs = isHeavyFeed ? 420L : 250L;
+        if (now - lastClickTime < minScrollGapMs) {
+            Log.w("[CHECK] " + hostTag + "Scroll [Anti-Spam]: Event dropped (Throttle window < " + minScrollGapMs + "ms).");
             return;
         }
         scrollTimestamps.put(wv, now); 
