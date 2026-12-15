@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.5 | 2026-12-15 | Enforce true edge-to-edge Cockpit full-screen (hide URL bar, NavBar, ControlPanel, FloatingButton, progressBar, OS status/navigation bars & display cutout padding)
+// [PERMATA_VER] MAD-v4.6 | 2026-12-15 | Cache CockpitTelemetryEngine lifecycle reflection Method handles statically (zero per-lifecycle Class.forName/getMethod overhead) while preserving Cockpit true full-screen
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -163,8 +163,12 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.5";
+    public static final String MODULE_VER = "MAD-v4.6";
 	private static volatile boolean carCrashHandlerInstalled;
+	private static volatile boolean cteMethodsResolved;
+	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
+	@Nullable private static java.lang.reflect.Method cteOnPausedMethod;
+	@Nullable private static java.lang.reflect.Method cteOnDestroyedMethod;
 	public static final String INTENT_ACTION_OPEN = "open";
 	public static final String INTENT_ACTION_PLAY = "play";
 	public static final String INTENT_ACTION_UPDATE = "update";
@@ -524,20 +528,38 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 	}
 
+	private static void resolveCockpitTelemetryMethods() {
+		if (cteMethodsResolved) return;
+		synchronized (MainActivityDelegate.class) {
+			if (cteMethodsResolved) return;
+			try {
+				Class<?> cls = Class.forName("my.app.permata.addon.web.CockpitTelemetryEngine");
+				cteOnActiveMethod = cls.getMethod("onAppActivityActive", Context.class, int.class, boolean.class);
+				cteOnPausedMethod = cls.getMethod("onAppActivityPaused", Context.class);
+				cteOnDestroyedMethod = cls.getMethod("onAppActivityDestroyed", Context.class, int.class);
+			} catch (Throwable ignored) {
+				// Web addon not present or telemetry engine unavailable
+			} finally {
+				cteMethodsResolved = true;
+			}
+		}
+	}
+
 	private void notifyCockpitTelemetry(@NonNull String methodName, @Nullable Boolean isCarMode) {
 		try {
+			resolveCockpitTelemetryMethods();
 			Context appCtx = getContext().getApplicationContext();
 			int token = System.identityHashCode(this);
-			Class<?> cls = Class.forName("my.app.permata.addon.web.CockpitTelemetryEngine");
 			if ("onAppActivityActive".equals(methodName)) {
-				cls.getMethod(methodName, Context.class, int.class, boolean.class)
-						.invoke(null, appCtx, token, Boolean.TRUE.equals(isCarMode));
+				if (cteOnActiveMethod != null) {
+					cteOnActiveMethod.invoke(null, appCtx, token, Boolean.TRUE.equals(isCarMode));
+				}
 			} else if ("onAppActivityDestroyed".equals(methodName)) {
-				cls.getMethod(methodName, Context.class, int.class)
-						.invoke(null, appCtx, token);
-			} else {
-				cls.getMethod(methodName, Context.class)
-						.invoke(null, appCtx);
+				if (cteOnDestroyedMethod != null) {
+					cteOnDestroyedMethod.invoke(null, appCtx, token);
+				}
+			} else if (cteOnPausedMethod != null) {
+				cteOnPausedMethod.invoke(null, appCtx);
 			}
 		} catch (Throwable ignored) {
 			// Web addon not present or telemetry engine unavailable
