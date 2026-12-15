@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.13 | 2026-12-15 | Prevent AA projection freeze on TikTok/IG: scope GPU layer promotion to activeVideo only, disable per-clip MediaCodec flush reanchor after initial unmute, set preload=none on offscreen videos, short-circuit syncSiteUnmuteUi when unmuted, and remove TikTok BG scrollTop/wheel multi-event barrage
+// [PERMATA_VER] PWC-v6.14 | 2026-12-15 | Fix TikTok intermittent audio lag & Cockpit-return A/V drift: close rvfc 111..239ms dead zone & tighten baseline (-85..+85ms), drift-gated max-1-per-clip resync (zero blind MediaCodec flushes), sync dropped-frame baseline & compositor nudge on foreground return, guard MSE readyState on TikTok swipe reconcile, and preserve adjacent blob preload
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.13";
+    public static final String MODULE_VER = "PWC-v6.14";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -335,6 +335,9 @@ public class PermataWebClient extends WebViewClientCompat {
               var clipTelemetrySent = false;
               var clipStartWallMs = 0;
               var clipWasMutedOrPre = false;
+              var clipFlushCount = 0;
+              var fgReturnResyncPending = false;
+              var lastRvfcWallMs = 0;
               var pageAudioClockAnchored = false;
 
               function isMuteControlElement(el) {
@@ -735,7 +738,19 @@ public class PermataWebClient extends WebViewClientCompat {
                           if (!m.muted) muteVideoInternally(m);
                         }
                         if (isCar && visScore <= 0 && m.preload !== 'none') {
-                          m.preload = 'none';
+                          var mSrc = m.currentSrc || m.src || '';
+                          var isBlobMse = mSrc.indexOf('blob:') === 0;
+                          var farOffscreen = true;
+                          if (isTikTokHost || isBlobMse) {
+                            try {
+                              var mr = m.getBoundingClientRect();
+                              var mvh = window.innerHeight || 800;
+                              farOffscreen = (mr.bottom < -mvh * 1.4 || mr.top > mvh * 2.4);
+                            } catch(e) { farOffscreen = false; }
+                          }
+                          if (!isBlobMse && farOffscreen) {
+                            m.preload = 'none';
+                          }
                         }
                       } else if (!m.paused) {
                         m.pause();
@@ -785,9 +800,14 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function applyPipelineFlushSync(v, reason, skewMs) {
                 var now = Date.now();
+                var isUrgent = (reason === 'av_catastrophic' || reason === 'frozen_frame' || reason === 'fg_return_sync');
+                var minCooldownMs = isUrgent ? 4000 : 6000;
                 if (!v || v.paused || v.readyState < 3 || isViewportCollapsed(null)
-                    || getVideoVisibilityScore(v) <= 0 || (now - lastMacroSyncMs) < 12000) return;
+                    || getVideoVisibilityScore(v) <= 0 || (now - lastMacroSyncMs) < minCooldownMs) return;
+                if (!isUrgent && clipFlushCount >= 1) return;
                 lastMacroSyncMs = now;
+                clipFlushCount++;
+                fgReturnResyncPending = false;
                 try {
                   if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
                   if (Math.abs(v.playbackRate - 1.0) <= 0.04) v.playbackRate = 1.0;
@@ -802,11 +822,14 @@ public class PermataWebClient extends WebViewClientCompat {
                     return;
                   }
                   if (hasBufferedAhead(v, 0.08) || v.currentTime > 0.05) {
-                    var targetT = hasBufferedAhead(v, 0.12) ? (v.currentTime + 0.015) : Math.max(0, v.currentTime);
+                    // Re-anchor cleanly at exact currentTime (or tiny +0.01s nudge if video lags audio)
+                    var ctNow = Math.max(0, v.currentTime || 0);
+                    var targetT = (skewMs > 0 && hasBufferedAhead(v, 0.12)) ? (ctNow + 0.01) : ctNow;
                     v.currentTime = targetT;
                     baseSkewMs = null;
                     baseSkewSamples = 0;
                     baseSkewAccum = 0;
+                    skewStreak = 0;
                     logSync(reason + '_flush', skewMs, 0);
                   }
                 } catch(e) {}
@@ -829,6 +852,9 @@ public class PermataWebClient extends WebViewClientCompat {
                 lastQRenderedFrames = -1;
                 clipTelemetrySent = false;
                 clipStartWallMs = Date.now();
+                clipFlushCount = 0;
+                fgReturnResyncPending = false;
+                lastRvfcWallMs = 0;
                 if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
                 if (v && v.getVideoPlaybackQuality) {
                   try {
@@ -853,6 +879,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 var onFrame = function(nowMs, meta) {
                   rvfcHandle = 0;
                   if (v !== activeVideo || v.paused || isViewportCollapsed(null)) return;
+                  lastRvfcWallMs = Date.now();
                   if (meta && typeof meta.mediaTime === 'number') {
                     if (lastCheckWallMs === 0 || (nowMs - lastCheckWallMs) >= 550) {
                       var wallDt = lastCheckWallMs > 0 ? (nowMs - lastCheckWallMs) : 0;
@@ -866,7 +893,7 @@ public class PermataWebClient extends WebViewClientCompat {
                         clipTelemetrySent = true;
                         var dropNow = 0;
                         try { if (v.getVideoPlaybackQuality) dropNow = v.getVideoPlaybackQuality().droppedVideoFrames || 0; } catch(e) {}
-                        logSync('clip_sync_lag' + Math.round(compLagMs) + (clipWasMutedOrPre ? '_reanch' : ''), rawSkewMs, dropNow);
+                        logSync('clip_sync_lag' + Math.round(compLagMs) + (clipWasMutedOrPre ? '_pre' : ''), rawSkewMs, dropNow);
                       }
                       if (wallDt >= 500 && mediaAdvanced > 320 && presented === lastPresentedFrames) {
                         frozenFrameStreak++;
@@ -877,29 +904,43 @@ public class PermataWebClient extends WebViewClientCompat {
                       lastCheckedMediaTime = v.currentTime;
 
                       if (v.readyState >= 3 && Math.abs(v.playbackRate - 1.0) <= 0.04 && Math.abs(rawSkewMs) < 2500) {
-                        var healthyMinMs = isCar ? -220 : -110;
-                        var healthyMaxMs = 110;
-                        var glitchMinMs = isCar ? -320 : -180;
-                        var glitchMaxMs = 240;
-                        var catastrophicMs = Math.max(480, routeLatencyMs + 280);
+                        // Internal audio-vs-video frame clock skew (pre-hardware output) should stay near 0ms.
+                        // Keep healthy bounds tight (-85..+85ms) so 150-220ms TikTok audio lag is NEVER baked
+                        // into baseSkewMs and NEVER falls into an uncorrectable dead zone.
+                        var healthyMinMs = -85;
+                        var healthyMaxMs = 85;
+                        var driftTriggerMs = (fgReturnResyncPending || clipWasMutedOrPre) ? 95 : 115;
+                        var catastrophicMs = Math.max(420, routeLatencyMs + 220);
 
                         if (frozenFrameStreak >= 3 || Math.abs(rawSkewMs) >= catastrophicMs) {
                           skewStreak++;
-                          if (frozenFrameStreak >= 3 || skewStreak >= 3) {
+                          if (frozenFrameStreak >= 3 || skewStreak >= 2) {
                             var reason = (frozenFrameStreak >= 3) ? 'frozen_frame' : 'av_catastrophic';
                             skewStreak = 0;
                             frozenFrameStreak = 0;
                             applyPipelineFlushSync(v, reason, rawSkewMs);
                           }
-                        } else if (rawSkewMs < glitchMinMs || rawSkewMs > glitchMaxMs) {
-                          // Only flush after 3 consecutive windows (~1.65s) of sustained desync
-                          // so 60fps->30Hz fast-motion VSync jitter never causes audio snapping.
+                        } else if (fgReturnResyncPending && mediaAdvanced >= 250) {
+                          // Returning from Cockpit / background playback: only resync if real lag >= 95ms
+                          if (Math.abs(rawSkewMs) >= 95) {
+                            applyPipelineFlushSync(v, 'fg_return_sync', rawSkewMs);
+                          } else {
+                            fgReturnResyncPending = false;
+                          }
+                        } else if (Math.abs(rawSkewMs) >= driftTriggerMs) {
+                          // Sustained audio-lead or audio-lag outside [-115..+115ms] (or 95ms after muted/prebuf start):
+                          // trigger 1 clean drift-gated resync after 2 consecutive windows (~1.1s), zero blind flushes.
                           skewStreak++;
-                          if (skewStreak >= 3) {
+                          if (skewStreak >= 2) {
                             skewStreak = 0;
-                            applyPipelineFlushSync(v, 'av_glitch_recover', rawSkewMs);
+                            if (clipFlushCount < 1) {
+                              applyPipelineFlushSync(v, clipWasMutedOrPre ? 'unmute_drift_sync' : 'av_drift_sync', rawSkewMs);
+                            } else {
+                              applyElasticRateSync(v, rawSkewMs);
+                            }
                           }
                         } else if (baseSkewMs === null) {
+                          skewStreak = 0;
                           if (mediaAdvanced >= 350 && rawSkewMs >= healthyMinMs && rawSkewMs <= healthyMaxMs) {
                             baseSkewAccum += rawSkewMs;
                             baseSkewSamples++;
@@ -909,17 +950,15 @@ public class PermataWebClient extends WebViewClientCompat {
                           }
                         } else {
                           var relSkewMs = rawSkewMs - baseSkewMs;
-                          if (Math.abs(relSkewMs) >= 280) {
+                          if (Math.abs(relSkewMs) >= 120) {
                             skewStreak++;
-                            if (skewStreak >= 3) {
+                            if (skewStreak >= 2) {
                               skewStreak = 0;
-                              applyPipelineFlushSync(v, 'av_drift', relSkewMs);
-                            }
-                          } else if (Math.abs(relSkewMs) >= 110) {
-                            skewStreak++;
-                            if (skewStreak >= 3) {
-                              skewStreak = 0;
-                              applyElasticRateSync(v, relSkewMs);
+                              if (Math.abs(relSkewMs) >= 180 && clipFlushCount < 1) {
+                                applyPipelineFlushSync(v, 'av_drift', relSkewMs);
+                              } else {
+                                applyElasticRateSync(v, relSkewMs);
+                              }
                             }
                           } else {
                             skewStreak = 0;
@@ -987,12 +1026,13 @@ public class PermataWebClient extends WebViewClientCompat {
                       lastDroppedCount = curDrop;
                       lastTotalCount = curTotal;
 
-                      // Detect Coolwalk VirtualDisplay surface freeze: audio/media clock advances >= 1.0s
-                      // while rendered video frames stay stuck (rvfc never fires when compositor freezes).
+                      // Detect Coolwalk VirtualDisplay surface freeze: audio/media clock advances >= 1.2s
+                      // while rendered video frames AND rvfc callbacks stay stuck.
                       if (v.readyState >= 3 && lastQMediaTime >= 0 && lastQRenderedFrames >= 0) {
                         var qMediaDt = (v.currentTime || 0) - lastQMediaTime;
                         var qRenderedDt = curRendered - lastQRenderedFrames;
-                        if (qMediaDt >= 1.0 && qRenderedDt <= 1) {
+                        var rvfcStale = (lastRvfcWallMs === 0) || ((now - lastRvfcWallMs) >= 2000);
+                        if (qMediaDt >= 1.2 && qRenderedDt <= 1 && rvfcStale) {
                           unfreezeVideoSurface(v, 'monitor', true);
                         }
                       }
@@ -1411,6 +1451,11 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (!best || bestScore <= 0) return;
                 if (best !== activeVideo) {
                   if (!best.paused || isAutoUnmuteHost) {
+                    if (isTikTokHost && best.paused && best.readyState < 2) {
+                      // Let TikTok MSE attach audio+video segments before forcing play()
+                      forceUnmuteVideo(best);
+                      return;
+                    }
                     forceUnmuteVideo(best);
                     if (best.paused && isAutoUnmuteHost) {
                       try {
@@ -1435,15 +1480,11 @@ public class PermataWebClient extends WebViewClientCompat {
                 reconcileTimer1 = setTimeout(function() {
                   reconcileTimer1 = null;
                   reconcileForegroundVideo(reason + '_1');
-                }, 160);
+                }, isTikTokHost ? 240 : 160);
                 reconcileTimer2 = setTimeout(function() {
                   reconcileTimer2 = null;
                   reconcileForegroundVideo(reason + '_2');
-                }, 460);
-                reconcileTimer3 = setTimeout(function() {
-                  reconcileTimer3 = null;
-                  reconcileForegroundVideo(reason + '_3');
-                }, 900);
+                }, isTikTokHost ? 650 : 520);
               }
 
               if (isAutoUnmuteHost) {
@@ -1495,7 +1536,10 @@ public class PermataWebClient extends WebViewClientCompat {
                     try {
                       if (!v.paused) v.pause();
                       if (v.classList.contains('permata-active-gpu')) v.classList.remove('permata-active-gpu');
-                      if (isCar && v.preload !== 'none') v.preload = 'none';
+                      if (isCar && v.preload !== 'none') {
+                        var vSrc = v.currentSrc || v.src || '';
+                        if (vSrc.indexOf('blob:') !== 0 && !isTikTokHost) v.preload = 'none';
+                      }
                     } catch(e) {}
                     if (activeVideo === v) {
                       stopFrameClockMonitor(v);
@@ -1579,8 +1623,12 @@ public class PermataWebClient extends WebViewClientCompat {
                   setSmoothClasses(false, false);
                 } else {
                   ensureAttached();
+                  if (!activeVideo || !activeVideo.isConnected || getVideoVisibilityScore(activeVideo) <= 0) {
+                    reconcileForegroundVideo('fg_return');
+                  }
                   if (activeVideo && !activeVideo.paused) {
-                    // Reset frame-clock skew baseline on foreground return so background frame drops never trigger flush
+                    // Reset skew & drop counters on foreground return so hidden background frame drops
+                    // never trigger false ultra_smooth_drop, while arming drift-gated A/V resync & surface check.
                     lastCheckWallMs = 0;
                     lastPresentedFrames = -1;
                     lastCheckedMediaTime = -1;
@@ -1591,10 +1639,33 @@ public class PermataWebClient extends WebViewClientCompat {
                     frozenFrameStreak = 0;
                     lastQMediaTime = -1;
                     lastQRenderedFrames = -1;
+                    lastRvfcWallMs = 0;
+                    fgReturnResyncPending = true;
+                    if (activeVideo.getVideoPlaybackQuality) {
+                      try {
+                        var qFg = activeVideo.getVideoPlaybackQuality();
+                        lastDroppedCount = qFg.droppedVideoFrames || 0;
+                        lastTotalCount = qFg.totalVideoFrames || 0;
+                      } catch(e) {}
+                    }
                     try { activeVideo.classList.add('permata-active-gpu'); } catch(e) {}
+                    nudgeVideoCompositor(activeVideo);
                     setSmoothClasses(true, ultraSmoothActive);
                     armFrameClockMonitor(activeVideo);
                     startQualityMonitor();
+                    if (surfaceResumeTimer) { clearTimeout(surfaceResumeTimer); surfaceResumeTimer = null; }
+                    var fgV = activeVideo;
+                    var fgT0 = fgV.currentTime || 0;
+                    var fgF0 = getRenderedFrameCount(fgV);
+                    surfaceResumeTimer = setTimeout(function() {
+                      surfaceResumeTimer = null;
+                      if (fgV !== activeVideo || fgV.paused || fgV.ended || isPageHidden() || fgV.readyState < 2) return;
+                      var fgT1 = fgV.currentTime || 0;
+                      var fgF1 = getRenderedFrameCount(fgV);
+                      if ((fgT1 - fgT0) >= 0.25 && fgF0 >= 0 && fgF1 >= 0 && (fgF1 - fgF0) <= 1) {
+                        unfreezeVideoSurface(fgV, 'fg_return', true);
+                      }
+                    }, 480);
                   }
                 }
               }
