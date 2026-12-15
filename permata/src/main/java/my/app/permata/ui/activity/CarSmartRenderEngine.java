@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.5 | 2026-12-16 | Full zero-overhead Customizable Floating Burden Pill: GPU-translated drag-to-move with 2-state lock & 10s auto-lock, 6 snap presets + normalized X/Y, Typography Studio controls, Card/Mini-Card appearance & gradient themes, 1-Row/2-Row/Stack locked-column layouts & per-field toggles
+// [PERMATA_VER] CSRE-v3.5.1 | 2026-12-16 | Pure-ASCII \uXXXX Unicode escapes for dot/bullet/degree literals so javac compiles cleanly under any CI charset without unclosed char literals or mojibake
 
 import android.content.Context;
 import android.content.Intent;
@@ -64,7 +64,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.5";
+	public static final String MODULE_VER = "CSRE-v3.5.1";
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -1170,7 +1170,7 @@ public final class CarSmartRenderEngine {
 		if (slots.isEmpty()) { slots.add(fpsSlot); kinds.add(0); }
 
 		boolean isPipe = "pipe".equals(c.sepStyle);
-		String sep = isPipe ? " | " : ("dot".equals(c.sepStyle) ? " ��� " : "  ");
+		String sep = isPipe ? " | " : ("dot".equals(c.sepStyle) ? " \u2022 " : "  ");
 		StringBuilder sb = new StringBuilder(96);
 		int tempStart = -1, tempEnd = -1, currStart = -1, currEnd = -1;
 		int lineCount = 1;
@@ -1179,7 +1179,7 @@ public final class CarSmartRenderEngine {
 			lineCount = slots.size();
 			for (int i = 0; i < slots.size(); i++) {
 				if (i > 0) sb.append('\n');
-				if (c.showDot) sb.append(i == 0 ? "��� " : "  ");
+				if (c.showDot) sb.append(i == 0 ? "\u25CF " : "  ");
 				if (isPipe) sb.append("| ");
 				String val = slots.get(i);
 				// Right-align every stack row to 8 chars ("-8888 mA") so pipes line up vertically
@@ -1199,7 +1199,7 @@ public final class CarSmartRenderEngine {
 				int from = (row == 0) ? 0 : split;
 				int to = (row == 0) ? split : slots.size();
 				if (row > 0) sb.append('\n');
-				if (c.showDot) sb.append(row == 0 ? "��� " : "  ");
+				if (c.showDot) sb.append(row == 0 ? "\u25CF " : "  ");
 				if (isPipe) sb.append("| ");
 				for (int i = from; i < to; i++) {
 					if (i > from) sb.append(sep);
@@ -1213,7 +1213,7 @@ public final class CarSmartRenderEngine {
 			}
 		} else {
 			lineCount = 1;
-			if (c.showDot) sb.append("��� ");
+			if (c.showDot) sb.append("\u25CF ");
 			if (isPipe) sb.append("| ");
 			for (int i = 0; i < slots.size(); i++) {
 				if (i > 0) sb.append(sep);
@@ -1397,7 +1397,7 @@ public final class CarSmartRenderEngine {
 
 		// Measure locked worst-case template ONCE so fixed EXACTLY dimensions ensure
 		// live TextView.setText() NEVER triggers requestLayout()!
-		FormattedHudText sample = formatHudText(c, "88 fps", "8888 ms", "888 %", "888 MB", "88 ��C", "-8888 mA");
+		FormattedHudText sample = formatHudText(c, "88 fps", "8888 ms", "888 %", "888 MB", "88 \u00B0C", "-8888 mA");
 		String[] lines = sample.text.split("\n");
 		Paint paint = tv.getPaint();
 		float maxLineW = 0f;
@@ -1553,8 +1553,8 @@ public final class CarSmartRenderEngine {
 				? String.format(java.util.Locale.US, "%3d MB", clampedHeap)
 				: " -- MB";
 		String tempSlot = Float.isNaN(lastBatteryTempC)
-				? "-- ��C"
-				: String.format(java.util.Locale.US, "%2d ��C", Math.max(0, Math.min(99, Math.round(lastBatteryTempC))));
+				? "-- \u00B0C"
+				: String.format(java.util.Locale.US, "%2d \u00B0C", Math.max(0, Math.min(99, Math.round(lastBatteryTempC))));
 		String currSlot;
 		if (lastBatteryCurrentMa == Integer.MIN_VALUE) {
 			currSlot = "   -- mA";
@@ -1573,11 +1573,11 @@ public final class CarSmartRenderEngine {
 		if (!text.equals(lastBurdenHudText) || severity != lastBurdenHudSeverity) {
 			lastBurdenHudText = text;
 			SpannableString span = new SpannableString(text);
-			if (c.showDot && text.length() > 0 && text.charAt(0) == '���') {
+			if (c.showDot && text.length() > 0 && text.charAt(0) == '\u25CF') {
 				span.setSpan(new ForegroundColorSpan(dotCol), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 			}
 			int divCol = withAlphaPct(parseColorSafe(c.dividerColor, 0xFF94A3B8), 55);
-			char sepChar = "pipe".equals(c.sepStyle) ? '|' : ("dot".equals(c.sepStyle) ? '���' : '\0');
+			char sepChar = "pipe".equals(c.sepStyle) ? '|' : ("dot".equals(c.sepStyle) ? '\u2022' : '\0');
 			if (sepChar != '\0') {
 				for (int p = text.indexOf(sepChar); p >= 0; p = text.indexOf(sepChar, p + 1)) {
 					span.setSpan(new ForegroundColorSpan(divCol), p, p + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
