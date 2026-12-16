@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.34","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.34: Displays both CSS pixels and real physical pixels + DPR (plus full panel size) in Cockpit Settings & Phone Mirror banner, and automatically ignores smaller Android Auto Coolwalk split-screen captures so full-screen car profiles are never overwritten."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.36","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.36: Sets the 3D Globe / Map mini-card default startup view to Street and updates the 5-step zoom sequence to Street -> Globe -> Country -> State -> City -> Street."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -8545,7 +8545,7 @@
         fbPath: '',
         fbListing: null,
         pendingInspect: null,
-        globeZoomMode: 'globe', // 'globe' -> 'country' -> 'state' -> 'globe'
+        globeZoomMode: 'street', // 'street' -> 'globe' -> 'country' -> 'state' -> 'city' -> 'street'
         mapSmoothHeading: 292,
         globeSpanLon: 0,        // continuous Mercator span when zoomed in flat map mode (0 = auto)
         globeCenterLon: null,
@@ -11585,7 +11585,7 @@
         ctx.clearRect(0, 0, rectW, rectH);
 
         const is2dView = (S.globeViewDim === '2d');
-        if (is2dView || RT.globeZoomMode !== 'globe') {
+        if (RT.globeZoomMode !== 'globe') {
           drawFlatZoomMap(ctx, rectW, rectH, RT.globeZoomMode, nowMs, canvas.id || 'globe', !is2dView);
           ctx.restore();
           return;
@@ -11831,14 +11831,14 @@
         ctx.restore();
       }
 
-      const GLOBE_ZOOM_CYCLE = ['globe', 'country', 'state', 'city', 'street'];
+      const GLOBE_ZOOM_CYCLE = ['street', 'globe', 'country', 'state', 'city'];
 
       function getGlobeModeShortLabel(mode) {
         if (mode === 'country') return 'COUNTRY';
         if (mode === 'state') return 'STATE';
         if (mode === 'city') return 'CITY';
         if (mode === 'street') return 'STREET';
-        return (S.globeViewDim === '2d') ? 'MAP' : 'GLOBE';
+        return 'GLOBE';
       }
 
       function getGlobeModeFullLabel(mode) {
@@ -11848,7 +11848,7 @@
         if (mode === 'state') return `${dimTag} State • ${oriTag}`;
         if (mode === 'city') return `${dimTag} City • ${oriTag}`;
         if (mode === 'street') return `${dimTag} Street • ${oriTag}`;
-        return (S.globeViewDim === '2d') ? `2D Map • ${oriTag}` : `3D Globe • ${oriTag}`;
+        return `3D Globe • ${oriTag}`;
       }
 
       function classifyGlobeModeBySpan(span) {
@@ -11881,7 +11881,7 @@
           oriBtn.classList.toggle('is-north', !isHdg);
         }
 
-        const isRect = is2d || (RT.globeZoomMode !== 'globe');
+        const isRect = (RT.globeZoomMode !== 'globe');
         document.querySelectorAll('[data-globe-drag]').forEach(el => el.classList.toggle('map-rect', isRect));
         document.querySelectorAll('[data-set-globe-mode]').forEach(el => {
           el.classList.toggle('active', el.dataset.setGlobeMode === RT.globeZoomMode);
@@ -11898,7 +11898,9 @@
         S.globeViewDim = (dim === '2d') ? '2d' : '3d';
         saveState();
         if (S.globeViewDim === '2d' && RT.globeZoomMode === 'globe') {
-          const cam = getGlobeDefaultFlatCamera(RT.gpsLive ? 'city' : 'state');
+          // Switching to 2D while on 3D Globe switches to Street 2D flat map (Globe stays in the 5-step cycle)
+          RT.globeZoomMode = 'street';
+          const cam = getGlobeDefaultFlatCamera('street');
           RT.globeCenterLon = cam.lon; RT.globeCenterLat = cam.lat; RT.globeSpanLon = cam.span;
         }
         invalidateGlobeBaseCache();
@@ -11906,7 +11908,7 @@
         drawAllVisibleGlobes(performance.now());
         if (!silent) {
           const oriTxt = S.globeOrientation === 'heading' ? 'Follow Heading' : 'North Up';
-          showToast(S.globeViewDim === '2d' ? `🗺 2D Map View (${oriTxt})` : `🌍 3D Map View (${oriTxt})`);
+          showToast(S.globeViewDim === '2d' ? `🗺 2D Map View (${oriTxt}) • Cycle zoom anytime for 3D Globe` : `🌍 3D View (${oriTxt})`);
         }
       }
 
@@ -11949,7 +11951,7 @@
         if (RT.globeDragging && !forceNow) return;
         const now = Date.now();
         if (!forceNow && now < (RT.globeManualPanUntil || 0)) return;
-        if (RT.globeZoomMode === 'globe' && S.globeViewDim !== '2d') {
+        if (RT.globeZoomMode === 'globe') {
           const dLo = RT.globeDragLon || 0, dLa = RT.globeDragLat || 0;
           if (forceNow || (Math.abs(dLo) < 0.25 && Math.abs(dLa) < 0.25)) {
             RT.globeDragLon = 0; RT.globeDragLat = 0; RT.globeVelLon = 0; RT.globeVelLat = 0;
@@ -11998,7 +12000,7 @@
 
       function setGlobeZoomMode(mode, silent) {
         const info = detectGpsCountryAndState(RT.lat, RT.lon);
-        RT.globeZoomMode = GLOBE_ZOOM_CYCLE.includes(mode) ? mode : 'globe';
+        RT.globeZoomMode = GLOBE_ZOOM_CYCLE.includes(mode) ? mode : 'street';
         RT.globeDragLon = 0; RT.globeDragLat = 0; RT.globeVelLon = 0; RT.globeVelLat = 0;
         RT.globeFollowGps = true; RT.globeManualPanUntil = 0;
         if (RT.globeZoomMode === 'globe') {
@@ -12013,11 +12015,11 @@
         if (!silent) {
           const modeIcon = isMapDaytime() ? '☀ Day Nav' : '🌙 Night Nav';
           const area = (RT.gpsPlace || info.state || '').split(',')[0];
-          if (RT.globeZoomMode === 'country') showToast(`🗺 1/4 Country (${info.country} • ${modeIcon}) — 2× tap for State`);
-          else if (RT.globeZoomMode === 'state') showToast(`🗺 2/4 State (${info.state} • ${modeIcon}) — 2× tap for City`);
-          else if (RT.globeZoomMode === 'city') showToast(`🏙 3/4 City Nav (${area} • ${modeIcon}) — 2× tap for Street`);
-          else if (RT.globeZoomMode === 'street') showToast(`🛣 4/4 Street Nav (${area} • ${modeIcon}) — 2× tap to zoom out to 3D Globe`);
-          else showToast('🌍 3D Interactive Globe — 2× tap center to zoom into detailed maps');
+          if (RT.globeZoomMode === 'street') showToast(`🛣 1/5 Street Nav (${area} • ${modeIcon}) — 2× tap for 3D Globe`);
+          else if (RT.globeZoomMode === 'globe') showToast('🌍 2/5 3D Globe — 2× tap center for Country');
+          else if (RT.globeZoomMode === 'country') showToast(`🗺 3/5 Country (${info.country} • ${modeIcon}) — 2× tap for State`);
+          else if (RT.globeZoomMode === 'state') showToast(`🗺 4/5 State (${info.state} • ${modeIcon}) — 2× tap for City`);
+          else showToast(`🏙 5/5 City Nav (${area} • ${modeIcon}) — 2× tap for Street`);
         }
       }
 
@@ -12030,9 +12032,9 @@
       function bindInteractiveGlobe(containerEl) {
         if (!containerEl || containerEl.__globeBound) return;
         containerEl.__globeBound = true;
-        containerEl.classList.toggle('map-rect', S.globeViewDim === '2d' || RT.globeZoomMode !== 'globe');
+        containerEl.classList.toggle('map-rect', RT.globeZoomMode !== 'globe');
         let downX = 0, downY = 0, lastX = 0, lastY = 0, moved = false;
-        let lastTapMs = 0, pinchDist0 = 0, pinchSpan0 = 0.068;
+        let lastTapMs = 0, lastCycleMs = 0, pinchDist0 = 0, pinchSpan0 = 0.068;
 
         containerEl.addEventListener('touchstart', e => {
           if (e.touches.length === 2) {
@@ -12084,7 +12086,7 @@
           const hr = isHdg ? ((getSmoothMapHeadingDeg() || 0) * Math.PI / 180) : 0;
           const mdx = isHdg ? (dx * Math.cos(hr) - dy * Math.sin(hr)) : dx;
           const mdy = isHdg ? (dx * Math.sin(hr) + dy * Math.cos(hr)) : dy;
-          if (RT.globeZoomMode === 'globe' && S.globeViewDim !== '2d') {
+          if (RT.globeZoomMode === 'globe') {
             RT.globeDragLon -= mdx * 0.65;
             RT.globeDragLat = Math.max(-65, Math.min(65, (RT.globeDragLat || 0) + mdy * 0.55));
             RT.globeVelLon = -mdx * 0.35;
@@ -12125,7 +12127,10 @@
             const now = Date.now();
             if (e.pointerType === 'touch' && now - lastTapMs < 360) {
               lastTapMs = 0;
-              cycleGlobeZoomMode();
+              if (now - lastCycleMs >= 420) {
+                lastCycleMs = now;
+                cycleGlobeZoomMode();
+              }
             } else {
               lastTapMs = now;
             }
@@ -12136,6 +12141,9 @@
         containerEl.addEventListener('click', e => { e.stopPropagation(); });
         containerEl.addEventListener('dblclick', e => {
           e.stopPropagation();
+          const now = Date.now();
+          if (now - lastCycleMs < 420) return;
+          lastCycleMs = now;
           cycleGlobeZoomMode();
         });
         containerEl.addEventListener('wheel', e => {
@@ -12373,16 +12381,16 @@
                 </div>
                 <div class="drive-right-cluster">
                   <div class="drive-geo-row">
-                    <div class="globe-box" id="dCardGlobeBox" data-globe-interactive="1" data-globe-scene="1" title="2× click ON globe center: Cycle Zoom (3D → Country → State → City → Street → 3D) • 2× click OUTSIDE globe: Switch scene (10 themes)" style="background:${getGlobeScene().cardBg};border-color:${getGlobeScene().cardBorder};">
+                    <div class="globe-box" id="dCardGlobeBox" data-globe-interactive="1" data-globe-scene="1" title="2× click ON map center: Cycle Zoom (Street → Globe → Country → State → City → Street) • 2× click OUTSIDE map: Switch scene (10 themes)" style="background:${getGlobeScene().cardBg};border-color:${getGlobeScene().cardBorder};">
                       <div class="globe-box-top">
                         <div class="globe-ctrl-pill" data-globe-ctrl="1">
                           <button type="button" class="globe-ctrl-btn ${S.globeViewDim==='2d'?'is-dim-2d':'is-dim-3d'}" id="dCardGlobeDimBtn" data-toggle-globe-dim="1" title="Switch 3D / 2D Map View">${S.globeViewDim==='2d'?'2D':'3D'}</button>
                           <span class="globe-ctrl-sep"></span>
                           <button type="button" class="globe-ctrl-btn ${S.globeOrientation==='heading'?'is-heading':'is-north'}" id="dCardGlobeOrientBtn" data-toggle-globe-orient="1" title="Switch North Up (N↑) / Follow Vehicle Heading (➤H↑)">${S.globeOrientation==='heading'?'➤H↑':'N↑'}</button>
                         </div>
-                        <button type="button" class="globe-mode-badge" id="dCardGlobeModeBadge" data-cycle-globe-zoom="1" style="color:${getGlobeScene().badgeCol};border-color:${getGlobeScene().cardBorder};" title="Tap to cycle zoom: Globe → Country → State → City → Street">${getGlobeModeShortLabel(RT.globeZoomMode)}</button>
+                        <button type="button" class="globe-mode-badge" id="dCardGlobeModeBadge" data-cycle-globe-zoom="1" style="color:${getGlobeScene().badgeCol};border-color:${getGlobeScene().cardBorder};" title="Tap to cycle zoom: Street → Globe → Country → State → City → Street">${getGlobeModeShortLabel(RT.globeZoomMode)}</button>
                       </div>
-                      <div class="globe-canvas-wrap" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (3D → Country → State → City → Street → 3D)">
+                      <div class="globe-canvas-wrap ${(RT.globeZoomMode!=='globe')?'map-rect':''}" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (Street → Globe → Country → State → City → Street)">
                         <canvas id="dCardGlobeCanvas"></canvas>
                       </div>
                       <div class="globe-micro-lbl tabular" id="dCardGlobeCoords">${RT.lat.toFixed(2)}°N ${RT.lon.toFixed(2)}°E</div>
@@ -16179,16 +16187,16 @@
                           <button type="button" class="globe-z-btn ${S.globeOrientation==='heading'?'active':''}" data-set-globe-orient="heading" title="Rotate with Vehicle Heading">➤H↑</button>
                         </div>
                         <div class="globe-zoom-pills">
+                          <button type="button" class="globe-z-btn ${RT.globeZoomMode==='street'?'active':''}" data-set-globe-mode="street">Street</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='globe'?'active':''}" data-set-globe-mode="globe">Globe</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='country'?'active':''}" data-set-globe-mode="country">Country</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='state'?'active':''}" data-set-globe-mode="state">State</button>
                           <button type="button" class="globe-z-btn ${RT.globeZoomMode==='city'?'active':''}" data-set-globe-mode="city">City</button>
-                          <button type="button" class="globe-z-btn ${RT.globeZoomMode==='street'?'active':''}" data-set-globe-mode="street">Street</button>
                         </div>
                         <button type="button" class="mini-chip accent" id="dmCenterGlobeBtn" style="padding:2px 6px;font-size:calc(9.5px * var(--page-fs));">🎯</button>
                       </div>
                     </div>
-                    <div class="globe-canvas-wrap dm-globe-wrap ${(S.globeViewDim==='2d'||RT.globeZoomMode!=='globe')?'map-rect':''}" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (3D → Country → State → City → Street → 3D)">
+                    <div class="globe-canvas-wrap dm-globe-wrap ${(RT.globeZoomMode!=='globe')?'map-rect':''}" data-globe-drag="1" title="Drag to spin/pan • Pinch/scroll or 2× click center to zoom (Street → Globe → Country → State → City → Street)">
                       <canvas id="dmGlobeCanvas"></canvas>
                     </div>
                     <div class="tabular" id="dmCoords" style="font-size:calc(10.5px * var(--page-fs));color:var(--text-secondary);font-weight:700;">${RT.lat.toFixed(4)}°N, ${RT.lon.toFixed(4)}°E</div>
