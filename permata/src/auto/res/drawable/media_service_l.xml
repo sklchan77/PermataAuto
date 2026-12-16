@@ -11,38 +11,42 @@
         android:scaleY="1.34">
     <!-- Symmetrical audio equalizer bars -->
     <path
-        android:pathData="M26.4,52.7 V55.3 M81.6,52.7 V55.3 M36.6,49.8 V58.2 M71.4,49.8 V58.2 M40,52 V56 M68,52 V56"
+        android:pathData="M37.5,39.2 V63.2 M70.5,39.2 V63.2"
+        android:strokeColor="#5CE6FCF5"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M32.8,44.4 V58 M75.2,44.4 V58"
+        android:strokeColor="#D1FAE5"
+        android:strokeWidth="2.7"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M28.2,48.7 V53.7 M79.8,48.7 V53.7"
         android:strokeColor="#99F6E4"
-        android:strokeWidth="2.0"
+        android:strokeWidth="2.6"
         android:strokeLineCap="round" />
+    <!-- Centered duotone rounded diamond play emblem -->
     <path
-        android:pathData="M33.2,47.2 V60.8 M74.8,47.2 V60.8 M29.8,50.4 V57.6 M78.2,50.4 V57.6"
-        android:strokeColor="#ECFDF5"
-        android:strokeWidth="2.1"
-        android:strokeLineCap="round" />
-    <!-- Background service cog/gear -->
-    <path
-        android:pathData="M60.92,70.36 L60.92,72.44 L58.96,72.59 L58.35,74.06 L59.63,75.56 L58.16,77.03 L56.66,75.75 L55.19,76.36 L55.04,78.32 L52.96,78.32 L52.81,76.36 L51.34,75.75 L49.84,77.03 L48.37,75.56 L49.65,74.06 L49.04,72.59 L47.08,72.44 L47.08,70.36 L49.04,70.21 L49.65,68.74 L48.37,67.24 L49.84,65.77 L51.34,67.05 L52.81,66.44 L52.96,64.48 L55.04,64.48 L55.19,66.44 L56.66,67.05 L58.16,65.77 L59.63,67.24 L58.35,68.74 L58.96,70.21 Z M51.55,71.4 A2.45,2.45 0 1 0 56.45,71.4 A2.45,2.45 0 1 0 51.55,71.4 Z"
-        android:fillColor="#ECFDF5"
-        android:fillType="evenOdd" />
-    <!-- Subtle diamond facet tint -->
-    <path
-        android:pathData="M44.82,38.42 L54,38.42 L48.82,46.44 Z M59.18,46.44 L68.8,46.44 L54,62.02 Z"
-        android:fillColor="#30ECFDF5" />
-    <path
-        android:pathData="M48.82,46.44 L59.18,46.44 L54,62.02 Z"
-        android:fillColor="#1AECFDF5" />
-    <!-- Unified Permata diamond -->
-    <path
-        android:pathData="M39.2,46.44 L68.8,46.44 M44.82,38.42 L48.82,46.44 L54,38.42 L59.18,46.44 L63.18,38.42 M48.82,46.44 L54,62.02 M59.18,46.44 L54,62.02"
-        android:strokeColor="#99F6E4"
-        android:strokeWidth="1.45"
-        android:strokeLineJoin="round"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M44.82,38.42 L63.18,38.42 L68.8,46.44 L54,62.02 L39.2,46.44 Z"
-        android:strokeColor="#ECFDF5"
-        android:strokeWidth="2.2"
+        android:pathData="M56.12,35.86 L68.14,47.88 A3,3 0 0 1 68.14,52.12 L56.12,64.14 A3,3 0 0 1 51.88,64.14 L39.86,52.12 A3,3 0 0 1 39.86,47.88 L51.88,35.86 A3,3 0 0 1 56.12,35.86 Z"
+        android:strokeColor="#9EFFFFFF"
+        android:strokeWidth="4.0"
         android:strokeLineJoin="round" />
+    <path
+        android:pathData="M39.86,47.88 L51.88,35.86 A3,3 0 0 1 56.12,35.86 M68.14,52.12 L56.12,64.14 A3,3 0 0 1 51.88,64.14"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.15"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M51.02,46.35 C51.02,45.07 52.15,44.46 53.08,45.07 L59.13,49.13 C60.11,49.64 60.11,50.36 59.13,50.87 L53.08,54.93 C52.15,55.54 51.02,54.93 51.02,53.65 Z"
+        android:fillColor="#FFFFFF" />
+    <!-- Service gear with subtle tight teal separation -->
+    <path
+        android:pathData="M47.8,68.8 A6.2,6.2 0 1 0 60.2,68.8 A6.2,6.2 0 1 0 47.8,68.8 Z"
+        android:fillColor="#15A983" />
+    <path
+        android:pathData="M61.42,67.68 L61.42,69.92 L59.25,70.06 L58.6,71.62 L60.03,73.26 L58.46,74.83 L56.82,73.4 L55.26,74.05 L55.12,76.22 L52.88,76.22 L52.74,74.05 L51.18,73.4 L49.54,74.83 L47.97,73.26 L49.4,71.62 L48.75,70.06 L46.58,69.92 L46.58,67.68 L48.75,67.54 L49.4,65.98 L47.97,64.34 L49.54,62.77 L51.18,64.2 L52.74,63.55 L52.88,61.38 L55.12,61.38 L55.26,63.55 L56.82,64.2 L58.46,62.77 L60.03,64.34 L58.6,65.98 L59.25,67.54 Z M51.35,68.8 A2.65,2.65 0 1 0 56.65,68.8 A2.65,2.65 0 1 0 51.35,68.8 Z"
+        android:fillColor="#D1FAE5"
+        android:fillType="evenOdd" />
     </group>
 </vector>
