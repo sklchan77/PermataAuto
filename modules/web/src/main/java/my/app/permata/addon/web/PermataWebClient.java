@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.15 | 2026-12-16 | Android Auto TikTok/Reels GPU fast-smooth: pre-arm permata-ultra-smooth on Car TikTok playback (strip filters/transitions/shadows/animations outside <video>), tighten quality monitor to 1800ms with lower Car drop trigger (dDrop>=6, ratio>=20%), and preserve ultra-smooth across foreground returns
+// [PERMATA_VER] PWC-v6.16 | 2026-12-17 | Remove TikTok swipe heaviness: drop transition:none and universal *:not(video) class-toggle style recalcs on Car TikTok (use static targeted overlay/backdrop/disc CSS), and defer off-screen video DOM layout scans by 220ms during active swipes
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.15";
+    public static final String MODULE_VER = "PWC-v6.16";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -168,19 +168,6 @@ public class PermataWebClient extends WebViewClientCompat {
                 return;
               }
 
-              // 1. GPU Compositor Fast-Path CSS: keeps video on a dedicated GPU layer and disables
-              // expensive backdrop-filter blur overlays while video plays on 30Hz Android Auto.
-              if (!document.getElementById('permata-video-smooth-css')) {
-                var st = document.createElement('style');
-                st.id = 'permata-video-smooth-css';
-                st.textContent =
-                  'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
-                  'html.permata-video-playing * { scroll-behavior: auto !important; }' +
-                  'html.permata-video-playing *:not(video) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
-                  'html.permata-ultra-smooth *:not(video) { box-shadow: none !important; text-shadow: none !important; filter: none !important; -webkit-filter: none !important; animation-play-state: paused !important; transition: none !important; }';
-                (document.head || document.documentElement).appendChild(st);
-              }
-
               var bridge = window.AndroidMediaBridge || null;
               var isCar = false;
               var routeLatencyMs = 80;
@@ -195,6 +182,28 @@ public class PermataWebClient extends WebViewClientCompat {
               var isInstagramHost = /(^|\\.)instagram\\.com$/.test(hostLower);
               var isFacebookHost = /(^|\\.)(facebook\\.com|fb\\.watch|fb\\.com)$/.test(hostLower);
               var isAutoUnmuteHost = isDouyinHost || isTikTokHost || isInstagramHost || isFacebookHost;
+              var useStaticCarTikTokCss = !!(isCar && isTikTokHost);
+
+              // 1. GPU Compositor Fast-Path CSS:
+              // - Keeps native swipe/snap transitions intact (zero stiff/heavy scroll feel)
+              // - On Car TikTok, applies a static targeted stylesheet once (zero html class-toggle full-DOM style recalcs)
+              if (!document.getElementById('permata-video-smooth-css')) {
+                var st = document.createElement('style');
+                st.id = 'permata-video-smooth-css';
+                if (useStaticCarTikTokCss) {
+                  st.textContent =
+                    'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
+                    'header, nav, aside, button, [role="button"], [role="dialog"], [class*="ActionBar"], [class*="Header"], [class*="Nav"], [class*="Modal"], [class*="Overlay"], [class*="Mask"], [class*="Blur"], [class*="Backdrop"] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important; }' +
+                    '[class*="Music"], [class*="Disc"], [class*="Marquee"], [data-e2e="video-music"] *, [data-e2e="browse-music"] * { animation-play-state: paused !important; }';
+                } else {
+                  st.textContent =
+                    'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
+                    'html.permata-video-playing * { scroll-behavior: auto !important; }' +
+                    'html.permata-video-playing *:not(video) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
+                    'html.permata-ultra-smooth *:not(video) { box-shadow: none !important; text-shadow: none !important; animation-play-state: paused !important; }';
+                }
+                (document.head || document.documentElement).appendChild(st);
+              }
 
               var engineInitMs = Date.now();
               var lastUserTapMs = 0;
@@ -307,6 +316,7 @@ public class PermataWebClient extends WebViewClientCompat {
               var scanTimer = null;
               var qualityTimer = null;
               var rateResetTimer = null;
+              var offscreenCleanupTimer = null;
               var mutObserverAttached = false;
 
               var lastMacroSyncMs = 0;
@@ -660,6 +670,7 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function setSmoothClasses(playing, ultra) {
+                if (useStaticCarTikTokCss) return;
                 var root = document.documentElement;
                 if (!root) return;
                 if (playing) root.classList.add('permata-video-playing');
@@ -704,10 +715,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 } catch(e) {}
               }
 
-              function enforceSingleProducer(keepMedia) {
-                if (keepMedia && keepMedia.tagName === 'VIDEO' && getVideoVisibilityScore(keepMedia) <= 0) {
-                  return;
-                }
+              function runOffscreenVideoCleanup(keepMedia) {
                 var inBgSkip = isBgSkipWindow();
                 var dyActiveContainer = inBgSkip ? getDouyinActiveContainer() : null;
                 var dyActiveVid = dyActiveContainer ? dyActiveContainer.querySelector('video') : null;
@@ -761,6 +769,25 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }
 
+              function enforceSingleProducer(keepMedia) {
+                if (keepMedia && keepMedia.tagName === 'VIDEO' && getVideoVisibilityScore(keepMedia) <= 0) {
+                  return;
+                }
+                if (keepMedia && keepMedia.tagName === 'VIDEO' && !isPageHidden()) {
+                  try { keepMedia.classList.add('permata-active-gpu'); } catch(e) {}
+                }
+                if (useStaticCarTikTokCss && !isBgSkipWindow() && (Date.now() - lastSwipeOrScrollMs) < 300) {
+                  if (offscreenCleanupTimer) clearTimeout(offscreenCleanupTimer);
+                  offscreenCleanupTimer = setTimeout(function() {
+                    offscreenCleanupTimer = null;
+                    if (!isPageHidden()) runOffscreenVideoCleanup(activeVideo || keepMedia);
+                  }, 220);
+                  return;
+                }
+                if (offscreenCleanupTimer) { clearTimeout(offscreenCleanupTimer); offscreenCleanupTimer = null; }
+                runOffscreenVideoCleanup(keepMedia);
+              }
+
               function isLiveStream(v) {
                 try {
                   return (!isFinite(v.duration) || v.duration === Infinity);
@@ -811,6 +838,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 fgReturnResyncPending = false;
                 try {
                   if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
+                if (offscreenCleanupTimer) { clearTimeout(offscreenCleanupTimer); offscreenCleanupTimer = null; }
                   if (Math.abs(v.playbackRate - 1.0) <= 0.04) v.playbackRate = 1.0;
                   if (isLiveStream(v)) {
                     if (v.seekable && v.seekable.length > 0) {
