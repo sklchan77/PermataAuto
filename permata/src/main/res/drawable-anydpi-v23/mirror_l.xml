@@ -9,56 +9,55 @@
         android:pivotY="54"
         android:scaleX="1.34"
         android:scaleY="1.34">
-    <!-- Wireless projection signal arcs -->
+    <!-- Car head-unit screen (back-right) -->
     <path
-        android:pathData="M50.65,37.08 A5,5 0 0 1 57.35,37.08 M48.21,33.91 A9,9 0 0 1 59.79,33.91 M46,30.56 A13,13 0 0 1 62,30.56"
+        android:pathData="M47.7,37.1 H76 A1.9,1.9 0 0 1 77.9,39 V58.4 A1.9,1.9 0 0 1 76,60.3 H47.7 A1.9,1.9 0 0 1 45.8,58.4 V39 A1.9,1.9 0 0 1 47.7,37.1 Z"
+        android:fillColor="#2EFFFFFF" />
+    <path
+        android:pathData="M47.5,35.5 H76.2 A3.3,3.3 0 0 1 79.5,38.8 V61.8 A3.3,3.3 0 0 1 76.2,65.1 H47.5 A3.3,3.3 0 0 1 44.2,61.8 V38.8 A3.3,3.3 0 0 1 47.5,35.5 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.35"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M44.2,60.5 H79.5 L79.5,60.5 V61.8 A3.3,3.3 0 0 1 76.2,65.1 H47.5 A3.3,3.3 0 0 1 44.2,61.8 V60.5 L44.2,60.5 Z M68.4,62.2 H70.3 A0.6,0.6 0 0 1 70.9,62.8 V62.9 A0.6,0.6 0 0 1 70.3,63.5 H68.4 A0.6,0.6 0 0 1 67.8,62.9 V62.8 A0.6,0.6 0 0 1 68.4,62.2 Z M73.2,62.2 H75.1 A0.6,0.6 0 0 1 75.7,62.8 V62.9 A0.6,0.6 0 0 1 75.1,63.5 H73.2 A0.6,0.6 0 0 1 72.6,62.9 V62.8 A0.6,0.6 0 0 1 73.2,62.2 Z"
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd" />
+    <!-- Wireless cast signal arcs -->
+    <path
+        android:pathData="M57.64,47.2 A4,4 0 0 1 61.46,50.64 M57.75,44 A7.2,7.2 0 0 1 64.63,50.2 M57.86,40.81 A10.4,10.4 0 0 1 67.8,49.75"
         android:strokeColor="#E9D5FF"
-        android:strokeWidth="2.0"
+        android:strokeWidth="1.75"
         android:strokeLineCap="round" />
-    <!-- Subtle diamond facet tint -->
+    <!-- Smartphone card (front-left) with matched gradient backing -->
     <path
-        android:pathData="M44.82,42.03 L54,42.03 L48.82,50.12 Z M59.18,50.12 L68.8,50.12 L54,65.83 Z"
-        android:fillColor="#30FFFFFF" />
+        android:pathData="M32.1,43.2 H42.8 A2.9,2.9 0 0 1 45.7,46.1 V69.8 A2.9,2.9 0 0 1 42.8,72.7 H32.1 A2.9,2.9 0 0 1 29.2,69.8 V46.1 A2.9,2.9 0 0 1 32.1,43.2 Z"
+        android:fillColor="#7B1CB8" />
     <path
-        android:pathData="M48.82,50.12 L59.18,50.12 L54,65.83 Z"
-        android:fillColor="#1AFFFFFF" />
-    <!-- Unified Permata diamond -->
-    <path
-        android:pathData="M39.2,50.12 L68.8,50.12 M44.82,42.03 L48.82,50.12 L54,42.03 L59.18,50.12 L63.18,42.03 M48.82,50.12 L54,65.83 M59.18,50.12 L54,65.83"
-        android:strokeColor="#DDD6FE"
-        android:strokeWidth="1.45"
-        android:strokeLineJoin="round"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M44.82,42.03 L63.18,42.03 L68.8,50.12 L54,65.83 L39.2,50.12 Z"
+        android:pathData="M32.1,43.2 H42.8 A2.9,2.9 0 0 1 45.7,46.1 V69.8 A2.9,2.9 0 0 1 42.8,72.7 H32.1 A2.9,2.9 0 0 1 29.2,69.8 V46.1 A2.9,2.9 0 0 1 32.1,43.2 Z"
+        android:fillColor="#24FFFFFF"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.2"
-        android:strokeLineJoin="round" />
-    <!-- Smartphone silhouette (bottom-left) -->
-    <path
-        android:pathData="M31.8,57.5 H36.8 A0.6,0.6 0 0 1 37.4,58.1 V68.1 A0.6,0.6 0 0 1 36.8,68.7 H31.8 A0.6,0.6 0 0 1 31.2,68.1 V58.1 A0.6,0.6 0 0 1 31.8,57.5 Z"
-        android:fillColor="#26FFFFFF" />
-    <path
-        android:pathData="M31.6,55.5 H37 A1.8,1.8 0 0 1 38.8,57.3 V69.5 A1.8,1.8 0 0 1 37,71.3 H31.6 A1.8,1.8 0 0 1 29.8,69.5 V57.3 A1.8,1.8 0 0 1 31.6,55.5 Z"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.8"
+        android:strokeWidth="2.3"
         android:strokeLineJoin="round" />
     <path
-        android:pathData="M33.1,56.6 H35.5 M33.5,70.0 H35.1"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.3"
+        android:pathData="M35.5,45.5 H39.4"
+        android:strokeColor="#E9D5FF"
+        android:strokeWidth="1.5"
         android:strokeLineCap="round" />
-    <!-- Car head-unit display silhouette (bottom-right) -->
+    <!-- Overlapping duotone rounded diamond play emblem -->
     <path
-        android:pathData="M66.9,59.1 H76.5 A0.8,0.8 0 0 1 77.3,59.9 V65.7 A0.8,0.8 0 0 1 76.5,66.5 H66.9 A0.8,0.8 0 0 1 66.1,65.7 V59.9 A0.8,0.8 0 0 1 66.9,59.1 Z"
-        android:fillColor="#26FFFFFF" />
-    <path
-        android:pathData="M66.5,57.5 H76.9 A2,2 0 0 1 78.9,59.5 V66.5 A2,2 0 0 1 76.9,68.5 H66.5 A2,2 0 0 1 64.5,66.5 V59.5 A2,2 0 0 1 66.5,57.5 Z"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.8"
+        android:pathData="M51.59,47.21 L60.29,55.91 A2.25,2.25 0 0 1 60.29,59.09 L51.59,67.79 A2.25,2.25 0 0 1 48.41,67.79 L39.71,59.09 A2.25,2.25 0 0 1 39.71,55.91 L48.41,47.21 A2.25,2.25 0 0 1 51.59,47.21 Z"
+        android:fillColor="#8C1AC4"
+        android:strokeColor="#A8FFFFFF"
+        android:strokeWidth="3.35"
         android:strokeLineJoin="round" />
     <path
-        android:pathData="M66.8,68.5 H67.8 A0.8,0.8 0 0 1 68.6,69.3 V69.9 A0.8,0.8 0 0 1 67.8,70.7 H66.8 A0.8,0.8 0 0 1 66,69.9 V69.3 A0.8,0.8 0 0 1 66.8,68.5 Z M75.6,68.5 H76.6 A0.8,0.8 0 0 1 77.4,69.3 V69.9 A0.8,0.8 0 0 1 76.6,70.7 H75.6 A0.8,0.8 0 0 1 74.8,69.9 V69.3 A0.8,0.8 0 0 1 75.6,68.5 Z"
+        android:pathData="M39.71,55.91 L48.41,47.21 A2.25,2.25 0 0 1 51.59,47.21 M60.29,59.09 L51.59,67.79 A2.25,2.25 0 0 1 48.41,67.79"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M47.83,54.84 C47.83,53.9 48.65,53.45 49.33,53.9 L53.75,56.86 C54.46,57.24 54.46,57.76 53.75,58.14 L49.33,61.1 C48.65,61.55 47.83,61.1 47.83,60.16 Z"
         android:fillColor="#FFFFFF" />
     </group>
 </vector>
