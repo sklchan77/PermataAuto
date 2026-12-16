@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.33","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.33: Eliminates Car Cockpit stuttering — converts all live telemetry bars from layout-reflowing style.width to compositor-only transform:scaleX, caches all fast-sensor DOM handles, uses dpr=1 and zero shadowBlur on Car map/globe canvases, decouples flat-map panning from offscreen cache rebuilds (22% pan reuse margin + 16-strip 3D perspective on Car), removes getComputedStyle from map rAF, and widens parked IMU deadbands for 0% idle rAF."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.34","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.34: Displays both CSS pixels and real physical pixels + DPR (plus full panel size) in Cockpit Settings & Phone Mirror banner, and automatically ignores smaller Android Auto Coolwalk split-screen captures so full-screen car profiles are never overwritten."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -8094,7 +8094,7 @@
 
       const defaultState = {
         vp: 'car',
-        carScreenProfile: { captured: false, w: 1152, h: 864, ratio: 1.333, locked: false, capturedAt: 0 },
+        carScreenProfile: { captured: false, w: 1152, h: 864, ratio: 1.333, dpr: 0, physW: 0, physH: 0, screenPhysW: 0, screenPhysH: 0, locked: false, capturedAt: 0 },
         themeId: window.PermataStandbyBridge ? 'permata_app' : 'solar_snow',
         clockMode: 'digital', // 'digital' | 'analog'
         use24h: true,
@@ -8609,6 +8609,7 @@
         phoneMirrorSnapTimer: null,
         phoneMirrorLastPhysDomMs: 0,
         carCaptureTimer: null,
+        lastIgnoredSplitCapture: null,
         cardHeadHideTimer: null,
         cardAdjustMode: false,
         cardAdjustTarget: 'ALL',
@@ -18744,7 +18745,16 @@
         const cp = (S.carScreenProfile && typeof S.carScreenProfile === 'object') ? S.carScreenProfile : defaultState.carScreenProfile;
         const w = Math.max(640, Math.min(2560, Math.round(Number(cp.w) || 1152)));
         const h = Math.max(420, Math.min(1600, Math.round(Number(cp.h) || 864)));
-        return { w, h, ratio: w / Math.max(1, h), captured: !!cp.captured, locked: !!cp.locked, capturedAt: Number(cp.capturedAt || 0) };
+        const dpr = Number(cp.dpr) > 0 ? Number(Number(cp.dpr).toFixed(2)) : 0;
+        const physW = Number(cp.physW) > 0 ? Math.round(Number(cp.physW)) : (dpr > 0 ? Math.round(w * dpr) : 0);
+        const physH = Number(cp.physH) > 0 ? Math.round(Number(cp.physH)) : (dpr > 0 ? Math.round(h * dpr) : 0);
+        const screenPhysW = Number(cp.screenPhysW) > 0 ? Math.round(Number(cp.screenPhysW)) : 0;
+        const screenPhysH = Number(cp.screenPhysH) > 0 ? Math.round(Number(cp.screenPhysH)) : 0;
+        return {
+          w, h, ratio: w / Math.max(1, h),
+          dpr, physW, physH, screenPhysW, screenPhysH,
+          captured: !!cp.captured, locked: !!cp.locked, capturedAt: Number(cp.capturedAt || 0)
+        };
       }
 
       function formatAspectRatioLabel(w, h) {
@@ -18756,6 +18766,21 @@
         return r.toFixed(2) + ':1';
       }
 
+      function formatDprLabel(dpr) {
+        if (!dpr || !isFinite(dpr) || dpr <= 0) return '';
+        const rounded = Math.round(dpr * 100) / 100;
+        return (Math.abs(rounded - Math.round(rounded)) < 0.01 ? String(Math.round(rounded)) : rounded.toFixed(2)) + '× DPR';
+      }
+
+      function formatPhysicalResSummary(d) {
+        if (!d || !(d.physW > 0 && d.physH > 0 && d.dpr > 0)) return '';
+        let out = `${d.physW}×${d.physH} px @ ${formatDprLabel(d.dpr)}`;
+        if (d.screenPhysW > d.physW + 24 || d.screenPhysH > d.physH + 24) {
+          out += ` • Panel ${d.screenPhysW}×${d.screenPhysH}`;
+        }
+        return out;
+      }
+
       function scheduleCaptureCarScreenProfile() {
         if (!isRunningOnCarScreen() || !cockpitShellEl) return;
         clearTimeout(RT.carCaptureTimer);
@@ -18765,16 +18790,61 @@
           const cw = Math.round(cockpitShellEl.clientWidth || window.innerWidth || 0);
           const ch = Math.round(cockpitShellEl.clientHeight || window.innerHeight || 0);
           if (cw < 480 || ch < 280) return;
+
+          const dpr = Math.max(0.5, Math.min(4, Number((window.devicePixelRatio || 1).toFixed(2))));
+          const physW = Math.round(cw * dpr);
+          const physH = Math.round(ch * dpr);
+          const rawScrW = Math.round((window.screen && window.screen.width) ? window.screen.width : 0);
+          const rawScrH = Math.round((window.screen && window.screen.height) ? window.screen.height : 0);
+          // Normalize window.screen (some Android WebViews report CSS px, others report physical px)
+          const scrCssW = (rawScrW >= cw * dpr * 0.92 && dpr > 1.05) ? Math.round(rawScrW / dpr) : rawScrW;
+          const scrCssH = (rawScrH >= ch * dpr * 0.92 && dpr > 1.05) ? Math.round(rawScrH / dpr) : rawScrH;
+          const screenPhysW = Math.max(physW, Math.round(scrCssW * dpr));
+          const screenPhysH = Math.max(physH, Math.round(scrCssH * dpr));
+
           if (!S.carScreenProfile || typeof S.carScreenProfile !== 'object') {
             S.carScreenProfile = Object.assign({}, defaultState.carScreenProfile);
           }
           if (S.carScreenProfile.locked && S.carScreenProfile.captured) return;
-          const changed = !S.carScreenProfile.captured || Math.abs(cw - (S.carScreenProfile.w || 0)) >= 8 || Math.abs(ch - (S.carScreenProfile.h || 0)) >= 8;
+
+          // v3.9.34: Detect & ignore Android Auto Coolwalk split-screen / dashboard tile captures
+          const isSplitWidth = (scrCssW >= 900 && cw < scrCssW * 0.72);
+          const prevCaptured = !!S.carScreenProfile.captured;
+          const prevW = Number(S.carScreenProfile.w || 0);
+          const prevH = Number(S.carScreenProfile.h || 0);
+          const prevArea = prevW * prevH;
+          const newArea = cw * ch;
+          const isSmallerThanFull = prevCaptured && prevArea > 0 && (
+            newArea < prevArea * 0.90 || (cw < prevW - 40 && newArea <= prevArea * 0.96)
+          );
+
+          if (isSplitWidth || isSmallerThanFull) {
+            RT.lastIgnoredSplitCapture = {
+              w: cw, h: ch, dpr, physW, physH, screenPhysW, screenPhysH,
+              reason: isSplitWidth ? 'coolwalk_split' : 'smaller_than_full'
+            };
+            return;
+          }
+
+          RT.lastIgnoredSplitCapture = null;
+          const missingPhysMeta = !(S.carScreenProfile.dpr > 0 && S.carScreenProfile.physW > 0 && S.carScreenProfile.physH > 0);
+          const changed = !prevCaptured
+            || Math.abs(cw - prevW) >= 8
+            || Math.abs(ch - prevH) >= 8
+            || missingPhysMeta
+            || Math.abs(dpr - Number(S.carScreenProfile.dpr || 0)) >= 0.02
+            || Math.abs(screenPhysW - Number(S.carScreenProfile.screenPhysW || 0)) >= 16;
+
           if (changed) {
             S.carScreenProfile.captured = true;
             S.carScreenProfile.w = cw;
             S.carScreenProfile.h = ch;
             S.carScreenProfile.ratio = Number((cw / Math.max(1, ch)).toFixed(3));
+            S.carScreenProfile.dpr = dpr;
+            S.carScreenProfile.physW = physW;
+            S.carScreenProfile.physH = physH;
+            S.carScreenProfile.screenPhysW = screenPhysW;
+            S.carScreenProfile.screenPhysH = screenPhysH;
             S.carScreenProfile.capturedAt = Date.now();
             saveState();
           }
@@ -18791,7 +18861,7 @@
           if (parsed && parsed.carScreenProfile && parsed.carScreenProfile.captured) {
             const inc = parsed.carScreenProfile;
             const cur = S.carScreenProfile || defaultState.carScreenProfile;
-            if (!cur.captured || cur.w !== inc.w || cur.h !== inc.h || (inc.capturedAt || 0) > (cur.capturedAt || 0)) {
+            if (!cur.captured || cur.w !== inc.w || cur.h !== inc.h || (cur.physW || 0) !== (inc.physW || 0) || (inc.capturedAt || 0) > (cur.capturedAt || 0)) {
               S.carScreenProfile = Object.assign({}, defaultState.carScreenProfile, inc);
               applyPhoneMirrorTransform(true);
               if (typeof renderMatrix === 'function') renderMatrix();
@@ -18820,16 +18890,21 @@
         if (!RT.phoneMirrorActive) return;
         const dims = getEffectiveCarFrameDims();
         const ratioLbl = formatAspectRatioLabel(dims.w, dims.h);
+        const physSummary = formatPhysicalResSummary(dims);
         const badge = document.getElementById('pmProfileBadge');
         if (badge) {
-          badge.textContent = dims.captured ? `🚗 ${dims.w}×${dims.h}` : `🚗 ${ratioLbl} Default`;
-          badge.title = dims.captured ? `Captured Car Screen: ${dims.w}×${dims.h} (${ratioLbl})` : `Default Car Ratio: ${ratioLbl} (${dims.w}×${dims.h}) — auto-captures on first Android Auto connection`;
+          badge.textContent = dims.captured
+            ? (dims.physW > 0 ? `🚗 ${dims.physW}×${dims.physH}` : `🚗 ${dims.w}×${dims.h}`)
+            : `🚗 ${ratioLbl} Default`;
+          badge.title = dims.captured
+            ? `Captured Car Screen: ${dims.w}×${dims.h} CSS${physSummary ? ' • ' + physSummary : ''} (${ratioLbl})`
+            : `Default Car Ratio: ${ratioLbl} (${dims.w}×${dims.h} CSS) — auto-captures on first Android Auto connection`;
         }
         const bannerTxt = document.getElementById('phoneMirrorBannerTxt');
         if (bannerTxt) {
           bannerTxt.textContent = dims.captured
-            ? `Car Screen WYSIWYG Mirror • Captured ${dims.w}×${dims.h} (${ratioLbl})`
-            : `Car Screen WYSIWYG Mirror • ${ratioLbl} Default (${dims.w}×${dims.h})`;
+            ? `Car Mirror • ${dims.w}×${dims.h} CSS${physSummary ? ' • ' + physSummary : ''} (${ratioLbl})`
+            : `Car Screen WYSIWYG Mirror • ${ratioLbl} Default (${dims.w}×${dims.h} CSS)`;
         }
         const zBtn = document.getElementById('pmZoomResetBtn');
         if (zBtn) {
@@ -24508,24 +24583,37 @@
                 ${(() => {
                   const d = getEffectiveCarFrameDims();
                   const rLbl = formatAspectRatioLabel(d.w, d.h);
-                  const capStr = d.captured && d.capturedAt ? ('Captured ' + new Date(d.capturedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })) : 'Waiting for first Android Auto car connection';
+                  const physStr = formatPhysicalResSummary(d);
+                  const onCarNow = isRunningOnCarScreen();
+                  const liveW = onCarNow ? Math.round((cockpitShellEl && cockpitShellEl.clientWidth) || window.innerWidth || 0) : 0;
+                  const liveH = onCarNow ? Math.round((cockpitShellEl && cockpitShellEl.clientHeight) || window.innerHeight || 0) : 0;
+                  const liveDpr = onCarNow ? Number((window.devicePixelRatio || 1).toFixed(2)) : 0;
+                  const livePhysStr = (onCarNow && liveW > 0 && liveH > 0)
+                    ? `${Math.round(liveW * liveDpr)}×${Math.round(liveH * liveDpr)} px @ ${formatDprLabel(liveDpr)}`
+                    : '';
+                  const capStr = d.captured && d.capturedAt ? ('Captured ' + new Date(d.capturedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })) : 'Waiting for full-screen Android Auto connection';
+                  const splitNote = RT.lastIgnoredSplitCapture
+                    ? `<div class="set-row-desc" style="color:#fde68a;margin-top:3px;">⚠ Ignored smaller Coolwalk split-screen frame (${RT.lastIgnoredSplitCapture.w}×${RT.lastIgnoredSplitCapture.h} CSS / ${RT.lastIgnoredSplitCapture.physW}×${RT.lastIgnoredSplitCapture.physH} px @ ${formatDprLabel(RT.lastIgnoredSplitCapture.dpr)}) — expand Permata full-screen to update.</div>`
+                    : '';
                   return `
                     <div class="set-row">
                       <div>
-                        <div class="set-row-lbl">Active Locked Car Frame: <strong style="color:var(--accent);" class="tabular">${d.w}×${d.h} (${rLbl})</strong></div>
-                        <div class="set-row-desc">${d.captured ? '✓ Auto-captured from your Android Auto car screen (' + capStr + ')' : 'Default 4:3 car screen ratio — auto-captures your real car resolution on first Android Auto connection'}</div>
+                        <div class="set-row-lbl">CSS Viewport: <strong style="color:var(--accent);" class="tabular">${d.w}×${d.h} CSS (${rLbl})</strong></div>
+                        <div class="set-row-lbl" style="margin-top:2px;">Physical Output: <strong style="color:#6ee7b7;" class="tabular">${physStr || (livePhysStr ? livePhysStr + ' (Live)' : 'Connect full-screen on Car to record physical px & DPR')}</strong></div>
+                        <div class="set-row-desc">${d.captured ? '✓ ' + capStr + ' • Ignores smaller Coolwalk split-screen tiles automatically' : 'Default 4:3 car screen ratio — auto-captures full-screen car CSS + physical pixels on Android Auto'}</div>
+                        ${splitNote}
                       </div>
                       <div style="display:flex;gap:6px;flex-wrap:wrap;">
                         <button type="button" class="${d.locked ? 'btn-primary' : 'btn-ghost'}" data-carprof-act="toggleLock" style="height:32px;padding:0 10px;">${d.locked ? '🔒 Locked' : '🔓 Auto-Capture'}</button>
-                        <button type="button" class="btn-ghost" data-carprof-act="reset43" style="height:32px;padding:0 10px;">↺ 4:3 Default</button>
+                        <button type="button" class="btn-ghost" data-carprof-act="reset43" style="height:32px;padding:0 10px;">↺ Reset &amp; Recapture</button>
                       </div>
                     </div>
                     <div class="set-row">
-                      <div><div class="set-row-lbl">Quick Ratio Preview (Before Car Connect)</div><div class="set-row-desc">Or connect to Android Auto once to capture your exact car screen automatically</div></div>
+                      <div><div class="set-row-lbl">Quick Ratio Preview (Before Car Connect)</div><div class="set-row-desc">Or expand Permata full-screen on Android Auto to auto-capture your exact IHU resolution</div></div>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                        <button type="button" class="mini-chip ${d.w===1152&&d.h===864?'accent':''}" data-carprof-preset="1152:864" style="cursor:pointer;">4:3 (1152×864)</button>
-                        <button type="button" class="mini-chip ${d.w===1280&&d.h===800?'accent':''}" data-carprof-preset="1280:800" style="cursor:pointer;">16:10 (1280×800)</button>
-                        <button type="button" class="mini-chip ${d.w===1280&&d.h===720?'accent':''}" data-carprof-preset="1280:720" style="cursor:pointer;">16:9 (1280×720)</button>
+                        <button type="button" class="mini-chip ${d.w===1152&&d.h===864?'accent':''}" data-carprof-preset="1152:864:1" style="cursor:pointer;">4:3 (1152×864)</button>
+                        <button type="button" class="mini-chip ${d.w===1280&&d.h===800?'accent':''}" data-carprof-preset="1280:800:1.5" style="cursor:pointer;">16:10 (1920×1200 @1.5×)</button>
+                        <button type="button" class="mini-chip ${d.w===1280&&d.h===720?'accent':''}" data-carprof-preset="1280:720:1.5" style="cursor:pointer;">16:9 FHD (1920×1080 @1.5×)</button>
                       </div>
                     </div>`;
                 })()}
@@ -25163,23 +25251,37 @@
               saveState(); renderSettingsModal();
               showToast(S.carScreenProfile.locked ? '🔒 Car Screen resolution locked' : '🔓 Auto-capture enabled on next car connect');
             } else if (cpAct === 'reset43') {
-              S.carScreenProfile = { captured: false, w: 1152, h: 864, ratio: 1.333, locked: false, capturedAt: 0 };
+              S.carScreenProfile = { captured: false, w: 1152, h: 864, ratio: 1.333, dpr: 0, physW: 0, physH: 0, screenPhysW: 0, screenPhysH: 0, locked: false, capturedAt: 0 };
+              RT.lastIgnoredSplitCapture = null;
               saveState();
+              if (isRunningOnCarScreen()) {
+                scheduleCaptureCarScreenProfile();
+                setTimeout(() => { if (document.getElementById('settingsModal')?.classList.contains('open')) renderSettingsModal(); }, 750);
+              }
               if (RT.phoneMirrorActive) { applyPhoneMirrorTransform(true); updateResponsiveScale(); renderMatrix(); }
               renderSettingsModal();
-              showToast('↺ Reset Phone Mirror to 4:3 Default (1152×864)');
+              showToast(isRunningOnCarScreen() ? '↺ Recapturing full-screen Car resolution...' : '↺ Reset Car Profile — will capture on next full-screen car connect');
             }
             return;
           }
           const cpPre = e.target.closest('[data-carprof-preset]')?.getAttribute('data-carprof-preset');
           if (cpPre) {
             e.preventDefault(); e.stopPropagation();
-            const [pw, ph] = cpPre.split(':').map(Number);
-            S.carScreenProfile = { captured: true, w: pw, h: ph, ratio: Number((pw / ph).toFixed(3)), locked: true, capturedAt: Date.now() };
+            const parts = cpPre.split(':').map(Number);
+            const pw = parts[0] || 1152;
+            const ph = parts[1] || 864;
+            const pdpr = parts[2] || 1;
+            const pPhysW = Math.round(pw * pdpr);
+            const pPhysH = Math.round(ph * pdpr);
+            S.carScreenProfile = {
+              captured: true, w: pw, h: ph, ratio: Number((pw / ph).toFixed(3)),
+              dpr: pdpr, physW: pPhysW, physH: pPhysH, screenPhysW: pPhysW, screenPhysH: pPhysH,
+              locked: true, capturedAt: Date.now()
+            };
             saveState();
             if (RT.phoneMirrorActive) { RT.phoneMirrorUserZoom = 1; RT.phoneMirrorPanX = 0; RT.phoneMirrorPanY = 0; applyPhoneMirrorTransform(true); updateResponsiveScale(); renderMatrix(); }
             renderSettingsModal();
-            showToast(`🚗 Locked Phone Mirror to ${pw}×${ph} (${formatAspectRatioLabel(pw, ph)})`);
+            showToast(`🚗 Locked Mirror to ${pw}×${ph} CSS (${pPhysW}×${pPhysH} px @ ${formatDprLabel(pdpr)})`);
             return;
           }
           if (e.target.closest('#setTopbarToggle')) {
