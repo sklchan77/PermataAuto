@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.36","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.36: Sets the 3D Globe / Map mini-card default startup view to Street and updates the 5-step zoom sequence to Street -> Globe -> Country -> State -> City -> Street."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.37","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.37: Deep cockpit performance & conflict overhaul — fixes parked 60fps idle-wake loop, hotEl negative-cache bug, ResizeObserver leak on matrix rebuilds, mini-card layout reflow thrashing, un-debounced slider saveState IPC floods, redundant Drive/Globe/Altitude/Battery/Typography DOM churn, and double-render MutationObservers."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -8429,7 +8429,9 @@
         return out;
       }
 
+      let _saveStateTimer = null;
       function saveState() {
+        if (_saveStateTimer) { clearTimeout(_saveStateTimer); _saveStateTimer = null; }
         try {
           let json = JSON.stringify(S);
           // Guard Android SharedPreferences 256 KB limit (StandbyBridge.MAX_STATE_BYTES) so state saves NEVER silently drop
@@ -8446,6 +8448,20 @@
             window.PermataStandbyBridge.saveStateJson(json);
           }
         } catch (e) {}
+      }
+      function saveStateDebounced(delayMs) {
+        if (_saveStateTimer) clearTimeout(_saveStateTimer);
+        _saveStateTimer = setTimeout(() => {
+          _saveStateTimer = null;
+          saveState();
+        }, Math.max(80, Number(delayMs || 220)));
+      }
+      function flushPendingSaveState() {
+        if (_saveStateTimer) {
+          clearTimeout(_saveStateTimer);
+          _saveStateTimer = null;
+          saveState();
+        }
       }
 
       const S = loadState();
@@ -9235,7 +9251,8 @@
         if (wrap) {
           wrap.classList.toggle('motion-on', motionLive);
         }
-        if (art) {
+        if (art && art.getAttribute('data-bd-id') !== effId) {
+          art.setAttribute('data-bd-id', effId);
           art.innerHTML = buildBackdropSvg(effId);
         }
         if (typeof RT !== 'undefined') RT.phoneMirrorBgDrawn = false;
@@ -10533,12 +10550,18 @@
       function updateAltitudeSvg(prefix, altM) {
         const pct = getAltitudeVisualPct(altM);
         const y = Math.round(72 - (pct / 100) * 58); // y in [14..72]
-        const fillEl = document.getElementById(prefix === 'card' ? 'dCardAltFill' : 'dmAltFill');
-        const lineEl = document.getElementById(prefix === 'card' ? 'dCardAltLine' : 'dmAltLine');
-        const dotEl = document.getElementById(prefix === 'card' ? 'dCardAltDot' : 'dmAltDot');
-        if (fillEl) { fillEl.setAttribute('y', String(y)); fillEl.setAttribute('height', String(Math.max(2, 76 - y))); }
-        if (lineEl) { lineEl.setAttribute('y1', String(y)); lineEl.setAttribute('y2', String(y)); }
-        if (dotEl) { dotEl.setAttribute('cy', String(y)); }
+        const isCard = (prefix === 'card');
+        const fillEl = (typeof hotEl === 'function') ? hotEl(isCard ? 'dCardAltFill' : 'dmAltFill') : document.getElementById(isCard ? 'dCardAltFill' : 'dmAltFill');
+        if (!fillEl) return;
+        const yStr = String(y);
+        if (fillEl.__lastAltY === yStr) return;
+        fillEl.__lastAltY = yStr;
+        const lineEl = (typeof hotEl === 'function') ? hotEl(isCard ? 'dCardAltLine' : 'dmAltLine') : document.getElementById(isCard ? 'dCardAltLine' : 'dmAltLine');
+        const dotEl = (typeof hotEl === 'function') ? hotEl(isCard ? 'dCardAltDot' : 'dmAltDot') : document.getElementById(isCard ? 'dCardAltDot' : 'dmAltDot');
+        fillEl.setAttribute('y', yStr);
+        fillEl.setAttribute('height', String(Math.max(2, 76 - y)));
+        if (lineEl) { lineEl.setAttribute('y1', yStr); lineEl.setAttribute('y2', yStr); }
+        if (dotEl) { dotEl.setAttribute('cy', yStr); }
       }
 
       // =========================================================================
@@ -10646,17 +10669,20 @@
       const MAP_TILE_CACHE = new Map();
       let _tileRedrawTimer = null;
       function scheduleTileRedraw() {
-        if (_tileRedrawTimer) return;
+        if (_tileRedrawTimer || document.hidden || RT.cockpitHiddenNative) return;
         _tileRedrawTimer = setTimeout(() => {
           _tileRedrawTimer = null;
           invalidateGlobeBaseCache();
+          if (document.hidden || RT.cockpitHiddenNative) return;
           if (typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
-          if (typeof drawAllVisibleDayNightMaps === 'function') drawAllVisibleDayNightMaps();
+          if (document.getElementById('weatherModal')?.classList.contains('open') || document.getElementById('dayNightFullModal')?.classList.contains('open')) {
+            if (typeof drawAllVisibleDayNightMaps === 'function') drawAllVisibleDayNightMaps();
+          }
           if (document.getElementById('driveModal')?.classList.contains('open')) {
             if (RT.driveTab === 'map' && typeof redrawNavMapByKind === 'function') redrawNavMapByKind('poi');
             if (RT.driveTab === 'trip' && typeof redrawNavMapByKind === 'function') redrawNavMapByKind('trip');
           }
-        }, 70);
+        }, 80);
       }
 
       function buildNightNavTileCanvas(img) {
@@ -10767,42 +10793,54 @@
         return best;
       }
 
+      const MY_STATE_REGIONS = REGIONS.filter(r => r.group === 'Malaysia States & FT');
+      let _mysCountryObjCache = null;
+      let _detectGeoCacheKey = '';
+      let _detectGeoCacheVal = null;
       function detectGpsCountryAndState(lat, lon, fallbackPlace) {
+        const gKey = `${Math.round(lat * 200)},${Math.round(lon * 200)}|${fallbackPlace || ''}`;
+        if (_detectGeoCacheVal && _detectGeoCacheKey === gKey) return _detectGeoCacheVal;
+        let res;
         if (lat >= 0.8 && lat <= 7.5 && lon >= 99.4 && lon <= 119.6) {
-          const myStates = REGIONS.filter(r => r.group === 'Malaysia States & FT');
-          let best = myStates[0], bestD = 99999;
-          myStates.forEach(st => {
+          let best = MY_STATE_REGIONS[0], bestD = 99999;
+          for (let i = 0; i < MY_STATE_REGIONS.length; i++) {
+            const st = MY_STATE_REGIONS[i];
             const d = haversineKm(lat, lon, st.lat, st.lon);
             if (d < bestD) { bestD = d; best = st; }
-          });
+          }
           const stName = best.name.split(' (')[0];
-          const myCountry = getWorldAtlasIndex().find(c => c.iso === 'MYS') || findCountryAt(lat, lon);
-          return {
+          if (!_mysCountryObjCache) _mysCountryObjCache = getWorldAtlasIndex().find(c => c.iso === 'MYS') || findCountryAt(lat, lon);
+          res = {
             country: 'Malaysia',
-            countryObj: myCountry,
+            countryObj: _mysCountryObjCache,
             state: stName,
             stateId: best.id,
             stateCenter: { lat: best.lat, lon: best.lon },
             isMalaysia: true,
             isPenang: best.id === 'penang'
           };
+        } else {
+          const countryObj = findCountryAt(lat, lon);
+          let best = REGIONS[0], bestD = 99999;
+          for (let i = 0; i < REGIONS.length; i++) {
+            const r = REGIONS[i];
+            const d = haversineKm(lat, lon, r.lat, r.lon);
+            if (d < bestD) { bestD = d; best = r; }
+          }
+          const parts = best.name.split(', ');
+          res = {
+            country: countryObj ? countryObj.name : (parts[1] || parts[0]),
+            countryObj,
+            state: (fallbackPlace && fallbackPlace.split(',')[0]) || (haversineKm(lat, lon, RT.lat, RT.lon) < 80 && RT.gpsPlace ? RT.gpsPlace.split(',')[0] : parts[0]),
+            stateId: best.id,
+            stateCenter: { lat, lon },
+            isMalaysia: false,
+            isPenang: false
+          };
         }
-        const countryObj = findCountryAt(lat, lon);
-        let best = REGIONS[0], bestD = 99999;
-        REGIONS.forEach(r => {
-          const d = haversineKm(lat, lon, r.lat, r.lon);
-          if (d < bestD) { bestD = d; best = r; }
-        });
-        const parts = best.name.split(', ');
-        return {
-          country: countryObj ? countryObj.name : (parts[1] || parts[0]),
-          countryObj,
-          state: (fallbackPlace && fallbackPlace.split(',')[0]) || (haversineKm(lat, lon, RT.lat, RT.lon) < 80 && RT.gpsPlace ? RT.gpsPlace.split(',')[0] : parts[0]),
-          stateId: best.id,
-          stateCenter: { lat, lon },
-          isMalaysia: false,
-          isPenang: false
-        };
+        _detectGeoCacheKey = gKey;
+        _detectGeoCacheVal = res;
+        return res;
       }
 
       // Smooth quadratic midpoint spline path for organic, non-blocky coastlines
@@ -11033,11 +11071,15 @@
 
         let cached = canReusePan ? prevPan.canvas : null;
         if (!cached) {
-          const off = document.createElement('canvas');
           const dpr = mapDpr;
-          off.width = Math.round(baseSize * dpr); off.height = Math.round(baseSize * dpr);
+          const reqW = Math.round(baseSize * dpr), reqH = Math.round(baseSize * dpr);
+          const off = (prevPan && prevPan.canvas && prevPan.canvas.width === reqW && prevPan.canvas.height === reqH)
+            ? prevPan.canvas
+            : document.createElement('canvas');
+          if (off.width !== reqW || off.height !== reqH) { off.width = reqW; off.height = reqH; }
           const octx = off.getContext('2d');
-          octx.save(); octx.scale(dpr, dpr);
+          octx.save(); octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          octx.clearRect(0, 0, baseSize, baseSize);
 
           // 1. Timeline-aware Ocean Backdrop (Daylight Marine vs Night Sapphire)
           const bgGrad = octx.createRadialGradient(baseSize * 0.45, baseSize * 0.35, 10, baseSize * 0.5, baseSize * 0.5, baseSize * 0.72);
@@ -11344,57 +11386,75 @@
           rctx.drawImage(cached, -baseSize / 2 - panDxPx, -baseSize / 2 - panDyPx, baseSize, baseSize);
           rctx.restore();
 
-          // 1. Atmospheric Horizon Sky Band at top of 3D view
+          // 1. Atmospheric Horizon Sky Band & Horizon Mist (cached per viewport/theme)
           const horizonY = Math.round(rectH * 0.13);
-          const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 14);
-          if (dayMap) {
-            skyGrad.addColorStop(0, '#3b82f6');
-            skyGrad.addColorStop(0.65, '#93c5fd');
-            skyGrad.addColorStop(1, '#dbeafe');
+          const mapH = Math.max(16, rectH - horizonY);
+          const gCacheKey = `${rectH}|${dayMap ? 1 : 0}|${gSc.id}`;
+          const cvHost = ctx.canvas;
+          let skyGrad, mistGrad;
+          if (cvHost && cvHost.__perspGradKey === gCacheKey) {
+            skyGrad = cvHost.__perspSkyGrad;
+            mistGrad = cvHost.__perspMistGrad;
           } else {
-            skyGrad.addColorStop(0, '#040814');
-            skyGrad.addColorStop(0.6, gSc.mapBg0 || '#0b1830');
-            skyGrad.addColorStop(1, gSc.mapBg1 || '#081224');
+            skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 14);
+            if (dayMap) {
+              skyGrad.addColorStop(0, '#3b82f6');
+              skyGrad.addColorStop(0.65, '#93c5fd');
+              skyGrad.addColorStop(1, '#dbeafe');
+            } else {
+              skyGrad.addColorStop(0, '#040814');
+              skyGrad.addColorStop(0.6, gSc.mapBg0 || '#0b1830');
+              skyGrad.addColorStop(1, gSc.mapBg1 || '#081224');
+            }
+            mistGrad = ctx.createLinearGradient(0, horizonY - 2, 0, horizonY + mapH * 0.34);
+            if (dayMap) {
+              mistGrad.addColorStop(0, 'rgba(219, 234, 254, 0.92)');
+              mistGrad.addColorStop(0.45, 'rgba(219, 234, 254, 0.30)');
+              mistGrad.addColorStop(1, 'rgba(219, 234, 254, 0)');
+            } else {
+              mistGrad.addColorStop(0, 'rgba(8, 16, 32, 0.92)');
+              mistGrad.addColorStop(0.45, 'rgba(8, 16, 32, 0.32)');
+              mistGrad.addColorStop(1, 'rgba(8, 16, 32, 0)');
+            }
+            if (cvHost) {
+              cvHost.__perspGradKey = gCacheKey;
+              cvHost.__perspSkyGrad = skyGrad;
+              cvHost.__perspMistGrad = mistGrad;
+            }
           }
           ctx.fillStyle = skyGrad;
           ctx.fillRect(0, 0, rectW, horizonY + 14);
 
-          // 2. Scanline Perspective Projection from rotated scratch canvas -> viewport
-          const mapH = Math.max(16, rectH - horizonY);
+          // 2. Scanline Perspective Projection from rotated scratch canvas -> viewport (cached pow LUT)
           const strips = onCarMap ? 16 : Math.max(22, Math.min(40, Math.round(mapH / 4.2)));
+          let lut = GLOBE_ROT_SCRATCH.__lut && GLOBE_ROT_SCRATCH.__lutN === strips ? GLOBE_ROT_SCRATCH.__lut : null;
+          if (!lut) {
+            lut = new Array(strips);
+            for (let i = 0; i < strips; i++) {
+              const t0 = i / strips, t1 = (i + 1) / strips;
+              lut[i] = { t0, dt: t1 - t0, u0: Math.pow(t0, 0.72), u1: Math.pow(t1, 0.72), wf: 1.42 - 0.60 * ((t0 + t1) * 0.5) };
+            }
+            GLOBE_ROT_SCRATCH.__lut = lut;
+            GLOBE_ROT_SCRATCH.__lutN = strips;
+          }
           const srcTopY = rotH * 0.06;
           const srcBotY = rotH * 0.88;
           const srcSpanY = srcBotY - srcTopY;
           const scrPxW = GLOBE_ROT_SCRATCH.width;
 
           for (let i = 0; i < strips; i++) {
-            const t0 = i / strips;
-            const t1 = (i + 1) / strips;
-            const tm = (t0 + t1) * 0.5;
-            const u0 = Math.pow(t0, 0.72);
-            const u1 = Math.pow(t1, 0.72);
-            const sy0 = (srcTopY + u0 * srcSpanY) * dpr;
-            const sy1 = (srcTopY + u1 * srcSpanY) * dpr;
+            const st = lut[i];
+            const sy0 = (srcTopY + st.u0 * srcSpanY) * dpr;
+            const sy1 = (srcTopY + st.u1 * srcSpanY) * dpr;
             const sh = Math.max(1, sy1 - sy0);
-            const widthFactor = 1.42 - 0.60 * tm;
-            const sw = Math.min(scrPxW, rectW * widthFactor * dpr);
+            const sw = Math.min(scrPxW, rectW * st.wf * dpr);
             const sx = Math.max(0, (scrPxW - sw) * 0.5);
-            const dy = horizonY + t0 * mapH;
-            const dh = (t1 - t0) * mapH + 0.85;
+            const dy = horizonY + st.t0 * mapH;
+            const dh = st.dt * mapH + 0.85;
             ctx.drawImage(GLOBE_ROT_SCRATCH, sx, sy0, sw, sh, 0, dy, rectW, dh);
           }
 
           // 3. Soft Atmospheric Horizon Mist Blending into the 3D Road Horizon
-          const mistGrad = ctx.createLinearGradient(0, horizonY - 2, 0, horizonY + mapH * 0.34);
-          if (dayMap) {
-            mistGrad.addColorStop(0, 'rgba(219, 234, 254, 0.92)');
-            mistGrad.addColorStop(0.45, 'rgba(219, 234, 254, 0.30)');
-            mistGrad.addColorStop(1, 'rgba(219, 234, 254, 0)');
-          } else {
-            mistGrad.addColorStop(0, 'rgba(8, 16, 32, 0.92)');
-            mistGrad.addColorStop(0.45, 'rgba(8, 16, 32, 0.32)');
-            mistGrad.addColorStop(1, 'rgba(8, 16, 32, 0)');
-          }
           ctx.fillStyle = mistGrad;
           ctx.fillRect(0, horizonY - 2, rectW, mapH * 0.36);
 
@@ -12652,7 +12712,13 @@
 
       function updateLiveDrive() {
         const sp = fmtSpeed(RT.speedKmh);
-        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        const getEl = (id) => (typeof hotEl === 'function') ? hotEl(id) : document.getElementById(id);
+        const set = (id, v) => {
+          const el = getEl(id);
+          if (!el) return;
+          const s = String(v);
+          if (el.textContent !== s) el.textContent = s;
+        };
         const latStr = `${Math.abs(RT.lat).toFixed(2)}°${RT.lat >= 0 ? 'N' : 'S'}`;
         const lonStr = `${Math.abs(RT.lon).toFixed(2)}°${RT.lon >= 0 ? 'E' : 'W'}`;
         const altZone = getAltitudeZoneLabel(RT.altM);
@@ -12662,7 +12728,12 @@
         set('dCardTrip', fmtDist(RT.tripKm));
         set('dCardMax', `${fmtSpeed(RT.maxKmh).val} ${sp.unit}`);
         set('dCardTime', `${Math.max(0, Math.floor(RT.tripSec / 60))}m`);
-        const setDBar = (id, pct) => { const el = (typeof hotEl === 'function') ? hotEl(id) : document.getElementById(id); if (el) el.style.transform = `scaleX(${Math.max(0.04, Math.min(1, pct / 100)).toFixed(3)})`; };
+        const setDBar = (id, pct) => {
+          const el = getEl(id);
+          if (!el) return;
+          const tf = `scaleX(${Math.max(0.04, Math.min(1, pct / 100)).toFixed(3)})`;
+          if (el.style.transform !== tf) el.style.transform = tf;
+        };
         setDBar('dCardTripBar', (Number(RT.tripKm || 0) / 50) * 100);
         setDBar('dCardMaxBar', (Number(RT.maxKmh || 0) / SPEEDO_MAX_KMH) * 100);
         setDBar('dCardTimeBar', (Number(RT.tripSec || 0) / 3600) * 100);
@@ -12670,56 +12741,64 @@
         set('dCardAltZone', altZone);
         set('dCardGlobeCoords', `${latStr} ${lonStr}`);
         set('dCardRoad', `📍 ${RT.gpsPlace || 'GPS Standby'}`);
-        const gpsBadge = document.getElementById('dCardGpsStatus');
+        const gpsBadge = getEl('dCardGpsStatus');
         if (gpsBadge) {
-          gpsBadge.textContent = RT.demoDrive ? '● DEMO' : (RT.gpsLive ? '● GPS LIVE' : '● STANDBY');
+          const gTxt = RT.demoDrive ? '● DEMO' : (RT.gpsLive ? '● GPS LIVE' : '● STANDBY');
+          if (gpsBadge.textContent !== gTxt) gpsBadge.textContent = gTxt;
           gpsBadge.classList.toggle('live-ok', RT.gpsLive || RT.demoDrive);
         }
 
         const hDeg = Math.round(((RT.heading % 360) + 360) % 360);
         const hTag = (RT.sensors && RT.sensors.headingSrc === 1 && !RT.demoDrive) ? ' · MAG' : '';
         set('dCardHeading', `${hDeg}° ${degToCardinal(hDeg)}${hTag}`);
-        if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
+        const hasPhys = (typeof wakeMotionPhysics === 'function');
+        if (hasPhys) wakeMotionPhysics();
         else {
-          const ring = document.getElementById('dCardCompassRing');
+          const ring = getEl('dCardCompassRing');
           if (ring) ring.style.transform = `rotate(${-RT.heading}deg)`;
         }
 
         // Let 60fps PHYS engine glide the speedometer needle & arc seamlessly between 2Hz samples
-        if (typeof wakeMotionPhysics !== 'function' || RT.phoneMirrorActive) {
+        if (!hasPhys || RT.phoneMirrorActive) {
           const pct = Math.max(0, Math.min(1, RT.speedKmh / SPEEDO_MAX_KMH));
           const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
           const needleRot = `rotate(${(-120 + pct * 240).toFixed(1)} 110 110)`;
-          const arc = document.getElementById('speedArcPath');
-          if (arc) arc.setAttribute('stroke-dashoffset', offsetStr);
-          const ndl = document.getElementById('speedNeedleG');
-          if (ndl) ndl.setAttribute('transform', needleRot);
+          const arc = getEl('speedArcPath');
+          if (arc && arc.getAttribute('stroke-dashoffset') !== offsetStr) arc.setAttribute('stroke-dashoffset', offsetStr);
+          const ndl = getEl('speedNeedleG');
+          if (ndl && ndl.getAttribute('transform') !== needleRot) ndl.setAttribute('transform', needleRot);
         }
         updateAltitudeSvg('card', RT.altM);
 
-        // Also update drive modal live elements if open
-        const mSp = document.getElementById('dmSpeedVal');
+        // Also update drive modal live elements only when Drive Modal is open
+        const dmOpen = !!(getEl('driveModal')?.classList.contains('open'));
+        const mSp = dmOpen ? getEl('dmSpeedVal') : null;
         if (mSp) {
-          mSp.textContent = sp.val;
+          const spValStr = String(sp.val);
+          if (mSp.textContent !== spValStr) mSp.textContent = spValStr;
           set('dmSpeedUnit', sp.unit);
           set('dmHeading', `${hDeg}° ${degToCardinal(hDeg)}${hTag}`);
           set('dmCoords', `${Math.abs(RT.lat).toFixed(4)}°${RT.lat >= 0 ? 'N' : 'S'}, ${Math.abs(RT.lon).toFixed(4)}°${RT.lon >= 0 ? 'E' : 'W'}`);
           set('dmAlt', fmtAlt(RT.altM));
           set('dmAltZone', altZone);
-          if (typeof wakeMotionPhysics === 'function') {
-            wakeMotionPhysics();
-          } else {
+          if (!hasPhys) {
             const pct = Math.max(0, Math.min(1, RT.speedKmh / SPEEDO_MAX_KMH));
             const offsetStr = (SPEEDO_ARC_LEN * (1 - pct)).toFixed(1);
             const needleRot = `rotate(${(-120 + pct * 240).toFixed(1)} 110 110)`;
-            const mArc = document.getElementById('dmSpeedArcPath');
-            if (mArc) mArc.setAttribute('stroke-dashoffset', offsetStr);
-            const mNdl = document.getElementById('dmSpeedNeedleG');
-            if (mNdl) mNdl.setAttribute('transform', needleRot);
+            const mArc = getEl('dmSpeedArcPath');
+            if (mArc && mArc.getAttribute('stroke-dashoffset') !== offsetStr) mArc.setAttribute('stroke-dashoffset', offsetStr);
+            const mNdl = getEl('dmSpeedNeedleG');
+            if (mNdl && mNdl.getAttribute('transform') !== needleRot) mNdl.setAttribute('transform', needleRot);
           }
           updateAltitudeSvg('modal', RT.altM);
         }
-        drawAllVisibleGlobes(performance.now());
+        // Respect animLoop's Car GPU-Lite / Phone Mirror cadence when rAF loop is active
+        const perfNow = performance.now();
+        const minGap = RT.rafId ? (isRunningOnCarScreen() ? 66 : (RT.phoneMirrorActive ? 120 : 33)) : 0;
+        if (minGap === 0 || !lastGlobeDrawMs || (perfNow - lastGlobeDrawMs) >= minGap) {
+          lastGlobeDrawMs = perfNow;
+          drawAllVisibleGlobes(perfNow);
+        }
       }
 
       function updateLiveEthnicCard() {
@@ -16226,6 +16305,7 @@
               ${typeof buildIhuSensorPanelHtml === 'function' ? buildIhuSensorPanelHtml('drive') : ''}
             </div>
           `;
+          if (typeof window.clearHotGaugeDomCache === 'function') window.clearHotGaugeDomCache();
           body.querySelectorAll('[data-globe-drag]').forEach(bindInteractiveGlobe);
           updateLiveDrive();
         } else if (RT.driveTab === 'map') {
@@ -17871,11 +17951,13 @@
         if (id === 'ethnicModal') renderEthnicModal();
         if (id === 'matrixModal') renderMatrixModal();
         if (id === 'settingsModal') renderSettingsModal();
+        if (typeof window.clearHotGaugeDomCache === 'function') window.clearHotGaugeDomCache();
         syncAllModalFontVars();
         syncCanvasLoop();
       }
       function closeModal(id) {
         document.getElementById(id)?.classList.remove('open');
+        if (typeof window.clearHotGaugeDomCache === 'function') window.clearHotGaugeDomCache();
         syncCanvasLoop();
       }
 
@@ -17899,7 +17981,7 @@
         // Close modals
         const closeId = t.closest('[data-close]')?.dataset.close;
         if (closeId) { closeModal(closeId); return; }
-        if (t.classList.contains('modal-backdrop')) { t.classList.remove('open'); syncCanvasLoop(); return; }
+        if (t.classList.contains('modal-backdrop')) { t.classList.remove('open'); if (typeof window.clearHotGaugeDomCache === 'function') window.clearHotGaugeDomCache(); syncCanvasLoop(); return; }
 
         // Clock toggles
         const cModeBtn = t.closest('[data-clock-mode]');
@@ -18610,28 +18692,28 @@
           const key = t.dataset.fontRange;
           if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
           S.fonts[key] = idxToFontSize(t.value);
-          saveState(); applyFontScales();
+          applyFontScales(); saveStateDebounced(240);
           const lbl = document.getElementById('fontPct_' + key);
           if (lbl) lbl.textContent = S.fonts[key] + '%';
           return;
         }
         if (t.id === 'setBdOpacity') {
           S.backdropOpacity = Math.max(0, Math.min(100, Number(t.value || 0)));
-          saveState(); applyBackdropVisuals();
+          applyBackdropVisuals(); saveStateDebounced(240);
           const lbl = document.getElementById('lblBdOpacity');
           if (lbl) lbl.textContent = S.backdropOpacity + '%';
           return;
         }
         if (t.id === 'setCardGlass') {
           S.cardGlassAlpha = Math.max(0, Math.min(100, Number(t.value ?? 72)));
-          saveState(); applyBackdropVisuals();
+          applyBackdropVisuals(); saveStateDebounced(240);
           const lbl = document.getElementById('lblCardGlass');
           if (lbl) lbl.textContent = S.cardGlassAlpha + '%';
           return;
         }
         if (t.id === 'setCardHeadHideSec') {
           S.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(Number(t.value || 10))));
-          saveState();
+          saveStateDebounced(240);
           const lbl = document.getElementById('lblCardHeadHideSec');
           if (lbl) lbl.textContent = S.cardTitleHideSec + 's';
           if (typeof resetCardHeadAutoHideTimer === 'function') resetCardHeadAutoHideTimer();
@@ -18641,8 +18723,8 @@
           const which = t.dataset.gapRange;
           if (which === 'card') S.cardGapPx = Math.max(0, Math.min(24, Math.round(Number(t.value ?? 6))));
           else S.miniGapPx = Math.max(0, Math.min(16, Math.round(Number(t.value ?? 3))));
-          saveState();
           if (typeof applySpacingVars === 'function') applySpacingVars();
+          saveStateDebounced(240);
           return;
         }
         if (t.id === 'setDualTzSearch') {
@@ -19478,6 +19560,7 @@
       }
 
       function flushTripBeforeBackgroundOrKill() {
+        flushPendingSaveState();
         if (RT.tripState === 'driving') {
           checkpointActiveTrip(true);
         } else if (RT.tripState === 'arming' && (RT.tripArmKm >= 0.15 || (RT.tripArmStartLat != null && haversineKm(RT.tripArmStartLat, RT.tripArmStartLon, RT.lat, RT.lon) >= 0.15))) {
@@ -19504,6 +19587,11 @@
           updateLiveEthnicCard();
           refreshStaleWeather(false);
           startLoops();
+          if (RT.nativeEngineActive && typeof drainNativeCompletedTrips === 'function') {
+            setTimeout(() => {
+              try { drainNativeCompletedTrips(true); hydrateAndroidLocation(); } catch (ex) {}
+            }, 350);
+          }
         }
       });
       window.addEventListener('pagehide', flushTripBeforeBackgroundOrKill);
@@ -21674,10 +21762,17 @@
         }
 
         function updateAllBatteryGauges() {
-          const v = getBatteryVisualPalette(RT.battery);
-          document.querySelectorAll('.bat-gauge-shell[data-bat-shell]').forEach(shell => {
+          const shells = document.querySelectorAll('.bat-gauge-shell[data-bat-shell]');
+          if (!shells.length) return;
+          const b = RT.battery || {};
+          const v = getBatteryVisualPalette(b);
+          const baseSig = `${b.level}|${b.charging?1:0}|${b.full?1:0}|${b.plugType||''}|${b.tempC==null?'':b.tempC}|${b.voltageMv||''}|${b.currentMa==null?'':Math.round(b.currentMa/20)}|${b.chargingTimeSec==null?'':Math.round(b.chargingTimeSec/60)}|${b.dischargingTimeSec==null?'':Math.round(b.dischargingTimeSec/60)}`;
+          shells.forEach(shell => {
             const modId = shell.getAttribute('data-bat-shell');
             const fCfg = getFloatBatteryCfg(modId);
+            const sig = `${fCfg.style}|${baseSig}`;
+            if (shell.__batSig === sig) return;
+            shell.__batSig = sig;
             shell.className = 'bat-gauge-shell'
               + (fCfg.style === 2 ? ' bat-capsule-shell' : '')
               + (fCfg.style === 3 ? ' bat-cyber-shell' : '')
@@ -22244,18 +22339,34 @@
           const host = card.querySelector('.mini-grid-host');
           if (!host) return;
           const metaList = ALL_MINI_META[modId] || [];
-          host.querySelectorAll(':scope > .mini-card').forEach(mc => {
-            if (mc.classList.contains('mini-auto-hidden')) return;
-            const mid = mc.getAttribute('data-mini-id');
-            const frameSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
-            const w = mc.offsetWidth || ((mc.getBoundingClientRect().width || 0) / frameSc);
-            const h = mc.offsetHeight || ((mc.getBoundingClientRect().height || 0) / frameSc);
-            if (w < 8 || h < 8) return;
+          const frameSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
+          const mcs = host.querySelectorAll(':scope > .mini-card');
+          // Pass 1: Pure DOM layout reads (prevents N forced synchronous reflows)
+          const measures = [];
+          for (let i = 0; i < mcs.length; i++) {
+            const mc = mcs[i];
+            if (mc.classList.contains('mini-auto-hidden')) continue;
+            let w = mc.offsetWidth;
+            let h = mc.offsetHeight;
+            if (!w || !h) {
+              const r = mc.getBoundingClientRect();
+              w = w || ((r.width || 0) / frameSc);
+              h = h || ((r.height || 0) / frameSc);
+            }
+            if (w < 8 || h < 8) continue;
+            measures.push({ mc, mid: mc.getAttribute('data-mini-id'), w, h });
+          }
+          // Pass 2: Pure DOM writes (dirty-checked per mini-card)
+          for (let i = 0; i < measures.length; i++) {
+            const { mc, mid, w, h } = measures[i];
+            const fitKey = `${Math.round(w)}x${Math.round(h)}`;
+            if (mc.__lastFitKey === fitKey) continue;
+            mc.__lastFitKey = fitKey;
             const meta = metaList.find(x => x.id === mid) || { refW: 180, refH: 90 };
             const sx = w / (meta.refW || 180);
             const sy = h / (meta.refH || 90);
-            const sc = Math.max(0.38, Math.min(2.25, Math.min(sx, sy)));
-            mc.style.setProperty('--mc-scale', sc.toFixed(3));
+            const scStr = Math.max(0.38, Math.min(2.25, Math.min(sx, sy))).toFixed(3);
+            mc.style.setProperty('--mc-scale', scStr);
             const ratio = w / Math.max(1, h);
             const isMicro = w < 68 || h < 26 || (w < 96 && h < 72);
             const isNarrow = w < 178;
@@ -22265,7 +22376,7 @@
             mc.classList.toggle('mc-wide', ratio > 1.80);
             mc.classList.toggle('mc-tall', ratio < 0.72);
             mc.classList.toggle('mc-hero', w >= 255 && h >= 195);
-          });
+          }
           if (typeof window.applyControlledMax2xGraphicsStretch === 'function') {
             window.applyControlledMax2xGraphicsStretch(card);
           }
@@ -22835,10 +22946,15 @@
             enforceCardAutoFitNoOverlap(card);
             if (!card.__miniRO && typeof ResizeObserver !== 'undefined') {
               card.__miniRO = new ResizeObserver(() => {
-                enforceCardAutoFitNoOverlap(card);
-                if (modId === 'drive' && typeof drawAllVisibleGlobes === 'function') {
-                  drawAllVisibleGlobes(performance.now());
-                }
+                if (card.__miniRoRaf) return;
+                card.__miniRoRaf = requestAnimationFrame(() => {
+                  card.__miniRoRaf = 0;
+                  if (!card.isConnected) return;
+                  enforceCardAutoFitNoOverlap(card);
+                  if (modId === 'drive' && typeof drawAllVisibleGlobes === 'function') {
+                    drawAllVisibleGlobes(performance.now());
+                  }
+                });
               });
               card.__miniRO.observe(card);
             }
@@ -22951,7 +23067,7 @@
                 const v = getCardView(mod);
                 v.z = Math.max(0.5, Math.min(1.8, Number((v.z + (e.deltaY < 0 ? 0.06 : -0.06)).toFixed(3))));
                 applyCardPanZoomTransform(card, mod);
-                saveState();
+                saveStateDebounced(260);
               }, { passive: false });
               pzOv.addEventListener('touchstart', e => {
                 if (e.touches.length === 2) {
@@ -23299,6 +23415,11 @@
         if (typeof renderMatrix === 'function') {
           const _origRenderMatrix = renderMatrix;
           renderMatrix = function () {
+            // Disconnect outgoing card ResizeObservers before replacing #matrixGrid.innerHTML (prevents leaks)
+            document.querySelectorAll('#matrixGrid .widget-card').forEach(oldCard => {
+              if (oldCard.__miniRoRaf) { cancelAnimationFrame(oldCard.__miniRoRaf); oldCard.__miniRoRaf = 0; }
+              if (oldCard.__miniRO) { try { oldCard.__miniRO.disconnect(); } catch (_) {} oldCard.__miniRO = null; }
+            });
             RT._matrixDomGen = (RT._matrixDomGen || 0) + 1;
             RT._last2HzSpeedTxt = null;
             if (typeof window.clearHotGaugeDomCache === 'function') window.clearHotGaugeDomCache();
@@ -24230,6 +24351,7 @@
           if (!m) return;
           renderVehicleModal();
           m.classList.add('open');
+          if (typeof window.clearHotGaugeDomCache === 'function') window.clearHotGaugeDomCache();
           syncAllModalFontVars();
           if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
           if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
@@ -25068,34 +25190,12 @@
         };
         window.renderSettingsModal = renderSettingsModal;
 
-        const matrixModalEl = document.getElementById('matrixModal');
-        const matrixModalBody = document.getElementById('matrixModalBody');
-        if (matrixModalEl && matrixModalBody) {
-          let syncingM = false;
-          const syncM = () => {
-            if (syncingM || !matrixModalEl.classList.contains('open')) return;
-            syncingM = true;
-            renderV374MatrixStudio(matrixModalBody, false);
-            setTimeout(() => { syncingM = false; }, 20);
-          };
-          new MutationObserver(syncM).observe(matrixModalEl, { attributes: true, attributeFilter: ['class'] });
-          new MutationObserver(() => {
-            if (!syncingM && matrixModalEl.classList.contains('open') && !matrixModalBody.querySelector('[data-v373-preset]')) syncM();
-          }).observe(matrixModalBody, { childList: true });
-        }
-
-        const settingsModalBody = document.getElementById('settingsModalBody');
-        if (settingsModalBody) {
-          let syncingS = false;
-          new MutationObserver(() => {
-            if (syncingS || RT.settingsTab !== 'layout') return;
-            if (!settingsModalBody.querySelector('[data-v373-preset]')) {
-              syncingS = true;
-              renderV374MatrixStudio(settingsModalBody, true);
-              setTimeout(() => { syncingS = false; }, 20);
-            }
-          }).observe(settingsModalBody, { childList: true });
-        }
+        // v3.9.37: Wire renderMatrixModal directly to the unified Matrix Studio (eliminates double-render MutationObservers)
+        renderMatrixModal = function () {
+          const mb = document.getElementById('matrixModalBody');
+          if (mb) renderV374MatrixStudio(mb, false);
+        };
+        window.renderMatrixModal = renderMatrixModal;
 
         document.addEventListener('click', function (e) {
           // v3.9.2: Solo Fill Mini-Card (12x12), All-6-Cards Mini Toggle, Standalone & Master Resets
@@ -26014,9 +26114,8 @@
           if (cached !== undefined) {
             if (cached === null || cached.isConnected) return cached;
           }
-          const el = document.getElementById(id);
-          if (el) HOT_DOM_CACHE.set(id, el);
-          else HOT_DOM_CACHE.delete(id);
+          const el = document.getElementById(id) || null;
+          HOT_DOM_CACHE.set(id, el);
           return el;
         }
         window.clearHotGaugeDomCache = function () { HOT_DOM_CACHE.clear(); };
@@ -26068,7 +26167,8 @@
           if (RT.demoDrive) return true;
           const s = RT.sensors || {};
           const spd = Number(RT.speedKmh || 0);
-          const carIdle = isRunningOnCarScreen() && spd < 1.5;
+          const parked = spd < 1.5;
+          const carIdle = isRunningOnCarScreen() && parked;
           const gTol = carIdle ? 0.010 : 0.003;
           const gVelTol = carIdle ? 0.016 : 0.006;
           const angTol = carIdle ? 0.22 : 0.08;
@@ -26076,12 +26176,18 @@
           if (Math.abs(spd - PHYS.speed) > (carIdle ? 0.25 : 0.10) || Math.abs(PHYS.speedVel) > (carIdle ? 0.35 : 0.18)) return true;
           const hErr = (((Number(RT.heading || 0) - PHYS.hdg) % 360) + 540) % 360 - 180;
           if (Math.abs(hErr) > angTol || Math.abs(PHYS.hdgVel) > angVelTol || Math.abs(PHYS.targetHdgRate) > (carIdle ? 0.40 : 0.20)) return true;
-          if (Math.abs((Number(s.latG || 0)) - PHYS.latG) > gTol || Math.abs(PHYS.latVel) > gVelTol) return true;
-          if (Math.abs((Number(s.lonG || 0)) - PHYS.lonG) > gTol || Math.abs(PHYS.lonVel) > gVelTol) return true;
-          if (Math.abs((Number(s.pitchDeg || 0)) - PHYS.pitch) > angTol || Math.abs(PHYS.pitchVel) > angVelTol) return true;
-          if (Math.abs((Number(s.rollDeg || 0)) - PHYS.roll) > angTol || Math.abs(PHYS.rollVel) > angVelTol) return true;
+          // Compare against zero-compensated & clamped targets (matches stepMotionPhysicsFrame so parked dials truly sleep!)
+          const expLatG  = Math.max(-0.95, Math.min(0.95, Number(s.latG || 0) - (PHYS.jsBiasLat || 0)));
+          const expLonG  = Math.max(-0.95, Math.min(0.95, Number(s.lonG || 0) - (PHYS.jsBiasLon || 0)));
+          const expPitch = Math.max(-30, Math.min(30, Math.max(-30, Math.min(30, Number(s.pitchDeg || 0))) - (PHYS.jsZeroPitch || 0)));
+          const expRoll  = Math.max(-30, Math.min(30, Math.max(-30, Math.min(30, Number(s.rollDeg || 0))) - (PHYS.jsZeroRoll || 0)));
+          const expClimb = parked ? 0 : Math.max(-90, Math.min(90, Number(s.climbMpm || 0)));
+          if (Math.abs(expLatG - PHYS.latG) > gTol || Math.abs(PHYS.latVel) > gVelTol) return true;
+          if (Math.abs(expLonG - PHYS.lonG) > gTol || Math.abs(PHYS.lonVel) > gVelTol) return true;
+          if (Math.abs(expPitch - PHYS.pitch) > angTol || Math.abs(PHYS.pitchVel) > angVelTol) return true;
+          if (Math.abs(expRoll - PHYS.roll) > angTol || Math.abs(PHYS.rollVel) > angVelTol) return true;
           if (Math.abs(computeTargetZ() - PHYS.zG) > gTol || Math.abs(PHYS.zVel) > gVelTol) return true;
-          if (Math.abs((Number(s.climbMpm || 0)) - PHYS.climb) > (carIdle ? 0.80 : 0.35) || Math.abs(PHYS.climbVel) > (carIdle ? 1.00 : 0.45)) return true;
+          if (Math.abs(expClimb - PHYS.climb) > (carIdle ? 0.80 : 0.35) || Math.abs(PHYS.climbVel) > (carIdle ? 1.00 : 0.45)) return true;
           return false;
         }
         window.isMotionPhysicsActive = isMotionPhysicsActive;
@@ -26310,7 +26416,7 @@
             setBiBar('gfBarYNeg',     'gfBarYPos',     lonG,  1.0);
             setBiBar('gfBarTurnNeg',  'gfBarTurnPos',  PHYS.hdgVel, 35.0);
             setStyleFast(hotEl('gfBarZFill'), 'transform', zBarTf);
-            const setGf = (id, v, col) => { const el = document.getElementById(id); if (el) { el.textContent = v; if (col) el.style.color = col; } };
+            const setGf = (id, v, col) => { const el = hotEl(id); if (el) { setTextFast(el, v); if (col) setStyleFast(el, 'color', col); } };
             const gradePct = Math.round(Math.tan(pitch * Math.PI / 180) * 100);
             setGf('gfValPitch', `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° (${gradePct >= 0 ? '+' : ''}${gradePct}%)`);
             setGf('gfValRoll',  `${roll >= 0 ? '+' : ''}${roll.toFixed(1)}°`);
@@ -26835,6 +26941,7 @@
           if (!m) return;
           renderGForceModal();
           m.classList.add('open');
+          if (typeof window.clearHotGaugeDomCache === 'function') window.clearHotGaugeDomCache();
           syncAllModalFontVars();
           if (typeof applyPhysicsToCockpitDials === 'function') applyPhysicsToCockpitDials();
           if (typeof wakeMotionPhysics === 'function') wakeMotionPhysics();
@@ -27228,7 +27335,7 @@
           };
         }
 
-        function setTypoEntry(key, patch) {
+        function setTypoEntry(key, patch, debounceSave) {
           if (!S.typo || typeof S.typo !== 'object') S.typo = {};
           const cur = getTypoEntry(key);
           const next = Object.assign({}, cur, patch);
@@ -27238,8 +27345,9 @@
           } else {
             S.typo[key] = next;
           }
-          saveState();
           applyGranularTypography();
+          if (debounceSave) saveStateDebounced(240);
+          else saveState();
         }
 
         function applyGranularTypography() {
@@ -27308,7 +27416,8 @@
             });
           });
 
-          styleEl.textContent = rules.join('\n');
+          const nextCss = rules.join('\n');
+          if (styleEl.textContent !== nextCss) styleEl.textContent = nextCss;
         }
         window.applyGranularTypography = applyGranularTypography;
         window.__PERMATA_TYPO_API = {
@@ -27524,7 +27633,7 @@
           const key = e.target.getAttribute && e.target.getAttribute('data-typo-size');
           if (key) {
             const val = idxToFontSize(e.target.value);
-            setTypoEntry(key, { size: val });
+            setTypoEntry(key, { size: val }, true);
             document.querySelectorAll(`[id="typoPct_${key}"], [data-typo-pct="${key}"]`).forEach(el => { el.textContent = val + '%'; });
             document.querySelectorAll(`[data-typo-size="${key}"]`).forEach(rng => { if (rng !== e.target) rng.value = e.target.value; });
             if (typeof window.syncInlineTypoPreviewBadges === 'function') window.syncInlineTypoPreviewBadges(key);
@@ -27548,14 +27657,7 @@
           }
         });
 
-        // Warm-Resume Completed Trip Drain on visibility regain (complements Permata_6.log Java fix)
-        document.addEventListener('visibilitychange', function () {
-          if (!document.hidden && RT.nativeEngineActive && typeof drainNativeCompletedTrips === 'function') {
-            setTimeout(() => {
-              try { drainNativeCompletedTrips(true); hydrateAndroidLocation(); } catch (ex) {}
-            }, 350);
-          }
-        });
+        // Warm-Resume Completed Trip Drain merged into primary visibilitychange handler (v3.9.37)
 
         
         // =====================================================================
@@ -27713,7 +27815,7 @@
             if (!isNaN(val)) {
               az[azKey] = val;
               az.profile = 'custom';
-              saveState();
+              saveStateDebounced(240);
               const lbl = document.getElementById('azVal_' + azKey);
               const dec = Number(e.target.step || 1) < 1 ? 1 : 0;
               if (lbl) lbl.textContent = val.toFixed(dec) + 's';
