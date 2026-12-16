@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.7 | 2026-12-16 | Expose full Burden Pill Studio bridge (getBurdenHudConfig/setBurdenHudConfig/resetBurdenHudConfig/isBurdenHudMoveMode/setBurdenHudMoveMode) for Edit HUD & Settings
+// [PERMATA_VER] SB-v2.8 | 2026-12-17 | Single-in-flight coalesced fast-sensor bridge capped at 10Hz on Car screen (zero evaluateJavascript queue buildup) with clean visibility reset
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -18,6 +18,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.view.View;
 import android.webkit.JavascriptInterface;
@@ -67,7 +68,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.7";
+	public static final String MODULE_VER = "SB-v2.8";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -163,6 +164,25 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	private volatile boolean carAutoStartActive;
 	private volatile boolean cockpitVisible;
 	private int visibilitySeq;
+	private static final long FAST_SENSOR_CAR_MIN_INTERVAL_MS = 100L; // 10 Hz max on Car VirtualDisplay
+	private static final long FAST_SENSOR_PHONE_MIN_INTERVAL_MS = 66L; // 15 Hz max on Phone Mirror
+	private static final long FAST_SENSOR_INFLIGHT_WATCHDOG_MS = 350L;
+	private final Object fastSensorLock = new Object();
+	@Nullable private String pendingFastSensorArgs;
+	private boolean fastSensorInFlight;
+	private boolean fastSensorDispatchScheduled;
+	private long lastFastSensorDispatchMs;
+	private final Runnable fastSensorDispatchRunnable = this::dispatchPendingFastSensors;
+	private final Runnable fastSensorWatchdogRunnable = () -> {
+		boolean hasMore;
+		synchronized (fastSensorLock) {
+			fastSensorInFlight = false;
+			hasMore = (pendingFastSensorArgs != null);
+		}
+		if (hasMore && standbyOriginActive && cockpitVisible) {
+			scheduleFastSensorDispatchLockedCheck();
+		}
+	};
 	private boolean batteryReceiverRegistered;
 	private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
 		@Override
@@ -248,6 +268,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			registerBatteryReceiver();
 		} else {
 			unregisterBatteryReceiver();
+			clearPendingFastSensors();
 		}
 		if (prevVis != isVis) {
 			Log.i("[" + MODULE_VER + "] StandbyBridge: Cockpit visibility -> " + isVis + " (car=" + carWebView + ")");
@@ -584,17 +605,76 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		pushFastSensorsToWebView(fastSensorArgs);
 	}
 
+	private void clearPendingFastSensors() {
+		synchronized (fastSensorLock) {
+			pendingFastSensorArgs = null;
+			fastSensorInFlight = false;
+			fastSensorDispatchScheduled = false;
+		}
+		mainHandler.removeCallbacks(fastSensorDispatchRunnable);
+		mainHandler.removeCallbacks(fastSensorWatchdogRunnable);
+	}
+
+	private void scheduleFastSensorDispatchLockedCheck() {
+		long delayMs;
+		synchronized (fastSensorLock) {
+			if (fastSensorInFlight || fastSensorDispatchScheduled || pendingFastSensorArgs == null) return;
+			long minGap = carWebView ? FAST_SENSOR_CAR_MIN_INTERVAL_MS : FAST_SENSOR_PHONE_MIN_INTERVAL_MS;
+			long elapsed = SystemClock.uptimeMillis() - lastFastSensorDispatchMs;
+			delayMs = (lastFastSensorDispatchMs > 0L && elapsed < minGap) ? (minGap - elapsed) : 0L;
+			fastSensorDispatchScheduled = true;
+		}
+		if (delayMs > 0L) {
+			mainHandler.postDelayed(fastSensorDispatchRunnable, delayMs);
+		} else {
+			mainHandler.post(fastSensorDispatchRunnable);
+		}
+	}
+
 	private void pushFastSensorsToWebView(@NonNull String fastSensorArgs) {
 		PermataWebView wv = webViewRef.get();
 		if (wv == null || !standbyOriginActive || !cockpitVisible) return;
-		mainHandler.post(() -> {
-			PermataWebView view = webViewRef.get();
-			if (view == null || !standbyOriginActive || !cockpitVisible || !isStandbyUrl(view.getUrl())) return;
-			view.evaluateJavascript(
-					"if(window.PermataCockpit&&window.PermataCockpit.onFastSensors){window.PermataCockpit.onFastSensors("
-							+ fastSensorArgs + ");}",
-					null);
-		});
+		synchronized (fastSensorLock) {
+			pendingFastSensorArgs = fastSensorArgs;
+		}
+		scheduleFastSensorDispatchLockedCheck();
+	}
+
+	private void dispatchPendingFastSensors() {
+		final String args;
+		synchronized (fastSensorLock) {
+			fastSensorDispatchScheduled = false;
+			if (fastSensorInFlight || pendingFastSensorArgs == null) return;
+			if (!standbyOriginActive || !cockpitVisible) {
+				pendingFastSensorArgs = null;
+				return;
+			}
+			args = pendingFastSensorArgs;
+			pendingFastSensorArgs = null;
+			fastSensorInFlight = true;
+			lastFastSensorDispatchMs = SystemClock.uptimeMillis();
+		}
+		PermataWebView view = webViewRef.get();
+		if (view == null || !standbyOriginActive || !cockpitVisible || !isStandbyUrl(view.getUrl())) {
+			clearPendingFastSensors();
+			return;
+		}
+		mainHandler.removeCallbacks(fastSensorWatchdogRunnable);
+		mainHandler.postDelayed(fastSensorWatchdogRunnable, FAST_SENSOR_INFLIGHT_WATCHDOG_MS);
+		view.evaluateJavascript(
+				"if(window.PermataCockpit&&window.PermataCockpit.onFastSensors){window.PermataCockpit.onFastSensors("
+						+ args + ");}",
+				value -> {
+					mainHandler.removeCallbacks(fastSensorWatchdogRunnable);
+					boolean hasMore;
+					synchronized (fastSensorLock) {
+						fastSensorInFlight = false;
+						hasMore = (pendingFastSensorArgs != null);
+					}
+					if (hasMore && standbyOriginActive && cockpitVisible) {
+						scheduleFastSensorDispatchLockedCheck();
+					}
+				});
 	}
 
 	private void pushTelemetrySnapshotToWebView(@NonNull String telemetryJson) {
