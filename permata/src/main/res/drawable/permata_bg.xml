@@ -5,9 +5,9 @@
         android:width="108dp"
         android:height="108dp" />
     <gradient
-        android:angle="135"
-        android:startColor="#0D2558"
-        android:centerColor="#1A47A3"
-        android:endColor="#2B6CE6"
+        android:angle="315"
+        android:startColor="#1E3A9A"
+        android:centerColor="#1365D6"
+        android:endColor="#00A6F4"
         android:type="linear" />
 </shape>
