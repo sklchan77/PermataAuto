@@ -9,27 +9,27 @@
         android:pivotY="54"
         android:scaleX="1.34"
         android:scaleY="1.34">
+    <!-- Centered modern translucent steering wheel -->
     <path
-        android:pathData="M34.61,38.85 A24.6,24.6 0 0 1 73.39,38.85 M75.72,42.45 A24.6,24.6 0 0 1 71.09,71.7 M67.76,74.39 A24.6,24.6 0 0 1 40.24,74.39 M36.91,71.7 A24.6,24.6 0 0 1 32.28,42.45"
-        android:strokeColor="#FFFFFF"
+        android:pathData="M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z"
+        android:fillColor="#96E0F6FF"
+        android:fillType="evenOdd" />
+    <!-- Big centered duotone rounded diamond base ring -->
+    <path
+        android:pathData="M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z"
+        android:strokeColor="#9CFFFFFF"
         android:strokeWidth="4.2"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M29.8,51.2 L37.2,52.8 C38.0,53.0 38.4,53.8 38.2,54.6 L37.4,57.0 C37.1,57.8 36.2,58.2 35.4,57.8 L30.2,56.2 Z M78.2,51.2 L70.8,52.8 C70.0,53.0 69.6,53.8 69.8,54.6 L70.6,57.0 C70.9,57.8 71.8,58.2 72.6,57.8 L77.8,56.2 Z M49.2,78.0 L51.4,69.8 C51.6,69.0 52.3,68.6 53.0,68.6 L54.0,70.2 L55.0,68.6 C55.7,68.6 56.4,69.0 56.6,69.8 L58.8,78.0 C55.7,78.8 52.3,78.8 49.2,78.0 Z"
-        android:fillColor="#EBF3FF" />
-    <path
-        android:pathData="M39,51.98 L69,51.98 M44.7,43.75 L48.75,51.98 L54,43.75 L59.25,51.98 L63.3,43.75 M48.75,51.98 L54,67.95 M59.25,51.98 L54,67.95"
-        android:strokeColor="#D6E6FF"
-        android:strokeWidth="1.4"
-        android:strokeLineJoin="round"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M44.7,43.75 L63.3,43.75 L69,51.98 L54,67.95 L39,51.98 Z"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.2"
         android:strokeLineJoin="round" />
+    <!-- Crisp pure-white duotone diamond ribbons -->
     <path
-        android:pathData="M51.3,49.2 C51.3,48.1 52.5,47.4 53.4,48.0 L60.9,52.6 C61.8,53.2 61.8,54.5 60.9,55.1 L53.4,59.7 C52.5,60.3 51.3,59.6 51.3,58.5 Z"
-        android:fillColor="#FBBF24" />
+        android:pathData="M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.35"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Centered rounded play triangle -->
+    <path
+        android:pathData="M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z"
+        android:fillColor="#FFFFFF" />
     </group>
 </vector>
