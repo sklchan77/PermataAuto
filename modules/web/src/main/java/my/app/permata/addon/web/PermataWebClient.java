@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.14 | 2026-12-15 | Fix TikTok intermittent audio lag & Cockpit-return A/V drift: close rvfc 111..239ms dead zone & tighten baseline (-85..+85ms), drift-gated max-1-per-clip resync (zero blind MediaCodec flushes), sync dropped-frame baseline & compositor nudge on foreground return, guard MSE readyState on TikTok swipe reconcile, and preserve adjacent blob preload
+// [PERMATA_VER] PWC-v6.15 | 2026-12-16 | Android Auto TikTok/Reels GPU fast-smooth: pre-arm permata-ultra-smooth on Car TikTok playback (strip filters/transitions/shadows/animations outside <video>), tighten quality monitor to 1800ms with lower Car drop trigger (dDrop>=6, ratio>=20%), and preserve ultra-smooth across foreground returns
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.14";
+    public static final String MODULE_VER = "PWC-v6.15";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -177,7 +177,7 @@ public class PermataWebClient extends WebViewClientCompat {
                   'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
                   'html.permata-video-playing * { scroll-behavior: auto !important; }' +
                   'html.permata-video-playing *:not(video) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
-                  'html.permata-ultra-smooth *:not(video) { box-shadow: none !important; text-shadow: none !important; animation-play-state: paused !important; }';
+                  'html.permata-ultra-smooth *:not(video) { box-shadow: none !important; text-shadow: none !important; filter: none !important; -webkit-filter: none !important; animation-play-state: paused !important; transition: none !important; }';
                 (document.head || document.documentElement).appendChild(st);
               }
 
@@ -322,7 +322,7 @@ public class PermataWebClient extends WebViewClientCompat {
               var skewStreak = 0;
               var frozenFrameStreak = 0;
               var rvfcHandle = 0;
-              var ultraSmoothActive = false;
+              var ultraSmoothActive = !!(isCar && isTikTokHost);
               var postGlitchCheckTimer = null;
               var clipAnchorTimer = null;
               var surfaceResumeTimer = null;
@@ -671,6 +671,7 @@ public class PermataWebClient extends WebViewClientCompat {
               function notifySmoothState(playing) {
                 if (smoothOffDebounce) { clearTimeout(smoothOffDebounce); smoothOffDebounce = null; }
                 if (playing && !isPageHidden()) {
+                  if (isCar && isTikTokHost) ultraSmoothActive = true;
                   setSmoothClasses(true, ultraSmoothActive);
                   try { if (bridge && bridge.onVideoSmoothState) bridge.onVideoSmoothState(true); } catch(e) {}
                 } else if (!playing) {
@@ -1039,10 +1040,12 @@ public class PermataWebClient extends WebViewClientCompat {
                       lastQMediaTime = v.currentTime || 0;
                       lastQRenderedFrames = curRendered;
 
-                      // On 30Hz Android Auto, 60fps TikTok/K-Pop dance videos legitimately drop ~50%
-                      // of video frames while audio stays 100% smooth: ONLY lighten GPU CSS (ultraSmooth),
-                      // NEVER seek currentTime (seeking audio mid-beat causes audible snapping/hiccups!).
-                      if (dTotal >= 30 && dDrop >= 12 && (dDrop / dTotal) >= 0.25) {
+                      // On Android Auto, short-form videos can drop bursts right after swipe while audio
+                      // stays smooth: lighten GPU CSS (ultraSmooth) early, NEVER seek currentTime mid-beat!
+                      var minDropTotal = isCar ? 18 : 30;
+                      var minDropFrames = isCar ? 6 : 12;
+                      var minDropRatio = isCar ? 0.20 : 0.25;
+                      if (dTotal >= minDropTotal && dDrop >= minDropFrames && (dDrop / dTotal) >= minDropRatio) {
                         if (!ultraSmoothActive) {
                           ultraSmoothActive = true;
                           setSmoothClasses(true, true);
@@ -1051,7 +1054,7 @@ public class PermataWebClient extends WebViewClientCompat {
                       }
                     } catch(e) {}
                   }
-                }, 2500);
+                }, 1800);
               }
 
               function stopQualityMonitor() {
@@ -1650,6 +1653,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                     try { activeVideo.classList.add('permata-active-gpu'); } catch(e) {}
                     nudgeVideoCompositor(activeVideo);
+                    if (isCar && isTikTokHost) ultraSmoothActive = true;
                     setSmoothClasses(true, ultraSmoothActive);
                     armFrameClockMonitor(activeVideo);
                     startQualityMonitor();
