@@ -1,10 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Steering wheel rim -->
     <path
-        android:fillColor="#ffffff"
-        android:fillType="evenOdd"
-        android:pathData="m 60.798693,58.152681 c 0,2.164169 -1.754694,3.917488 -3.917489,3.917488 -2.164168,0 -3.917488,-1.754695 -3.917488,-3.917488 0,-2.164169 1.754695,-3.917488 3.917488,-3.917488 2.16417,0 3.917489,1.754694 3.917489,3.917488 z M 53.538079,44.832396 c -3.830921,0.975593 -6.947324,3.622062 -8.567358,7.260613 -0.835438,1.933324 -1.27102,5.084079 -0.766735,5.589739 1.106132,0.707648 1.876988,-0.851927 2.367532,-1.532094 3.290911,-4.544068 9.995023,-6.198453 15.165669,-3.742981 2.142182,1.027807 3.865272,2.489824 5.20637,4.439636 0.783223,1.132238 1.393313,1.341097 1.863245,0.62658 0.452072,-0.696657 0.138783,-2.907545 -0.731007,-5.154157 -1.375449,-3.517632 -4.66636,-6.443039 -8.322773,-7.417258 -1.672251,-0.452071 -4.614146,-0.487797 -6.216316,-0.07008 z M 39.95036,25.897193 c -3.019069,0.532556 -5.22018,3.155577 -5.220574,6.221256 v 21.884216 21.884214 c 8.84e-4,4.8627 5.264607,7.901674 9.47625,5.471054 l 18.9525,-10.942107 18.9525,-10.942108 c 4.210683,-2.432121 4.210683,-8.509987 0,-10.942107 L 63.158536,37.589503 44.206036,26.647397 C 42.919744,25.904911 41.413,25.639297 39.95036,25.897193 Z" />
+        android:pathData="M34.61,38.85 A24.6,24.6 0 0 1 73.39,38.85 M75.72,42.45 A24.6,24.6 0 0 1 71.09,71.7 M67.76,74.39 A24.6,24.6 0 0 1 40.24,74.39 M36.91,71.7 A24.6,24.6 0 0 1 32.28,42.45"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round" />
+    <!-- Sleek automotive inner spokes -->
+    <path
+        android:pathData="M29.8,51.2 L37.2,52.8 C38.0,53.0 38.4,53.8 38.2,54.6 L37.4,57.0 C37.1,57.8 36.2,58.2 35.4,57.8 L30.2,56.2 Z M78.2,51.2 L70.8,52.8 C70.0,53.0 69.6,53.8 69.8,54.6 L70.6,57.0 C70.9,57.8 71.8,58.2 72.6,57.8 L77.8,56.2 Z M49.2,78.0 L51.4,69.8 C51.6,69.0 52.3,68.6 53.0,68.6 L54.0,70.2 L55.0,68.6 C55.7,68.6 56.4,69.0 56.6,69.8 L58.8,78.0 C55.7,78.8 52.3,78.8 49.2,78.0 Z"
+        android:fillColor="#E2EEFF" />
+    <!-- Subtle diamond facet tint -->
+    <path
+        android:pathData="M44.7,43.75 L54,43.75 L48.75,51.98 Z M59.25,51.98 L69,51.98 L54,67.95 Z"
+        android:fillColor="#30FFFFFF" />
+    <path
+        android:pathData="M48.75,51.98 L59.25,51.98 L54,67.95 Z"
+        android:fillColor="#1AFFFFFF" />
+    <!-- Unified Permata diamond -->
+    <path
+        android:pathData="M39,51.98 L69,51.98 M44.7,43.75 L48.75,51.98 L54,43.75 L59.25,51.98 L63.3,43.75 M48.75,51.98 L54,67.95 M59.25,51.98 L54,67.95"
+        android:strokeColor="#CFE2FF"
+        android:strokeWidth="1.45"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M44.7,43.75 L63.3,43.75 L69,51.98 L54,67.95 L39,51.98 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round" />
+    <!-- Golden play triangle with crisp separation stroke -->
+    <path
+        android:pathData="M51.3,49.2 C51.3,48.1 52.5,47.4 53.4,48.0 L60.9,52.6 C61.8,53.2 61.8,54.5 60.9,55.1 L53.4,59.7 C52.5,60.3 51.3,59.6 51.3,58.5 Z"
+        android:fillColor="#FBBF24"
+        android:strokeColor="#153E94"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M51.3,49.2 C51.3,48.1 52.5,47.4 53.4,48.0 L60.9,52.6 C61.8,53.2 61.8,54.5 60.9,55.1 L53.4,59.7 C52.5,60.3 51.3,59.6 51.3,58.5 Z"
+        android:fillColor="#FBBF24" />
 </vector>
