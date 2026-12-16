@@ -4,41 +4,38 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- FS rounded badge with crisp evenOdd letter cutouts -->
+    <!-- Rounded widescreen display frame -->
     <path
-        android:pathData="M33.4,32 H43.6 A2.2,2.2 0 0 1 45.8,34.2 V39.6 A2.2,2.2 0 0 1 43.6,41.8 H33.4 A2.2,2.2 0 0 1 31.2,39.6 V34.2 A2.2,2.2 0 0 1 33.4,32 Z M33.5,33.9 H37.7 V35.2 H35.0 V36.3 H37.2 V37.5 H35.0 V39.9 H33.5 Z M42.9,35.2 C42.4,34.8 41.8,34.7 41.1,34.7 C40.5,34.7 40.1,34.9 40.1,35.3 C40.1,35.7 40.5,35.9 41.4,36.1 C42.6,36.4 43.4,36.9 43.4,38.1 C43.4,39.3 42.4,40.0 41.0,40.0 C40.0,40.0 39.2,39.7 38.6,39.1 L39.4,38.1 C39.9,38.5 40.4,38.8 41.1,38.8 C41.7,38.8 42.1,38.5 42.1,38.1 C42.1,37.7 41.7,37.5 40.8,37.3 C39.6,37.0 38.8,36.5 38.8,35.4 C38.8,34.3 39.7,33.6 41.1,33.6 C42.0,33.6 42.8,33.9 43.4,34.3 Z"
-        android:fillColor="#FFF7ED"
+        android:pathData="M32,36 H76 A4,4 0 0 1 80,40 V68 A4,4 0 0 1 76,72 H32 A4,4 0 0 1 28,68 V40 A4,4 0 0 1 32,36 Z"
+        android:fillColor="#16FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.7"
+        android:strokeLineJoin="round" />
+    <!-- Top-left FS corner badge with bold evenOdd cutouts -->
+    <path
+        android:pathData="M32,36 H44 L44,36 V43.2 A3.4,3.4 0 0 1 40.6,46.6 H28 L28,46.6 V40 A4,4 0 0 1 32,36 Z M30.8,38.2 H35.2 V39.6 H32.4 V40.7 H34.8 V42.0 H32.4 V44.4 H30.8 Z M41.0,39.6 C40.4,39.2 39.8,39.1 39.0,39.1 C38.4,39.1 38.0,39.3 38.0,39.7 C38.0,40.2 38.4,40.4 39.3,40.6 C40.6,40.9 41.5,41.4 41.5,42.7 C41.5,43.8 40.4,44.6 38.9,44.6 C37.8,44.6 36.9,44.3 36.3,43.7 L37.2,42.6 C37.7,43.0 38.2,43.3 39.0,43.3 C39.7,43.3 40.1,43.0 40.1,42.6 C40.1,42.2 39.7,42.0 38.6,41.8 C37.4,41.5 36.6,40.9 36.6,39.8 C36.6,38.6 37.6,37.9 39.0,37.9 C40.0,37.9 40.8,38.2 41.5,38.6 Z"
+        android:fillColor="#FFFFFF"
         android:fillType="evenOdd" />
     <!-- Outward full-screen expand arrows -->
     <path
-        android:pathData="M67.5,39.5 L74.2,32.8 M68.8,32.8 H74.2 V38.2 M40.5,68.5 L33.8,75.2 M39.2,75.2 H33.8 V69.8 M67.5,68.5 L74.2,75.2 M74.2,69.8 V75.2 H68.8"
-        android:strokeColor="#FFF7ED"
-        android:strokeWidth="2.4"
+        android:pathData="M67.6,47.0 L74.4,40.2 M68.8,40.2 H74.4 V45.8 M40.4,61.0 L33.6,67.8 M39.2,67.8 H33.6 V62.2 M67.6,61.0 L74.4,67.8 M74.4,62.2 V67.8 H68.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.45"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
-    <!-- Side broadcast signal arcs -->
+    <!-- Centered duotone rounded diamond play emblem -->
     <path
-        android:pathData="M33.74,58.41 A5.5,5.5 0 0 1 33.74,52.59 M30.77,60.64 A9.2,9.2 0 0 1 30.77,50.36 M74.26,52.59 A5.5,5.5 0 0 1 74.26,58.41 M77.23,50.36 A9.2,9.2 0 0 1 77.23,60.64"
-        android:strokeColor="#FDE68A"
-        android:strokeWidth="1.8"
-        android:strokeLineCap="round" />
-    <!-- Subtle diamond facet tint -->
-    <path
-        android:pathData="M44.95,45.62 L54,45.62 L48.89,53.64 Z M59.11,53.64 L68.6,53.64 L54,69.22 Z"
-        android:fillColor="#30FFF7ED" />
-    <path
-        android:pathData="M48.89,53.64 L59.11,53.64 L54,69.22 Z"
-        android:fillColor="#1AFFF7ED" />
-    <!-- Unified Permata diamond -->
-    <path
-        android:pathData="M39.4,53.64 L68.6,53.64 M44.95,45.62 L48.89,53.64 L54,45.62 L59.11,53.64 L63.05,45.62 M48.89,53.64 L54,69.22 M59.11,53.64 L54,69.22"
-        android:strokeColor="#FDE68A"
-        android:strokeWidth="1.45"
-        android:strokeLineJoin="round"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M44.95,45.62 L63.05,45.62 L68.6,53.64 L54,69.22 L39.4,53.64 Z"
-        android:strokeColor="#FFF7ED"
-        android:strokeWidth="2.2"
+        android:pathData="M55.77,42.62 L65.38,52.23 A2.5,2.5 0 0 1 65.38,55.77 L55.77,65.38 A2.5,2.5 0 0 1 52.23,65.38 L42.62,55.77 A2.5,2.5 0 0 1 42.62,52.23 L52.23,42.62 A2.5,2.5 0 0 1 55.77,42.62 Z"
+        android:strokeColor="#9EFFFFFF"
+        android:strokeWidth="3.5"
         android:strokeLineJoin="round" />
+    <path
+        android:pathData="M42.62,52.23 L52.23,42.62 A2.5,2.5 0 0 1 55.77,42.62 M65.38,55.77 L55.77,65.38 A2.5,2.5 0 0 1 52.23,65.38"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.65"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M51.59,51.05 C51.59,50.01 52.51,49.52 53.25,50.01 L58.15,53.29 C58.94,53.71 58.94,54.29 58.15,54.71 L53.25,57.99 C52.51,58.48 51.59,57.99 51.59,56.95 Z"
+        android:fillColor="#FFFFFF" />
 </vector>

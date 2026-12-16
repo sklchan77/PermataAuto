@@ -2,5 +2,5 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/media_service_bg" />
     <foreground android:drawable="@drawable/media_service_s" />
-    <monochrome android:drawable="@drawable/media_service_s" />
+    <monochrome android:drawable="@drawable/media_service_mono" />
 </adaptive-icon>
