@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.32","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.32: Adds Car GPU-Lite mode (body.car-gpu-lite) on Android Auto VirtualDisplay — bypasses backdrop-filter & live SVG drop-shadow passes, freezes continuous decorative CSS keyframes, switches car clock sweep to crisp 1Hz, caps driving 3D Globe redraws to 15fps (30fps on drag), pauses ambient particles while moving, and paces Car dial DOM writes to 30Hz."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.33","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.33: Eliminates Car Cockpit stuttering — converts all live telemetry bars from layout-reflowing style.width to compositor-only transform:scaleX, caches all fast-sensor DOM handles, uses dpr=1 and zero shadowBlur on Car map/globe canvases, decouples flat-map panning from offscreen cache rebuilds (22% pan reuse margin + 16-strip 3D perspective on Car), removes getComputedStyle from map rAF, and widens parked IMU deadbands for 0% idle rAF."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -4326,10 +4326,11 @@
     }
     .ihu-rough-fill {
       height: 100%;
-      width: 6%;
+      width: 100%;
+      transform-origin: left center;
+      transform: scaleX(0.06);
       border-radius: 999px;
       background: linear-gradient(90deg, #10b981, #f59e0b, #f43f5e);
-      transition: width 0.12s linear;
     }
     .ihu-perf-grid {
       display: grid;
@@ -4941,7 +4942,9 @@
       top: 0;
       bottom: 0;
       left: 0;
-      width: 0%;
+      width: 100%;
+      transform-origin: left center;
+      transform: scaleX(0);
       border-radius: 999px;
     }
     .vc-bar-fill.neg {
@@ -4995,11 +4998,18 @@
       overflow: hidden;
       margin-top: 2px;
     }
-    .w-m-bar-fill, .d-stat-bar-fill {
+    .w-m-bar-fill {
       height: 100%;
       width: 0%;
       border-radius: 999px;
       transition: width 0.35s ease;
+    }
+    .d-stat-bar-fill {
+      height: 100%;
+      width: 100%;
+      transform-origin: left center;
+      transform: scaleX(0.04);
+      border-radius: 999px;
     }
     body.theme-light .vc-bar-track,
     body.theme-light .w-m-bar-track,
@@ -10710,7 +10720,8 @@
 
       // Offscreen Canvas Cache for buttery-smooth 24 FPS rendering
       const GLOBE_BASE_CACHE = new Map();
-      function invalidateGlobeBaseCache() { GLOBE_BASE_CACHE.clear(); }
+      const FLAT_MAP_PAN_CACHE = new Map();
+      function invalidateGlobeBaseCache() { GLOBE_BASE_CACHE.clear(); FLAT_MAP_PAN_CACHE.clear(); }
 
       function getSolarSubPoint(date) {
         const d = date || new Date();
@@ -10947,7 +10958,7 @@
       function drawFlatZoomMap(ctx, rectW, rectH, mode, nowMs, cacheId, is3dPersp) {
         const gSc = getGlobeScene();
         const dayMap = isMapDaytime();
-        const accent = gSc.badgeCol || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
+        const accent = gSc.badgeCol || cachedAccentColor || '#38bdf8';
         const info = detectGpsCountryAndState(RT.lat, RT.lon);
         const isHeadingUp = (S.globeOrientation === 'heading');
         const smoothHdg = getSmoothMapHeadingDeg();
@@ -10994,21 +11005,35 @@
         const cMercY = mercY(centerLat);
         const radPerDeg = Math.PI / 180;
 
-        // Render oversized square North-Up base map so ANY 360-deg rotation or 3D tilt has zero empty corners
-        // AND turning the vehicle reuses this cached canvas at 0% tile/vector recompute cost!
+        // v3.9.33: Oversized North-Up base map with 22% pan reuse margin so driving smoothly translates
+        // the cached canvas without rebuilding tiles/polygons every GPS fix, at dpr=1 on Car screen!
+        const onCarMap = isRunningOnCarScreen();
+        const mapDpr = onCarMap ? 1 : Math.min(2, window.devicePixelRatio || 1);
         const diag = Math.ceil(Math.hypot(rectW, rectH));
-        const baseSize = Math.max(128, Math.min(820, Math.ceil(diag * (is3dPersp ? 1.24 : 1.05))));
+        const baseSize = Math.max(128, Math.min(onCarMap ? 640 : 820, Math.ceil(diag * (is3dPersp ? 1.38 : 1.28))));
         const baseSpanLon = spanLon * (baseSize / Math.max(1, rectW));
+        const metaKey = `${cacheId}|${effMode}|${dayMap?'D':'N'}|sc${gSc.id}|bs${baseSize}|d${mapDpr}|${spanLon.toFixed(4)}|${accent}`;
+        const prevPan = FLAT_MAP_PAN_CACHE.get(cacheId);
+        const maxPanDeg = Math.max(0.0005, spanLon * 0.22);
+        const canReusePan = !!(prevPan && prevPan.metaKey === metaKey
+          && Math.abs(centerLon - prevPan.centerLon) <= maxPanDeg
+          && Math.abs(centerLat - prevPan.centerLat) <= maxPanDeg);
+
+        const cacheCenterLon = canReusePan ? prevPan.centerLon : centerLon;
+        const cacheCenterLat = canReusePan ? prevPan.centerLat : centerLat;
+        const cacheMercY = canReusePan ? prevPan.cMercY : cMercY;
+        const panDxPx = (centerLon - cacheCenterLon) * pxPerDegLon;
+        const panDyPx = -((cMercY - cacheMercY) / radPerDeg) * pxPerDegLon;
+
         const proj = (lo, la) => ({
           x: baseSize / 2 + (lo - centerLon) * pxPerDegLon,
           y: baseSize / 2 - ((mercY(la) - cMercY) / radPerDeg) * pxPerDegLon
         });
 
-        const cKey = `${cacheId}|${effMode}|${dayMap?'D':'N'}|sc${gSc.id}|bs${baseSize}|${centerLon.toFixed(4)},${centerLat.toFixed(4)}|${spanLon.toFixed(4)}|${accent}`;
-        let cached = GLOBE_BASE_CACHE.get(cKey);
+        let cached = canReusePan ? prevPan.canvas : null;
         if (!cached) {
           const off = document.createElement('canvas');
-          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          const dpr = mapDpr;
           off.width = Math.round(baseSize * dpr); off.height = Math.round(baseSize * dpr);
           const octx = off.getContext('2d');
           octx.save(); octx.scale(dpr, dpr);
@@ -11066,7 +11091,7 @@
               if (isAct && mode === 'country') {
                 octx.save();
                 octx.shadowColor = 'rgba(56, 189, 248, 0.35)';
-                octx.shadowBlur = 10;
+                octx.shadowBlur = onCarMap ? 0 : 10;
                 octx.fillStyle = tilesDrawn ? 'rgba(16, 185, 129, 0.14)' : 'rgba(18, 92, 78, 0.72)';
                 octx.fill();
                 octx.restore();
@@ -11160,7 +11185,7 @@
               // Shallow coastal turquoise shelf glow
               octx.save();
               octx.shadowColor = 'rgba(56, 189, 248, 0.42)';
-              octx.shadowBlur = 14;
+              octx.shadowBlur = onCarMap ? 0 : 14;
               pgRings.forEach((flat, idx) => {
                 traceSmoothFlatRing(octx, flat, proj, true);
                 const lg = octx.createLinearGradient(0, 0, rectW, rectH);
@@ -11275,12 +11300,14 @@
           mode = origMode;
           octx.restore();
 
-          if (GLOBE_BASE_CACHE.size >= 16) {
-            const firstKey = GLOBE_BASE_CACHE.keys().next().value;
-            GLOBE_BASE_CACHE.delete(firstKey);
-          }
           cached = off;
-          GLOBE_BASE_CACHE.set(cKey, cached);
+          FLAT_MAP_PAN_CACHE.set(cacheId, {
+            metaKey,
+            centerLon: cacheCenterLon,
+            centerLat: cacheCenterLat,
+            cMercY: cacheMercY,
+            canvas: cached
+          });
         }
 
         // Compute GPS offset relative to map center in North-Up pixels, then rotate if Heading-Up
@@ -11298,7 +11325,7 @@
           // ===================================================================
           // 3D AUTOMOTIVE BIRD'S-EYE PERSPECTIVE PROJECTION (North-Up or Heading-Up)
           // ===================================================================
-          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          const dpr = mapDpr;
           const rotW = Math.max(128, Math.ceil(rectW * 1.48));
           const rotH = Math.max(128, Math.ceil(rectH * 1.48));
           if (!GLOBE_ROT_SCRATCH) GLOBE_ROT_SCRATCH = document.createElement('canvas');
@@ -11313,7 +11340,7 @@
           // Shift map center slightly lower (60% Y) so driver sees further ahead down the road
           rctx.translate(rotW * 0.5, rotH * 0.60);
           if (isHeadingUp) rctx.rotate(-hRad);
-          rctx.drawImage(cached, -baseSize / 2, -baseSize / 2, baseSize, baseSize);
+          rctx.drawImage(cached, -baseSize / 2 - panDxPx, -baseSize / 2 - panDyPx, baseSize, baseSize);
           rctx.restore();
 
           // 1. Atmospheric Horizon Sky Band at top of 3D view
@@ -11333,7 +11360,7 @@
 
           // 2. Scanline Perspective Projection from rotated scratch canvas -> viewport
           const mapH = Math.max(16, rectH - horizonY);
-          const strips = Math.max(22, Math.min(40, Math.round(mapH / 4.2)));
+          const strips = onCarMap ? 16 : Math.max(22, Math.min(40, Math.round(mapH / 4.2)));
           const srcTopY = rotH * 0.06;
           const srcBotY = rotH * 0.88;
           const srcSpanY = srcBotY - srcTopY;
@@ -11417,7 +11444,7 @@
           ctx.save();
           ctx.translate(rectW / 2, rectH / 2);
           if (isHeadingUp) ctx.rotate(-hRad);
-          ctx.drawImage(cached, -baseSize / 2, -baseSize / 2, baseSize, baseSize);
+          ctx.drawImage(cached, -baseSize / 2 - panDxPx, -baseSize / 2 - panDyPx, baseSize, baseSize);
           ctx.restore();
 
           const px = rectW / 2 + dxRot;
@@ -11545,7 +11572,8 @@
         if (!canvas) return;
         const rectW = canvas.clientWidth, rectH = canvas.clientHeight;
         if (!rectW || !rectH) return;
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const onCarGlobe = isRunningOnCarScreen();
+        const dpr = onCarGlobe ? 1 : Math.min(2, window.devicePixelRatio || 1);
         const w = Math.round(rectW * dpr), h = Math.round(rectH * dpr);
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
         const ctx = canvas.getContext('2d');
@@ -11587,7 +11615,10 @@
 
         // Cache static 3D globe sphere per quantized rotation angle + globe scene + minute
         const solarMinKey = Math.floor(Date.now() / 60000);
-        const gKey = `3d|sc${gSc.id}|${canvas.id}|${rectW}x${rectH}|${viewLonDeg.toFixed(1)},${viewLatDeg.toFixed(1)}|${solarMinKey}|${accent}`;
+        const qStep = (onCarGlobe && !RT.globeDragging) ? 0.5 : 0.1;
+        const qLon = (Math.round(viewLonDeg / qStep) * qStep).toFixed(1);
+        const qLat = (Math.round(viewLatDeg / qStep) * qStep).toFixed(1);
+        const gKey = `3d|sc${gSc.id}|${canvas.id}|${rectW}x${rectH}|d${dpr}|${qLon},${qLat}|${solarMinKey}|${accent}`;
         let cached = GLOBE_BASE_CACHE.get(gKey);
         if (!cached) {
           const off = document.createElement('canvas');
@@ -12622,7 +12653,7 @@
         set('dCardTrip', fmtDist(RT.tripKm));
         set('dCardMax', `${fmtSpeed(RT.maxKmh).val} ${sp.unit}`);
         set('dCardTime', `${Math.max(0, Math.floor(RT.tripSec / 60))}m`);
-        const setDBar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = Math.max(4, Math.min(100, pct)).toFixed(1) + '%'; };
+        const setDBar = (id, pct) => { const el = (typeof hotEl === 'function') ? hotEl(id) : document.getElementById(id); if (el) el.style.transform = `scaleX(${Math.max(0.04, Math.min(1, pct / 100)).toFixed(3)})`; };
         setDBar('dCardTripBar', (Number(RT.tripKm || 0) / 50) * 100);
         setDBar('dCardMaxBar', (Number(RT.maxKmh || 0) / SPEEDO_MAX_KMH) * 100);
         setDBar('dCardTimeBar', (Number(RT.tripSec || 0) / 3600) * 100);
@@ -13871,7 +13902,7 @@
         const spanLon = Math.max(0.15, Math.min(360, Number(RT.dnSpanLon) || 360));
         const mode = inferDayNightModeFromSpan(spanLon);
         const isLarge = w > 450;
-        const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8';
+        const accent = cachedAccentColor || '#38bdf8';
 
         // Calculate Solar Declination & Subsolar Longitude from current UTC time
         const now = new Date();
@@ -25902,6 +25933,13 @@
           pv[k] = val;
           el.style[prop] = val;
         }
+        function setClassFast(el, cls) {
+          if (!el) return;
+          const pv = el.__pv || (el.__pv = Object.create(null));
+          if (pv._cls === cls) return;
+          pv._cls = cls;
+          el.className = cls;
+        }
 
         function setBiBar(negId, posId, val, maxAbs) {
           const frac = Math.max(-1, Math.min(1, Number(val || 0) / Math.max(0.001, maxAbs)));
@@ -25919,15 +25957,21 @@
         function isMotionPhysicsActive() {
           if (RT.demoDrive) return true;
           const s = RT.sensors || {};
-          if (Math.abs((Number(RT.speedKmh || 0)) - PHYS.speed) > 0.08 || Math.abs(PHYS.speedVel) > 0.15) return true;
+          const spd = Number(RT.speedKmh || 0);
+          const carIdle = isRunningOnCarScreen() && spd < 1.5;
+          const gTol = carIdle ? 0.010 : 0.003;
+          const gVelTol = carIdle ? 0.016 : 0.006;
+          const angTol = carIdle ? 0.22 : 0.08;
+          const angVelTol = carIdle ? 0.30 : 0.12;
+          if (Math.abs(spd - PHYS.speed) > (carIdle ? 0.25 : 0.10) || Math.abs(PHYS.speedVel) > (carIdle ? 0.35 : 0.18)) return true;
           const hErr = (((Number(RT.heading || 0) - PHYS.hdg) % 360) + 540) % 360 - 180;
-          if (Math.abs(hErr) > 0.05 || Math.abs(PHYS.hdgVel) > 0.08 || Math.abs(PHYS.targetHdgRate) > 0.15) return true;
-          if (Math.abs((Number(s.latG || 0)) - PHYS.latG) > 0.002 || Math.abs(PHYS.latVel) > 0.004) return true;
-          if (Math.abs((Number(s.lonG || 0)) - PHYS.lonG) > 0.002 || Math.abs(PHYS.lonVel) > 0.004) return true;
-          if (Math.abs((Number(s.pitchDeg || 0)) - PHYS.pitch) > 0.05 || Math.abs(PHYS.pitchVel) > 0.08) return true;
-          if (Math.abs((Number(s.rollDeg || 0)) - PHYS.roll) > 0.05 || Math.abs(PHYS.rollVel) > 0.08) return true;
-          if (Math.abs(computeTargetZ() - PHYS.zG) > 0.002 || Math.abs(PHYS.zVel) > 0.004) return true;
-          if (Math.abs((Number(s.climbMpm || 0)) - PHYS.climb) > 0.25 || Math.abs(PHYS.climbVel) > 0.35) return true;
+          if (Math.abs(hErr) > angTol || Math.abs(PHYS.hdgVel) > angVelTol || Math.abs(PHYS.targetHdgRate) > (carIdle ? 0.40 : 0.20)) return true;
+          if (Math.abs((Number(s.latG || 0)) - PHYS.latG) > gTol || Math.abs(PHYS.latVel) > gVelTol) return true;
+          if (Math.abs((Number(s.lonG || 0)) - PHYS.lonG) > gTol || Math.abs(PHYS.lonVel) > gVelTol) return true;
+          if (Math.abs((Number(s.pitchDeg || 0)) - PHYS.pitch) > angTol || Math.abs(PHYS.pitchVel) > angVelTol) return true;
+          if (Math.abs((Number(s.rollDeg || 0)) - PHYS.roll) > angTol || Math.abs(PHYS.rollVel) > angVelTol) return true;
+          if (Math.abs(computeTargetZ() - PHYS.zG) > gTol || Math.abs(PHYS.zVel) > gVelTol) return true;
+          if (Math.abs((Number(s.climbMpm || 0)) - PHYS.climb) > (carIdle ? 0.80 : 0.35) || Math.abs(PHYS.climbVel) > (carIdle ? 1.00 : 0.45)) return true;
           return false;
         }
         window.isMotionPhysicsActive = isMotionPhysicsActive;
@@ -26091,7 +26135,7 @@
           const rMiniCol = Math.abs(roll) > 10 ? '#f472b6' : '#e2e8f0';
           const pedMiniCol = lonG > 0.05 ? '#6ee7b7' : (lonG < -0.05 ? '#fda4af' : '#cbd5e1');
           const clbMiniCol = clbRndMini > 3 ? '#6ee7b7' : (clbRndMini < -3 ? '#fdba74' : '#cbd5e1');
-          const zBarW = Math.min(100, (zG / 0.35) * 100).toFixed(1) + '%';
+          const zBarTf = `scaleX(${Math.min(1, Math.max(0, zG / 0.35)).toFixed(3)})`;
           const pCarTf = `rotate(${(-pitch).toFixed(1)} 20 15)`;
           const rCarTf = `rotate(${roll.toFixed(1)} 20 15)`;
           const pitchMiniTxt = `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}°`;
@@ -26109,7 +26153,7 @@
             setBiBar(p + 'BarClimbNeg', p + 'BarClimbPos', climb, 90.0);
             setBiBar(p + 'BarXNeg',     p + 'BarXPos',     latG,  1.0);
             setBiBar(p + 'BarYNeg',     p + 'BarYPos',     lonG,  1.0);
-            setStyleFast(hotEl(p + 'BarZFill'), 'width', zBarW);
+            setStyleFast(hotEl(p + 'BarZFill'), 'transform', zBarTf);
             setMiniTxt(p + 'ValPitchMini', pitchMiniTxt, pMiniCol);
             setMiniTxt(p + 'ValRollMini',  rollMiniTxt,  rMiniCol);
             setMiniTxt(p + 'ValPedalMini', pedMiniTxt,   pedMiniCol);
@@ -26155,8 +26199,7 @@
             setBiBar('gfBarXNeg',     'gfBarXPos',     latG,  1.0);
             setBiBar('gfBarYNeg',     'gfBarYPos',     lonG,  1.0);
             setBiBar('gfBarTurnNeg',  'gfBarTurnPos',  PHYS.hdgVel, 35.0);
-            const gzf = document.getElementById('gfBarZFill');
-            if (gzf) gzf.style.width = Math.min(100, (zG / 0.35) * 100).toFixed(1) + '%';
+            setStyleFast(hotEl('gfBarZFill'), 'transform', zBarTf);
             const setGf = (id, v, col) => { const el = document.getElementById(id); if (el) { el.textContent = v; if (col) el.style.color = col; } };
             const gradePct = Math.round(Math.tan(pitch * Math.PI / 180) * 100);
             setGf('gfValPitch', `${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}° (${gradePct >= 0 ? '+' : ''}${gradePct}%)`);
@@ -26324,7 +26367,8 @@
           [PHYS.roll,  PHYS.rollVel]  = stepCriticallyDamped(PHYS.roll,  PHYS.rollVel, tgtRoll,         6.4, dt);
           [PHYS.climb, PHYS.climbVel] = stepCriticallyDamped(PHYS.climb, PHYS.climbVel,tgtClimb,        5.2, dt);
 
-          const physDomMinGapMs = RT.phoneMirrorActive ? 66 : (isRunningOnCarScreen() ? 33 : 0);
+          const carDynamic = Math.abs(PHYS.speedVel) > 3.5 || Math.abs(PHYS.hdgVel) > 10 || Math.abs(PHYS.latG) > 0.12 || Math.abs(PHYS.lonG) > 0.12;
+          const physDomMinGapMs = RT.phoneMirrorActive ? 66 : (isRunningOnCarScreen() ? (carDynamic ? 33 : 50) : 0);
           if (physDomMinGapMs === 0 || (nowMs - (RT.phoneMirrorLastPhysDomMs || 0)) >= physDomMinGapMs) {
             RT.phoneMirrorLastPhysDomMs = nowMs;
             applyPhysicsToCockpitDials();
@@ -26352,75 +26396,71 @@
           }
 
           if (s.hasBaro && s.baroHpa > 300) {
-            const altStr = fmtAlt(RT.altM);
-            const aEl = document.getElementById('dCardAlt');
-            if (aEl) aEl.textContent = altStr;
-            updateAltitudeSvg('card', RT.altM);
-            const mAlt = document.getElementById('dmAlt');
-            if (mAlt) { mAlt.textContent = altStr; updateAltitudeSvg('modal', RT.altM); }
+            if (RT._lastBaroAltDrawn == null || Math.abs(RT.altM - RT._lastBaroAltDrawn) >= 0.4) {
+              RT._lastBaroAltDrawn = RT.altM;
+              const altStr = fmtAlt(RT.altM);
+              setTextFast(hotEl('dCardAlt'), altStr);
+              updateAltitudeSvg('card', RT.altM);
+              const mAlt = hotEl('dmAlt');
+              if (mAlt) { setTextFast(mAlt, altStr); updateAltitudeSvg('modal', RT.altM); }
+            }
           }
 
           wakeMotionPhysics();
 
-          // 2) Badges & Readouts for Vehicle + Standalone Drive G-Force Card
+          // 2) Badges & Readouts for Vehicle + Standalone Drive G-Force Card (cached DOM + diffed writes)
           const latG = Number(s.latG || 0);
           const lonG = Number(s.lonG || 0);
           const totalG = Number(s.totalG || 0);
           const modeLabel = RT.demoDrive ? 'DEMO' : (s.imuMode === 2 ? 'IMU' : (s.imuMode === 1 ? 'ALIGN' : 'GPS'));
           const modeCls = 'imu-src-badge ' + (RT.demoDrive ? 'src-imu' : (s.imuMode === 2 ? 'src-imu' : (s.imuMode === 1 ? 'src-align' : 'src-gps')));
           const peakGVal = Math.max(Number(S.vehicleCare.peakG || 0), Number(s.peakG || 0));
+          const totalGTxt = totalG.toFixed(2) + ' G';
+          const peakGTxt = 'Peak ' + peakGVal.toFixed(2) + ' G';
+          const axesTxt = `X ${latG >= 0 ? '+' : ''}${latG.toFixed(2)} · Y ${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
 
-          ['veh', 'drv'].forEach(p => {
-            const sb = document.getElementById(p + 'ImuSrcBadge');
-            if (sb) { sb.textContent = modeLabel; sb.className = modeCls; }
-            const gt = document.getElementById(p + 'GTotalVal');
-            if (gt) gt.textContent = totalG.toFixed(2) + ' G';
-            const gp = document.getElementById(p + 'GPeakVal');
-            if (gp) gp.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
-            const ga = document.getElementById(p + 'GAxesVal');
-            if (ga) ga.textContent = `X ${latG >= 0 ? '+' : ''}${latG.toFixed(2)} · Y ${lonG >= 0 ? '+' : ''}${lonG.toFixed(2)}`;
-          });
-
-          ['veh', 'drv'].forEach(p => {
-            const pk = document.getElementById(p + 'PeakPill');
-            if (pk) pk.textContent = 'Peak ' + peakGVal.toFixed(2) + ' G';
-          });
-
-          // 3) All Standalone IHU Sensor Mini-Cards (Visual-Candy Edge Bars, +/-30° Pitch/Roll, +/-90 Desc/Clb)
           const pitch = Math.max(-30, Math.min(30, Number(s.pitchDeg || 0)));
           const gradePct = Math.round(Math.tan(pitch * Math.PI / 180) * 100);
+          const gradeTxt = `${gradePct >= 0 ? '+' : ''}${gradePct}%`;
+          const pedalTxt = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(1)}G`;
           const rough = Math.max(0, Math.min(100, Math.round(Number(s.roughness || 0))));
           const roughTxt = rough >= 55 ? 'Rough' : (rough >= 25 ? 'Mod' : 'Smooth');
           const roughCol = rough >= 55 ? '#fda4af' : (rough >= 25 ? '#fde68a' : '#6ee7b7');
+          const roughTf = `scaleX(${Math.max(0.04, rough / 100).toFixed(3)})`;
           const pSt = Number(s.perfState || 0);
           const pLbl = pSt === 2 ? (Number(s.perfElapsed || 0).toFixed(1) + 's') : (pSt === 1 ? 'ARMED' : (pSt === 3 ? 'DONE' : 'READY'));
           const pCls = 'imu-src-badge ' + (pSt === 2 ? 'src-align' : (pSt === 1 || pSt === 3 ? 'src-imu' : 'src-gps'));
-          const perfPct = Math.max(0, Math.min(100, Number(RT.speedKmh || 0)));
+          const perfTf = `scaleX(${Math.max(0, Math.min(1, Number(RT.speedKmh || 0) / 100)).toFixed(3)})`;
+          const p6Txt = s.perf060 > 0 ? `60:${s.perf060.toFixed(1)}s` : '60:--';
+          const p1Txt = s.perf0100 > 0 ? `100:${s.perf0100.toFixed(1)}s` : '100:--';
+          const baroTxt = (s.hasBaro && s.baroHpa > 300) ? `${s.baroHpa.toFixed(0)} hPa` : 'm/m';
+          const baroAltTxt = fmtAlt(RT.altM);
 
-          ['veh', 'drv'].forEach(p => {
-            const gp = document.getElementById(p + 'GradePct');
-            if (gp) gp.textContent = `${gradePct >= 0 ? '+' : ''}${gradePct}%`;
-            const pg = document.getElementById(p + 'PedalGVal');
-            if (pg) pg.textContent = `${lonG >= 0 ? '+' : ''}${lonG.toFixed(1)}G`;
-            const rb = document.getElementById(p + 'RoughBar');
-            if (rb) rb.style.width = Math.max(4, rough) + '%';
-            const rl = document.getElementById(p + 'RoughLbl');
-            if (rl) { rl.textContent = roughTxt; rl.style.color = roughCol; }
+          const fastPrefixes = ['veh', 'drv'];
+          for (let fi = 0; fi < fastPrefixes.length; fi++) {
+            const p = fastPrefixes[fi];
+            const sb = hotEl(p + 'ImuSrcBadge');
+            if (sb) { setTextFast(sb, modeLabel); setClassFast(sb, modeCls); }
+            setTextFast(hotEl(p + 'GTotalVal'), totalGTxt);
+            setTextFast(hotEl(p + 'GPeakVal'), peakGTxt);
+            setTextFast(hotEl(p + 'GAxesVal'), axesTxt);
+            setTextFast(hotEl(p + 'PeakPill'), peakGTxt);
 
-            const ps = document.getElementById(p + 'PerfState');
-            if (ps) { ps.textContent = pLbl; ps.className = pCls; }
-            const pb = document.getElementById(p + 'PerfProgBar');
-            if (pb) pb.style.width = perfPct.toFixed(1) + '%';
-            const p6 = document.getElementById(p + 'Perf060');
-            if (p6) p6.textContent = s.perf060 > 0 ? `60:${s.perf060.toFixed(1)}s` : '60:--';
-            const p1 = document.getElementById(p + 'Perf0100');
-            if (p1) p1.textContent = s.perf0100 > 0 ? `100:${s.perf0100.toFixed(1)}s` : '100:--';
+            setTextFast(hotEl(p + 'GradePct'), gradeTxt);
+            setTextFast(hotEl(p + 'PedalGVal'), pedalTxt);
+            setStyleFast(hotEl(p + 'RoughBar'), 'transform', roughTf);
+            const rl = hotEl(p + 'RoughLbl');
+            if (rl) { setTextFast(rl, roughTxt); setStyleFast(rl, 'color', roughCol); }
 
-            const bh = document.getElementById(p + 'BaroHpa');
-            if (bh) bh.textContent = (s.hasBaro && s.baroHpa > 300) ? `${s.baroHpa.toFixed(0)} hPa` : 'm/m';
-            const ba = document.getElementById(p + 'BaroAlt');
-            if (ba) ba.textContent = fmtAlt(RT.altM);
-          });
+            const ps = hotEl(p + 'PerfState');
+            if (ps) { setTextFast(ps, pLbl); setClassFast(ps, pCls); }
+            setStyleFast(hotEl(p + 'PerfProgBar'), 'transform', perfTf);
+            setTextFast(hotEl(p + 'Perf060'), p6Txt);
+            setTextFast(hotEl(p + 'Perf0100'), p1Txt);
+
+            setTextFast(hotEl(p + 'BaroHpa'), baroTxt);
+            setTextFast(hotEl(p + 'BaroAlt'), baroAltTxt);
+          }
         }
         window.updateFastCockpitIndicators = updateFastCockpitIndicators;
 
