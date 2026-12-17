@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.20 | 2026-12-17 | TikTok 60Hz renderer diet (strip wildcard [class*=] CSS selectors, throttle scroll reconcile, eliminate synchronous exit layout thrash) + Douyin BG auto-advance takeover when clips chain after the 5.5s skip window
+// [PERMATA_VER] PWC-v6.21 | 2026-12-18 | Raise catastrophic A/V drift auto-resync ceiling from 2.5s to 20s (fixes severe Douyin xgplayer MSE lip-sync desync) and silence benign ignore_offscreen_play logs during hidden BG skip transitions
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.20";
+    public static final String MODULE_VER = "PWC-v6.21";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -975,7 +975,7 @@ public class PermataWebClient extends WebViewClientCompat {
                       lastPresentedFrames = presented;
                       lastCheckedMediaTime = v.currentTime;
 
-                      if (v.readyState >= 3 && Math.abs(v.playbackRate - 1.0) <= 0.04 && Math.abs(rawSkewMs) < 2500) {
+                      if (v.readyState >= 3 && Math.abs(v.playbackRate - 1.0) <= 0.04 && Math.abs(rawSkewMs) < 20000) {
                         // Internal audio-vs-video frame clock skew (pre-hardware output) should stay near 0ms.
                         // Keep healthy bounds tight (-85..+85ms) so 150-220ms TikTok audio lag is NEVER baked
                         // into baseSkewMs and NEVER falls into an uncorrectable dead zone.
@@ -1289,7 +1289,7 @@ public class PermataWebClient extends WebViewClientCompat {
                         muteVideoInternally(target);
                       }
                     } catch(e) {}
-                    if (activeVideo && !activeVideo.paused && !(isBgSkipWindow() && activeVideo === bgSkipBeforeVideo)) {
+                    if (activeVideo && !activeVideo.paused && !(isPageHidden() && isBgSkipWindow())) {
                       logSync('ignore_offscreen_play', 0, 0);
                     }
                     return;
