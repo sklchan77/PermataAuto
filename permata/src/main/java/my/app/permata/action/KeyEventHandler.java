@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.11 | 2026-12-17 | TikTok 60Hz CSS/MutationObserver diet (strip wildcard [class*=] selectors & TikTok DOM MutationObserver, keep post-swipe invalidate Instagram-only) and exclude Facebook from BG compositor wake unless GONE to prevent Comet visibilitychange auto-pause
+// [PERMATA_VER] KEH-v4.12 | 2026-12-18 | Increase foreground hardware swipe travel span (20% -> 26% height, 85/95ms) so short-form web feeds reliably clear snap thresholds on wide Car IHU screens
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.11";
+    public static final String MODULE_VER = "KEH-v4.12";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1091,7 +1091,7 @@ public class KeyEventHandler {
         final float actionX = touchTarget.getWidth() * 0.50f; 
         float centerY = touchTarget.getHeight() * 0.50f;
         
-        float span = touchTarget.getHeight() * 0.20f; 
+        float span = touchTarget.getHeight() * 0.26f; 
         
         final float yStart = up ? (centerY - span / 2f) : (centerY + span / 2f);
         final float yEnd = up ? (centerY + span / 2f) : (centerY - span / 2f);
@@ -1109,7 +1109,7 @@ public class KeyEventHandler {
             }
 
             final int stepCount = 8; 
-            final long swipeDuration = up ? 90 : 70; 
+            final long swipeDuration = up ? 95 : 85; 
             
             for (int i = 1; i <= stepCount; i++) {
                 final float linearT = (float) i / stepCount;
