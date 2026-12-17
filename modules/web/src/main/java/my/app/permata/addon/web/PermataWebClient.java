@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.17 | 2026-12-17 | Bulletproof TikTok background Prev/Next across Video, Photo-Carousel (<audio>), LIVE & Sponsored cards: deduplicated ordered card detection, instant Step-2 DOM card-snap + ArrowKey retry, and photo-audio adoption
+// [PERMATA_VER] PWC-v6.18 | 2026-12-17 | Add safe background offscreen video buffer hygiene (pruneOffscreenMedia) to shed distant paused TikTok/Douyin decoders during hidden sessions and OS memory pressure without interrupting active audio or adjacent Prev/Next cards
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.17";
+    public static final String MODULE_VER = "PWC-v6.18";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -1668,9 +1668,54 @@ public class PermataWebClient extends WebViewClientCompat {
                 scheduleScan();
               }
 
+              var bgHidePruneTimer = null;
+              var bgSkipPruneCounter = 0;
+
+              function pruneOffscreenMedia(aggressive) {
+                try {
+                  var vids = document.querySelectorAll('video');
+                  if (!vids || !vids.length) return 'PRUNED:0/0';
+                  var vh = window.innerHeight || 800;
+                  var distLimit = aggressive ? (vh * 1.35) : (vh * 3.0);
+                  var unloaded = 0;
+                  for (var i = 0; i < vids.length; i++) {
+                    var v = vids[i];
+                    if (!v || v === activeVideo) continue;
+                    // Never disturb any actively playing media element
+                    if (!v.paused && !v.ended) continue;
+                    try { v.classList.remove('permata-active-gpu'); } catch(e) {}
+                    try { if (v.preload !== 'none') v.preload = 'none'; } catch(e) {}
+                    var r = null;
+                    try { r = v.getBoundingClientRect(); } catch(e) {}
+                    var collapsed = (!r || (r.width === 0 && r.height === 0));
+                    var farAway = !!(r && (Math.abs(r.top) > distLimit && Math.abs(r.bottom) > distLimit));
+                    var shouldReleaseBuffer = collapsed || farAway || (aggressive && isPageHidden());
+                    if (shouldReleaseBuffer) {
+                      var hasMedia = (v.readyState > 0) || !!v.getAttribute('src') || !!v.querySelector('source[src]');
+                      if (hasMedia) {
+                        try {
+                          v.pause();
+                          if (v.getAttribute('src')) v.removeAttribute('src');
+                          var srcs = v.querySelectorAll('source');
+                          for (var s = 0; s < srcs.length; s++) {
+                            if (srcs[s].getAttribute('src')) srcs[s].removeAttribute('src');
+                          }
+                          v.load();
+                          unloaded++;
+                        } catch(e) {}
+                      }
+                    }
+                  }
+                  return 'PRUNED:' + unloaded + '/' + vids.length;
+                } catch(e) {
+                  return 'ERR:' + e.message;
+                }
+              }
+
               function setLayerHidden(hidden) {
                 layerHidden = !!hidden;
                 window.__permataLayerHidden = layerHidden;
+                if (bgHidePruneTimer) { clearTimeout(bgHidePruneTimer); bgHidePruneTimer = null; }
                 if (isPageHidden()) {
                   if (activeVideo) {
                     stopFrameClockMonitor(activeVideo);
@@ -1683,6 +1728,10 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
                   try { if (activeVideo && Math.abs(activeVideo.playbackRate - 1.0) <= 0.04) activeVideo.playbackRate = 1.0; } catch(e) {}
                   setSmoothClasses(false, false);
+                  bgHidePruneTimer = setTimeout(function() {
+                    bgHidePruneTimer = null;
+                    if (isPageHidden()) pruneOffscreenMedia(false);
+                  }, 1500);
                 } else {
                   ensureAttached();
                   if (!activeVideo || !activeVideo.isConnected || getVideoVisibilityScore(activeVideo) <= 0) {
@@ -1884,6 +1933,12 @@ public class PermataWebClient extends WebViewClientCompat {
                     } catch(e) {}
                   }
                   activateMedia(best, true);
+                  bgSkipPruneCounter++;
+                  if (isPageHidden() && (bgSkipPruneCounter % 6 === 0)) {
+                    setTimeout(function() {
+                      if (isPageHidden()) pruneOffscreenMedia(false);
+                    }, 900);
+                  }
                   return 'ADOPTED';
                 } catch(e) {
                   return 'ERR:' + e.message;
@@ -2097,7 +2152,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 onSurfaceResumed: onSurfaceResumed,
                 skipBackground: skipBackground,
                 verifyBgSkip: verifyBgSkip,
-                adoptAfterBgSkip: adoptAfterBgSkip
+                adoptAfterBgSkip: adoptAfterBgSkip,
+                pruneOffscreenMedia: pruneOffscreenMedia
               };
             })();
             """);
