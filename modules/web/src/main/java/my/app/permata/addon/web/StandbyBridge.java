@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.8 | 2026-12-17 | Single-in-flight coalesced fast-sensor bridge capped at 10Hz on Car screen (zero evaluateJavascript queue buildup) with clean visibility reset
+// [PERMATA_VER] SB-v2.9 | 2026-12-17 | Deduplicate Car resume telemetry hydration (single batch push + light 180ms surface invalidate) and add rate-limited Cockpit boot, JS error, and parked/driving rAF health logging
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -68,7 +68,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.8";
+	public static final String MODULE_VER = "SB-v2.9";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -164,6 +164,8 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	private volatile boolean carAutoStartActive;
 	private volatile boolean cockpitVisible;
 	private int visibilitySeq;
+	private int jsErrorLogCount;
+	private boolean bootTelemetryLogged;
 	private static final long FAST_SENSOR_CAR_MIN_INTERVAL_MS = 100L; // 10 Hz max on Car VirtualDisplay
 	private static final long FAST_SENSOR_PHONE_MIN_INTERVAL_MS = 66L; // 15 Hz max on Phone Mirror
 	private static final long FAST_SENSOR_INFLIGHT_WATCHDOG_MS = 350L;
@@ -225,6 +227,10 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	 */
 	void onUrlUpdated(@Nullable String url) {
 		boolean active = isStandbyUrl(url);
+		if (active) {
+			bootTelemetryLogged = false;
+			jsErrorLogCount = 0;
+		}
 		this.standbyOriginActive = active;
 		// Option #3 Hybrid: Never stop app-scoped native GPS on navigation.
 		// Only pause JS pushing when the Cockpit origin is not active.
@@ -323,19 +329,13 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 				if (isVis) {
 					pushResumeHydrationBatch(view);
 					if (carWebView) {
+						// Light native surface repaint tick only (zero duplicate JSON snapshot / JS re-hydration)
 						mainHandler.postDelayed(() -> {
 							if (this.visibilitySeq == seq && this.cockpitVisible && this.standbyOriginActive) {
 								PermataWebView cur = webViewRef.get();
 								if (cur != null && cur.isAttachedToWindow()) {
 									cur.invalidate();
 									cur.postInvalidateOnAnimation();
-									String snap = sanitizeJsonForJs(telemetryEngine.buildTelemetrySnapshotJson());
-									String fast = telemetryEngine.buildFastSensorArgs();
-									cur.evaluateJavascript(
-											"(function(){var c=window.PermataCockpit;if(!c)return;" +
-											"if(c.onNativeSync)c.onNativeSync(" + snap + ");" +
-											"if(c.onFastSensors)c.onFastSensors(" + fast + ");})();",
-											null);
 								}
 							}
 						}, 180L);
@@ -1395,6 +1395,43 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	 * Cold-boot handshake called by index.html as soon as window.PermataCockpit is ready.
 	 * Eliminates missed initial GPS/IMU packets during Android Auto cold startup.
 	 */
+	@JavascriptInterface
+	public void logCockpitBoot(@Nullable String htmlVersion, int bootMs) {
+		if (!isTrustedOrigin()) return;
+		if (bootTelemetryLogged) return;
+		bootTelemetryLogged = true;
+		String ver = (htmlVersion != null && !htmlVersion.trim().isEmpty()) ? htmlVersion.trim() : "unknown";
+		if (ver.length() > 24) ver = ver.substring(0, 24);
+		boolean hasOv = getOverrideFile(appCtx).isFile();
+		int safeBootMs = Math.max(0, Math.min(bootMs, 600_000));
+		Log.i("[" + MODULE_VER + "] StandbyBridge: Cockpit Ready | htmlVer=" + ver
+				+ ", src=" + (hasOv ? "override" : "bundled")
+				+ ", bootMs=" + safeBootMs + ", car=" + carWebView);
+	}
+
+	@JavascriptInterface
+	public void logJsError(@Nullable String message, @Nullable String source) {
+		if (!isTrustedOrigin()) return;
+		if (jsErrorLogCount >= 5) return;
+		jsErrorLogCount++;
+		String msg = (message != null) ? message.replace('\n', ' ').replace('\r', ' ').trim() : "unknown";
+		if (msg.length() > 220) msg = msg.substring(0, 220);
+		String src = (source != null) ? source.replace('\n', ' ').replace('\r', ' ').trim() : "";
+		if (src.length() > 140) src = src.substring(0, 140);
+		Log.w("[" + MODULE_VER + "] [COCKPIT_JS_ERR] " + msg + " | src=" + src + ", car=" + carWebView);
+	}
+
+	@JavascriptInterface
+	public void logCockpitHealth(int activeSec, int parkedRaf, int driveRaf, int saveWrites) {
+		if (!isTrustedOrigin()) return;
+		if (activeSec < 30) return;
+		Log.i("[" + MODULE_VER + "] [COCKPIT_HEALTH] active=" + activeSec
+				+ "s, parkedRaf=" + Math.max(0, parkedRaf)
+				+ ", driveRaf=" + Math.max(0, driveRaf)
+				+ ", saveWrites=" + Math.max(0, saveWrites)
+				+ ", car=" + carWebView);
+	}
+
 	@JavascriptInterface
 	public void onCockpitReady() {
 		if (!isTrustedOrigin()) return;
