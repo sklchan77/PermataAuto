@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.7 | 2026-12-17 | Add OS ComponentCallbacks2 onTrimMemory + Android 14/15/16+ off-UI-thread ActivityManager.MemoryInfo pressure guard, MemoryPressureListener hooks, and full RAM/Thermal disconnect forensics snapshot on Engine detach
+// [PERMATA_VER] CSRE-v3.8 | 2026-12-18 | Lock COCKPIT_LIVE profile over background web_video audio while Cockpit is visible, stop 30fps video clips from falsely latching auto_30hz_vsync/ultraSmooth (faster 6-frame 60Hz promote), and raise ViewRootImpl stall confirmation to 3 frames with mStopped pre-check
 
 import android.app.ActivityManager;
 import android.content.ComponentCallbacks2;
@@ -70,7 +70,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.7";
+	public static final String MODULE_VER = "CSRE-v3.8";
 
 	public interface MemoryPressureListener {
 		void onCarMemoryPressure(int level, long availMemMb, @NonNull String source);
@@ -433,7 +433,7 @@ public final class CarSmartRenderEngine {
 	};
 	public static final float TARGET_CAR_FPS = 60.0f;
 	private static final int SAMPLES_TO_ADAPT_30HZ = 6;
-	private static final int SAMPLES_TO_PROMOTE_60HZ = 12;
+	private static final int SAMPLES_TO_PROMOTE_60HZ = 6;
 
 	private double displayRefreshHz = 60.0;
 	private double targetFrameMs = 16.67;
@@ -529,10 +529,11 @@ public final class CarSmartRenderEngine {
 				double dtMs = (frameTimeNanos - lastPacerFrameNs) / 1_000_000.0;
 				if (dtMs > 4.0 && dtMs < 250.0) {
 					// Bidirectional 60Hz-first VSync cadence tracker with 30Hz Coolwalk hysteresis:
-					// - Adapt cleanly to 30Hz after 6 consecutive ~33.3ms frames without tripping Jank Shield
-					// - Require 12 consecutive <22ms frames before promoting back to 60Hz to stop ping-pong
+					// - Adapt cleanly to 30Hz after 6 consecutive ~33.3ms frames only outside VIDEO_PLAYBACK
+					//   (30fps TikTok/Douyin clips naturally present every 33.3ms without the IHU being 30Hz)
+					// - Promote back to 60Hz after 6 consecutive <22ms frames
 					boolean isClean30HzVSync = (displayRefreshHz > 40.0 && dtMs >= 31.0 && dtMs <= 36.5);
-					if (isClean30HzVSync) {
+					if (isClean30HzVSync && !videoPlaybackActive) {
 						pacing30HzSamples++;
 						pacing60HzSamples = 0;
 						if (pacing30HzSamples >= SAMPLES_TO_ADAPT_30HZ) {
@@ -636,11 +637,11 @@ public final class CarSmartRenderEngine {
 			return;
 		}
 		stallConfirmFrames++;
-		if (stallConfirmFrames == 1) {
+		if (stallConfirmFrames <= 2) {
 			scheduleStallCheck();
 			return;
 		}
-		if (stallConfirmFrames == 2) {
+		if (stallConfirmFrames == 3) {
 			boolean unstickCalled = tryUnstickViewRoot(decor);
 			if (!loggedCurrentStall) {
 				loggedCurrentStall = true;
@@ -722,7 +723,7 @@ public final class CarSmartRenderEngine {
 	}
 
 	public boolean isUltraSmoothRecommended() {
-		return attached && (thermalLevel >= 1 || isJankShieldActive() || adaptive30HzActive);
+		return attached && (thermalLevel >= 1 || isJankShieldActive() || (adaptive30HzActive && !videoPlaybackActive));
 	}
 
 	public boolean isAuto30HzLocked() {
@@ -1824,6 +1825,9 @@ public final class CarSmartRenderEngine {
 	}
 
 	public void setVideoPlaybackActive(boolean active, @NonNull String source) {
+		if (active && cockpitVisible && "web_video".equals(source)) {
+			return;
+		}
 		if (active) {
 			activeVideoSources.add(source);
 		} else {
@@ -1887,10 +1891,10 @@ public final class CarSmartRenderEngine {
 		RenderProfile target;
 		if (now < touchBoostUntilMs) {
 			target = RenderProfile.TOUCH_BOOST;
-		} else if (videoPlaybackActive) {
-			target = RenderProfile.VIDEO_PLAYBACK;
 		} else if (cockpitVisible) {
 			target = RenderProfile.COCKPIT_LIVE;
+		} else if (videoPlaybackActive) {
+			target = RenderProfile.VIDEO_PLAYBACK;
 		} else if ((now - lastActivityMs) >= IDLE_TRANSITION_MS) {
 			target = RenderProfile.IDLE_STATIC;
 		} else {
@@ -2278,12 +2282,20 @@ public final class CarSmartRenderEngine {
 		ViewParent vp = decor.getParent();
 		if (vp == null) return false;
 		boolean unstopped = false;
+		boolean needUnstop = true;
 		try {
-			Method m = vp.getClass().getDeclaredMethod("setWindowStopped", boolean.class);
-			m.setAccessible(true);
-			m.invoke(vp, false);
-			unstopped = true;
+			Field f = vp.getClass().getDeclaredField("mStopped");
+			f.setAccessible(true);
+			needUnstop = Boolean.TRUE.equals(f.get(vp));
 		} catch (Throwable ignored) {}
+		if (needUnstop) {
+			try {
+				Method m = vp.getClass().getDeclaredMethod("setWindowStopped", boolean.class);
+				m.setAccessible(true);
+				m.invoke(vp, false);
+				unstopped = true;
+			} catch (Throwable ignored) {}
+		}
 		try {
 			vp.requestLayout();
 		} catch (Throwable ignored) {}
