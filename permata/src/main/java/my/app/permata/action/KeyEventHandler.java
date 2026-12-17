@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.8 | 2026-12-15 | Remove duplicate Instagram video/play DOM scan storm in JS_UNIVERSAL_PAYLOAD and add 420ms TikTok/Instagram foreground swipe throttle to prevent hardware MediaCodec saturation on AA
+// [PERMATA_VER] KEH-v4.9 | 2026-12-17 | Fix intermittent TikTok background Prev/Next: wake hidden compositor behind opaque Cockpit during skip window, guard overlapping touch-swipe races, support Step-2 NEED_JS_RETRY, and restore INVISIBLE cleanly after settle
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.8";
+    public static final String MODULE_VER = "KEH-v4.9";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1277,22 +1277,71 @@ public class KeyEventHandler {
         }, 100);
     }
 
+    private static boolean wakeHiddenBrowserForBgSkip(@Nullable WebView bgWv) {
+        if (bgWv == null) return false;
+        try {
+            Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+            String key = cls.getName() + "#beginBgBrowserCompositorWake";
+            Method m = reflectedMethodCache.get(key);
+            if (m == null) {
+                m = cls.getMethod("beginBgBrowserCompositorWake", WebView.class);
+                reflectedMethodCache.put(key, m);
+            }
+            return Boolean.TRUE.equals(m.invoke(null, bgWv));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void endHiddenBrowserForBgSkip(@Nullable WebView bgWv, long delayMs) {
+        if (bgWv == null) return;
+        try {
+            Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+            String key = cls.getName() + "#scheduleEndBgBrowserCompositorWake";
+            Method m = reflectedMethodCache.get(key);
+            if (m == null) {
+                m = cls.getMethod("scheduleEndBgBrowserCompositorWake", WebView.class, long.class);
+                reflectedMethodCache.put(key, m);
+            }
+            m.invoke(null, bgWv, delayMs);
+        } catch (Throwable ignored) {}
+    }
+
     private static void dispatchBackgroundWebSkip(final WebView bgWv, final boolean isNext, final String hostTag,
                                                   final boolean isMediaHost, final boolean isDouyin, final boolean isTikTok) {
         if (bgWv == null || !bgWv.isAttachedToWindow()) return;
         if ((hostTag != null && hostTag.contains("permata.local")) || isCockpitStandbyUrl(bgWv.getUrl())) return;
 
+        // Guard against injecting JS Step-1 on top of an active fallback touch swipe
+        if (isHardwareSwiping.get()) {
+            Log.w("[CHECK] " + hostTag + "BG Skip [Busy]: Touch swipe in progress ��� dropping overlapping key.");
+            return;
+        }
+
         long now = android.os.SystemClock.uptimeMillis();
         Long lastTime = scrollTimestamps.get(bgWv);
         if (lastTime == null) lastTime = 0L;
-        if (now - lastTime < 300) {
-            Log.w("[CHECK] " + hostTag + "BG Skip [Anti-Spam]: Event dropped (< 300ms).");
+        long minGapMs = isTikTok ? 400L : 300L;
+        if (now - lastTime < minGapMs) {
+            Log.w("[CHECK] " + hostTag + "BG Skip [Anti-Spam]: Event dropped (< " + minGapMs + "ms).");
             return;
         }
         scrollTimestamps.put(bgWv, now);
 
+        // Briefly wake hidden browserWebView compositor strictly behind opaque Cockpit on TikTok
+        // (or if demoted to GONE) so Chromium pumps rAF, IntersectionObserver & fling physics cleanly.
+        final boolean needCompositorWake = isTikTok || (isMediaHost && bgWv.getVisibility() == View.GONE);
+        final boolean wokeCompositor = needCompositorWake && wakeHiddenBrowserForBgSkip(bgWv);
+        if (wokeCompositor) {
+            // Safety sleep ceiling in case JS callback never returns
+            endHiddenBrowserForBgSkip(bgWv, 2600L);
+        }
+
         if (!bgWv.getSettings().getJavaScriptEnabled()) {
-            if (isMediaHost) executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG No-JS Swipe", isTikTok);
+            if (isMediaHost) {
+                bgWv.postDelayed(() -> executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG No-JS Swipe", isTikTok), wokeCompositor ? 40L : 0L);
+                if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 1200L);
+            }
             return;
         }
 
@@ -1303,33 +1352,44 @@ public class KeyEventHandler {
                 "return 'NO_ENGINE';" +
                 "})();";
 
-        bgWv.evaluateJavascript(skipJs, result -> {
+        Runnable runStep1 = () -> {
             if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
-            String res = (result != null) ? result.replace("\"", "") : "";
-            Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Step-1 -> " + res);
+            bgWv.evaluateJavascript(skipJs, result -> {
+                if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
+                String res = (result != null) ? result.replace("\"", "") : "";
+                Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Step-1 -> " + res);
 
-            if ("NO_ENGINE".equals(res) || res.startsWith("ERR:")) {
-                if (isMediaHost) {
-                    executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Fallback Swipe", isTikTok);
-                } else {
-                    String fallJs = "window.scrollBy({ top: " + (isNext ? 1 : -1) + " * (window.innerHeight * 0.85), behavior: 'smooth' });";
-                    bgWv.evaluateJavascript(fallJs, null);
+                if ("NO_ENGINE".equals(res) || res.startsWith("ERR:")) {
+                    if (isMediaHost) {
+                        executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Fallback Swipe", isTikTok);
+                        if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 1200L);
+                    } else {
+                        String fallJs = "window.scrollBy({ top: " + (isNext ? 1 : -1) + " * (window.innerHeight * 0.85), behavior: 'smooth' });";
+                        bgWv.evaluateJavascript(fallJs, null);
+                    }
+                    return;
                 }
-                return;
-            }
 
-            // Step 2: Verify whether platform button / ArrowKey / Wheel actually advanced the clip.
-            // Both Douyin and TikTok vertical feed transitions take ~350-420ms; wait long enough
-            // so we never fire a redundant fallback swipe mid-animation (which triggers tap-to-pause).
-            long verifyDelayMs = isDouyin ? 460L : (isTikTok ? 420L : 260L);
-            scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, verifyDelayMs, true);
-        });
+                // Step 2: Verify whether platform button / ArrowKey / Direct Snap actually advanced the clip.
+                // Both Douyin and TikTok vertical feed transitions take ~350-420ms; wait long enough
+                // so we never fire a redundant fallback swipe mid-animation (which triggers tap-to-pause).
+                long verifyDelayMs = isDouyin ? 460L : (isTikTok ? 400L : 260L);
+                scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, verifyDelayMs, true, wokeCompositor);
+            });
+        };
+        // Give Chromium ~35ms (2 VSyncs) to commit a compositor frame when waking from INVISIBLE/GONE
+        if (wokeCompositor) {
+            bgWv.postDelayed(runStep1, 35L);
+        } else {
+            runStep1.run();
+        }
     }
 
     private static void scheduleBackgroundSkipVerify(final WebView bgWv, final int seq, final boolean isNext,
                                                      final String hostTag, final boolean isMediaHost,
                                                      final boolean isTikTok,
-                                                     final long delayMs, final boolean allowWheelRetry) {
+                                                     final long delayMs, final boolean allowJsRetry,
+                                                     final boolean wokeCompositor) {
         bgWv.postDelayed(() -> {
             if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
             String verifyJs = "(function(){" +
@@ -1341,27 +1401,40 @@ public class KeyEventHandler {
                 if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
                 String vr = (vRes != null) ? vRes.replace("\"", "") : "";
                 Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Verify -> " + vr);
-                if ("NEED_WHEEL_RETRY".equals(vr) && allowWheelRetry) {
-                    long retryDelayMs = isTikTok ? 420L : 460L;
-                    scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, retryDelayMs, false);
+                if ("CHANGED".equals(vr)) {
+                    if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 1100L);
+                    return;
+                }
+                if (("NEED_WHEEL_RETRY".equals(vr) || "NEED_JS_RETRY".equals(vr)) && allowJsRetry) {
+                    long retryDelayMs = isTikTok ? 360L : 460L;
+                    if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 2200L);
+                    scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, retryDelayMs, false, wokeCompositor);
                     return;
                 }
                 if ("NEED_TOUCH_SWIPE".equals(vr) && isMediaHost && bgWv.isAttachedToWindow()) {
-                    executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Hidden-WebView Swipe", isTikTok);
+                    boolean swipeWake = wokeCompositor || wakeHiddenBrowserForBgSkip(bgWv);
+                    long preSwipeDelayMs = (!wokeCompositor && swipeWake) ? 40L : 0L;
+                    bgWv.postDelayed(() -> {
+                        if (!bgWv.isAttachedToWindow() || seq != bgSkipSeq.get()) return;
+                        executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Hidden-WebView Swipe", isTikTok);
+                    }, preSwipeDelayMs);
                     bgWv.postDelayed(() -> {
                         if (bgWv.isAttachedToWindow() && seq == bgSkipSeq.get()) {
                             bgWv.evaluateJavascript(
                                     "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
                                     null);
                         }
-                    }, 380);
+                    }, 380 + preSwipeDelayMs);
                     bgWv.postDelayed(() -> {
                         if (bgWv.isAttachedToWindow() && seq == bgSkipSeq.get()) {
                             bgWv.evaluateJavascript(
                                     "if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.adoptAfterBgSkip){window.__permataMediaEngineV65.adoptAfterBgSkip();}",
                                     null);
                         }
-                    }, 850);
+                    }, 850 + preSwipeDelayMs);
+                    if (swipeWake) endHiddenBrowserForBgSkip(bgWv, 1250L + preSwipeDelayMs);
+                } else if (wokeCompositor) {
+                    endHiddenBrowserForBgSkip(bgWv, 900L);
                 }
             });
         }, delayMs);
