@@ -1,10 +1,14 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.6 | 2026-12-16 | Offload BatteryManager/PowerManager/ACTION_BATTERY_CHANGED HAL Binder IPCs to background PermataRenderMetrics HandlerThread, strip 24dp elevation & shadowLayer overdraw from Burden Pill in Car mode, and signal adaptive 30Hz drop-back in isUltraSmoothRecommended()
+// [PERMATA_VER] CSRE-v3.7 | 2026-12-17 | Add OS ComponentCallbacks2 onTrimMemory + Android 14/15/16+ off-UI-thread ActivityManager.MemoryInfo pressure guard, MemoryPressureListener hooks, and full RAM/Thermal disconnect forensics snapshot on Engine detach
 
+import android.app.ActivityManager;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.os.Debug;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -50,6 +54,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import my.app.permata.R;
 import my.app.utils.log.Log;
@@ -65,7 +70,11 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.6";
+	public static final String MODULE_VER = "CSRE-v3.7";
+
+	public interface MemoryPressureListener {
+		void onCarMemoryPressure(int level, long availMemMb, @NonNull String source);
+	}
 	public enum RenderProfile {
 		TOUCH_BOOST,
 		VIDEO_PLAYBACK,
@@ -391,9 +400,37 @@ public final class CarSmartRenderEngine {
 	@Nullable private Handler metricsHandler;
 	private volatile boolean metricsSampleQueued;
 
-	// Thermal & Jank Shield state
+	// Thermal, Memory Pressure & Disconnect Forensics state
 	private volatile int thermalLevel; // 0=normal, 1=elevated(moderate), 2=critical(severe+)
 	private volatile long lastThermalCheckMs;
+	private volatile long sessionAttachUptimeMs;
+	private volatile int memoryPressureLevel; // 0=normal, 1=low, 2=critical
+	private volatile long lastAvailMemMb = -1L;
+	private volatile long lastTotalMemMb = -1L;
+	private volatile long lastMemThresholdMb = -1L;
+	private volatile long minAvailMemMbSession = Long.MAX_VALUE;
+	private volatile boolean lastLowMemoryFlag;
+	private volatile int lastNativeHeapMb;
+	private volatile int lastTrimLevel;
+	private volatile long lastTrimUptimeMs;
+	private volatile long lastMemPressureNotifyMs;
+	private volatile boolean memoryCallbacksRegistered;
+	private final CopyOnWriteArrayList<MemoryPressureListener> memoryPressureListeners = new CopyOnWriteArrayList<>();
+	private final ComponentCallbacks2 appComponentCallbacks = new ComponentCallbacks2() {
+		@Override
+		public void onTrimMemory(int level) {
+			handleOsTrimMemory(level, "os_onTrimMemory");
+		}
+
+		@Override
+		public void onConfigurationChanged(@NonNull Configuration newConfig) {
+		}
+
+		@Override
+		public void onLowMemory() {
+			handleOsTrimMemory(TRIM_MEMORY_BACKGROUND, "os_onLowMemory");
+		}
+	};
 	public static final float TARGET_CAR_FPS = 60.0f;
 	private static final int SAMPLES_TO_ADAPT_30HZ = 6;
 	private static final int SAMPLES_TO_PROMOTE_60HZ = 12;
@@ -806,14 +843,140 @@ public final class CarSmartRenderEngine {
 		}
 	}
 
+	public void addMemoryPressureListener(@NonNull MemoryPressureListener listener) {
+		memoryPressureListeners.addIfAbsent(listener);
+	}
+
+	public void removeMemoryPressureListener(@NonNull MemoryPressureListener listener) {
+		memoryPressureListeners.remove(listener);
+	}
+
+	private void registerAppMemoryCallbacks(@NonNull Context appCtx) {
+		if (memoryCallbacksRegistered) return;
+		try {
+			appCtx.registerComponentCallbacks(appComponentCallbacks);
+			memoryCallbacksRegistered = true;
+		} catch (Throwable ignored) {}
+	}
+
+	private void unregisterAppMemoryCallbacks(@Nullable Context appCtx) {
+		if (!memoryCallbacksRegistered || appCtx == null) return;
+		memoryCallbacksRegistered = false;
+		try {
+			appCtx.unregisterComponentCallbacks(appComponentCallbacks);
+		} catch (Throwable ignored) {}
+	}
+
+	@SuppressWarnings("deprecation")
+	@NonNull
+	private static String trimLevelName(int level) {
+		switch (level) {
+			case ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN: return "UI_HIDDEN";
+			case ComponentCallbacks2.TRIM_MEMORY_BACKGROUND: return "BACKGROUND";
+			case ComponentCallbacks2.TRIM_MEMORY_MODERATE: return "MODERATE";
+			case ComponentCallbacks2.TRIM_MEMORY_COMPLETE: return "COMPLETE";
+			case ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE: return "RUNNING_MODERATE";
+			case ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW: return "RUNNING_LOW";
+			case ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL: return "RUNNING_CRITICAL";
+			default: return "LVL_" + level;
+		}
+	}
+
+	@SuppressWarnings("deprecation")
+	private void handleOsTrimMemory(int level, @NonNull String src) {
+		long now = SystemClock.uptimeMillis();
+		lastTrimLevel = level;
+		lastTrimUptimeMs = now;
+		Context ctx = (appCtxRef != null) ? appCtxRef.get() : null;
+		sampleMemoryInfoSnapshot(ctx);
+		long availMb = lastAvailMemMb;
+		boolean lowMem = lastLowMemoryFlag;
+		String levelName = trimLevelName(level);
+		Log.w("[CAR][MEM_GUARD][" + MODULE_VER + "] OS Trim | src=" + src
+				+ ", level=" + levelName + "(" + level + ")"
+				+ ", availMb=" + availMb + "/" + lastTotalMemMb
+				+ ", lowMem=" + lowMem
+				+ ", javaMb=" + lastAppHeapMb
+				+ ", nativeMb=" + lastNativeHeapMb
+				+ ", thermal=" + thermalLevel);
+
+		int severity = 0;
+		if ("os_onLowMemory".equals(src)
+				|| level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+				|| level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+				|| lowMem
+				|| (availMb > 0L && availMb <= Math.max(lastMemThresholdMb + 48L, 260L))) {
+			severity = 2;
+		} else if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+				|| level == ComponentCallbacks2.TRIM_MEMORY_MODERATE
+				|| level == ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+				|| (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && availMb > 0L && availMb <= 480L)) {
+			severity = 1;
+		}
+		if (severity >= 1) {
+			memoryPressureLevel = Math.max(memoryPressureLevel, severity);
+			dispatchMemoryPressure(severity, availMb, src + ":" + levelName);
+		}
+	}
+
+	private void sampleMemoryInfoSnapshot(@Nullable Context ctx) {
+		try {
+			Runtime rt = Runtime.getRuntime();
+			lastAppHeapMb = (int) Math.max(0L, (rt.totalMemory() - rt.freeMemory()) >> 20);
+			lastNativeHeapMb = (int) Math.max(0L, Debug.getNativeHeapAllocatedSize() >> 20);
+		} catch (Throwable ignored) {}
+		if (ctx == null) return;
+		try {
+			ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+			if (am != null) {
+				ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+				am.getMemoryInfo(mi);
+				long availMb = Math.max(0L, mi.availMem >> 20);
+				long totalMb = Math.max(0L, mi.totalMem >> 20);
+				long threshMb = Math.max(0L, mi.threshold >> 20);
+				lastAvailMemMb = availMb;
+				lastTotalMemMb = totalMb;
+				lastMemThresholdMb = threshMb;
+				lastLowMemoryFlag = mi.lowMemory;
+				if (availMb > 0L && availMb < minAvailMemMbSession) {
+					minAvailMemMbSession = availMb;
+				}
+			}
+		} catch (Throwable ignored) {}
+	}
+
+	private void dispatchMemoryPressure(int level, long availMemMb, @NonNull String source) {
+		if (memoryPressureListeners.isEmpty()) return;
+		lastMemPressureNotifyMs = SystemClock.uptimeMillis();
+		Runnable notify = () -> {
+			for (MemoryPressureListener l : memoryPressureListeners) {
+				try {
+					l.onCarMemoryPressure(level, availMemMb, source);
+				} catch (Throwable ignored) {}
+			}
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			notify.run();
+		} else {
+			mainHandler.post(notify);
+		}
+	}
+
 	public void attach(@NonNull Context ctx, @Nullable View decorView) {
-		appCtxRef = new WeakReference<>(ctx.getApplicationContext());
+		Context appCtx = ctx.getApplicationContext();
+		appCtxRef = new WeakReference<>(appCtx);
 		loadBurdenHudPrefIfNeeded(ctx);
 		attached = true;
 		adaptive30HzActive = false;
 		pacing30HzSamples = 0;
 		pacing60HzSamples = 0;
+		memoryPressureLevel = 0;
+		minAvailMemMbSession = Long.MAX_VALUE;
+		lastTrimLevel = 0;
+		lastTrimUptimeMs = 0L;
 		lastActivityMs = SystemClock.uptimeMillis();
+		sessionAttachUptimeMs = lastActivityMs;
+		registerAppMemoryCallbacks(appCtx);
 		attachDecorView(decorView);
 		detectDisplayRefreshRate(decorView);
 		requestAsyncThermalSample(true);
@@ -902,6 +1065,22 @@ public final class CarSmartRenderEngine {
 	}
 
 	public void detach() {
+		Context appCtx = (appCtxRef != null) ? appCtxRef.get() : null;
+		long now = SystemClock.uptimeMillis();
+		long sessionSec = (sessionAttachUptimeMs > 0L && now >= sessionAttachUptimeMs)
+				? ((now - sessionAttachUptimeMs) / 1000L) : 0L;
+		boolean wasVideo = videoPlaybackActive;
+		boolean wasCockpit = cockpitVisible;
+		sampleMemoryInfoSnapshot(appCtx);
+		long minAvail = (minAvailMemMbSession == Long.MAX_VALUE) ? lastAvailMemMb : minAvailMemMbSession;
+		String lastTrimDesc = (lastTrimUptimeMs > 0L)
+				? (trimLevelName(lastTrimLevel) + "(" + ((now - lastTrimUptimeMs) / 1000L) + "s_ago)")
+				: "none";
+		String battDesc = Float.isNaN(lastBatteryTempC)
+				? "na"
+				: String.format(java.util.Locale.US, "%.1fC", lastBatteryTempC);
+
+		unregisterAppMemoryCallbacks(appCtx);
 		attached = false;
 		resumed = false;
 		activeVideoSources.clear();
@@ -921,7 +1100,18 @@ public final class CarSmartRenderEngine {
 		removePreDrawGuard();
 		decorRef = null;
 		deferredQueue.clear();
-		Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Engine detached");
+		Log.i("[CAR][SMART_RENDER][" + MODULE_VER + "] Engine detached | sessionSec=" + sessionSec
+				+ ", availMb=" + lastAvailMemMb + "/" + lastTotalMemMb
+				+ ", minAvailMb=" + minAvail
+				+ ", lowMem=" + lastLowMemoryFlag
+				+ ", memLvl=" + memoryPressureLevel
+				+ ", lastTrim=" + lastTrimDesc
+				+ ", javaMb=" + lastAppHeapMb
+				+ ", nativeMb=" + lastNativeHeapMb
+				+ ", thermal=" + thermalLevel
+				+ ", batt=" + battDesc
+				+ ", videoActive=" + wasVideo
+				+ ", cockpitVis=" + wasCockpit);
 	}
 
 	private void loadBurdenHudPrefIfNeeded(@Nullable Context ctx) {
@@ -1867,6 +2057,40 @@ public final class CarSmartRenderEngine {
 						}
 					}
 				} catch (Throwable ignored) {}
+			}
+
+			// 4) Proactive OS Memory Guard (Android 14/15/16+ compatible ��� runs off UI thread)
+			sampleMemoryInfoSnapshot(ctx);
+			long availMb = lastAvailMemMb;
+			long threshMb = lastMemThresholdMb;
+			boolean lowMem = lastLowMemoryFlag;
+			int nextMemLevel = 0;
+			if (lowMem || (availMb > 0L && availMb <= Math.max(threshMb + 48L, 260L))) {
+				nextMemLevel = 2;
+			} else if (availMb > 0L && availMb <= Math.max(threshMb + 160L, 450L)) {
+				nextMemLevel = 1;
+			}
+			int prevMemLevel = memoryPressureLevel;
+			boolean shouldNotifyMem = (nextMemLevel >= 1)
+					&& (nextMemLevel > prevMemLevel || (now - lastMemPressureNotifyMs) >= 20_000L);
+			if (nextMemLevel != prevMemLevel) {
+				memoryPressureLevel = nextMemLevel;
+				if (nextMemLevel >= 1) {
+					Log.w("[CAR][MEM_GUARD][" + MODULE_VER + "] Memory pressure | level="
+							+ prevMemLevel + " -> " + nextMemLevel
+							+ ", availMb=" + availMb + "/" + lastTotalMemMb
+							+ ", threshMb=" + threshMb
+							+ ", lowMem=" + lowMem
+							+ ", javaMb=" + lastAppHeapMb
+							+ ", nativeMb=" + lastNativeHeapMb
+							+ ", thermal=" + thermalLevel);
+				} else {
+					Log.i("[CAR][MEM_GUARD][" + MODULE_VER + "] Memory pressure recovered | availMb="
+							+ availMb + "/" + lastTotalMemMb);
+				}
+			}
+			if (shouldNotifyMem) {
+				dispatchMemoryPressure(nextMemLevel, availMb, "am_meminfo");
 			}
 
 			final boolean logThermalSpike = thermalEscalated;
