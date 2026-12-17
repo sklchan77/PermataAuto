@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.18 | 2026-12-17 | Eliminate 133ms Cockpit stutter during BG compositor wake by skipping redundant bringToFront() when Cockpit is already topmost and skipping redundant browserWebView.onResume() unless waking from View.GONE
+// [PERMATA_VER] WBF-v5.19 | 2026-12-18 | Notify PermataWebClient layerHidden=true inside onPause() for foreground web pages so brief AA/Coolwalk switches never trigger false ultra_smooth_drop latches while audio continues seamlessly
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.18";
+	public static final String MODULE_VER = "WBF-v5.19";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -1230,8 +1230,12 @@ public class WebBrowserFragment extends MainActivityFragment
 		browserResumeGen++;
 		PermataWebView bWv = getBrowserWebView();
 		if (bWv != null && (!showingCockpit || (this instanceof YoutubeFragment))) {
-			// Never pause active HTML5/YouTube media on Coolwalk/Activity onPause; only exit fullscreen overlay.
+			// Never pause active HTML5/YouTube media on Coolwalk/Activity onPause; only exit fullscreen overlay
+			// and inform PermataWebClient that the surface is hidden so frame-drop checks pause cleanly.
 			exitWebFullScreenOnly(bWv, true);
+			if (!(this instanceof YoutubeFragment) && browserHasLoadedUrl) {
+				notifyBrowserMediaLayerHidden(bWv, true);
+			}
 		}
 	}
 
