@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.16 | 2026-12-17 | Add CarSmartRenderEngine.MemoryPressureListener self-defense (RAM cache trim, offscreen TikTok/Douyin video buffer pruning, and Level-2 idle hidden WebView unload) + periodic BG-skip offscreen buffer hygiene
+// [PERMATA_VER] WBF-v5.17 | 2026-12-17 | Fix Instagram Reels focus-return AA surface freeze (add Car postInvalidateOnAnimation + 160ms notifyBrowserSurfaceResumed kick in showBrowserLayer matching onResume), remove periodic 6-skip background pruning, and restore CSRE COCKPIT_LIVE state after BG compositor wake ends
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.16";
+	public static final String MODULE_VER = "WBF-v5.17";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -104,7 +104,6 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Nullable private Runnable bgBrowserIdleDemoteRunnable;
 	private long lastMemHygieneL1Ms;
 	private long lastMemHygieneL2Ms;
-	private int bgSkipPruneTicks;
 	private boolean memListenerRegistered;
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private boolean showingCockpit;
@@ -483,10 +482,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 			boolean webAudioActive = (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB);
 			cur.setWebRendererPriority(webAudioActive);
-			frag.bgSkipPruneTicks++;
-			if (frag.bgSkipPruneTicks % 6 == 0) {
-				triggerOffscreenMediaPrune(cur, false, "bg_skip_6x");
-			}
+			CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
 			frag.scheduleBgBrowserIdleDemote(cur, expectedGen);
 		};
 		frag.bgWakeSleepRunnable = sleepTask;
@@ -637,7 +633,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		bWv.onResume();
 		notifyBrowserMediaLayerHidden(bWv, false);
 		bWv.invalidate();
+		bWv.postInvalidateOnAnimation();
 		bWv.requestLayout();
+		if (bWv.getParent() instanceof View parentView) {
+			parentView.invalidate();
+		}
 
 		notifyContentChanged();
 		updateUrlBarHomeButton(true);
@@ -663,6 +663,24 @@ public class WebBrowserFragment extends MainActivityFragment
 			String liveUrl = bWv.getUrl();
 			if (liveUrl != null && !liveUrl.trim().isEmpty() && !StandbyBridge.isStandbyUrl(liveUrl)) {
 				activeBrowserUrl = liveUrl;
+			}
+			// Mirror onResume()'s Car Coolwalk VirtualDisplay surface-resume kick when returning
+			// from Cockpit Homepage to a live WebBrowser session (Instagram Reels / Douyin / TikTok / Facebook)
+			// so Chromium never stays stuck on a stale hardware surface frame.
+			final int resumeGen = ++browserResumeGen;
+			if (bWv.isCar()) {
+				mainHandler.postDelayed(() -> {
+					PermataWebView cur = getBrowserWebView();
+					if (browserResumeGen == resumeGen && !showingCockpit && !isHidden()
+							&& cur != null && cur.isAttachedToWindow()) {
+						cur.invalidate();
+						cur.postInvalidateOnAnimation();
+						if (cur.getParent() instanceof View pv) {
+							pv.invalidate();
+						}
+						notifyBrowserSurfaceResumed(cur);
+					}
+				}, 160L);
 			}
 		}
 	}
