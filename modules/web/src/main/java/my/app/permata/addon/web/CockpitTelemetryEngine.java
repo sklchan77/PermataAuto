@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] CTE-v4.3 | 2026-12-15 | Pause Phone non-driving background GNSS, zero-alloc sensor basis & fast-arg StringBuilder, cached completed-trip flag, deduplicated GPS fast push & 5s parked heartbeat
+// [PERMATA_VER] CTE-v4.4 | 2026-12-17 | Align Car warm-resume trip stitching threshold with configured tripDwellMin (up to 5m driving / 90s low-speed) so brief AA/Headunit Revived reconnects never split an active drive
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -56,7 +56,7 @@ import my.app.utils.log.Log;
  */
 @Keep
 public final class CockpitTelemetryEngine {
-	public static final String MODULE_VER = "CTE-v4.3";
+	public static final String MODULE_VER = "CTE-v4.4";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
 	private static final String KEY_STATE_JSON = "state_json";
 	private static final String KEY_NATIVE_ACTIVE_TRIP = "native_active_trip_json";
@@ -69,8 +69,10 @@ public final class CockpitTelemetryEngine {
 	private static final long FAST_PUSH_INTERVAL_MS = 50L; // 20 Hz silky-smooth linear push
 	private static final float GPS_MIN_DISTANCE_M = 0f;
 	private static final long GPS_STALE_MS = 5_000L;
-	private static final long TRIP_RESUME_MAX_GAP_MS = 45_000L;
-	private static final long TRIP_RESUME_LOW_SPEED_CAR_GAP_MS = 35_000L;
+	private static final long TRIP_RESUME_PHONE_MAX_GAP_MS = 45_000L;
+	private static final long TRIP_RESUME_CAR_MIN_GAP_MS = 120_000L;
+	private static final long TRIP_RESUME_CAR_MAX_GAP_MS = 300_000L;
+	private static final long TRIP_RESUME_LOW_SPEED_CAR_GAP_MS = 90_000L;
 	private static final long TRIP_RESUME_LOW_SPEED_PHONE_GAP_MS = 10_000L;
 	private static final long GEOCODE_MIN_INTERVAL_MS = 60_000L;
 	private static final float GEOCODE_MIN_DISTANCE_M = 3_000f;
@@ -1880,8 +1882,9 @@ public final class CockpitTelemetryEngine {
 			float acc = loc.hasAccuracy() ? loc.getAccuracy() : 999f;
 			double rawSpeed = loc.hasSpeed() ? Math.max(0.0, loc.getSpeed() * 3.6) : 0.0;
 
-			// v3.9.6: Stale-Gap Trip Splitting — cleanly finalize previous A->B trip across long GPS gaps
-			if (!isSeed && "driving".equals(tripState) && hasLastTripCoord && dtSec > 240.0) {
+			// v3.9.6/CTE-v4.4: Stale-Gap Trip Splitting — aligned with configured trip dwell so brief AA reconnects stay stitched
+			double staleGapSec = Math.max(240.0, clamp(cfgTripDwellSec, 60.0, 1800.0));
+			if (!isSeed && "driving".equals(tripState) && hasLastTripCoord && dtSec > staleGapSec) {
 				double gapDistKm = haversineKm(lastTripLat, lastTripLon, rawLat, rawLon);
 				if (gapDistKm > 0.50) {
 					if (tripKm >= 0.15 && tripSec >= 15.0) {
@@ -2504,15 +2507,19 @@ public final class CockpitTelemetryEngine {
 			if (bootRecovered) return;
 			bootRecovered = true;
 
-			// Brief 10-35s Wireless AA reconnects at traffic lights stay stitched into the same trip
-			// when resuming in Car mode; opening Phone UI after parking still auto-finalizes after 10s.
+			// Car mode: stitch active trips across Wireless AA / Headunit Revived reconnects up to
+			// configured tripDwellMin (120s..300s while driving, 90s when stopped at a traffic light).
+			// Phone mode: stay strict (45s / 10s) so opening Phone UI after parking finalizes promptly.
+			long maxGapCutoffMs = resumingInCarMode
+					? Math.max(TRIP_RESUME_CAR_MIN_GAP_MS, Math.min(TRIP_RESUME_CAR_MAX_GAP_MS, Math.round(cfgTripDwellSec * 1000.0)))
+					: TRIP_RESUME_PHONE_MAX_GAP_MS;
 			long lowSpeedCutoffMs = resumingInCarMode
 					? TRIP_RESUME_LOW_SPEED_CAR_GAP_MS
 					: TRIP_RESUME_LOW_SPEED_PHONE_GAP_MS;
 
 			if ("driving".equals(tripState)) {
 				long inRamAgeMs = (lastFixWallMs > 0L) ? (System.currentTimeMillis() - lastFixWallMs) : 0L;
-				boolean inRamStale = inRamAgeMs >= TRIP_RESUME_MAX_GAP_MS
+				boolean inRamStale = inRamAgeMs >= maxGapCutoffMs
 						|| (lastSpeedKmh < 5.0 && inRamAgeMs >= lowSpeedCutoffMs);
 				if (inRamStale) {
 					if (tripKm >= 0.15 && tripSec >= 15.0) {
@@ -2543,7 +2550,7 @@ public final class CockpitTelemetryEngine {
 				long lastUpd = rec.optLong("lastUpdateMs", 0L);
 				double lastSpd = rec.optDouble("lastSpeedKmh", 0.0);
 				long ageMs = System.currentTimeMillis() - lastUpd;
-				boolean shouldFinalize = ageMs >= TRIP_RESUME_MAX_GAP_MS
+				boolean shouldFinalize = ageMs >= maxGapCutoffMs
 						|| (lastSpd < 5.0 && ageMs >= lowSpeedCutoffMs);
 
 				if (shouldFinalize) {
