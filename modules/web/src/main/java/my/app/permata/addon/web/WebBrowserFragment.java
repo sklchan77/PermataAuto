@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.17 | 2026-12-17 | Fix Instagram Reels focus-return AA surface freeze (add Car postInvalidateOnAnimation + 160ms notifyBrowserSurfaceResumed kick in showBrowserLayer matching onResume), remove periodic 6-skip background pruning, and restore CSRE COCKPIT_LIVE state after BG compositor wake ends
+// [PERMATA_VER] WBF-v5.18 | 2026-12-17 | Eliminate 133ms Cockpit stutter during BG compositor wake by skipping redundant bringToFront() when Cockpit is already topmost and skipping redundant browserWebView.onResume() unless waking from View.GONE
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.17";
+	public static final String MODULE_VER = "WBF-v5.18";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -447,14 +447,23 @@ public class WebBrowserFragment extends MainActivityFragment
 		frag.cancelBgBrowserIdleDemote();
 		frag.cancelBgWakeSleep();
 		// Guarantee opaque Cockpit stays strictly on top BEFORE waking hidden browserWebView
-		cWv.bringToFront();
-		boolean wasNotVisible = (bWv.getVisibility() != View.VISIBLE);
+		// (skip redundant bringToFront() when already topmost to avoid parent ViewGroup relayout stutter)
+		if (cWv.getParent() instanceof ViewGroup parent
+				&& parent.getChildCount() > 0
+				&& parent.getChildAt(parent.getChildCount() - 1) != cWv) {
+			cWv.bringToFront();
+		}
+		int prevVis = bWv.getVisibility();
+		boolean wasGone = (prevVis == View.GONE);
+		boolean wasNotVisible = (prevVis != View.VISIBLE);
 		bWv.setAlpha(0.01f);
 		if (wasNotVisible) {
 			bWv.setVisibility(View.VISIBLE);
 		}
 		bWv.setWebRendererPriority(true);
-		bWv.onResume();
+		if (wasGone) {
+			bWv.onResume();
+		}
 		bWv.invalidate();
 		return true;
 	}
