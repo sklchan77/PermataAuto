@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.14 | 2026-12-17 | Keep hidden browserWebView INVISIBLE while CROWN_WEB is active (never demote to GONE mid-session) and add zero-flicker behind-Cockpit compositor wake API for 100% reliable TikTok/Reels background Prev/Next
+// [PERMATA_VER] WBF-v5.15 | 2026-12-17 | Remove duplicate 220ms Car Cockpit forced DOM reflow on resume (StandbyBridge owns the single repaint nudge) while preserving WBF-v5.14 TikTok BG compositor wake & CROWN_WEB demote guard
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.14";
+	public static final String MODULE_VER = "WBF-v5.15";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -329,9 +329,8 @@ public class WebBrowserFragment extends MainActivityFragment
 			Log.i("[" + MODULE_VER + "] WebBrowserFragment: Cockpit PermataWebView RESUMED");
 			verifyCockpitResponsive(cWv, gen);
 			if (cWv.isCar()) {
-				// Guarded post-resume surface repaint strictly for Android Auto Coolwalk VirtualDisplay re-attach
+				// Lightweight native surface invalidate only (StandbyBridge owns the single Car DOM repaint nudge)
 				mainHandler.postDelayed(() -> kickCockpitSurfaceRepaint(cWv, gen, false), 60L);
-				mainHandler.postDelayed(() -> kickCockpitSurfaceRepaint(cWv, gen, true), 220L);
 			}
 		}
 	}
