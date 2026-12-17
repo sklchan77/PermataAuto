@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.15 | 2026-12-17 | Remove duplicate 220ms Car Cockpit forced DOM reflow on resume (StandbyBridge owns the single repaint nudge) while preserving WBF-v5.14 TikTok BG compositor wake & CROWN_WEB demote guard
+// [PERMATA_VER] WBF-v5.16 | 2026-12-17 | Add CarSmartRenderEngine.MemoryPressureListener self-defense (RAM cache trim, offscreen TikTok/Douyin video buffer pruning, and Level-2 idle hidden WebView unload) + periodic BG-skip offscreen buffer hygiene
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -78,8 +78,8 @@ import my.app.utils.ui.view.ToolBarView;
 @Keep
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
-		implements OverlayMenu.SelectionHandler, MainActivityListener {
-	public static final String MODULE_VER = "WBF-v5.15";
+		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
+	public static final String MODULE_VER = "WBF-v5.16";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -99,7 +99,13 @@ public class WebBrowserFragment extends MainActivityFragment
 	private static final long COCKPIT_HEARTBEAT_TIMEOUT_MS = 1500L;
 	private static final long COCKPIT_HEAL_COOLDOWN_MS = 15_000L;
 	private static final long BG_BROWSER_IDLE_DEMOTE_MS = 60_000L;
+	private static final long MEM_HYGIENE_L1_COOLDOWN_MS = 15_000L;
+	private static final long MEM_HYGIENE_L2_COOLDOWN_MS = 8_000L;
 	@Nullable private Runnable bgBrowserIdleDemoteRunnable;
+	private long lastMemHygieneL1Ms;
+	private long lastMemHygieneL2Ms;
+	private int bgSkipPruneTicks;
+	private boolean memListenerRegistered;
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private boolean showingCockpit;
 	private boolean cockpitWebViewPaused;
@@ -262,6 +268,11 @@ public class WebBrowserFragment extends MainActivityFragment
 			showingCockpit = false;
 			browserHasLoadedUrl = true;
 			browserWv.loadUrl(addon.getLastUrl());
+		}
+
+		if (!(this instanceof YoutubeFragment) && browserWv.isCar()) {
+			CarSmartRenderEngine.get().addMemoryPressureListener(this);
+			memListenerRegistered = true;
 		}
 
 		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(this::registerListeners);
@@ -472,6 +483,10 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 			boolean webAudioActive = (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB);
 			cur.setWebRendererPriority(webAudioActive);
+			frag.bgSkipPruneTicks++;
+			if (frag.bgSkipPruneTicks % 6 == 0) {
+				triggerOffscreenMediaPrune(cur, false, "bg_skip_6x");
+			}
 			frag.scheduleBgBrowserIdleDemote(cur, expectedGen);
 		};
 		frag.bgWakeSleepRunnable = sleepTask;
@@ -906,6 +921,110 @@ public class WebBrowserFragment extends MainActivityFragment
 		} catch (Exception ignored) {}
 	}
 
+	private static void triggerOffscreenMediaPrune(@NonNull PermataWebView bWv,
+												   boolean aggressive,
+												   @NonNull String reason) {
+		if (!bWv.isAttachedToWindow()) return;
+		try {
+			bWv.evaluateJavascript(
+					"(function(){if(window.__permataMediaEngineV65&&window.__permataMediaEngineV65.pruneOffscreenMedia){" +
+					"return window.__permataMediaEngineV65.pruneOffscreenMedia(" + aggressive + ");}return 'NO_ENGINE';})();",
+					val -> {
+						if (val != null && val.contains("PRUNED:") && !val.contains("PRUNED:0/")) {
+							Log.i("[" + MODULE_VER + "] [MEM_HYGIENE] Offscreen media prune | reason=" + reason
+									+ ", aggressive=" + aggressive + ", result=" + val);
+						}
+					});
+		} catch (Exception ignored) {}
+	}
+
+	@Override
+	public void onCarMemoryPressure(int level, long availMemMb, @NonNull String source) {
+		if (this instanceof YoutubeFragment) return;
+		Runnable task = () -> handleCarMemoryPressureOnMain(level, availMemMb, source);
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			task.run();
+		} else {
+			mainHandler.post(task);
+		}
+	}
+
+	private void handleCarMemoryPressureOnMain(int level, long availMemMb, @NonNull String source) {
+		if (!isAdded() || getView() == null) return;
+		long now = SystemClock.uptimeMillis();
+		PermataWebView cWv = this.cockpitWebView;
+		PermataWebView bWv = getBrowserWebView();
+		boolean webAudioActive = (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB);
+
+		if (level >= 2) {
+			if ((now - lastMemHygieneL2Ms) < MEM_HYGIENE_L2_COOLDOWN_MS) return;
+			lastMemHygieneL2Ms = now;
+			lastMemHygieneL1Ms = now;
+			boolean unloadedBgWeb = false;
+
+			// Trim in-memory (RAM-only) Chromium caches on both WebViews without touching disk cache
+			if (cWv != null && cWv.isAttachedToWindow()) {
+				try { cWv.clearCache(false); } catch (Throwable ignored) {}
+				if (!showingCockpit || isHidden()) {
+					cWv.setWebRendererPriority(false);
+				}
+			}
+			if (bWv != null && bWv.isAttachedToWindow()) {
+				try { bWv.clearCache(false); } catch (Throwable ignored) {}
+				if (showingCockpit && browserHasLoadedUrl) {
+					if (!webAudioActive) {
+						// Idle hidden browserWebView under critical RAM pressure: unload to about:blank to protect AA projection
+						cancelBgBrowserIdleDemote();
+						cancelBgWakeSleep();
+						bWv.stopLoading();
+						bWv.onPause();
+						bWv.loadUrl("about:blank");
+						bWv.clearHistory();
+						bWv.setWebRendererPriority(false);
+						bWv.setVisibility(View.GONE);
+						browserHasLoadedUrl = false;
+						activeBrowserUrl = null;
+						unloadedBgWeb = true;
+					} else {
+						// Active background audio playing: preserve playback while aggressively pruning all non-active video buffers
+						triggerOffscreenMediaPrune(bWv, true, "mem_L2:" + source);
+					}
+				} else if (!showingCockpit && browserHasLoadedUrl) {
+					triggerOffscreenMediaPrune(bWv, false, "mem_L2_fg:" + source);
+				}
+			}
+			Log.w("[" + MODULE_VER + "] [MEM_HYGIENE] Level-2 CRITICAL defense | src=" + source
+					+ ", availMb=" + availMemMb
+					+ ", showingCockpit=" + showingCockpit
+					+ ", webAudio=" + webAudioActive
+					+ ", unloadedBgWeb=" + unloadedBgWeb);
+		} else if (level == 1) {
+			if ((now - lastMemHygieneL1Ms) < MEM_HYGIENE_L1_COOLDOWN_MS) return;
+			lastMemHygieneL1Ms = now;
+			boolean demotedGone = false;
+
+			if (showingCockpit) {
+				if (bWv != null && bWv.isAttachedToWindow() && browserHasLoadedUrl) {
+					try { bWv.clearCache(false); } catch (Throwable ignored) {}
+					triggerOffscreenMediaPrune(bWv, false, "mem_L1:" + source);
+					if (!webAudioActive && bWv.getVisibility() == View.INVISIBLE) {
+						bWv.setWebRendererPriority(false);
+						bWv.setVisibility(View.GONE);
+						demotedGone = true;
+					}
+				}
+			} else if (cWv != null && cWv.isAttachedToWindow()) {
+				try { cWv.clearCache(false); } catch (Throwable ignored) {}
+				cWv.setWebRendererPriority(false);
+			}
+			Log.i("[" + MODULE_VER + "] [MEM_HYGIENE] Level-1 trim | src=" + source
+					+ ", availMb=" + availMemMb
+					+ ", showingCockpit=" + showingCockpit
+					+ ", webAudio=" + webAudioActive
+					+ ", demotedGone=" + demotedGone);
+		}
+	}
+
 	private void ensureBrowserBarsVisibleIfNotFullScreen(@NonNull PermataWebView bWv) {
 		Context ctx = getContext();
 		if (ctx == null) return;
@@ -986,6 +1105,10 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	@Override
 	public void onDestroyView() {
+		if (memListenerRegistered) {
+			CarSmartRenderEngine.get().removeMemoryPressureListener(this);
+			memListenerRegistered = false;
+		}
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
 		cancelBgBrowserIdleDemote();
 		cancelBgWakeSleep();
