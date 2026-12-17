@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.19 | 2026-12-17 | Fix Douyin BG audio overlap/6s stop, Instagram Reels >3-clip BG stall & FG AA freeze, and Facebook Reels ignore_offscreen_play/bg_skip_pause_recover: remove destructive auto-pruning on blob: MSE/SPA feeds, bypass canTakeOver rejection on strict BG adopt, hard-mute/pause competing clips, guard zombie outgoing recovery, static Car CSS for Instagram, and faster VirtualDisplay freeze recovery
+// [PERMATA_VER] PWC-v6.20 | 2026-12-17 | TikTok 60Hz renderer diet (strip wildcard [class*=] CSS selectors, throttle scroll reconcile, eliminate synchronous exit layout thrash) + Douyin BG auto-advance takeover when clips chain after the 5.5s skip window
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.19";
+    public static final String MODULE_VER = "PWC-v6.20";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -193,8 +193,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (useStaticCarTikTokCss) {
                   st.textContent =
                     'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
-                    'header, nav, aside, button, [role="button"], [role="dialog"], [class*="ActionBar"], [class*="Header"], [class*="Nav"], [class*="Modal"], [class*="Overlay"], [class*="Mask"], [class*="Blur"], [class*="Backdrop"] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important; }' +
-                    '[class*="Music"], [class*="Disc"], [class*="Marquee"], [data-e2e="video-music"] *, [data-e2e="browse-music"] * { animation-play-state: paused !important; }';
+                    'header, nav, aside, [role="dialog"] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important; }' +
+                    '[data-e2e="video-music"] *, [data-e2e="browse-music"] * { animation-play-state: paused !important; }';
                 } else {
                   st.textContent =
                     'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
@@ -684,6 +684,19 @@ public class PermataWebClient extends WebViewClientCompat {
                 // Allow already-active video to loop/continue smoothly while WebView is hidden in background
                 if (candidate === activeVideo && isViewportCollapsed(null)) return true;
                 if (isBgSkipWindow() && candidate && !candidate.paused) return true;
+                // Background auto-advance (e.g. Douyin / Reels chaining to the next clip after the 5.5s
+                // skip window expires while Cockpit Homepage is visible): accept a newly playing active slide
+                // or any playing video once the previous activeVideo has ended/paused/disconnected.
+                if (isPageHidden() && candidate && !candidate.paused) {
+                  if (!activeVideo || !activeVideo.isConnected || activeVideo.paused || activeVideo.ended) {
+                    return true;
+                  }
+                  if (isDouyinHost) {
+                    var dyC = getDouyinActiveContainer();
+                    var dyV = dyC ? dyC.querySelector('video') : null;
+                    if (dyV && candidate === dyV) return true;
+                  }
+                }
                 var cand = getVideoVisMetrics(candidate);
                 if (cand.score <= 0) return false;
                 if (!activeVideo || activeVideo === candidate || !activeVideo.isConnected) return true;
@@ -1547,19 +1560,25 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }
 
+              var lastScrollSchedMs = 0;
               function scheduleForegroundReconcile(reason) {
-                lastSwipeOrScrollMs = Date.now();
+                var now = Date.now();
+                lastSwipeOrScrollMs = now;
+                if (isTikTokHost && reason === 'scroll' && (now - lastScrollSchedMs) < 140) {
+                  return;
+                }
+                if (reason === 'scroll') lastScrollSchedMs = now;
                 if (reconcileTimer1) clearTimeout(reconcileTimer1);
                 if (reconcileTimer2) clearTimeout(reconcileTimer2);
                 if (reconcileTimer3) clearTimeout(reconcileTimer3);
                 reconcileTimer1 = setTimeout(function() {
                   reconcileTimer1 = null;
                   reconcileForegroundVideo(reason + '_1');
-                }, isTikTokHost ? 240 : 160);
+                }, isTikTokHost ? 260 : 160);
                 reconcileTimer2 = setTimeout(function() {
                   reconcileTimer2 = null;
                   reconcileForegroundVideo(reason + '_2');
-                }, isTikTokHost ? 650 : 520);
+                }, isTikTokHost ? 680 : 520);
               }
 
               if (isAutoUnmuteHost) {
@@ -1626,7 +1645,9 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                 }
                 if (lostActive) {
-                  reconcileForegroundVideo('exit');
+                  if (!isTikTokHost) {
+                    reconcileForegroundVideo('exit');
+                  }
                   scheduleForegroundReconcile('exit');
                 }
               }, { threshold: [0.0, 0.25, 0.5, 0.75, 0.95] });
