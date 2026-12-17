@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.38","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.38: Flushes debounced saveState on in-app Cockpit hide, deduplicates resume telemetry/battery hydration, and adds low-overhead cold-boot, JS error, and parked/driving rAF health telemetry to Permata.log."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.39","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -6960,8 +6960,56 @@
       let _healthVisStartMs = Date.now();
       let _healthParkedRaf = 0;
       let _healthDriveRaf = 0;
+      let _healthDriveRafIntervals = 0;
+      let _healthDriveRafMs = 0;
       let _healthSaveCount = 0;
       let _healthErrCount = 0;
+      let _healthJankFrames = 0;
+      let _healthStalls = 0;
+      let _healthMaxFrameMs = 0;
+      let _healthLastRafMs = 0;
+      let _healthPrevWorkMs = 0;
+      let _healthPrevFramePhase = 'idle';
+      let _healthLastSlowOp = '';
+      let _healthLastSlowOpMs = 0;
+      let _healthLastStutterLogMs = 0;
+      let _healthStutterLogCount = 0;
+
+      function resetHealthSessionCounters(visStartMs) {
+        _healthVisStartMs = visStartMs || 0;
+        _healthParkedRaf = 0;
+        _healthDriveRaf = 0;
+        _healthDriveRafIntervals = 0;
+        _healthDriveRafMs = 0;
+        _healthSaveCount = 0;
+        _healthJankFrames = 0;
+        _healthStalls = 0;
+        _healthMaxFrameMs = 0;
+        _healthLastRafMs = 0;
+        _healthPrevWorkMs = 0;
+        _healthPrevFramePhase = 'idle';
+        _healthLastSlowOp = '';
+        _healthLastSlowOpMs = 0;
+      }
+
+      function markHealthSlowOp(label, durMs) {
+        if (durMs >= 25) {
+          _healthLastSlowOp = `${label}(${Math.round(durMs)}ms)`;
+          _healthLastSlowOpMs = Date.now();
+        }
+      }
+
+      function getActiveOpenModalName(wOpen, eOpen) {
+        if (wOpen) return 'weather';
+        if (eOpen) return 'ethnic';
+        if (document.getElementById('driveModal')?.classList.contains('open')) return 'drive';
+        if (document.getElementById('settingsModal')?.classList.contains('open')) return 'settings';
+        if (document.getElementById('timeModal')?.classList.contains('open')) return 'time';
+        if (document.getElementById('vehicleModal')?.classList.contains('open')) return 'vehicle';
+        if (document.getElementById('gforceModal')?.classList.contains('open')) return 'gforce';
+        if (document.getElementById('matrixModal')?.classList.contains('open')) return 'matrix';
+        return 'none';
+      }
 
       function reportCockpitJsError(msg, src) {
         if (_healthErrCount >= 5) return;
@@ -8461,6 +8509,7 @@
       function saveState() {
         if (_saveStateTimer) { clearTimeout(_saveStateTimer); _saveStateTimer = null; }
         _healthSaveCount++;
+        const _tSave0 = performance.now();
         try {
           let json = JSON.stringify(S);
           // Guard Android SharedPreferences 256 KB limit (StandbyBridge.MAX_STATE_BYTES) so state saves NEVER silently drop
@@ -8477,6 +8526,7 @@
             window.PermataStandbyBridge.saveStateJson(json);
           }
         } catch (e) {}
+        markHealthSlowOp('save', performance.now() - _tSave0);
       }
       function saveStateDebounced(delayMs) {
         if (_saveStateTimer) clearTimeout(_saveStateTimer);
@@ -17378,10 +17428,12 @@
         const physOn = (typeof isMotionPhysicsActive === 'function') && isMotionPhysicsActive();
         const need = !document.hidden && !RT.cockpitHiddenNative && (wOpen || eOpen || needsBackdropAnim() || hasVisibleGlobe() || physOn || hasSmoothClockSweep());
         if (need && !RT.rafId) {
+          _healthLastRafMs = 0;
           RT.rafId = requestAnimationFrame(animLoop);
         } else if (!need && RT.rafId) {
           cancelAnimationFrame(RT.rafId);
           RT.rafId = null;
+          _healthLastRafMs = 0;
         }
       }
 
@@ -17578,17 +17630,64 @@
 
       function animLoop(nowMs) {
         RT.rafId = null;
-        if (document.hidden || RT.cockpitHiddenNative) return;
-        const frameNow = nowMs || performance.now();
+        if (document.hidden || RT.cockpitHiddenNative) {
+          _healthLastRafMs = 0;
+          return;
+        }
+        const _tFrameWork0 = performance.now();
+        const frameNow = nowMs || _tFrameWork0;
         const wOpen = document.getElementById('weatherModal').classList.contains('open');
         const eOpen = document.getElementById('ethnicModal').classList.contains('open');
         const bgOn = needsBackdropAnim();
         const globeOn = hasVisibleGlobe();
         const clkSweepOn = hasSmoothClockSweep();
         const physOn = (typeof stepMotionPhysicsFrame === 'function') ? stepMotionPhysicsFrame(frameNow) : false;
-        if (!wOpen && !eOpen && !bgOn && !globeOn && !physOn && !clkSweepOn) return;
-        if (RT.demoDrive || Number(RT.speedKmh || 0) >= 1.5) _healthDriveRaf++;
+        if (!wOpen && !eOpen && !bgOn && !globeOn && !physOn && !clkSweepOn) {
+          _healthLastRafMs = 0;
+          return;
+        }
+        const _isDrivingNow = RT.demoDrive || Number(RT.speedKmh || 0) >= 1.5;
+        if (_isDrivingNow) _healthDriveRaf++;
         else _healthParkedRaf++;
+
+        if (_healthLastRafMs > 0) {
+          const rafGapMs = frameNow - _healthLastRafMs;
+          if (rafGapMs > 0 && rafGapMs < 5000) {
+            if (_isDrivingNow && rafGapMs < 1000) {
+              _healthDriveRafIntervals++;
+              _healthDriveRafMs += rafGapMs;
+            }
+            if (rafGapMs > _healthMaxFrameMs) _healthMaxFrameMs = rafGapMs;
+            if (rafGapMs > 42) _healthJankFrames++;
+            if (rafGapMs >= 100) _healthStalls++;
+            if (rafGapMs >= 120 && _healthStutterLogCount < 20) {
+              const _wallNow = Date.now();
+              if ((_wallNow - _healthLastStutterLogMs) >= 15000) {
+                _healthLastStutterLogMs = _wallNow;
+                _healthStutterLogCount++;
+                const _phase = (_healthLastSlowOp && (_wallNow - _healthLastSlowOpMs) <= 650)
+                  ? _healthLastSlowOp
+                  : _healthPrevFramePhase;
+                if (window.PermataStandbyBridge && typeof window.PermataStandbyBridge.logCockpitStutter === 'function') {
+                  try {
+                    window.PermataStandbyBridge.logCockpitStutter(
+                      Math.round(rafGapMs),
+                      Math.round(_healthPrevWorkMs),
+                      Math.round(RT.speedKmh || 0),
+                      String(RT.globeZoomMode || 'none'),
+                      getActiveOpenModalName(wOpen, eOpen),
+                      _phase
+                    );
+                  } catch (e) {}
+                }
+              }
+            }
+          }
+        }
+        _healthLastRafMs = frameNow;
+        let _drewBackdrop = false;
+        let _drewGlobe = false;
+        let _drewModalCanvas = false;
 
         if (clkSweepOn) stepSmoothClockSweep();
 
@@ -17625,7 +17724,10 @@
             if (!RT.phoneMirrorBgDrawn) {
               RT.phoneMirrorBgDrawn = true;
               lastBackdropDrawMs = frameNow;
+              _drewBackdrop = true;
+              const _tb0 = performance.now();
               drawBackdropParticles(frameNow, 1.0);
+              markHealthSlowOp('backdrop', performance.now() - _tb0);
             }
           } else {
             RT.phoneMirrorBgDrawn = false;
@@ -17633,7 +17735,10 @@
             if (!lastBackdropDrawMs || (frameNow - lastBackdropDrawMs >= bdCadenceMs)) {
               const bdDt = lastBackdropDrawMs > 0 ? Math.min(2.5, Math.max(0.15, (frameNow - lastBackdropDrawMs) / 42.0)) : 1.0;
               lastBackdropDrawMs = frameNow;
+              _drewBackdrop = true;
+              const _tb1 = performance.now();
               drawBackdropParticles(frameNow, bdDt);
+              markHealthSlowOp('backdrop', performance.now() - _tb1);
             }
           }
         }
@@ -17660,11 +17765,15 @@
               RT.globeVelLon *= damp;
               RT.globeVelLat *= damp;
             }
+            _drewGlobe = true;
+            const _tg0 = performance.now();
             drawAllVisibleGlobes(frameNow);
+            markHealthSlowOp('globe', performance.now() - _tg0);
           }
         }
 
         if (wOpen && shouldDrawBgOrModal) {
+          _drewModalCanvas = true;
           const cv = document.getElementById('weatherCanvas');
           const ctx = cv.getContext('2d');
           if (cv.width !== cv.clientWidth || cv.height !== cv.clientHeight) { cv.width = cv.clientWidth; cv.height = cv.clientHeight; }
@@ -17741,6 +17850,13 @@
             });
           }
         }
+        if (eOpen && shouldDrawBgOrModal) _drewModalCanvas = true;
+        _healthPrevWorkMs = performance.now() - _tFrameWork0;
+        _healthPrevFramePhase = _drewGlobe ? 'globe'
+          : (_drewModalCanvas ? 'modal'
+            : (_drewBackdrop ? 'backdrop'
+              : (physOn ? 'physics'
+                : (clkSweepOn ? 'clock' : 'idle'))));
         RT.rafId = requestAnimationFrame(animLoop);
       }
 
@@ -19587,6 +19703,7 @@
         clearInterval(RT.speedo2HzId); RT.speedo2HzId = null;
         clearInterval(RT.swId); RT.swId = null;
         if (RT.rafId) { cancelAnimationFrame(RT.rafId); RT.rafId = null; }
+        _healthLastRafMs = 0;
         hideTopbarHandle();
       }
 
@@ -20093,22 +20210,26 @@
             flushPendingSaveState();
             if (_healthVisStartMs > 0) {
               const activeSec = Math.round((Date.now() - _healthVisStartMs) / 1000);
-              if (activeSec >= 30 && window.PermataStandbyBridge && typeof window.PermataStandbyBridge.logCockpitHealth === 'function') {
+              const driveFps = (_healthDriveRafMs >= 500 && _healthDriveRafIntervals > 0)
+                ? Math.round((_healthDriveRafIntervals * 1000) / _healthDriveRafMs)
+                : 0;
+              if (activeSec >= 30 && window.PermataStandbyBridge) {
                 try {
-                  window.PermataStandbyBridge.logCockpitHealth(activeSec, _healthParkedRaf, _healthDriveRaf, _healthSaveCount);
+                  if (typeof window.PermataStandbyBridge.logCockpitHealthV2 === 'function') {
+                    window.PermataStandbyBridge.logCockpitHealthV2(
+                      activeSec, _healthParkedRaf, _healthDriveRaf, _healthSaveCount,
+                      _healthJankFrames, _healthStalls, Math.round(_healthMaxFrameMs), driveFps
+                    );
+                  } else if (typeof window.PermataStandbyBridge.logCockpitHealth === 'function') {
+                    window.PermataStandbyBridge.logCockpitHealth(activeSec, _healthParkedRaf, _healthDriveRaf, _healthSaveCount);
+                  }
                 } catch (e) {}
               }
-              _healthVisStartMs = 0;
-              _healthParkedRaf = 0;
-              _healthDriveRaf = 0;
-              _healthSaveCount = 0;
+              resetHealthSessionCounters(0);
             }
             stopLoops();
           } else {
-            _healthVisStartMs = Date.now();
-            _healthParkedRaf = 0;
-            _healthDriveRaf = 0;
-            _healthSaveCount = 0;
+            resetHealthSessionCounters(Date.now());
             syncResumeWebButton();
             if (isRunningOnCarScreen()) scheduleCaptureCarScreenProfile();
             else syncCarScreenProfileFromSharedState();
@@ -20158,6 +20279,7 @@
           if (typeof updateCockpitFullScreenUi === 'function') updateCockpitFullScreenUi();
         },
         onNativeSync(snap) {
+          const _tSync0 = performance.now();
           if (snap && typeof snap.imuEnabled === 'boolean') S.imuEnabled = snap.imuEnabled;
           if (snap && typeof snap.imuMode === 'number') RT.sensors.imuMode = snap.imuMode;
           if (snap && typeof snap.hasBaro === 'boolean') RT.sensors.hasBaro = snap.hasBaro;
@@ -20166,6 +20288,7 @@
           if (snap && typeof snap.gpsLonG === 'number') RT.sensors.nativeGpsLonG = snap.gpsLonG;
           if (snap && typeof snap.gpsLatG === 'number') RT.sensors.nativeGpsLatG = snap.gpsLatG;
           applyNativeTelemetrySnapshot(snap, false);
+          markHealthSlowOp('sync', performance.now() - _tSync0);
         },
         onFastSensors() {
           if (RT.demoDrive || RT.cockpitHiddenNative) return;
@@ -29097,7 +29220,7 @@
           if (typeof window.PermataStandbyBridge.logCockpitBoot === 'function') {
             try {
               const bootNow = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-              window.PermataStandbyBridge.logCockpitBoot(CURRENT_MANIFEST.htmlVersion || '3.9.38', Math.max(0, Math.round(bootNow - COCKPIT_BOOT_T0)));
+              window.PermataStandbyBridge.logCockpitBoot(CURRENT_MANIFEST.htmlVersion || '3.9.39', Math.max(0, Math.round(bootNow - COCKPIT_BOOT_T0)));
             } catch (e) {}
           }
           if (typeof window.PermataStandbyBridge.onCockpitReady === 'function') {
