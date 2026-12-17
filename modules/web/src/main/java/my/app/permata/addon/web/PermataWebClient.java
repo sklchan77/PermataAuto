@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.16 | 2026-12-17 | Remove TikTok swipe heaviness: drop transition:none and universal *:not(video) class-toggle style recalcs on Car TikTok (use static targeted overlay/backdrop/disc CSS), and defer off-screen video DOM layout scans by 220ms during active swipes
+// [PERMATA_VER] PWC-v6.17 | 2026-12-17 | Bulletproof TikTok background Prev/Next across Video, Photo-Carousel (<audio>), LIVE & Sponsored cards: deduplicated ordered card detection, instant Step-2 DOM card-snap + ArrowKey retry, and photo-audio adoption
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.16";
+    public static final String MODULE_VER = "PWC-v6.17";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -262,24 +262,49 @@ public class PermataWebClient extends WebViewClientCompat {
                 } catch(e) { return null; }
               }
 
+              function getTikTokOrderedCards() {
+                if (!isTikTokHost) return [];
+                try {
+                  var raw = document.querySelectorAll('article[data-e2e="recommend-list-item-container"], [data-e2e="recommend-list-item-container"], article[data-scroll-index], div[id^="column-item-video-container-"], #column-list-container > article, #column-list-container > div[data-scroll-index]');
+                  if (!raw || !raw.length) return [];
+                  var list = [];
+                  for (var i = 0; i < raw.length; i++) {
+                    var c = raw[i];
+                    if (!c || !c.isConnected) continue;
+                    var r = c.getBoundingClientRect();
+                    if (r.width < 120 || r.height < 120) continue;
+                    list.push({ el: c, top: r.top, rect: r });
+                  }
+                  // Keep only top-level feed cards (drop nested wrappers inside an outer <article>)
+                  var topLevel = [];
+                  for (var j = 0; j < list.length; j++) {
+                    var nested = false;
+                    for (var k = 0; k < list.length; k++) {
+                      if (j !== k && list[k].el.contains(list[j].el)) { nested = true; break; }
+                    }
+                    if (!nested) topLevel.push(list[j]);
+                  }
+                  topLevel.sort(function(a, b) { return a.top - b.top; });
+                  return topLevel;
+                } catch(e) { return []; }
+              }
+
               function getTikTokActiveCard() {
                 if (!isTikTokHost) return null;
                 try {
-                  var cards = document.querySelectorAll('article[data-e2e="recommend-list-item-container"], [data-e2e="recommend-list-item-container"], article[data-scroll-index], div[id^="column-item-video-container-"]');
-                  if (!cards || !cards.length) return null;
+                  var cards = getTikTokOrderedCards();
+                  if (!cards.length) return null;
                   var vw = window.innerWidth || document.documentElement.clientWidth || 1000;
                   var vh = window.innerHeight || document.documentElement.clientHeight || 800;
                   var best = null;
                   var bestScore = -1;
                   for (var i = 0; i < cards.length; i++) {
-                    var c = cards[i];
-                    if (!c || !c.isConnected) continue;
-                    var r = c.getBoundingClientRect();
-                    if (r.width < 120 || r.height < 120) continue;
+                    var c = cards[i].el;
+                    var r = cards[i].rect;
                     var visW = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
                     var visH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
                     var ratio = (visW * visH) / Math.max(1, r.width * r.height);
-                    if (ratio < 0.25) continue;
+                    if (ratio < 0.20) continue;
                     var cy = r.top + r.height * 0.5;
                     var dy = Math.abs(cy - vh * 0.5) / Math.max(1, vh * 0.5);
                     var v = c.querySelector('video, audio');
@@ -295,11 +320,14 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (!card) return '';
                 try {
                   var idx = card.getAttribute('data-scroll-index') || card.id || '';
-                  var a = card.querySelector('a[href*="/video/"], a[href*="/photo/"]');
+                  var a = card.querySelector('a[href*="/video/"], a[href*="/photo/"], a[href*="/live"]');
                   var href = a ? (a.getAttribute('href') || '') : '';
                   var v = card.querySelector('video, audio');
                   var src = v ? (v.currentSrc || v.src || '') : '';
-                  return idx + '|' + href + '|' + src;
+                  var img = (!src && !href) ? card.querySelector('img[src]') : null;
+                  var imgKey = img ? (img.getAttribute('src') || '').slice(0, 48) : '';
+                  var txtKey = (!idx && !href && !src && !imgKey) ? (card.textContent || '').trim().slice(0, 40) : '';
+                  return idx + '|' + href + '|' + src + '|' + imgKey + '|' + txtKey;
                 } catch(e) { return ''; }
               }
               var lastTimeUpdateCheckMs = 0;
@@ -719,6 +747,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 var inBgSkip = isBgSkipWindow();
                 var dyActiveContainer = inBgSkip ? getDouyinActiveContainer() : null;
                 var dyActiveVid = dyActiveContainer ? dyActiveContainer.querySelector('video') : null;
+                var ttActiveCard = (inBgSkip && isTikTokHost) ? getTikTokActiveCard() : null;
+                var ttActiveVid = ttActiveCard ? ttActiveCard.querySelector('video, audio') : null;
                 var all = document.querySelectorAll('video, audio');
                 for (var i = 0; i < all.length; i++) {
                   var m = all[i];
@@ -736,6 +766,7 @@ public class PermataWebClient extends WebViewClientCompat {
                         }
                         // During background skip transition, never pause an incoming active slide video
                         if (inBgSkip && ((dyActiveVid && m === dyActiveVid)
+                            || (ttActiveVid && m === ttActiveVid)
                             || (keepMedia === bgSkipBeforeVideo && m !== bgSkipBeforeVideo && !m.paused))) {
                           continue;
                         }
@@ -1791,8 +1822,13 @@ public class PermataWebClient extends WebViewClientCompat {
                   var ttMedia = ttCard ? (ttCard.querySelector('video') || ttCard.querySelector('audio')) : null;
                   var vids = Array.prototype.slice.call(document.querySelectorAll('video'));
                   var best = null;
+                  // On TikTok Photo/Slideshow cards, audio lives in <audio> with zero <video> inside ttCard:
+                  // adopt ttMedia directly so we never fall back to the previous off-screen <video>.
+                  if (isTikTokHost && ttMedia && ttMedia.isConnected && ttMedia.tagName === 'AUDIO') {
+                    best = ttMedia;
+                  }
                   var bestScore = -1;
-                  for (var i = 0; i < vids.length; i++) {
+                  for (var i = 0; !best && i < vids.length; i++) {
                     var v = vids[i];
                     var m = getVideoVisMetrics(v);
                     var normVis = (m && m.ratio > 0) ? m.ratio : 0;
@@ -1897,13 +1933,16 @@ public class PermataWebClient extends WebViewClientCompat {
                     return 'BTN';
                   }
 
-                  // Strategy 2: Single bubbling ArrowDown/ArrowUp KeyboardEvent.
-                  // On Douyin and TikTok, defer WheelEvent/scroll retry to verifyBgSkip() to avoid double-skips.
-                  var keyTarget = isTikTokHost
-                      ? (document.body || document.documentElement)
-                      : (bgSkipBeforeContainer || (bgSkipBeforeVideo && bgSkipBeforeVideo.parentElement) || document.body || document.documentElement);
+                  // Strategy 2: On TikTok, if vertical feed button is absent (e.g. LIVE/Photo/Ad card),
+                  // advance directly via instant card snap + ArrowKey; on other hosts dispatch ArrowKey.
+                  if (isTikTokHost) {
+                    var directMode = advanceTikTokFeedDirect(!!isNext);
+                    bgSkipStep1Mode = directMode;
+                    return directMode;
+                  }
+                  var keyTarget = bgSkipBeforeContainer || (bgSkipBeforeVideo && bgSkipBeforeVideo.parentElement) || document.body || document.documentElement;
                   dispatchFeedArrowKey(!!isNext, keyTarget);
-                  if (isDouyinHost || isTikTokHost) {
+                  if (isDouyinHost) {
                     bgSkipStep1Mode = 'KEY_ONLY';
                     return 'KEY_ONLY';
                   }
@@ -1915,6 +1954,60 @@ public class PermataWebClient extends WebViewClientCompat {
                   return 'KEY_WHEEL';
                 } catch(e) {
                   return 'ERR:' + e.message;
+                }
+              }
+
+              function advanceTikTokFeedDirect(isNext) {
+                try {
+                  if (bgSkipBeforeVideo && !bgSkipBeforeVideo.paused) {
+                    try { bgSkipBeforeVideo.pause(); } catch(e) {}
+                  }
+                  var cards = getTikTokOrderedCards();
+                  var curCard = getTikTokActiveCard() || bgSkipBeforeContainer;
+                  var curIdx = -1;
+                  for (var i = 0; i < cards.length; i++) {
+                    if (cards[i].el === curCard) { curIdx = i; break; }
+                  }
+                  var nextIdx = (curIdx >= 0) ? (curIdx + (isNext ? 1 : -1)) : -1;
+                  var targetCard = (nextIdx >= 0 && nextIdx < cards.length) ? cards[nextIdx].el : null;
+                  var scrollEl = findBgScrollContainer(curCard || bgSkipBeforeVideo);
+                  bgSkipScrollEl = scrollEl;
+
+                  // Dispatch ArrowDown/ArrowUp so TikTok's React feed controller updates its active index
+                  dispatchFeedArrowKey(!!isNext, document.body || document.documentElement);
+
+                  if (targetCard && targetCard.isConnected) {
+                    try {
+                      if (scrollEl && scrollEl !== document.body && scrollEl !== document.documentElement) {
+                        var sr = scrollEl.getBoundingClientRect();
+                        var tr = targetCard.getBoundingClientRect();
+                        var delta = Math.round(tr.top - sr.top);
+                        if (Math.abs(delta) > 40) {
+                          scrollEl.scrollTop = Math.max(0, (scrollEl.scrollTop || 0) + delta);
+                        } else {
+                          targetCard.scrollIntoView({ behavior: 'instant', block: 'start' });
+                        }
+                      } else {
+                        targetCard.scrollIntoView({ behavior: 'instant', block: 'start' });
+                      }
+                    } catch(se) {
+                      try { targetCard.scrollIntoView(true); } catch(se2) {}
+                    }
+                    try { (scrollEl || window).dispatchEvent(new Event('scroll', { bubbles: true })); } catch(e) {}
+                    return 'TT_CARD_SNAP';
+                  }
+
+                  // Fallback when virtualized list has not mounted the adjacent card yet
+                  var stepPx = Math.round(((scrollEl && scrollEl.clientHeight) || window.innerHeight || 800) * 0.94);
+                  if (scrollEl) {
+                    scrollEl.scrollTop = Math.max(0, (scrollEl.scrollTop || 0) + (isNext ? stepPx : -stepPx));
+                    try { scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })); } catch(e) {}
+                  } else {
+                    window.scrollBy({ top: isNext ? stepPx : -stepPx, behavior: 'instant' });
+                  }
+                  return 'TT_SCROLL_STEP';
+                } catch(e) {
+                  return 'KEY_ONLY';
                 }
               }
 
@@ -1964,9 +2057,10 @@ public class PermataWebClient extends WebViewClientCompat {
                     return 'CHANGED';
                   }
 
-                  // Stage-2 JS retry on Douyin ONLY: one clean WheelEvent after ArrowKey.
-                  // On TikTok, avoid WheelEvent + scrollTop jumps (which caused multi-decoder churn);
-                  // if BTN/KEY did not advance after 420ms, fall straight through to one clean touch swipe.
+                  // Stage-2 JS retry before falling back to hardware touch swipe:
+                  // - Douyin: one clean WheelEvent after ArrowKey.
+                  // - TikTok: when BTN click stalled on a Photo/LIVE/Sponsored card or throttled smooth-scroll,
+                  //   perform deterministic instant card snap + ArrowKey (zero smooth-scroll stall).
                   if (isDouyinHost && !bgSkipWheelRetried) {
                     bgSkipWheelRetried = true;
                     try {
@@ -1975,6 +2069,11 @@ public class PermataWebClient extends WebViewClientCompat {
                       wTarget.dispatchEvent(whRetry);
                     } catch(e) {}
                     return 'NEED_WHEEL_RETRY';
+                  }
+                  if (isTikTokHost && !bgSkipWheelRetried) {
+                    bgSkipWheelRetried = true;
+                    advanceTikTokFeedDirect(!!isNext);
+                    return 'NEED_JS_RETRY';
                   }
 
                   // If still unchanged at feed boundary (e.g. PREV at clip #0) and paused, keep current clip playing
