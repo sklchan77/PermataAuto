@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.9 | 2026-12-17 | Fix intermittent TikTok background Prev/Next: wake hidden compositor behind opaque Cockpit during skip window, guard overlapping touch-swipe races, support Step-2 NEED_JS_RETRY, and restore INVISIBLE cleanly after settle
+// [PERMATA_VER] KEH-v4.10 | 2026-12-17 | Wake hidden compositor behind opaque Cockpit for all media feeds (TikTok, Douyin, Instagram Reels, Facebook Reels) during BG skip to keep rAF/IntersectionObserver live, and add Car post-swipe VirtualDisplay surface redraw nudge on heavy feeds
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.9";
+    public static final String MODULE_VER = "KEH-v4.10";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1273,6 +1273,16 @@ public class KeyEventHandler {
             
             if (isMediaHost) {
                 executeHardwareTouchSwipe(touchTarget, up, hostTag, "Global Hardware Swipe", isTikTok);
+                if (isHeavyFeed) {
+                    wv.postDelayed(() -> {
+                        if (!wv.isAttachedToWindow()) return;
+                        wv.invalidate();
+                        wv.postInvalidateOnAnimation();
+                        if (wv.getParent() instanceof View pv) {
+                            pv.invalidate();
+                        }
+                    }, 220L);
+                }
             }
         }, 100);
     }
@@ -1328,9 +1338,10 @@ public class KeyEventHandler {
         }
         scrollTimestamps.put(bgWv, now);
 
-        // Briefly wake hidden browserWebView compositor strictly behind opaque Cockpit on TikTok
-        // (or if demoted to GONE) so Chromium pumps rAF, IntersectionObserver & fling physics cleanly.
-        final boolean needCompositorWake = isTikTok || (isMediaHost && bgWv.getVisibility() == View.GONE);
+        // Briefly wake hidden browserWebView compositor strictly behind opaque Cockpit for all short-form
+        // media feeds (TikTok, Douyin xgplayer, Instagram Reels, Facebook Reels) so Chromium pumps rAF,
+        // IntersectionObserver & feed pagination cleanly without pausing incoming clips or stalling past 3 reels.
+        final boolean needCompositorWake = isMediaHost;
         final boolean wokeCompositor = needCompositorWake && wakeHiddenBrowserForBgSkip(bgWv);
         if (wokeCompositor) {
             // Safety sleep ceiling in case JS callback never returns
@@ -1402,7 +1413,7 @@ public class KeyEventHandler {
                 String vr = (vRes != null) ? vRes.replace("\"", "") : "";
                 Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Verify -> " + vr);
                 if ("CHANGED".equals(vr)) {
-                    if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 1100L);
+                    if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 1450L);
                     return;
                 }
                 if (("NEED_WHEEL_RETRY".equals(vr) || "NEED_JS_RETRY".equals(vr)) && allowJsRetry) {
