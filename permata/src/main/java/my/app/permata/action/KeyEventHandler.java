@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.10 | 2026-12-17 | Wake hidden compositor behind opaque Cockpit for all media feeds (TikTok, Douyin, Instagram Reels, Facebook Reels) during BG skip to keep rAF/IntersectionObserver live, and add Car post-swipe VirtualDisplay surface redraw nudge on heavy feeds
+// [PERMATA_VER] KEH-v4.11 | 2026-12-17 | TikTok 60Hz CSS/MutationObserver diet (strip wildcard [class*=] selectors & TikTok DOM MutationObserver, keep post-swipe invalidate Instagram-only) and exclude Facebook from BG compositor wake unless GONE to prevent Comet visibilitychange auto-pause
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.10";
+    public static final String MODULE_VER = "KEH-v4.11";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -194,28 +194,8 @@ public class KeyEventHandler {
             "      return 'DOUYIN: Standard media UI wipe executed.'; " +
             "    }}," +
             "    {name:\"tiktok\",match:/tiktok/,execute:function(){" +
-            "      var ttCss = ' [data-e2e=\"video-author-avatar\"], [data-e2e=\"nav-login\"], [data-e2e=\"video-desc\"], [data-e2e=\"video-music\"], [data-e2e=\"sponsored-label\"], [data-e2e=\"follow-button\"], [class*=\"DivHeaderContainer\"], [class*=\"DivSideNavContainer\"], [class*=\"DivVideoInfoContainer\"], [class*=\"DivTextInfoContainer\"], [class*=\"DivVideoAuthorInfo\"], [class*=\"DivBottomContainer\"] { display: none !important; opacity: 0 !important; pointer-events: none !important; width: 0 !important; height: 0 !important; } [class*=\"DivMediaCardOverlay\"], [class*=\"DivOverlayBottomContent\"], [class*=\"DivCreatorInfoContainer\"], [class*=\"BasePlayerContainer\"]::after { pointer-events: none !important; } '; " +
-            "      if (!window.__ttUISurgery) { " +
-            "        window.__ttUISurgery = true; " +
-            "        observeDom(function(){ " +
-            "          var halfW = window.innerWidth * 0.5; " +
-            "          var els = document.querySelectorAll('button, [role=\"button\"], span[data-e2e]'); " +
-            "          var toHide = []; " +
-            "          for (var i = 0; i < els.length; i++) { " +
-            "            var e = els[i]; " +
-            "            if (e.__permataHidden || e.childElementCount > 1) continue; " +
-            "            var t = e.textContent ? e.textContent.trim() : ''; " +
-            "            if ((t === 'Follow' || t === 'Sponsored') && e.getBoundingClientRect().left < halfW) { " +
-            "              toHide.push(e); " +
-            "            } " +
-            "          } " +
-            "          for (var j = 0; j < toHide.length; j++) { " +
-            "            toHide[j].__permataHidden = true; " +
-            "            toHide[j].style.display = 'none'; " +
-            "          } " +
-            "        }, 500); " +
-            "      } " +
-            "      return 'TIKTOK: ' + injectGlobalWipe() + ' | ' + injectSpecificWipe(ttCss, 'permata-tt-css'); " +
+            "      var ttCss = ' [data-e2e=\"video-author-avatar\"], [data-e2e=\"nav-login\"], [data-e2e=\"video-desc\"], [data-e2e=\"video-music\"], [data-e2e=\"sponsored-label\"], [data-e2e=\"follow-button\"], [data-e2e=\"browse-login\"], [data-e2e=\"top-login-button\"], [data-e2e=\"nav-more-menu\"] { display: none !important; opacity: 0 !important; pointer-events: none !important; width: 0 !important; height: 0 !important; } '; " +
+            "      return 'TIKTOK: Lightweight 60Hz CSS (' + injectSpecificWipe(ttCss, 'permata-tt-css') + ')'; " +
             "    }}," +
             "    {name:\"instagram\",match:/instagram/,execute:function(){" +
             "      var igCss = ' header, nav, [role=\"navigation\"] { display: none !important; pointer-events: none !important; opacity: 0 !important; visibility: hidden !important; } body, html { overflow: auto !important; touch-action: pan-y !important; } '; " +
@@ -1179,7 +1159,8 @@ public class KeyEventHandler {
         Long lastClickTime = scrollTimestamps.get(wv);
         if (lastClickTime == null) lastClickTime = 0L;
         
-        boolean isHeavyFeed = isTikTok || (hostTag != null && hostTag.toLowerCase().contains("instagram"));
+        final boolean isInstagram = (hostTag != null && hostTag.toLowerCase(java.util.Locale.US).contains("instagram"));
+        boolean isHeavyFeed = isTikTok || isInstagram;
         long minScrollGapMs = isHeavyFeed ? 420L : 250L;
         if (now - lastClickTime < minScrollGapMs) {
             Log.w("[CHECK] " + hostTag + "Scroll [Anti-Spam]: Event dropped (Throttle window < " + minScrollGapMs + "ms).");
@@ -1273,7 +1254,7 @@ public class KeyEventHandler {
             
             if (isMediaHost) {
                 executeHardwareTouchSwipe(touchTarget, up, hostTag, "Global Hardware Swipe", isTikTok);
-                if (isHeavyFeed) {
+                if (isInstagram) {
                     wv.postDelayed(() -> {
                         if (!wv.isAttachedToWindow()) return;
                         wv.invalidate();
@@ -1338,10 +1319,13 @@ public class KeyEventHandler {
         }
         scrollTimestamps.put(bgWv, now);
 
-        // Briefly wake hidden browserWebView compositor strictly behind opaque Cockpit for all short-form
-        // media feeds (TikTok, Douyin xgplayer, Instagram Reels, Facebook Reels) so Chromium pumps rAF,
-        // IntersectionObserver & feed pagination cleanly without pausing incoming clips or stalling past 3 reels.
-        final boolean needCompositorWake = isMediaHost;
+        // Briefly wake hidden browserWebView compositor strictly behind opaque Cockpit for TikTok, Douyin
+        // (xgplayer), Instagram Reels (pagination >3 clips), or any media host demoted to View.GONE.
+        // Exclude Facebook Reels when already INVISIBLE: flipping VISIBLE -> INVISIBLE fires visibilitychange
+        // (hidden=true) inside web.facebook.com, causing Facebook Comet to auto-pause the new Reel ~1.5s later.
+        final String hostLower = (hostTag != null) ? hostTag.toLowerCase(java.util.Locale.US) : "";
+        final boolean isFacebook = hostLower.contains("facebook") || hostLower.contains("fb.watch") || hostLower.contains("fb.com");
+        final boolean needCompositorWake = (isMediaHost && !isFacebook) || (isMediaHost && bgWv.getVisibility() == View.GONE);
         final boolean wokeCompositor = needCompositorWake && wakeHiddenBrowserForBgSkip(bgWv);
         if (wokeCompositor) {
             // Safety sleep ceiling in case JS callback never returns
