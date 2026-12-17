@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.9 | 2026-12-17 | Deduplicate Car resume telemetry hydration (single batch push + light 180ms surface invalidate) and add rate-limited Cockpit boot, JS error, and parked/driving rAF health logging
+// [PERMATA_VER] SB-v2.10 | 2026-12-17 | Add WebView JS stutter/jank telemetry hooks (logCockpitHealthV2 with jank/stalls/maxFrameMs/driveFps and rate-limited [COCKPIT_STUTTER] spike alerts)
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -68,7 +68,7 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.9";
+	public static final String MODULE_VER = "SB-v2.10";
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -165,6 +165,8 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	private volatile boolean cockpitVisible;
 	private int visibilitySeq;
 	private int jsErrorLogCount;
+	private int stutterLogCount;
+	private long lastStutterLogMs;
 	private boolean bootTelemetryLogged;
 	private static final long FAST_SENSOR_CAR_MIN_INTERVAL_MS = 100L; // 10 Hz max on Car VirtualDisplay
 	private static final long FAST_SENSOR_PHONE_MIN_INTERVAL_MS = 66L; // 15 Hz max on Phone Mirror
@@ -230,6 +232,8 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		if (active) {
 			bootTelemetryLogged = false;
 			jsErrorLogCount = 0;
+			stutterLogCount = 0;
+			lastStutterLogMs = 0L;
 		}
 		this.standbyOriginActive = active;
 		// Option #3 Hybrid: Never stop app-scoped native GPS on navigation.
@@ -1430,6 +1434,51 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 				+ ", driveRaf=" + Math.max(0, driveRaf)
 				+ ", saveWrites=" + Math.max(0, saveWrites)
 				+ ", car=" + carWebView);
+	}
+
+	@JavascriptInterface
+	public void logCockpitHealthV2(int activeSec, int parkedRaf, int driveRaf, int saveWrites,
+								   int jankFrames, int stalls, int maxFrameMs, int driveFps) {
+		if (!isTrustedOrigin()) return;
+		if (activeSec < 30) return;
+		Log.i("[" + MODULE_VER + "] [COCKPIT_HEALTH] active=" + activeSec
+				+ "s, parkedRaf=" + Math.max(0, parkedRaf)
+				+ ", driveRaf=" + Math.max(0, driveRaf)
+				+ ", driveFps=" + Math.max(0, Math.min(driveFps, 240))
+				+ ", jank=" + Math.max(0, jankFrames)
+				+ ", stalls=" + Math.max(0, stalls)
+				+ ", maxFrameMs=" + Math.max(0, Math.min(maxFrameMs, 60_000))
+				+ ", saveWrites=" + Math.max(0, saveWrites)
+				+ ", car=" + carWebView);
+	}
+
+	@JavascriptInterface
+	public void logCockpitStutter(int gapMs, int prevWorkMs, int speedKmh,
+								  @Nullable String mode, @Nullable String modal, @Nullable String phase) {
+		if (!isTrustedOrigin()) return;
+		if (gapMs < 120 || stutterLogCount >= 20) return;
+		long nowUp = SystemClock.uptimeMillis();
+		if (lastStutterLogMs > 0L && (nowUp - lastStutterLogMs) < 12_000L) return;
+		lastStutterLogMs = nowUp;
+		stutterLogCount++;
+		String safeMode = sanitizeLogToken(mode, "none", 24);
+		String safeModal = sanitizeLogToken(modal, "none", 24);
+		String safePhase = sanitizeLogToken(phase, "unknown", 36);
+		Log.w("[" + MODULE_VER + "] [COCKPIT_STUTTER] gapMs=" + Math.min(gapMs, 60_000)
+				+ ", prevWorkMs=" + Math.max(0, Math.min(prevWorkMs, 60_000))
+				+ ", speed=" + Math.max(0, Math.min(speedKmh, 400))
+				+ ", mode=" + safeMode
+				+ ", modal=" + safeModal
+				+ ", phase=" + safePhase
+				+ ", car=" + carWebView);
+	}
+
+	@NonNull
+	private static String sanitizeLogToken(@Nullable String raw, @NonNull String fallback, int maxLen) {
+		if (raw == null) return fallback;
+		String s = raw.replace('\n', ' ').replace('\r', ' ').trim();
+		if (s.isEmpty()) return fallback;
+		return (s.length() > maxLen) ? s.substring(0, maxLen) : s;
 	}
 
 	@JavascriptInterface
