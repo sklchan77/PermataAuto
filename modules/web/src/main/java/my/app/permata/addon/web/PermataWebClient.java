@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.23 | 2026-12-18 | Add Layer-2 In-Flow Cinema Stage CSS + dynamic ancestor untrap (armCinemaFullScreen) and Layer-3 verified foreground steering skip (skipForeground/verifyFgSkip) + top-edge double-tap bar reveal for TikTok, Instagram Reels & Facebook Reels while keeping Douyin untouched
+// [PERMATA_VER] PWC-v6.24 | 2026-12-18 | Enable top-edge double-tap native bar reveal (permata://cinema/exit) on Douyin when #permata-douyin-fs is active, matching TikTok/Instagram/Facebook Reels while keeping Douyin CSS and swipe untouched
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.23";
+    public static final String MODULE_VER = "PWC-v6.24";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -482,7 +482,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (!pointerMoved && e && e.target && isMuteControlElement(e.target)) {
                   lastMuteBtnTapMs = now;
                 }
-                if (!pointerMoved && cinemaFsArmed && !isDouyinHost && e && typeof e.clientY === 'number' && e.clientY <= 78) {
+                var anyCinemaFs = cinemaFsArmed || (isDouyinHost && !!document.getElementById('permata-douyin-fs'));
+                if (!pointerMoved && anyCinemaFs && e && typeof e.clientY === 'number' && e.clientY <= 78) {
                   if ((now - lastTopEdgeTapMs) < 420) {
                     lastTopEdgeTapMs = 0;
                     ensureFrame();
