@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.31 | 2026-12-18 | Upgrade per-clip & steering Prev/Next resync to Full 3-Layer Audio Pipeline Flush: pre-swipe all-DOM pause+mute + native permata://audio/flush (AudioManager AUDIOFOCUS_GAIN_TRANSIENT) + 220-480ms PCM drain window so congested AudioTrack/AudioFlinger/AA buffers are completely discarded
+// [PERMATA_VER] PWC-v6.33 | 2026-12-19 | Remove ALL audio pause/reset/reanchor/flush/elastic-rate/jitter-cushion mechanisms so Chromium & Android Auto run untouched native playback; preserve Option 1 Zero-Reflow steady playback, passive rVFC telemetry, auto-unmute, single-producer lock, Cinema FS & FG/BG skip
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.31";
+    public static final String MODULE_VER = "PWC-v6.33";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -167,7 +167,7 @@ public class PermataWebClient extends WebViewClientCompat {
         Uri parsed = Uri.parse(url);
         if (isYoutubeUri(parsed) || StandbyBridge.isStandbyUrl(url)) return;
 
-        StringBuilder jsBuilder = new StringBuilder(72_000);
+        StringBuilder jsBuilder = new StringBuilder(64_000);
         jsBuilder.append("""
             (function() {
               try {
@@ -397,68 +397,28 @@ public class PermataWebClient extends WebViewClientCompat {
               var smoothOffDebounce = null;
               var scanTimer = null;
               var qualityTimer = null;
-              var rateResetTimer = null;
               var offscreenCleanupTimer = null;
               var mutObserverAttached = false;
 
-              var lastMacroSyncMs = 0;
               var lastDroppedCount = 0;
               var lastTotalCount = 0;
-              var stallSinceMs = 0;
               var lastCheckWallMs = 0;
-              var lastPresentedFrames = -1;
-              var lastCheckedMediaTime = -1;
-              var baseSkewMs = null;
-              var baseSkewSamples = 0;
-              var baseSkewAccum = 0;
-              var skewStreak = 0;
-              var frozenFrameStreak = 0;
               var rvfcHandle = 0;
               var ultraSmoothActive = !!(isCar && isTikTokHost);
-              var postGlitchCheckTimer = null;
-              var clipAnchorTimer = null;
               var surfaceResumeTimer = null;
               var surfaceVerifyTimer = null;
               var surfaceKickUntilMs = 0;
               var lastSurfaceUnfreezeMs = 0;
               var lastQMediaTime = -1;
               var lastQRenderedFrames = -1;
-              var waitingStartedMs = 0;
               var clipTelemetrySent = false;
               var clipStartWallMs = 0;
-              var clipWasMutedOrPre = false;
-              var clipFlushCount = 0;
-              var fgReturnResyncPending = false;
               var lastRvfcWallMs = 0;
-              var pageAudioClockAnchored = false;
-              var mediaElIdSeq = 0;
-              var lastActivatedMediaKey = '';
-              var steeringChangeSeq = 0;
-              var lastSteeringChangeMs = 0;
-              var mediaChangeResyncTimer = null;
-              var mediaChangeResyncTarget = null;
-              var steeringResyncFallbackTimer = null;
-              var postResyncPlayGuardTimer = null;
-              var pendingFgReturnMediaResync = false;
-              var internalResyncTarget = null;
-              var internalResyncAllMedia = false;
-              var internalResyncPauseUntilMs = 0;
-              var lastNativeAudioFlushMs = 0;
-              var lastNativeAudioFlushEndMs = 0;
-              var steeringPrePausedVideo = null;
-              var postResyncPlayGuardTimer2 = null;
-              var lastHardResyncWallMs = 0;
-              var clipPostResyncPending = false;
-              var lastMeasuredSkewMs = 0;
-              var lastMeasuredSkewWallMs = 0;
               var rvfcCoalesceTimer = null;
               var rvfcBurstLeft = 0;
               var prevRvfcPresMs = 0;
               var ewmaFrameIntMs = 0;
               var clipJitterSpikes = 0;
-              var jitterCushionTimer = null;
-              var jitterCushionTarget = null;
-              var lastJitterCushionMs = 0;
               var cinemaFsArmed = false;
               var fbResizeBound = false;
               var fbResizeTimer = null;
@@ -757,7 +717,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (!isAutoUnmuteHost || !v || v.tagName !== 'VIDEO') return;
                 if (unmuteSweepTimer1) { clearTimeout(unmuteSweepTimer1); unmuteSweepTimer1 = null; }
                 if (unmuteSweepTimer2) { clearTimeout(unmuteSweepTimer2); unmuteSweepTimer2 = null; }
-                if (pageAudioClockAnchored && !v.muted && v.volume >= 0.05) return;
+                if (!v.muted && v.volume >= 0.05) return;
                 unmuteSweepTimer1 = setTimeout(function() {
                   unmuteSweepTimer1 = null;
                   if (v === activeVideo && !v.paused && (!isPageHidden() || isBgSkipWindow()) && !v.__permataUserMuted) {
@@ -976,341 +936,23 @@ public class PermataWebClient extends WebViewClientCompat {
                 } catch(e) { return false; }
               }
 
-              function getBufferedAheadSec(v) {
-                try {
-                  if (!v || !v.buffered || v.buffered.length === 0) return 0;
-                  var ct = v.currentTime || 0;
-                  for (var i = 0; i < v.buffered.length; i++) {
-                    if (v.buffered.start(i) <= ct + 0.15 && v.buffered.end(i) >= ct) {
-                      return Math.max(0, v.buffered.end(i) - ct);
-                    }
-                  }
-                } catch(e) {}
-                return 0;
-              }
-
-              function hasBufferedAhead(v, minSec) {
-                return getBufferedAheadSec(v) >= minSec;
-              }
-
-              function cancelJitterBufferCushion() {
-                if (jitterCushionTimer) {
-                  clearTimeout(jitterCushionTimer);
-                  jitterCushionTimer = null;
-                }
-                jitterCushionTarget = null;
-              }
-
-              // Option 2: Pre-Play & Mid-Stall Jitter-Buffer Cushion (Stream Pre-Processor)
-              // Zero delay on preloaded clips (>=0.55s buffered or HAVE_ENOUGH_DATA). On weak 4G/5G
-              // startup or mid-clip starvation, silently holds up to 320-350ms to build a ~0.80s buffer
-              // runway before presenting frames, converting choppy 2-frame stutter loops into clean playback.
-              function applyJitterBufferCushion(v, mode) {
-                if (!isAutoUnmuteHost || !v || v.tagName !== 'VIDEO' || !v.isConnected
-                    || isLiveStream(v) || isPageHidden() || isUserPausedRecently()) return false;
-                if (v !== activeVideo || v.ended || v.__permataUserMuted) return false;
-                var now = Date.now();
-                if ((now - lastUserTapMs) < 900) return false;
-                if (jitterCushionTimer && jitterCushionTarget === v) return false;
-                if (isFinite(v.duration) && v.duration > 0 && v.duration <= 2.2) return false;
-
-                var isStallMode = (mode === 'stall');
-                var bufSec = getBufferedAheadSec(v);
-                var minTriggerSec = isStallMode ? 0.35 : 0.55;
-                var targetBufSec = isStallMode ? 0.85 : 0.80;
-                var maxHoldMs = isStallMode ? 350 : 320;
-
-                // Fast-path zero delay: clip already has healthy buffer runway
-                if (!isStallMode && (bufSec >= minTriggerSec || (v.readyState >= 4 && bufSec >= 0.40))) {
-                  return false;
-                }
-                if (isStallMode && bufSec >= minTriggerSec) return false;
-                if (isStallMode && (now - lastJitterCushionMs) < 4000) return false;
-
-                var cushionKey = getMediaSyncKey(v) + '#s' + steeringChangeSeq;
-                if (!isStallMode) {
-                  if (v.__permataStartCushionKey === cushionKey) return false;
-                  if ((v.currentTime || 0) > 1.2) return false;
-                  v.__permataStartCushionKey = cushionKey;
-                }
-
-                cancelJitterBufferCushion();
-                lastJitterCushionMs = now;
-                jitterCushionTarget = v;
-                var startedMs = now;
-                var expectedSteerSeq = steeringChangeSeq;
-
-                // Engage Silent Internal Pause Shield so site UI & CROWN_WEB never see the cushion hold
-                surfaceKickUntilMs = Math.max(surfaceKickUntilMs, now + maxHoldMs + 500);
-                internalResyncTarget = v;
-                internalResyncPauseUntilMs = Math.max(internalResyncPauseUntilMs, now + maxHoldMs + 180);
-                try { if (!v.paused) v.pause(); } catch(e) {}
-
-                var pollCushion = function() {
-                  jitterCushionTimer = null;
-                  if (!v || !v.isConnected || v !== activeVideo || steeringChangeSeq !== expectedSteerSeq
-                      || isPageHidden() || isUserPausedRecently()) {
-                    jitterCushionTarget = null;
-                    return;
-                  }
-                  var elapsed = Date.now() - startedMs;
-                  var curBuf = getBufferedAheadSec(v);
-                  var done = (curBuf >= targetBufSec)
-                      || (v.readyState >= 4 && curBuf >= 0.55 && elapsed >= 90)
-                      || (elapsed >= maxHoldMs);
-                  if (!done) {
-                    jitterCushionTimer = setTimeout(pollCushion, 45);
-                    return;
-                  }
-                  jitterCushionTarget = null;
-                  try {
-                    if (!v.__permataUserMuted) forceUnmuteVideo(v);
-                    var pr = v.play();
-                    if (pr && pr.catch) pr.catch(function(){});
-                    armFrameClockMonitor(v);
-                  } catch(e) {}
-                  if (elapsed >= 40) {
-                    logSync('jitter_cushion_' + mode + '_' + Math.round(elapsed) + 'ms', Math.round(curBuf * 1000), 0);
-                  }
-                  // Post-cushion resume safeguard
-                  setTimeout(function() {
-                    if (v === activeVideo && v.isConnected && v.paused && !v.ended
-                        && !isPageHidden() && !isUserPausedRecently() && (Date.now() - lastUserTapMs) >= 1000) {
-                      try {
-                        if (!v.__permataUserMuted) forceUnmuteVideo(v);
-                        var pr2 = v.play();
-                        if (pr2 && pr2.catch) pr2.catch(function(){});
-                      } catch(e2) {}
-                    }
-                  }, 220);
-                };
-                jitterCushionTimer = setTimeout(pollCushion, 45);
-                return true;
-              }
+              // Audio pause/reset/cushion hooks intentionally omitted: Chromium & Android Auto manage native A/V timing untouched.
 
             """);
         jsBuilder.append("""
-              function applyElasticRateSync(v, relSkewMs) {
-                if (!v || v.paused || isViewportCollapsed(null) || Math.abs(v.playbackRate - 1.0) > 0.04) return;
-                if (rateResetTimer) clearTimeout(rateResetTimer);
-                var rate = (relSkewMs > 0) ? 0.985 : 1.015;
-                var holdMs = Math.max(300, Math.min(600, Math.abs(relSkewMs) * 3));
-                try {
-                  if ('preservesPitch' in v) v.preservesPitch = true;
-                  v.playbackRate = rate;
-                  logSync('elastic_' + rate, relSkewMs, 0);
-                  rateResetTimer = setTimeout(function() {
-                    rateResetTimer = null;
-                    try {
-                      if (v && Math.abs(v.playbackRate - rate) < 0.01) v.playbackRate = 1.0;
-                    } catch(e) {}
-                  }, holdMs);
-                } catch(e) {}
-              }
-
-              function pauseAndMuteAllDomMedia() {
-                try {
-                  var allM = document.querySelectorAll('video, audio');
-                  for (var i = 0; i < allM.length; i++) {
-                    var m = allM[i];
-                    try { if (!m.paused) m.pause(); } catch(e1) {}
-                    try { if (!m.muted) muteVideoInternally(m); } catch(e2) {}
-                  }
-                } catch(e) {}
-              }
-
-              function triggerNativeAudioPipelineFlush(holdMs, reason) {
-                var now = Date.now();
-                var clamped = Math.max(160, Math.min(480, Math.round(holdMs || 240)));
-                lastNativeAudioFlushMs = now;
-                lastNativeAudioFlushEndMs = now + clamped;
-                ensureFrame();
-                try {
-                  if (window.__permataFrame) {
-                    var cleanR = String(reason || 'resync').replace(/[^a-zA-Z0-9_-]/g, '_');
-                    window.__permataFrame.src = 'permata://audio/flush?ms=' + clamped + '&reason=' + cleanR + '&t=' + now;
-                  }
-                } catch(e) {}
-              }
-
-              function performHardAvReanchor(v, reason, skewMs) {
-                if (!v || !v.isConnected || v.paused || isViewportCollapsed(null)) return;
-                var nowKick = Date.now();
-                var ctNow = Math.max(0, v.currentTime || 0);
-                var ctMs = Math.round(ctNow * 1000);
-                var isMediaChangeResync = (reason.indexOf('media_change_') === 0 || reason.indexOf('cold_anchor_') === 0);
-                var recentPreFlush = (lastNativeAudioFlushMs > 0 && (nowKick - lastNativeAudioFlushMs) < 1400);
-                var needNativeFlush = !recentPreFlush;
-                var nativeHoldMs = isCar ? 320 : 200;
-                var drainMs;
-                if (needNativeFlush) {
-                  drainMs = isCar ? 460 : 300;
-                } else {
-                  var remNative = Math.max(0, lastNativeAudioFlushEndMs - nowKick);
-                  drainMs = Math.max(isCar ? 220 : 120, remNative + 110);
-                }
-
-                surfaceKickUntilMs = nowKick + drainMs + 750;
-                internalResyncTarget = v;
-                internalResyncAllMedia = true;
-                internalResyncPauseUntilMs = nowKick + drainMs + 280;
-                var logSkewMs = isMediaChangeResync
-                    ? ((nowKick - lastMeasuredSkewWallMs) < 2500 ? lastMeasuredSkewMs : 0)
-                    : skewMs;
-                var flushTag = needNativeFlush ? ('_fullflush' + drainMs) : ('_drain' + drainMs);
-                var logAction = isMediaChangeResync
-                    ? (reason + '_hard_sync_at' + ctMs + 'ms' + flushTag)
-                    : (reason + '_hard_sync' + flushTag);
-                var targetT = (ctNow >= 0 && hasBufferedAhead(v, 0.15) && (isMediaChangeResync || skewMs > 0)) ? (ctNow + 0.01) : ctNow;
-                baseSkewMs = null;
-                baseSkewSamples = 0;
-                baseSkewAccum = 0;
-                skewStreak = 0;
-                cancelJitterBufferCushion();
-                lastHardResyncWallMs = nowKick + drainMs;
-                clipStartWallMs = nowKick + drainMs;
-                clipTelemetrySent = false;
-                clipPostResyncPending = true;
-                prevRvfcPresMs = 0;
-                ewmaFrameIntMs = 0;
-                clipJitterSpikes = 0;
-                logSync(logAction, logSkewMs, 0);
-
-                // Drop ALL Chromium active audio streams to 0 and flush OS/AudioFlinger/AA Media Audio sink
-                pauseAndMuteAllDomMedia();
-                if (needNativeFlush) {
-                  triggerNativeAudioPipelineFlush(nativeHoldMs, reason);
-                }
-                var mySteerSeq = steeringChangeSeq;
-                setTimeout(function() {
-                  internalResyncAllMedia = false;
-                  if (steeringChangeSeq !== mySteerSeq) return;
-                  if (!v || !v.isConnected || v !== activeVideo || isPageHidden() || isUserPausedRecently()) return;
-                  try {
-                    if (!isLiveStream(v) && (!isFinite(v.duration) || targetT < Math.max(0.2, v.duration - 0.3))) {
-                      v.currentTime = targetT;
-                    }
-                    if (!v.__permataUserMuted) forceUnmuteVideo(v);
-                    var pr = v.play();
-                    if (pr && pr.catch) pr.catch(function(){});
-                    armFrameClockMonitor(v);
-                  } catch(e) {}
-                  if (postResyncPlayGuardTimer) { clearTimeout(postResyncPlayGuardTimer); postResyncPlayGuardTimer = null; }
-                  if (postResyncPlayGuardTimer2) { clearTimeout(postResyncPlayGuardTimer2); postResyncPlayGuardTimer2 = null; }
-                  var verifyResumed = function() {
-                    if (steeringChangeSeq !== mySteerSeq) return;
-                    if (v === activeVideo && v.isConnected && !v.ended
-                        && !isPageHidden() && !isUserPausedRecently() && (Date.now() - lastUserTapMs) >= 1000) {
-                      if (!v.__permataUserMuted && (v.muted || v.volume < 0.05)) {
-                        forceUnmuteVideo(v);
-                      }
-                      if (v.paused) {
-                        try {
-                          if (!v.__permataUserMuted) forceUnmuteVideo(v);
-                          var pr2 = v.play();
-                          if (pr2 && pr2.catch) pr2.catch(function(){});
-                        } catch(e2) {}
-                      }
-                    }
-                  };
-                  postResyncPlayGuardTimer = setTimeout(function() {
-                    postResyncPlayGuardTimer = null;
-                    verifyResumed();
-                  }, 220);
-                  postResyncPlayGuardTimer2 = setTimeout(function() {
-                    postResyncPlayGuardTimer2 = null;
-                    verifyResumed();
-                  }, 650);
-                }, drainMs);
-              }
-
-              function applyPipelineFlushSync(v, reason, skewMs) {
-                var now = Date.now();
-                var isUrgent = (reason === 'av_catastrophic' || reason === 'frozen_frame' || reason === 'fg_return_sync');
-                var minCooldownMs = isUrgent ? 4000 : 6000;
-                if (!v || v.paused || v.readyState < 3 || isViewportCollapsed(null)
-                    || getVideoVisibilityScore(v) <= 0 || (now - lastMacroSyncMs) < minCooldownMs) return;
-                if (!isUrgent && clipFlushCount >= 2) return;
-                lastMacroSyncMs = now;
-                clipFlushCount++;
-                fgReturnResyncPending = false;
-                try {
-                  if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
-                  if (offscreenCleanupTimer) { clearTimeout(offscreenCleanupTimer); offscreenCleanupTimer = null; }
-                  if (Math.abs(v.playbackRate - 1.0) <= 0.04) v.playbackRate = 1.0;
-                  if (isLiveStream(v)) {
-                    if (v.seekable && v.seekable.length > 0) {
-                      var edge = v.seekable.end(v.seekable.length - 1);
-                      if (isFinite(edge) && (edge - v.currentTime) > 1.2) {
-                        v.currentTime = Math.max(0, edge - 0.5);
-                        logSync(reason + '_live', skewMs, 0);
-                      }
-                    }
-                    return;
-                  }
-                  if (hasBufferedAhead(v, 0.15) || v.currentTime > 0.25) {
-                    // Tier 3: Catastrophic desync (>=420ms) or frozen frame -> 1-tick hard AudioTrack+MediaCodec flush
-                    if (isUrgent && (Math.abs(skewMs) >= 420 || reason === 'frozen_frame')) {
-                      performHardAvReanchor(v, reason, skewMs);
-                      return;
-                    }
-                    // Tier 2: Clean seek re-anchor at exact currentTime
-                    var ctNow = Math.max(0, v.currentTime || 0);
-                    var targetT = (skewMs > 0 && hasBufferedAhead(v, 0.15)) ? (ctNow + 0.01) : ctNow;
-                    v.currentTime = targetT;
-                    baseSkewMs = null;
-                    baseSkewSamples = 0;
-                    baseSkewAccum = 0;
-                    skewStreak = 0;
-                    logSync(reason + '_flush', skewMs, 0);
-                  }
-                } catch(e) {}
-              }
-
               function resetVideoTelemetry(v) {
                 lastCheckWallMs = 0;
-                lastPresentedFrames = -1;
-                lastCheckedMediaTime = -1;
-                baseSkewMs = null;
-                baseSkewSamples = 0;
-                baseSkewAccum = 0;
-                skewStreak = 0;
-                frozenFrameStreak = 0;
-                stallSinceMs = 0;
-                waitingStartedMs = 0;
                 lastDroppedCount = 0;
                 lastTotalCount = 0;
                 lastQMediaTime = -1;
                 lastQRenderedFrames = -1;
                 clipTelemetrySent = false;
-                clipPostResyncPending = false;
                 clipStartWallMs = Date.now();
-                clipFlushCount = 0;
-                fgReturnResyncPending = false;
                 lastRvfcWallMs = 0;
-                lastMeasuredSkewMs = 0;
-                lastMeasuredSkewWallMs = 0;
                 prevRvfcPresMs = 0;
                 ewmaFrameIntMs = 0;
                 clipJitterSpikes = 0;
                 rvfcBurstLeft = 0;
-                if (jitterCushionTimer && (!v || jitterCushionTarget !== v)) {
-                  cancelJitterBufferCushion();
-                }
-                if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
-                if (mediaChangeResyncTimer && (!v || mediaChangeResyncTarget !== v)) {
-                  clearTimeout(mediaChangeResyncTimer);
-                  mediaChangeResyncTimer = null;
-                  mediaChangeResyncTarget = null;
-                }
-                if (postResyncPlayGuardTimer && (!v || internalResyncTarget !== v)) {
-                  clearTimeout(postResyncPlayGuardTimer);
-                  postResyncPlayGuardTimer = null;
-                }
-                if (postResyncPlayGuardTimer2 && (!v || internalResyncTarget !== v)) {
-                  clearTimeout(postResyncPlayGuardTimer2);
-                  postResyncPlayGuardTimer2 = null;
-                }
                 if (v && v.getVideoPlaybackQuality) {
                   try {
                     var q = v.getVideoPlaybackQuality();
@@ -1329,6 +971,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 rvfcHandle = 0;
               }
 
+              // Passive read-only frame-pacing telemetry observer (Option 1 burst-sampled rVFC):
+              // NEVER calls v.pause(), v.currentTime=, or v.playbackRate=.
               function armFrameClockMonitor(v) {
                 if (!v || v !== activeVideo || v.paused || isViewportCollapsed(null)) return;
                 if (typeof v.requestVideoFrameCallback !== 'function') return;
@@ -1358,116 +1002,20 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   if (meta && typeof meta.mediaTime === 'number') {
                     if (lastCheckWallMs === 0 || (nowMs - lastCheckWallMs) >= 550) {
-                      var wallDt = lastCheckWallMs > 0 ? (nowMs - lastCheckWallMs) : 0;
                       lastCheckWallMs = nowMs;
-                      var presented = meta.presentedFrames || 0;
-                      var rawSkewMs = (v.currentTime - meta.mediaTime) * 1000.0;
-                      lastMeasuredSkewMs = rawSkewMs;
-                      lastMeasuredSkewWallMs = nowWall;
-                      var compLagMs = (typeof meta.presentationTime === 'number' && typeof meta.expectedDisplayTime === 'number')
-                          ? (meta.presentationTime - meta.expectedDisplayTime) : 0;
-                      var mediaAdvanced = (lastCheckedMediaTime >= 0) ? ((v.currentTime - lastCheckedMediaTime) * 1000.0) : 0;
-                      if (!clipTelemetrySent && clipStartWallMs > 0) {
-                        var waitMs = clipPostResyncPending ? 3200 : 1800;
-                        var refWallMs = (clipPostResyncPending && lastHardResyncWallMs > 0) ? lastHardResyncWallMs : clipStartWallMs;
-                        if ((nowWall - refWallMs) >= waitMs) {
-                          clipTelemetrySent = true;
-                          var wasPostResync = clipPostResyncPending;
-                          clipPostResyncPending = false;
-                          var dropNow = 0;
-                          try { if (v.getVideoPlaybackQuality) dropNow = v.getVideoPlaybackQuality().droppedVideoFrames || 0; } catch(e) {}
-                          var lagSuffix = '_j' + clipJitterSpikes + (wasPostResync ? '_post_resync' : (clipWasMutedOrPre ? '_pre' : ''));
-                          logSync('clip_sync_lag' + Math.round(compLagMs) + lagSuffix, rawSkewMs, dropNow);
-                        }
-                      }
-                      if (wallDt >= 500 && mediaAdvanced > 320 && presented === lastPresentedFrames) {
-                        frozenFrameStreak++;
-                      } else {
-                        frozenFrameStreak = 0;
-                      }
-                      lastPresentedFrames = presented;
-                      lastCheckedMediaTime = v.currentTime;
-
-                      if (v.readyState >= 3 && Math.abs(v.playbackRate - 1.0) <= 0.04 && Math.abs(rawSkewMs) < 20000) {
-                        // Internal audio-vs-video frame clock skew (pre-hardware output) should stay near 0ms.
-                        // Keep healthy bounds tight (-85..+85ms) so 150-220ms TikTok audio lag is NEVER baked
-                        // into baseSkewMs and NEVER falls into an uncorrectable dead zone.
-                        var healthyMinMs = -75;
-                        var healthyMaxMs = 75;
-                        var elasticTriggerMs = 75;
-                        var flushTriggerMs = (fgReturnResyncPending || clipWasMutedOrPre) ? 145 : 165;
-                        var catastrophicMs = Math.max(420, routeLatencyMs + 220);
-
-                        if (frozenFrameStreak >= 3 || Math.abs(rawSkewMs) >= catastrophicMs) {
-                          skewStreak++;
-                          if (frozenFrameStreak >= 3 || skewStreak >= 2) {
-                            var reason = (frozenFrameStreak >= 3) ? 'frozen_frame' : 'av_catastrophic';
-                            skewStreak = 0;
-                            frozenFrameStreak = 0;
-                            applyPipelineFlushSync(v, reason, rawSkewMs);
-                          }
-                        } else if (fgReturnResyncPending && mediaAdvanced >= 250) {
-                          // Returning from Cockpit / background playback: resync if real lag >= 95ms
-                          if (Math.abs(rawSkewMs) >= 95) {
-                            applyPipelineFlushSync(v, 'fg_return_sync', rawSkewMs);
-                          } else {
-                            fgReturnResyncPending = false;
-                          }
-                        } else if (Math.abs(rawSkewMs) >= flushTriggerMs) {
-                          // Tier 2: Sustained moderate drift (>=145-165ms) across 2 windows (~1.1s) -> clean seek
-                          skewStreak++;
-                          if (skewStreak >= 2) {
-                            skewStreak = 0;
-                            if (clipFlushCount < 2) {
-                              applyPipelineFlushSync(v, clipWasMutedOrPre ? 'unmute_drift_sync' : 'av_drift_sync', rawSkewMs);
-                            } else {
-                              applyElasticRateSync(v, rawSkewMs);
-                            }
-                          }
-                        } else if (Math.abs(rawSkewMs) >= elasticTriggerMs) {
-                          // Tier 1: Smooth inaudible pitch-preserved +/-1.5% elastic pull for 75-165ms drift
-                          skewStreak++;
-                          if (skewStreak >= 2) {
-                            skewStreak = 0;
-                            applyElasticRateSync(v, rawSkewMs);
-                          }
-                        } else if (baseSkewMs === null) {
-                          skewStreak = 0;
-                          if (mediaAdvanced >= 350 && rawSkewMs >= healthyMinMs && rawSkewMs <= healthyMaxMs) {
-                            baseSkewAccum += rawSkewMs;
-                            baseSkewSamples++;
-                            if (baseSkewSamples >= 2) {
-                              baseSkewMs = Math.max(healthyMinMs, Math.min(healthyMaxMs, baseSkewAccum / baseSkewSamples));
-                            }
-                          }
-                        } else {
-                          var relSkewMs = rawSkewMs - baseSkewMs;
-                          if (Math.abs(relSkewMs) >= 120) {
-                            skewStreak++;
-                            if (skewStreak >= 2) {
-                              skewStreak = 0;
-                              if (Math.abs(relSkewMs) >= 180 && clipFlushCount < 1) {
-                                applyPipelineFlushSync(v, 'av_drift', relSkewMs);
-                              } else {
-                                applyElasticRateSync(v, relSkewMs);
-                              }
-                            }
-                          } else {
-                            skewStreak = 0;
-                            var nextBase = (baseSkewMs * 0.92) + (rawSkewMs * 0.08);
-                            baseSkewMs = Math.max(healthyMinMs, Math.min(healthyMaxMs, nextBase));
-                          }
-                        }
+                      if (!clipTelemetrySent && clipStartWallMs > 0 && (nowWall - clipStartWallMs) >= 2200) {
+                        clipTelemetrySent = true;
+                        var rawSkewMs = (v.currentTime - meta.mediaTime) * 1000.0;
+                        var compLagMs = (typeof meta.presentationTime === 'number' && typeof meta.expectedDisplayTime === 'number')
+                            ? (meta.presentationTime - meta.expectedDisplayTime) : 0;
+                        var dropNow = 0;
+                        try { if (v.getVideoPlaybackQuality) dropNow = v.getVideoPlaybackQuality().droppedVideoFrames || 0; } catch(e) {}
+                        logSync('clip_sync_lag' + Math.round(compLagMs) + '_j' + clipJitterSpikes, rawSkewMs, dropNow);
                       }
                     }
                   }
-                  // Option 1 Zero-Wakeup Steady Playback: once initial calibration & post-resync telemetry
-                  // complete and skew is healthy, drop from 30-60Hz per-frame V8 wakeups to a 2-frame burst
-                  // every 1.5s (~95% fewer main-thread callbacks during steady playback).
-                  var inCalibration = !clipTelemetrySent || clipPostResyncPending || fgReturnResyncPending
-                      || baseSkewMs === null || skewStreak > 0 || frozenFrameStreak > 0
-                      || (clipStartWallMs > 0 && (nowWall - clipStartWallMs) < 4200);
-                  if (inCalibration) {
+                  var inInitialSample = !clipTelemetrySent && clipStartWallMs > 0 && (nowWall - clipStartWallMs) < 2600;
+                  if (inInitialSample) {
                     rvfcBurstLeft = 0;
                     rvfcHandle = v.requestVideoFrameCallback(onFrame);
                   } else if (rvfcBurstLeft > 1) {
@@ -1501,7 +1049,6 @@ public class PermataWebClient extends WebViewClientCompat {
                   // legitimately drops 100% of video frames while audio plays cleanly: never run
                   // video-frame drop checks or touch currentTime while off-screen!
                   if (!isActiveVideoVisibleZeroReflow(v)) {
-                    stallSinceMs = 0;
                     if (v.getVideoPlaybackQuality) {
                       try {
                         var qBg = v.getVideoPlaybackQuality();
@@ -1521,15 +1068,6 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   } catch(e) {}
 
-                  if (v.readyState < 3) {
-                    if (!stallSinceMs) stallSinceMs = now;
-                    else if ((now - stallSinceMs) >= 3500) {
-                      stallSinceMs = 0;
-                      applyPipelineFlushSync(v, 'stall_recover', 0);
-                    }
-                  } else {
-                    stallSinceMs = 0;
-                  }
                   if (v.getVideoPlaybackQuality) {
                     try {
                       var q = v.getVideoPlaybackQuality();
@@ -1573,10 +1111,7 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function stopQualityMonitor() {
                 if (qualityTimer) { clearInterval(qualityTimer); qualityTimer = null; }
-                if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
                 if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
-                if (postGlitchCheckTimer) { clearTimeout(postGlitchCheckTimer); postGlitchCheckTimer = null; }
-                if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
                 if (surfaceResumeTimer) { clearTimeout(surfaceResumeTimer); surfaceResumeTimer = null; }
                 if (surfaceVerifyTimer) { clearTimeout(surfaceVerifyTimer); surfaceVerifyTimer = null; }
                 if (unmuteSweepTimer1) { clearTimeout(unmuteSweepTimer1); unmuteSweepTimer1 = null; }
@@ -1617,9 +1152,6 @@ public class PermataWebClient extends WebViewClientCompat {
                     var targetT = (isFinite(dur) && ct + 0.02 < dur) ? (ct + 0.01) : Math.max(0, ct - 0.01);
                     v.currentTime = targetT;
                   }
-                  baseSkewMs = null;
-                  baseSkewSamples = 0;
-                  baseSkewAccum = 0;
                   lastQMediaTime = -1;
                   lastQRenderedFrames = -1;
                   armFrameClockMonitor(v);
@@ -1689,173 +1221,6 @@ public class PermataWebClient extends WebViewClientCompat {
                 }, 420);
               }
 
-              function scheduleClipAudioClockReanchor(v, reasonTag, attempt) {
-                // Buffer-aware one-time cold-start AudioTrack + MediaCodec clock anchor per page session:
-                // wait until MSE has real audio+video buffered (>=0.35s ahead & ct>=0.35s) before
-                // executing a 1-tick hard pipeline re-anchor so Douyin/TikTok/FB cold startup locks
-                // audio & video onto the exact same PTS instead of starving the first segment.
-                if (pageAudioClockAnchored) return;
-                if (!isCar || !v || v.tagName !== 'VIDEO' || isLiveStream(v) || isPageHidden()) return;
-                var srcKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
-                if (v.__permataAnchoredKey === srcKey) return;
-                var tries = attempt || 0;
-                if (clipAnchorTimer) clearTimeout(clipAnchorTimer);
-                clipAnchorTimer = setTimeout(function() {
-                  clipAnchorTimer = null;
-                  if (pageAudioClockAnchored || v !== activeVideo || v.paused || isPageHidden() || v.muted) return;
-                  var ct = v.currentTime || 0;
-                  var ready = (v.readyState >= 3) && (hasBufferedAhead(v, 0.35) || tries >= 5) && (ct >= 0.35 || tries >= 5);
-                  if (!ready && tries < 6) {
-                    scheduleClipAudioClockReanchor(v, reasonTag, tries + 1);
-                    return;
-                  }
-                  var curKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
-                  if (v.__permataAnchoredKey === curKey) return;
-                  v.__permataAnchoredKey = curKey;
-                  pageAudioClockAnchored = true;
-                  try {
-                    if (ct >= 0.1 && (!isFinite(v.duration) || ct < v.duration - 0.5)) {
-                      v.__permataMediaResyncToken = getMediaSyncKey(v) + '#s' + steeringChangeSeq;
-                      performHardAvReanchor(v, 'cold_anchor_' + reasonTag, Math.round(ct * 1000));
-                    }
-                  } catch(e) {}
-                }, tries === 0 ? 450 : 350);
-              }
-
-              function getMediaSyncKey(v) {
-                if (!v) return '';
-                if (!v.__permataElId) v.__permataElId = (++mediaElIdSeq);
-                var durKey = isFinite(v.duration) ? Math.round(v.duration * 10) : 0;
-                return v.__permataElId + '|' + (v.currentSrc || v.src || '') + '|' + durKey;
-              }
-
-              function scheduleMediaChangeAudioResync(v, triggerReason, attempt) {
-                // Deterministic Per-Media-Change & Per-Steering-Skip Audio+Video Pipeline Resync
-                // for Douyin, TikTok, Instagram Reels & Facebook Reels (runs alongside existing 3-tier A/V sync):
-                // waits until the arriving clip is buffered and playing, then executes one clean silent-pause
-                // AudioTrack + MediaCodec PTS lock so audio never drifts after clip switches.
-                if (!isAutoUnmuteHost || !v || v.tagName !== 'VIDEO' || isLiveStream(v) || isPageHidden()
-                    || v.__permataUserMuted || isUserPausedRecently()) return;
-                var initToken = getMediaSyncKey(v) + '#s' + steeringChangeSeq;
-                if (v.__permataMediaResyncToken === initToken) return;
-                var tries = attempt || 0;
-                var expectSteerSeq = steeringChangeSeq;
-                if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; }
-                mediaChangeResyncTarget = v;
-                mediaChangeResyncTimer = setTimeout(function() {
-                  mediaChangeResyncTimer = null;
-                  mediaChangeResyncTarget = null;
-                  if (steeringChangeSeq !== expectSteerSeq) return;
-                  if (!v || !v.isConnected || v !== activeVideo || v.paused || v.ended
-                      || isPageHidden() || v.muted || v.__permataUserMuted || isUserPausedRecently()) return;
-                  if (getVideoVisibilityScore(v) <= 0) return;
-                  var ct = v.currentTime || 0;
-                  var ready = (v.readyState >= 3) && (hasBufferedAhead(v, 0.50) || tries >= 4) && (ct >= 0.30 || tries >= 4);
-                  if (!ready && tries < 5) {
-                    scheduleMediaChangeAudioResync(v, triggerReason, tries + 1);
-                    return;
-                  }
-                  var finalToken = getMediaSyncKey(v) + '#s' + steeringChangeSeq;
-                  if (v.__permataMediaResyncToken === finalToken) return;
-                  v.__permataMediaResyncToken = finalToken;
-                  var srcKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
-                  v.__permataAnchoredKey = srcKey;
-                  pageAudioClockAnchored = true;
-                  if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
-                  try {
-                    if (ct >= 0.12 && (!isFinite(v.duration) || ct < v.duration - 0.55)) {
-                      performHardAvReanchor(v, 'media_change_' + triggerReason, Math.round(ct * 1000));
-                    }
-                  } catch(e) {}
-                }, tries === 0 ? 380 : 240);
-              }
-
-              function armSteeringResyncFallback(mySeq, attempt) {
-                if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
-                steeringResyncFallbackTimer = setTimeout(function() {
-                  steeringResyncFallbackTimer = null;
-                  if (steeringChangeSeq !== mySeq || isPageHidden() || isUserPausedRecently()) return;
-                  var curV = (activeVideo && activeVideo.isConnected && !activeVideo.paused && getVideoVisibilityScore(activeVideo) > 0)
-                      ? activeVideo : null;
-                  if (!curV) {
-                    var vids = document.getElementsByTagName('video');
-                    var bestSc = 0;
-                    for (var i = 0; i < vids.length; i++) {
-                      if (!vids[i].paused) {
-                        var sc = getVideoVisibilityScore(vids[i]);
-                        if (sc > bestSc) { bestSc = sc; curV = vids[i]; }
-                      }
-                    }
-                  }
-                  // Boundary-press / pre-paused recovery (e.g. PREV at clip #0 where feed did not advance):
-                  // resume the visible onscreen video cleanly on the freshly flushed audio pipeline.
-                  if (!curV) {
-                    var bestPaused = null;
-                    var bestPausedSc = 0;
-                    var allV = document.getElementsByTagName('video');
-                    for (var j = 0; j < allV.length; j++) {
-                      var scP = getVideoVisibilityScore(allV[j]);
-                      if (scP > bestPausedSc) { bestPausedSc = scP; bestPaused = allV[j]; }
-                    }
-                    if (bestPaused && bestPaused.isConnected && bestPaused.paused && !bestPaused.ended
-                        && (Date.now() - lastUserTapMs) >= 900) {
-                      internalResyncAllMedia = false;
-                      try {
-                        if (!isLiveStream(bestPaused) && bestPaused.currentTime > 0.05) {
-                          bestPaused.currentTime = bestPaused.currentTime;
-                        }
-                        if (!bestPaused.__permataUserMuted) forceUnmuteVideo(bestPaused);
-                        var prB = bestPaused.play();
-                        if (prB && prB.catch) prB.catch(function(){});
-                      } catch(eB) {}
-                      curV = bestPaused;
-                    }
-                  }
-                  if (!curV) {
-                    // Slow cellular load: retry once more before giving up on this steering sequence
-                    if (attempt < 1) armSteeringResyncFallback(mySeq, attempt + 1);
-                    return;
-                  }
-                  if (curV !== activeVideo) {
-                    // Outgoing video exited and cleared activeVideo before curV was adopted: adopt now & resync
-                    activateMedia(curV, true);
-                  }
-                  if (curV === activeVideo && !curV.paused && !curV.__permataUserMuted) {
-                    var tok = getMediaSyncKey(curV) + '#s' + steeringChangeSeq;
-                    if (curV.__permataMediaResyncToken !== tok && !mediaChangeResyncTimer) {
-                      scheduleMediaChangeAudioResync(curV, 'steering_fb', 0);
-                    }
-                  }
-                }, attempt === 0 ? 750 : 850);
-              }
-
-              function notifySteeringMediaChange() {
-                if (!isAutoUnmuteHost) return 'SKIP_HOST';
-                steeringChangeSeq++;
-                var now = Date.now();
-                lastSteeringChangeMs = now;
-                cancelJitterBufferCushion();
-                if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; mediaChangeResyncTarget = null; }
-                if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
-                if (postResyncPlayGuardTimer) { clearTimeout(postResyncPlayGuardTimer); postResyncPlayGuardTimer = null; }
-                if (postResyncPlayGuardTimer2) { clearTimeout(postResyncPlayGuardTimer2); postResyncPlayGuardTimer2 = null; }
-                if (isPageHidden()) {
-                  pendingFgReturnMediaResync = true;
-                  return 'BG_ARMED:' + steeringChangeSeq;
-                }
-                // Pre-swipe outgoing audio kill + native OS/AA pipeline flush: stops old audio at t=0ms
-                // so the hardware AudioTrack + AudioFlinger + Android Auto PCM queue drains DURING the swipe!
-                steeringPrePausedVideo = activeVideo;
-                internalResyncTarget = activeVideo;
-                internalResyncAllMedia = true;
-                internalResyncPauseUntilMs = now + 1500;
-                surfaceKickUntilMs = Math.max(surfaceKickUntilMs, now + 1800);
-                pauseAndMuteAllDomMedia();
-                triggerNativeAudioPipelineFlush(isCar ? 240 : 160, 'steering_pre');
-                armSteeringResyncFallback(steeringChangeSeq, 0);
-                return 'FG_ARMED:' + steeringChangeSeq;
-              }
-
               function activateMedia(target, isPlayingEvent, strictSingle) {
                 if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
                 if (target.tagName === 'VIDEO') {
@@ -1878,19 +1243,11 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
                   if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
                   if (bgSkipPauseResumeTimer) { clearTimeout(bgSkipPauseResumeTimer); bgSkipPauseResumeTimer = null; }
-                  var wasMuted = !!target.muted;
-                  var wasPreAdvanced = (target.currentTime || 0) > 0.06;
                   var switched = (activeVideo !== target);
-                  var curMediaKey = getMediaSyncKey(target);
-                  var mediaChanged = switched || (!!curMediaKey && curMediaKey !== lastActivatedMediaKey);
                   if (switched) {
                     if (activeVideo) stopFrameClockMonitor(activeVideo);
                     activeVideo = target;
-                  }
-                  if (mediaChanged) {
-                    lastActivatedMediaKey = curMediaKey;
                     resetVideoTelemetry(target);
-                    clipWasMutedOrPre = wasMuted || wasPreAdvanced;
                   }
                   enforceSingleProducer(target, !!strictSingle);
                   forceUnmuteVideo(target);
@@ -1907,19 +1264,6 @@ public class PermataWebClient extends WebViewClientCompat {
                       scheduleUnmuteSweeps(target);
                     }
                     if (!isPageHidden()) {
-                      if (isAutoUnmuteHost && !target.__permataUserMuted) {
-                        if (mediaChanged) {
-                          applyJitterBufferCushion(target, 'start');
-                        }
-                        var resyncReason = ((Date.now() - lastSteeringChangeMs) < 3500) ? 'steering' : 'clip';
-                        scheduleMediaChangeAudioResync(target, resyncReason, 0);
-                      } else if (!pageAudioClockAnchored && !target.__permataUserMuted) {
-                        if (wasMuted || (switched && wasPreAdvanced)) {
-                          scheduleClipAudioClockReanchor(target, wasMuted ? 'unmute' : 'prebuf');
-                        } else {
-                          pageAudioClockAnchored = true;
-                        }
-                      }
                       armFrameClockMonitor(target);
                       startQualityMonitor();
                     }
@@ -1952,10 +1296,6 @@ public class PermataWebClient extends WebViewClientCompat {
 
               document.addEventListener('volumechange', function(e) {
                 var t = e.target;
-                if (Date.now() < internalResyncPauseUntilMs && (t === internalResyncTarget || internalResyncAllMedia)) {
-                  try { e.stopPropagation(); e.stopImmediatePropagation(); } catch(ex) {}
-                  return;
-                }
                 if (!isAutoUnmuteHost || !t || t.tagName !== 'VIDEO' || t !== activeVideo) return;
                 if ((isPageHidden() && !isBgSkipWindow()) || t.__permataUserMuted) return;
                 if (t.muted || t.volume < 0.05) {
@@ -1977,42 +1317,11 @@ public class PermataWebClient extends WebViewClientCompat {
 
               document.addEventListener('playing', function(e) {
                 activateMedia(e.target, true);
-                // Clear stale waiting timestamp without blind-seeking currentTime (let rvfc
-                // verify whether any real persistent lip-sync drift actually exists).
-                if (e.target === activeVideo) {
-                  waitingStartedMs = 0;
-                  stallSinceMs = 0;
-                }
-              }, true);
-
-              document.addEventListener('waiting', function(e) {
-                if (e.target === activeVideo) {
-                  stallSinceMs = Date.now();
-                  if (waitingStartedMs === 0) waitingStartedMs = stallSinceMs;
-                  if (isAutoUnmuteHost && !isPageHidden() && !e.target.paused) {
-                    applyJitterBufferCushion(e.target, 'stall');
-                  }
-                }
-              }, true);
-
-              document.addEventListener('stalled', function(e) {
-                if (e.target === activeVideo) {
-                  stallSinceMs = Date.now();
-                  if (waitingStartedMs === 0) waitingStartedMs = stallSinceMs;
-                }
               }, true);
 
               document.addEventListener('seeked', function(e) {
                 if (e.target === activeVideo) {
                   lastCheckWallMs = 0;
-                  lastCheckedMediaTime = -1;
-                  baseSkewMs = null;
-                  baseSkewSamples = 0;
-                  baseSkewAccum = 0;
-                  skewStreak = 0;
-                  frozenFrameStreak = 0;
-                  waitingStartedMs = 0;
-                  stallSinceMs = 0;
                 }
               }, true);
 
@@ -2022,11 +1331,6 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (target !== activeVideo) return;
 
                 var now = Date.now();
-                if (now < internalResyncPauseUntilMs && (target === internalResyncTarget || internalResyncAllMedia)) {
-                  if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
-                  try { e.stopPropagation(); e.stopImmediatePropagation(); } catch(ex) {}
-                  return;
-                }
                 if (now < surfaceKickUntilMs) {
                   if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
                   return;
@@ -2086,8 +1390,6 @@ public class PermataWebClient extends WebViewClientCompat {
                   return;
                 }
 
-                waitingStartedMs = 0;
-                stallSinceMs = 0;
                 if (pauseDebounce) clearTimeout(pauseDebounce);
                 pauseDebounce = setTimeout(function() {
                   if (target === activeVideo && target.paused) {
@@ -2237,12 +1539,6 @@ public class PermataWebClient extends WebViewClientCompat {
                       if (activeVideo === v) {
                         stopFrameClockMonitor(v);
                         stopQualityMonitor();
-                        cancelJitterBufferCushion();
-                        if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; mediaChangeResyncTarget = null; }
-                        if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
-                        if (postResyncPlayGuardTimer) { clearTimeout(postResyncPlayGuardTimer); postResyncPlayGuardTimer = null; }
-                        if (postResyncPlayGuardTimer2) { clearTimeout(postResyncPlayGuardTimer2); postResyncPlayGuardTimer2 = null; }
-                        internalResyncAllMedia = false;
                         notifySmoothState(false);
                       }
                       continue;
@@ -2372,17 +1668,9 @@ public class PermataWebClient extends WebViewClientCompat {
                     try { activeVideo.classList.remove('permata-active-gpu'); } catch(e) {}
                   }
                   stopQualityMonitor();
-                  cancelJitterBufferCushion();
-                  if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; mediaChangeResyncTarget = null; }
-                  if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
-                  if (postResyncPlayGuardTimer) { clearTimeout(postResyncPlayGuardTimer); postResyncPlayGuardTimer = null; }
-                  if (postResyncPlayGuardTimer2) { clearTimeout(postResyncPlayGuardTimer2); postResyncPlayGuardTimer2 = null; }
-                  internalResyncAllMedia = false;
                   if (reconcileTimer1) { clearTimeout(reconcileTimer1); reconcileTimer1 = null; }
                   if (reconcileTimer2) { clearTimeout(reconcileTimer2); reconcileTimer2 = null; }
                   if (reconcileTimer3) { clearTimeout(reconcileTimer3); reconcileTimer3 = null; }
-                  if (rateResetTimer) { clearTimeout(rateResetTimer); rateResetTimer = null; }
-                  try { if (activeVideo && Math.abs(activeVideo.playbackRate - 1.0) <= 0.04) activeVideo.playbackRate = 1.0; } catch(e) {}
                   setSmoothClasses(false, false);
                 } else {
                   ensureAttached();
@@ -2390,20 +1678,12 @@ public class PermataWebClient extends WebViewClientCompat {
                     reconcileForegroundVideo('fg_return');
                   }
                   if (activeVideo && !activeVideo.paused) {
-                    // Reset skew & drop counters on foreground return so hidden background frame drops
-                    // never trigger false ultra_smooth_drop, while arming drift-gated A/V resync & surface check.
+                    // Reset drop counters on foreground return so hidden background frame drops
+                    // never trigger false ultra_smooth_drop, and re-arm surface health check.
                     lastCheckWallMs = 0;
-                    lastPresentedFrames = -1;
-                    lastCheckedMediaTime = -1;
-                    baseSkewMs = null;
-                    baseSkewSamples = 0;
-                    baseSkewAccum = 0;
-                    skewStreak = 0;
-                    frozenFrameStreak = 0;
                     lastQMediaTime = -1;
                     lastQRenderedFrames = -1;
                     lastRvfcWallMs = 0;
-                    fgReturnResyncPending = true;
                     if (activeVideo.getVideoPlaybackQuality) {
                       try {
                         var qFg = activeVideo.getVideoPlaybackQuality();
@@ -2417,10 +1697,6 @@ public class PermataWebClient extends WebViewClientCompat {
                     setSmoothClasses(true, ultraSmoothActive);
                     armFrameClockMonitor(activeVideo);
                     startQualityMonitor();
-                    if (pendingFgReturnMediaResync && isAutoUnmuteHost && !activeVideo.__permataUserMuted) {
-                      pendingFgReturnMediaResync = false;
-                      scheduleMediaChangeAudioResync(activeVideo, 'fg_return', 0);
-                    }
                     if (surfaceResumeTimer) { clearTimeout(surfaceResumeTimer); surfaceResumeTimer = null; }
                     var fgV = activeVideo;
                     var fgT0 = fgV.currentTime || 0;
@@ -2625,9 +1901,6 @@ public class PermataWebClient extends WebViewClientCompat {
                 try {
                   window.__permataUserPausedMs = 0;
                   lastBgSkipMs = Date.now();
-                  steeringChangeSeq++;
-                  lastSteeringChangeMs = lastBgSkipMs;
-                  pendingFgReturnMediaResync = true;
                   lastSwipeOrScrollMs = lastBgSkipMs;
                   bgSkipWheelRetried = false;
                   bgSkipPauseResumes = 0;
@@ -3275,7 +2548,6 @@ public class PermataWebClient extends WebViewClientCompat {
                 setLayerHidden: setLayerHidden,
                 onSurfaceResumed: onSurfaceResumed,
                 armCinemaFullScreen: armCinemaFullScreen,
-                notifySteeringMediaChange: notifySteeringMediaChange,
                 skipForeground: skipForeground,
                 verifyFgSkip: verifyFgSkip,
                 skipBackground: skipBackground,
@@ -3313,19 +2585,6 @@ public class PermataWebClient extends WebViewClientCompat {
                                             @NonNull WebResourceRequest request) {
         Uri url = request.getUrl();
         String scheme = url.getScheme();
-
-        if ("permata".equals(scheme) && "audio".equals(url.getHost())) {
-            if (url.getPath() != null && url.getPath().contains("flush")) {
-                long holdMs = 240L;
-                try {
-                    String msParam = url.getQueryParameter("ms");
-                    if (msParam != null) holdMs = Long.parseLong(msParam);
-                } catch (Exception ignored) {}
-                String reason = url.getQueryParameter("reason");
-                WebBrowserFragment.flushWebAudioPipeline(view, holdMs, reason);
-            }
-            return true;
-        }
 
         if ("permata".equals(scheme) && "cinema".equals(url.getHost())) {
             boolean enable = url.getPath() != null && url.getPath().contains("enter");
