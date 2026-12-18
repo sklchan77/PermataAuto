@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.28 | 2026-12-18 | Polish Facebook Reels Cinema Mode: hide top-left 'X Reels' close button & label and strip rounded corners (border-radius:0) from video card & overlays while preserving header-gap reclamation, aspect ratio, and per-clip audio resync
+// [PERMATA_VER] PWC-v6.29 | 2026-12-18 | Fix missed steering audio resyncs (stopQualityMonitor no longer cancels pending steering/media resync timers; steering fallback adopts un-adopted onscreen video & retries slow cellular loads) and emit throttle-safe clip_sync_lag_post_resync telemetry 3.2s after every hard resync
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.28";
+    public static final String MODULE_VER = "PWC-v6.29";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -436,11 +436,16 @@ public class PermataWebClient extends WebViewClientCompat {
               var steeringChangeSeq = 0;
               var lastSteeringChangeMs = 0;
               var mediaChangeResyncTimer = null;
+              var mediaChangeResyncTarget = null;
               var steeringResyncFallbackTimer = null;
               var postResyncPlayGuardTimer = null;
               var pendingFgReturnMediaResync = false;
               var internalResyncTarget = null;
               var internalResyncPauseUntilMs = 0;
+              var lastHardResyncWallMs = 0;
+              var clipPostResyncPending = false;
+              var lastMeasuredSkewMs = 0;
+              var lastMeasuredSkewWallMs = 0;
               var cinemaFsArmed = false;
               var fbResizeBound = false;
               var fbResizeTimer = null;
@@ -987,12 +992,22 @@ public class PermataWebClient extends WebViewClientCompat {
                 internalResyncTarget = v;
                 internalResyncPauseUntilMs = nowKick + 260;
                 var ctNow = Math.max(0, v.currentTime || 0);
-                var targetT = (skewMs > 0 && hasBufferedAhead(v, 0.15)) ? (ctNow + 0.01) : ctNow;
+                var ctMs = Math.round(ctNow * 1000);
+                var isMediaChangeResync = (reason.indexOf('media_change_') === 0 || reason.indexOf('cold_anchor_') === 0);
+                var logSkewMs = isMediaChangeResync
+                    ? ((nowKick - lastMeasuredSkewWallMs) < 2500 ? lastMeasuredSkewMs : 0)
+                    : skewMs;
+                var logAction = isMediaChangeResync ? (reason + '_hard_sync_at' + ctMs + 'ms') : (reason + '_hard_sync');
+                var targetT = (ctNow >= 0 && hasBufferedAhead(v, 0.15) && (isMediaChangeResync || skewMs > 0)) ? (ctNow + 0.01) : ctNow;
                 baseSkewMs = null;
                 baseSkewSamples = 0;
                 baseSkewAccum = 0;
                 skewStreak = 0;
-                logSync(reason + '_hard_sync', skewMs, 0);
+                lastHardResyncWallMs = nowKick;
+                clipStartWallMs = nowKick;
+                clipTelemetrySent = false;
+                clipPostResyncPending = true;
+                logSync(logAction, logSkewMs, 0);
                 try { v.pause(); } catch(e) {}
                 setTimeout(function() {
                   if (!v || !v.isConnected || isPageHidden() || isUserPausedRecently()) return;
@@ -1079,13 +1094,23 @@ public class PermataWebClient extends WebViewClientCompat {
                 lastQMediaTime = -1;
                 lastQRenderedFrames = -1;
                 clipTelemetrySent = false;
+                clipPostResyncPending = false;
                 clipStartWallMs = Date.now();
                 clipFlushCount = 0;
                 fgReturnResyncPending = false;
                 lastRvfcWallMs = 0;
+                lastMeasuredSkewMs = 0;
+                lastMeasuredSkewWallMs = 0;
                 if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
-                if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; }
-                if (postResyncPlayGuardTimer) { clearTimeout(postResyncPlayGuardTimer); postResyncPlayGuardTimer = null; }
+                if (mediaChangeResyncTimer && (!v || mediaChangeResyncTarget !== v)) {
+                  clearTimeout(mediaChangeResyncTimer);
+                  mediaChangeResyncTimer = null;
+                  mediaChangeResyncTarget = null;
+                }
+                if (postResyncPlayGuardTimer && (!v || internalResyncTarget !== v)) {
+                  clearTimeout(postResyncPlayGuardTimer);
+                  postResyncPlayGuardTimer = null;
+                }
                 if (v && v.getVideoPlaybackQuality) {
                   try {
                     var q = v.getVideoPlaybackQuality();
@@ -1116,14 +1141,24 @@ public class PermataWebClient extends WebViewClientCompat {
                       lastCheckWallMs = nowMs;
                       var presented = meta.presentedFrames || 0;
                       var rawSkewMs = (v.currentTime - meta.mediaTime) * 1000.0;
+                      var nowWall = Date.now();
+                      lastMeasuredSkewMs = rawSkewMs;
+                      lastMeasuredSkewWallMs = nowWall;
                       var compLagMs = (typeof meta.presentationTime === 'number' && typeof meta.expectedDisplayTime === 'number')
                           ? (meta.presentationTime - meta.expectedDisplayTime) : 0;
                       var mediaAdvanced = (lastCheckedMediaTime >= 0) ? ((v.currentTime - lastCheckedMediaTime) * 1000.0) : 0;
-                      if (!clipTelemetrySent && clipStartWallMs > 0 && (Date.now() - clipStartWallMs) >= 1800) {
-                        clipTelemetrySent = true;
-                        var dropNow = 0;
-                        try { if (v.getVideoPlaybackQuality) dropNow = v.getVideoPlaybackQuality().droppedVideoFrames || 0; } catch(e) {}
-                        logSync('clip_sync_lag' + Math.round(compLagMs) + (clipWasMutedOrPre ? '_pre' : ''), rawSkewMs, dropNow);
+                      if (!clipTelemetrySent && clipStartWallMs > 0) {
+                        var waitMs = clipPostResyncPending ? 3200 : 1800;
+                        var refWallMs = (clipPostResyncPending && lastHardResyncWallMs > 0) ? lastHardResyncWallMs : clipStartWallMs;
+                        if ((nowWall - refWallMs) >= waitMs) {
+                          clipTelemetrySent = true;
+                          var wasPostResync = clipPostResyncPending;
+                          clipPostResyncPending = false;
+                          var dropNow = 0;
+                          try { if (v.getVideoPlaybackQuality) dropNow = v.getVideoPlaybackQuality().droppedVideoFrames || 0; } catch(e) {}
+                          var lagSuffix = wasPostResync ? '_post_resync' : (clipWasMutedOrPre ? '_pre' : '');
+                          logSync('clip_sync_lag' + Math.round(compLagMs) + lagSuffix, rawSkewMs, dropNow);
+                        }
                       }
                       if (wallDt >= 500 && mediaAdvanced > 320 && presented === lastPresentedFrames) {
                         frozenFrameStreak++;
@@ -1299,9 +1334,6 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
                 if (postGlitchCheckTimer) { clearTimeout(postGlitchCheckTimer); postGlitchCheckTimer = null; }
                 if (clipAnchorTimer) { clearTimeout(clipAnchorTimer); clipAnchorTimer = null; }
-                if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; }
-                if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
-                if (postResyncPlayGuardTimer) { clearTimeout(postResyncPlayGuardTimer); postResyncPlayGuardTimer = null; }
                 if (surfaceResumeTimer) { clearTimeout(surfaceResumeTimer); surfaceResumeTimer = null; }
                 if (surfaceVerifyTimer) { clearTimeout(surfaceVerifyTimer); surfaceVerifyTimer = null; }
                 if (unmuteSweepTimer1) { clearTimeout(unmuteSweepTimer1); unmuteSweepTimer1 = null; }
@@ -1466,8 +1498,10 @@ public class PermataWebClient extends WebViewClientCompat {
                 var tries = attempt || 0;
                 var expectSteerSeq = steeringChangeSeq;
                 if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; }
+                mediaChangeResyncTarget = v;
                 mediaChangeResyncTimer = setTimeout(function() {
                   mediaChangeResyncTimer = null;
+                  mediaChangeResyncTarget = null;
                   if (steeringChangeSeq !== expectSteerSeq) return;
                   if (!v || !v.isConnected || v !== activeVideo || v.paused || v.ended
                       || isPageHidden() || v.muted || v.__permataUserMuted || isUserPausedRecently()) return;
@@ -1493,17 +1527,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 }, tries === 0 ? 380 : 240);
               }
 
-              function notifySteeringMediaChange() {
-                if (!isAutoUnmuteHost) return 'SKIP_HOST';
-                steeringChangeSeq++;
-                lastSteeringChangeMs = Date.now();
-                if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; }
+              function armSteeringResyncFallback(mySeq, attempt) {
                 if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
-                if (isPageHidden()) {
-                  pendingFgReturnMediaResync = true;
-                  return 'BG_ARMED:' + steeringChangeSeq;
-                }
-                var mySeq = steeringChangeSeq;
                 steeringResyncFallbackTimer = setTimeout(function() {
                   steeringResyncFallbackTimer = null;
                   if (steeringChangeSeq !== mySeq || isPageHidden() || isUserPausedRecently()) return;
@@ -1519,13 +1544,35 @@ public class PermataWebClient extends WebViewClientCompat {
                       }
                     }
                   }
-                  if (curV && curV === activeVideo && !curV.paused && !curV.__permataUserMuted) {
+                  if (!curV) {
+                    // Slow cellular load: retry once more before giving up on this steering sequence
+                    if (attempt < 1) armSteeringResyncFallback(mySeq, attempt + 1);
+                    return;
+                  }
+                  if (curV !== activeVideo) {
+                    // Outgoing video exited and cleared activeVideo before curV was adopted: adopt now & resync
+                    activateMedia(curV, true);
+                  }
+                  if (curV === activeVideo && !curV.paused && !curV.__permataUserMuted) {
                     var tok = getMediaSyncKey(curV) + '#s' + steeringChangeSeq;
-                    if (curV.__permataMediaResyncToken !== tok) {
+                    if (curV.__permataMediaResyncToken !== tok && !mediaChangeResyncTimer) {
                       scheduleMediaChangeAudioResync(curV, 'steering_fb', 0);
                     }
                   }
-                }, 950);
+                }, attempt === 0 ? 950 : 900);
+              }
+
+              function notifySteeringMediaChange() {
+                if (!isAutoUnmuteHost) return 'SKIP_HOST';
+                steeringChangeSeq++;
+                lastSteeringChangeMs = Date.now();
+                if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; mediaChangeResyncTarget = null; }
+                if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
+                if (isPageHidden()) {
+                  pendingFgReturnMediaResync = true;
+                  return 'BG_ARMED:' + steeringChangeSeq;
+                }
+                armSteeringResyncFallback(steeringChangeSeq, 0);
                 return 'FG_ARMED:' + steeringChangeSeq;
               }
 
@@ -1898,6 +1945,9 @@ public class PermataWebClient extends WebViewClientCompat {
                       if (activeVideo === v) {
                         stopFrameClockMonitor(v);
                         stopQualityMonitor();
+                        if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; mediaChangeResyncTarget = null; }
+                        if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
+                        if (postResyncPlayGuardTimer) { clearTimeout(postResyncPlayGuardTimer); postResyncPlayGuardTimer = null; }
                         notifySmoothState(false);
                       }
                       continue;
@@ -2027,6 +2077,9 @@ public class PermataWebClient extends WebViewClientCompat {
                     try { activeVideo.classList.remove('permata-active-gpu'); } catch(e) {}
                   }
                   stopQualityMonitor();
+                  if (mediaChangeResyncTimer) { clearTimeout(mediaChangeResyncTimer); mediaChangeResyncTimer = null; mediaChangeResyncTarget = null; }
+                  if (steeringResyncFallbackTimer) { clearTimeout(steeringResyncFallbackTimer); steeringResyncFallbackTimer = null; }
+                  if (postResyncPlayGuardTimer) { clearTimeout(postResyncPlayGuardTimer); postResyncPlayGuardTimer = null; }
                   if (reconcileTimer1) { clearTimeout(reconcileTimer1); reconcileTimer1 = null; }
                   if (reconcileTimer2) { clearTimeout(reconcileTimer2); reconcileTimer2 = null; }
                   if (reconcileTimer3) { clearTimeout(reconcileTimer3); reconcileTimer3 = null; }
