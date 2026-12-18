@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.22 | 2026-12-18 | Upgrade Web Cinema Mode to MainActivityDelegate.setWebCinemaFullScreen (hides URL/ToolBar/NavBar/ControlPanel/ProgressBar/StatusBar while keeping FloatingButton BACK/Menu circle active), enforce against ToolBarView relayouts, and add 'Show Bars (Exit Full Screen)' to floating Menu
+// [PERMATA_VER] WBF-v5.23 | 2026-12-18 | Fix FloatingButton BACK crash: remove re-entrant enforceWebCinemaFullScreenBars() call inside ToolBarView OnLayoutChangeListener, sync exit on main thread with try/catch + 350ms double-tap back guard so rapid BACK presses never crash mid-layout
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.22";
+	public static final String MODULE_VER = "WBF-v5.23";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -114,6 +114,7 @@ public class WebBrowserFragment extends MainActivityFragment
 	private long lastCockpitHealMs;
 	private boolean browserHasLoadedUrl;
 	private boolean webCinemaBarsHidden;
+	private long lastWebCinemaExitMs;
 
 	// State for restoring URL bar constraints & watching ToolBarView rebuilds
 	private boolean urlBarHomeSavedConstraints;
@@ -139,7 +140,7 @@ public class WebBrowserFragment extends MainActivityFragment
 					if (webCinemaBarsHidden) {
 						MainActivityDelegate del = MainActivityDelegate.getActivityDelegate(v.getContext()).peek();
 						if (del != null && del.isWebCinemaFullScreen() && tb.getVisibility() != View.GONE) {
-							del.enforceWebCinemaFullScreenBars();
+							tb.setVisibility(View.GONE);
 						}
 						return;
 					}
@@ -531,21 +532,40 @@ public class WebBrowserFragment extends MainActivityFragment
 			return false;
 		}
 		frag.webCinemaBarsHidden = enable;
+		if (!enable) {
+			frag.lastWebCinemaExitMs = SystemClock.uptimeMillis();
+		}
 		Context ctx = frag.getContext();
 		if (ctx != null) {
-			MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
-				if (frag.isHidden() || frag.showingCockpit || a.getActiveFragment() != frag) return;
-				a.setWebCinemaFullScreen(enable);
-				if (!enable) {
-					frag.updateUrlBarHomeButton(true);
+			Runnable applyTask = () -> {
+				try {
+					if (frag.isHidden() || frag.showingCockpit || !frag.isAdded()) return;
+					MainActivityDelegate a = MainActivityDelegate.getActivityDelegate(ctx).peek();
+					if (a == null || a.getActiveFragment() != frag) return;
+					a.setWebCinemaFullScreen(enable);
+					if (!enable) {
+						frag.updateUrlBarHomeButton(true);
+					}
+					PermataWebView cur = frag.getBrowserWebView();
+					if (cur != null && cur.isAttachedToWindow()) {
+						cur.post(() -> {
+							if (cur.isAttachedToWindow()) {
+								cur.invalidate();
+								cur.postInvalidateOnAnimation();
+								cur.requestLayout();
+							}
+						});
+					}
+				} catch (Throwable t) {
+					Log.e(t, "[" + MODULE_VER + "] WebBrowserFragment: setWebCinemaMode apply failed");
 				}
-				PermataWebView cur = frag.getBrowserWebView();
-				if (cur != null && cur.isAttachedToWindow()) {
-					cur.invalidate();
-					cur.postInvalidateOnAnimation();
-					cur.requestLayout();
-				}
-			}));
+			};
+			MainActivityDelegate peekDel = MainActivityDelegate.getActivityDelegate(ctx).peek();
+			if (peekDel != null) {
+				frag.mainHandler.post(applyTask);
+			} else {
+				MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> frag.mainHandler.post(applyTask));
+			}
 		}
 		Log.i("[" + MODULE_VER + "] WebBrowserFragment: Web Cinema Full-Screen -> "
 				+ (enable ? "ARMED (bars/status/progress hidden, floating button active)" : "EXITED (all bars restored)"));
@@ -1635,7 +1655,14 @@ public class WebBrowserFragment extends MainActivityFragment
 					return true;
 				}
 				if (webCinemaBarsHidden) {
-					setWebCinemaMode(bWv, false);
+					try {
+						setWebCinemaMode(bWv, false);
+					} catch (Throwable t) {
+						Log.e(t, "[" + MODULE_VER + "] WebBrowserFragment: onBackPressed exit cinema failed");
+					}
+					return true;
+				}
+				if ((SystemClock.uptimeMillis() - lastWebCinemaExitMs) < 350L) {
 					return true;
 				}
 				if (bWv.canGoBack()) {
