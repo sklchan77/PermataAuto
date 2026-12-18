@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.27 | 2026-12-18 | Reclaim Facebook Reels top 56px header black bar in Cinema Mode (--header-height:0px + surgical outer-shell top/padding/spacer/height reclamation on resize & clip change) so both portrait and landscape Reels stretch cleanly to the top edge without breaking aspect ratio
+// [PERMATA_VER] PWC-v6.28 | 2026-12-18 | Polish Facebook Reels Cinema Mode: hide top-left 'X Reels' close button & label and strip rounded corners (border-radius:0) from video card & overlays while preserving header-gap reclamation, aspect ratio, and per-clip audio resync
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.27";
+    public static final String MODULE_VER = "PWC-v6.28";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -2670,6 +2670,77 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   }
 
+                  // 3. Hide top-left 'X' close button + 'Reels' heading label without touching modals or video
+                  try {
+                    var closeBtns = document.querySelectorAll('button, [role="button"], a[role="link"]');
+                    for (var cIdx = 0; cIdx < closeBtns.length; cIdx++) {
+                      var cb = closeBtns[cIdx];
+                      if (!cb || !cb.isConnected || cb.getAttribute('data-permata-fs-hide') === '1') continue;
+                      if (cb.querySelector && cb.querySelector('video')) continue;
+                      var cbLbl = ((cb.getAttribute('aria-label') || '') + ' ' + (cb.getAttribute('title') || '')).trim();
+                      if (!/^(close|close video|exit|back|关闭|tutup)/i.test(cbLbl)) continue;
+                      var cbr = cb.getBoundingClientRect();
+                      if (cbr.width > 0 && cbr.height > 0 && cbr.width <= 84 && cbr.height <= 84
+                          && cbr.left >= -8 && cbr.left <= vw * 0.25 && cbr.top >= -8 && cbr.top <= 140) {
+                        cb.setAttribute('data-permata-fs-hide', '1');
+                      }
+                    }
+                    var lblEls = document.querySelectorAll('h1, h2, h3, [role="heading"], span, div, a');
+                    for (var lIdx = 0; lIdx < lblEls.length; lIdx++) {
+                      var le = lblEls[lIdx];
+                      if (!le || !le.isConnected || le.getAttribute('data-permata-fs-hide') === '1') continue;
+                      if (le.childElementCount > 1 || (le.querySelector && le.querySelector('video'))) continue;
+                      var lt = (le.textContent || '').trim();
+                      if (!/^reels$/i.test(lt)) continue;
+                      var lr = le.getBoundingClientRect();
+                      if (lr.width > 0 && lr.height > 0 && lr.width <= 220 && lr.height <= 80
+                          && lr.left >= -8 && lr.left <= vw * 0.30 && lr.top >= -8 && lr.top <= 140) {
+                        le.setAttribute('data-permata-fs-hide', '1');
+                        var lp = le.parentElement;
+                        if (lp && lp !== document.body && lp.getAttribute('data-permata-fs-hide') !== '1'
+                            && !(lp.querySelector && lp.querySelector('video'))) {
+                          var lpr = lp.getBoundingClientRect();
+                          if (lpr.width > 0 && lpr.width <= 320 && lpr.height > 0 && lpr.height <= 96
+                              && lpr.left >= -8 && lpr.left <= vw * 0.25 && lpr.top >= -8 && lpr.top <= 140) {
+                            lp.setAttribute('data-permata-fs-hide', '1');
+                          }
+                        }
+                      }
+                    }
+                  } catch(eHdr) {}
+
+                  // 4. Strip rounded corners (border-radius:0) from video, its clipping ancestors, and card overlays
+                  //    (zero layout/aspect-ratio mutation; keeps circular action buttons untouched).
+                  try {
+                    if (curV && curV.isConnected) {
+                      var vr = curV.getBoundingClientRect();
+                      var rp = curV.parentElement;
+                      for (var rd = 0; rd < 12 && rp && rp !== document.body && rp !== document.documentElement; rd++, rp = rp.parentElement) {
+                        if (rp.getAttribute('data-permata-fb-noradius') !== '1') {
+                          var rcs = window.getComputedStyle(rp);
+                          if (rcs && (parseFloat(rcs.borderTopLeftRadius) > 0 || parseFloat(rcs.borderTopRightRadius) > 0
+                              || parseFloat(rcs.borderBottomLeftRadius) > 0 || parseFloat(rcs.borderBottomRightRadius) > 0)) {
+                            rp.setAttribute('data-permata-fb-noradius', '1');
+                          }
+                        }
+                        if (rd < 4 && vr.width > 120 && rp.children) {
+                          for (var ch = 0; ch < rp.children.length; ch++) {
+                            var sib = rp.children[ch];
+                            if (!sib || sib === curV || sib.getAttribute('data-permata-fb-noradius') === '1') continue;
+                            var sr = sib.getBoundingClientRect();
+                            if (sr.width >= vr.width * 0.50 && sr.width > 80 && sr.height >= 40) {
+                              var scs = window.getComputedStyle(sib);
+                              if (scs && (parseFloat(scs.borderTopLeftRadius) > 0 || parseFloat(scs.borderTopRightRadius) > 0
+                                  || parseFloat(scs.borderBottomLeftRadius) > 0 || parseFloat(scs.borderBottomRightRadius) > 0)) {
+                                sib.setAttribute('data-permata-fb-noradius', '1');
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  } catch(eRad) {}
+
                   if (fixed > 0) {
                     if (!fbReclaimLogged) {
                       fbReclaimLogged = true;
@@ -2740,6 +2811,7 @@ public class PermataWebClient extends WebViewClientCompat {
                         '[data-permata-fb-mt0="1"] { margin-top: 0 !important; }' +
                         '[data-permata-fb-mb0="1"] { margin-bottom: 0 !important; }' +
                         '[data-permata-fb-fullh="1"] { height: 100vh !important; min-height: 100vh !important; max-height: 100vh !important; }' +
+                        'video, [data-permata-fb-noradius="1"] { border-radius: 0 !important; -webkit-border-radius: 0 !important; }' +
                         '[aria-label="Next Card" i], [aria-label="Previous Card" i], [aria-label*="Next reel" i], [aria-label*="Previous reel" i] { opacity: 0.08 !important; }';
                     }
                     var fsStyle = document.createElement('style');
