@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.12 | 2026-12-18 | Increase foreground hardware swipe travel span (20% -> 26% height, 85/95ms) so short-form web feeds reliably clear snap thresholds on wide Car IHU screens
+// [PERMATA_VER] KEH-v4.14 | 2026-12-18 | Add 3-layer auto full-screen (native bar auto-hide + in-flow Cinema CSS + verified foreground BTN skip with hardware-swipe fallback) on first steering NEXT/PREV for TikTok, Instagram Reels & Facebook Reels while keeping Douyin 100% untouched
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.12";
+    public static final String MODULE_VER = "KEH-v4.14";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -68,6 +68,7 @@ public class KeyEventHandler {
     
     private static final AtomicBoolean isHardwareSwiping = new AtomicBoolean(false);
     private static final java.util.concurrent.atomic.AtomicInteger bgSkipSeq = new java.util.concurrent.atomic.AtomicInteger(0);
+    private static final java.util.concurrent.atomic.AtomicInteger fgSkipSeq = new java.util.concurrent.atomic.AtomicInteger(0);
     
     // GROUP 1: The Bullies. These apps ignore BT keys and steal the media session.
     private static final Set<String> STUBBORN_SCROLLERS = new HashSet<>(Arrays.asList(
@@ -224,6 +225,7 @@ public class KeyEventHandler {
             "      if (!window.__fbUISurgery) { " +
             "        window.__fbUISurgery = true; " +
             "        var fbRun = function(){ " +
+            "          if (window.__permataLayerHidden) return; " +
             "          var wh = window.innerHeight; var ww = window.innerWidth; " +
             "          var vids = document.getElementsByTagName('video'); " +
             "          var maxH = 0; var primary = null; " +
@@ -264,8 +266,8 @@ public class KeyEventHandler {
             "            toFade[j].style.pointerEvents = 'none'; " +
             "          } " +
             "        }; " +
-            "        var fbSchedule = observeDom(fbRun, 500); " +
-            "        document.addEventListener('play', fbSchedule, true); " +
+            "        var fbSchedule = observeDom(fbRun, 3000); " +
+            "        document.addEventListener('play', function(){ if (!window.__permataLayerHidden) setTimeout(fbSchedule, 900); }, true); " +
             "      } " +
             "      return 'FACEBOOK: Surgery precision UI wipe & Auto-Unmute armed.'; " +
             "    }}," +
@@ -496,7 +498,7 @@ public class KeyEventHandler {
                                             }
                                         } catch (Exception ignored) {}
                                     }
-                                    View touchTargetView = isTikTok ? resolvedWebView : findTopmostTouchTarget(finalTargetActivity, resolvedWebView);
+                                    View touchTargetView = isMediaHost ? resolvedWebView : findTopmostTouchTarget(finalTargetActivity, resolvedWebView);
                                     smartScrollWebView(resolvedWebView, touchTargetView, !isNext, "[Host: " + host + "] ", isMediaHost, isDouyin, isTikTok);
                                 }
                             }
@@ -1091,7 +1093,7 @@ public class KeyEventHandler {
         final float actionX = touchTarget.getWidth() * 0.50f; 
         float centerY = touchTarget.getHeight() * 0.50f;
         
-        float span = touchTarget.getHeight() * 0.26f; 
+        float span = touchTarget.getHeight() * 0.30f; 
         
         final float yStart = up ? (centerY - span / 2f) : (centerY + span / 2f);
         final float yEnd = up ? (centerY + span / 2f) : (centerY - span / 2f);
@@ -1109,11 +1111,13 @@ public class KeyEventHandler {
             }
 
             final int stepCount = 8; 
-            final long swipeDuration = up ? 95 : 85; 
+            final long swipeDuration = up ? 95 : 90; 
             
             for (int i = 1; i <= stepCount; i++) {
                 final float linearT = (float) i / stepCount;
-                final float currentY = yStart + (yEnd - yStart) * linearT;
+                // Gentle accelerating fling curve increases release velocity at ACTION_UP for reliable 1-clip snaps
+                final float easedT = linearT * (0.65f + 0.35f * linearT);
+                final float currentY = yStart + (yEnd - yStart) * easedT;
                 final long moveTime = startTime + (long) (swipeDuration * linearT);
                 
                 mainThreadHandler.postDelayed(() -> {
@@ -1159,7 +1163,11 @@ public class KeyEventHandler {
         Long lastClickTime = scrollTimestamps.get(wv);
         if (lastClickTime == null) lastClickTime = 0L;
         
-        final boolean isInstagram = (hostTag != null && hostTag.toLowerCase(java.util.Locale.US).contains("instagram"));
+        final String lowerHost = (hostTag != null) ? hostTag.toLowerCase(java.util.Locale.US) : "";
+        final boolean isInstagram = lowerHost.contains("instagram");
+        final boolean isFacebook = lowerHost.contains("facebook") || lowerHost.contains("fb.watch") || lowerHost.contains("fb.com");
+        final boolean isCinemaTarget = !isDouyin && (isTikTok || isInstagram || isFacebook);
+        final boolean isVerifiedBtnFgHost = !isDouyin && (isTikTok || isFacebook);
         boolean isHeavyFeed = isTikTok || isInstagram;
         long minScrollGapMs = isHeavyFeed ? 420L : 250L;
         if (now - lastClickTime < minScrollGapMs) {
@@ -1219,6 +1227,17 @@ public class KeyEventHandler {
                 });
             }
 
+            final boolean newlyEnteredCinema = isCinemaTarget && setWebCinemaMode(wv, true);
+            if (isCinemaTarget) {
+                wv.evaluateJavascript(
+                        "(function(){var e=window.__permataMediaEngineV65;return (e&&e.armCinemaFullScreen)?e.armCinemaFullScreen():'NO_ENGINE';})();",
+                        val -> {
+                            if (val != null && val.contains("CINEMA_FS_ARMED")) {
+                                Log.i(hostTag + "[CINEMA_FS][" + MODULE_VER + "] In-Flow Cinema Stage ARMED (native bars hidden + ancestor untrap).");
+                            }
+                        });
+            }
+
             wv.postDelayed(() -> {
                 if (!wv.isAttachedToWindow()) return;
                 wv.evaluateJavascript("window.__permataWipeHost===window.location.hostname", already -> {
@@ -1228,6 +1247,38 @@ public class KeyEventHandler {
                     });
                 });
             }, 220); 
+
+            if (isVerifiedBtnFgHost) {
+                final boolean isNext = !up;
+                final int seq = fgSkipSeq.incrementAndGet();
+                long startDelayMs = newlyEnteredCinema ? 120L : 25L;
+                wv.postDelayed(() -> {
+                    if (!wv.isAttachedToWindow() || seq != fgSkipSeq.get()) return;
+                    String fgJs = "(function(){var e=window.__permataMediaEngineV65;return (e&&e.skipForeground)?e.skipForeground(" + isNext + "):'NEED_TOUCH_SWIPE';})();";
+                    wv.evaluateJavascript(fgJs, resRaw -> {
+                        if (!wv.isAttachedToWindow() || seq != fgSkipSeq.get()) return;
+                        String res = (resRaw != null) ? resRaw.replace("\"", "") : "";
+                        if ("FG_BTN".equals(res)) {
+                            Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "FG Skip Step-1 -> FG_BTN");
+                            wv.postDelayed(() -> {
+                                if (!wv.isAttachedToWindow() || seq != fgSkipSeq.get()) return;
+                                String vJs = "(function(){var e=window.__permataMediaEngineV65;return (e&&e.verifyFgSkip)?e.verifyFgSkip(" + isNext + "):'NEED_TOUCH_SWIPE';})();";
+                                wv.evaluateJavascript(vJs, vRaw -> {
+                                    if (!wv.isAttachedToWindow() || seq != fgSkipSeq.get()) return;
+                                    String vr = (vRaw != null) ? vRaw.replace("\"", "") : "";
+                                    Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "FG Skip Verify -> " + vr);
+                                    if (!"CHANGED".equals(vr) && touchTarget.isAttachedToWindow()) {
+                                        executeHardwareTouchSwipe(touchTarget, up, hostTag, "FG Fallback Hardware Swipe", isTikTok);
+                                    }
+                                });
+                            }, 320L);
+                        } else if (touchTarget.isAttachedToWindow()) {
+                            executeHardwareTouchSwipe(touchTarget, up, hostTag, "Global Hardware Swipe", isTikTok);
+                        }
+                    });
+                }, startDelayMs);
+                return;
+            }
 
             if (isMediaHost) {
                 Log.i(hostTag + "[ACTION] Media Host Detected: Bypassing JS Scroll entirely. Relying purely on God-Mode Hardware Swipe.");
@@ -1247,6 +1298,24 @@ public class KeyEventHandler {
                 wv.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, backupKey));
                 wv.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, backupKey));
             }
+            long swipeDelayMs = newlyEnteredCinema ? 140L : 100L;
+            wv.postDelayed(() -> {
+                if (!wv.isAttachedToWindow() || touchTarget == null || !touchTarget.isAttachedToWindow()) return;
+                if (isMediaHost) {
+                    executeHardwareTouchSwipe(touchTarget, up, hostTag, "Global Hardware Swipe", isTikTok);
+                    if (isInstagram) {
+                        wv.postDelayed(() -> {
+                            if (!wv.isAttachedToWindow()) return;
+                            wv.invalidate();
+                            wv.postInvalidateOnAnimation();
+                            if (wv.getParent() instanceof View pv) {
+                                pv.invalidate();
+                            }
+                        }, 220L);
+                    }
+                }
+            }, swipeDelayMs);
+            return;
         }
 
         wv.postDelayed(() -> {
@@ -1254,18 +1323,24 @@ public class KeyEventHandler {
             
             if (isMediaHost) {
                 executeHardwareTouchSwipe(touchTarget, up, hostTag, "Global Hardware Swipe", isTikTok);
-                if (isInstagram) {
-                    wv.postDelayed(() -> {
-                        if (!wv.isAttachedToWindow()) return;
-                        wv.invalidate();
-                        wv.postInvalidateOnAnimation();
-                        if (wv.getParent() instanceof View pv) {
-                            pv.invalidate();
-                        }
-                    }, 220L);
-                }
             }
         }, 100);
+    }
+
+    private static boolean setWebCinemaMode(@Nullable WebView wv, boolean enable) {
+        if (wv == null) return false;
+        try {
+            Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+            String key = cls.getName() + "#setWebCinemaMode";
+            Method m = reflectedMethodCache.get(key);
+            if (m == null) {
+                m = cls.getMethod("setWebCinemaMode", WebView.class, boolean.class);
+                reflectedMethodCache.put(key, m);
+            }
+            return Boolean.TRUE.equals(m.invoke(null, wv, enable));
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean wakeHiddenBrowserForBgSkip(@Nullable WebView bgWv) {
@@ -1309,27 +1384,27 @@ public class KeyEventHandler {
             return;
         }
 
+        final String hostLower = (hostTag != null) ? hostTag.toLowerCase(java.util.Locale.US) : "";
+        final boolean isFacebook = hostLower.contains("facebook") || hostLower.contains("fb.watch") || hostLower.contains("fb.com");
         long now = android.os.SystemClock.uptimeMillis();
         Long lastTime = scrollTimestamps.get(bgWv);
         if (lastTime == null) lastTime = 0L;
-        long minGapMs = isTikTok ? 400L : 300L;
+        long minGapMs = isFacebook ? 600L : (isTikTok ? 400L : 300L);
         if (now - lastTime < minGapMs) {
             Log.w("[CHECK] " + hostTag + "BG Skip [Anti-Spam]: Event dropped (< " + minGapMs + "ms).");
             return;
         }
         scrollTimestamps.put(bgWv, now);
 
-        // Briefly wake hidden browserWebView compositor strictly behind opaque Cockpit for TikTok, Douyin
-        // (xgplayer), Instagram Reels (pagination >3 clips), or any media host demoted to View.GONE.
-        // Exclude Facebook Reels when already INVISIBLE: flipping VISIBLE -> INVISIBLE fires visibilitychange
-        // (hidden=true) inside web.facebook.com, causing Facebook Comet to auto-pause the new Reel ~1.5s later.
-        final String hostLower = (hostTag != null) ? hostTag.toLowerCase(java.util.Locale.US) : "";
-        final boolean isFacebook = hostLower.contains("facebook") || hostLower.contains("fb.watch") || hostLower.contains("fb.com");
-        final boolean needCompositorWake = (isMediaHost && !isFacebook) || (isMediaHost && bgWv.getVisibility() == View.GONE);
+        // Briefly wake hidden browserWebView compositor strictly behind opaque Cockpit for ALL short-form
+        // media hosts (TikTok, Douyin, Instagram Reels, Facebook Reels) so Chromium pumps real 60Hz rAF frames
+        // for exact 1-clip card animations (zero partial/double skips). PWC-v6.22's Page Visibility Shield
+        // prevents visibilitychange auto-pause when returning to View.INVISIBLE 550ms later.
+        final boolean needCompositorWake = isMediaHost;
         final boolean wokeCompositor = needCompositorWake && wakeHiddenBrowserForBgSkip(bgWv);
         if (wokeCompositor) {
             // Safety sleep ceiling in case JS callback never returns
-            endHiddenBrowserForBgSkip(bgWv, 2600L);
+            endHiddenBrowserForBgSkip(bgWv, 1800L);
         }
 
         if (!bgWv.getSettings().getJavaScriptEnabled()) {
@@ -1368,7 +1443,7 @@ public class KeyEventHandler {
                 // Step 2: Verify whether platform button / ArrowKey / Direct Snap actually advanced the clip.
                 // Both Douyin and TikTok vertical feed transitions take ~350-420ms; wait long enough
                 // so we never fire a redundant fallback swipe mid-animation (which triggers tap-to-pause).
-                long verifyDelayMs = isDouyin ? 460L : (isTikTok ? 400L : 260L);
+                long verifyDelayMs = isDouyin ? 460L : ((isTikTok || isFacebook) ? 420L : 280L);
                 scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, verifyDelayMs, true, wokeCompositor);
             });
         };
@@ -1397,12 +1472,12 @@ public class KeyEventHandler {
                 String vr = (vRes != null) ? vRes.replace("\"", "") : "";
                 Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "BG Skip Verify -> " + vr);
                 if ("CHANGED".equals(vr)) {
-                    if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 1450L);
+                    if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 550L);
                     return;
                 }
                 if (("NEED_WHEEL_RETRY".equals(vr) || "NEED_JS_RETRY".equals(vr)) && allowJsRetry) {
                     long retryDelayMs = isTikTok ? 360L : 460L;
-                    if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 2200L);
+                    if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 1250L);
                     scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, retryDelayMs, false, wokeCompositor);
                     return;
                 }
