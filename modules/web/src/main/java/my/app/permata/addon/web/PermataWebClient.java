@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.26 | 2026-12-18 | Add deterministic Per-Media-Change & Per-Steering-Prev/Next Audio Pipeline Resync (scheduleMediaChangeAudioResync + notifySteeringMediaChange + Silent Internal Pause Shield) for Douyin, TikTok, Instagram Reels & Facebook Reels while keeping all existing 3-tier A/V sync intact
+// [PERMATA_VER] PWC-v6.27 | 2026-12-18 | Reclaim Facebook Reels top 56px header black bar in Cinema Mode (--header-height:0px + surgical outer-shell top/padding/spacer/height reclamation on resize & clip change) so both portrait and landscape Reels stretch cleanly to the top edge without breaking aspect ratio
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.26";
+    public static final String MODULE_VER = "PWC-v6.27";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -442,6 +442,10 @@ public class PermataWebClient extends WebViewClientCompat {
               var internalResyncTarget = null;
               var internalResyncPauseUntilMs = 0;
               var cinemaFsArmed = false;
+              var fbResizeBound = false;
+              var fbResizeTimer = null;
+              var isDispatchingFbResize = false;
+              var fbReclaimLogged = false;
               var lastTopEdgeTapMs = 0;
               var fgSkipBeforeVideo = null;
               var fgSkipBeforeSrc = '';
@@ -1563,8 +1567,12 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   enforceSingleProducer(target, !!strictSingle);
                   forceUnmuteVideo(target);
-                  if (cinemaFsArmed && !isDouyinHost && !isFacebookHost && !isPageHidden()) {
-                    untrapVideoAncestors(target);
+                  if (cinemaFsArmed && !isDouyinHost && !isPageHidden()) {
+                    if (isFacebookHost) {
+                      reclaimFacebookHeaderGap();
+                    } else {
+                      untrapVideoAncestors(target);
+                    }
                   }
                   if (isPlayingEvent) {
                     if (isAutoUnmuteHost && !target.__permataUserMuted) {
@@ -2529,10 +2537,160 @@ public class PermataWebClient extends WebViewClientCompat {
                 } catch(e) {}
               }
 
+              function reclaimFacebookHeaderGap() {
+                if (!cinemaFsArmed || !isFacebookHost || isPageHidden()) return 0;
+                try {
+                  var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+                  var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+                  if (vw < 200 || vh < 200) return 0;
+
+                  var curV = (activeVideo && activeVideo.isConnected) ? activeVideo : null;
+                  if (!curV) {
+                    var vids = document.getElementsByTagName('video');
+                    var bestSc = 0;
+                    for (var i = 0; i < vids.length; i++) {
+                      var sc = getVideoVisibilityScore(vids[i]);
+                      if (sc > bestSc) { bestSc = sc; curV = vids[i]; }
+                    }
+                  }
+                  var beforeTop = curV ? curV.getBoundingClientRect().top : -1;
+                  var fixed = 0;
+
+                  // Build candidate list: ancestors of active video (or [role="main"]) + [role="main"] + [role="dialog"]
+                  var seen = [];
+                  function addEl(el) {
+                    if (!el || el === document.body || el === document.documentElement || el.nodeType !== 1) return;
+                    if (seen.indexOf(el) === -1) seen.push(el);
+                  }
+                  var seed = curV ? curV.parentElement : document.querySelector('[role="main"]');
+                  var walk = seed;
+                  for (var d = 0; d < 18 && walk && walk !== document.body && walk !== document.documentElement; d++, walk = walk.parentElement) {
+                    addEl(walk);
+                  }
+                  var mains = document.querySelectorAll('[role="main"], [role="dialog"]');
+                  for (var m = 0; m < mains.length; m++) addEl(mains[m]);
+
+                  // 1. Hide empty top header spacer <div>s (56px fixed-header placeholder siblings)
+                  for (var s = 0; s < seen.length; s++) {
+                    var prev = seen[s].previousElementSibling;
+                    for (var pSteps = 0; pSteps < 2 && prev; pSteps++, prev = prev.previousElementSibling) {
+                      if (prev.getAttribute('data-permata-fs-hide') === '1') continue;
+                      if (prev.querySelector && prev.querySelector('video')) continue;
+                      var pr = prev.getBoundingClientRect();
+                      if (pr.width >= vw * 0.80 && pr.height >= 28 && pr.height <= 96 && pr.top >= -8 && pr.top <= 24) {
+                        var isBanner = (prev.getAttribute('role') === 'banner');
+                        var hasInteractive = !!(prev.querySelector && prev.querySelector('button, a, input'));
+                        var txtLen = (prev.textContent || '').trim().length;
+                        if (isBanner || (!hasInteractive && txtLen === 0)) {
+                          prev.setAttribute('data-permata-fs-hide', '1');
+                          fixed++;
+                        }
+                      }
+                    }
+                  }
+
+                  // 2. Reclaim top/padding/margin & calc(100vh - 56px) height ONLY on outer layout shells
+                  //    (strictly skips <video> and its immediate parent so landscape aspect-ratio boxes stay intact).
+                  var directVideoParent = curV ? curV.parentElement : null;
+                  for (var k = 0; k < seen.length; k++) {
+                    var el = seen[k];
+                    if (el === curV || el === directVideoParent) continue;
+                    var r = el.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) continue;
+                    var isOuterWideShell = (r.width >= vw * 0.82 && r.height >= vh * 0.62);
+                    var isTallCardShell = (r.width >= vw * 0.40 && r.height >= vh * 0.72 && r.height <= vh - 16);
+                    if (!isOuterWideShell && !isTallCardShell) continue;
+
+                    var cs = window.getComputedStyle(el);
+                    if (!cs) continue;
+                    var topPx = parseFloat(cs.top);
+                    var ptPx = parseFloat(cs.paddingTop);
+                    var pbPx = parseFloat(cs.paddingBottom);
+                    var mtPx = parseFloat(cs.marginTop);
+                    var mbPx = parseFloat(cs.marginBottom);
+
+                    if (isOuterWideShell) {
+                      if (cs.position !== 'static' && isFinite(topPx) && topPx >= 8 && topPx <= 96
+                          && el.getAttribute('data-permata-fb-top0') !== '1') {
+                        el.setAttribute('data-permata-fb-top0', '1');
+                        fixed++;
+                      }
+                      if (isFinite(ptPx) && ptPx >= 8 && ptPx <= 96
+                          && el.getAttribute('data-permata-fb-pt0') !== '1') {
+                        el.setAttribute('data-permata-fb-pt0', '1');
+                        fixed++;
+                      }
+                      if (isFinite(pbPx) && pbPx >= 8 && pbPx <= 32
+                          && el.getAttribute('data-permata-fb-pb0') !== '1') {
+                        el.setAttribute('data-permata-fb-pb0', '1');
+                        fixed++;
+                      }
+                      if (isFinite(mtPx) && mtPx >= 8 && mtPx <= 96
+                          && el.getAttribute('data-permata-fb-mt0') !== '1') {
+                        el.setAttribute('data-permata-fb-mt0', '1');
+                        fixed++;
+                      }
+                      if (isFinite(mbPx) && mbPx >= 8 && mbPx <= 32
+                          && el.getAttribute('data-permata-fb-mb0') !== '1') {
+                        el.setAttribute('data-permata-fb-mb0', '1');
+                        fixed++;
+                      }
+                      if (r.height >= vh - 110 && r.height <= vh - 12
+                          && el.getAttribute('data-permata-fb-fullh') !== '1') {
+                        el.setAttribute('data-permata-fb-fullh', '1');
+                        fixed++;
+                      }
+                    } else if (isTallCardShell) {
+                      // Tall Reels card shell (~75-92% vh, e.g. calc(100vh - 56px - 32px)) without touching width
+                      if (isFinite(mtPx) && mtPx >= 8 && mtPx <= 96
+                          && el.getAttribute('data-permata-fb-mt0') !== '1') {
+                        el.setAttribute('data-permata-fb-mt0', '1');
+                        fixed++;
+                      }
+                      if (isFinite(mbPx) && mbPx >= 8 && mbPx <= 32
+                          && el.getAttribute('data-permata-fb-mb0') !== '1') {
+                        el.setAttribute('data-permata-fb-mb0', '1');
+                        fixed++;
+                      }
+                      if (isFinite(ptPx) && ptPx >= 8 && ptPx <= 96
+                          && el.getAttribute('data-permata-fb-pt0') !== '1') {
+                        el.setAttribute('data-permata-fb-pt0', '1');
+                        fixed++;
+                      }
+                      if (isFinite(pbPx) && pbPx >= 8 && pbPx <= 32
+                          && el.getAttribute('data-permata-fb-pb0') !== '1') {
+                        el.setAttribute('data-permata-fb-pb0', '1');
+                        fixed++;
+                      }
+                      if (r.height >= vh - 110 && r.height <= vh - 16
+                          && el.getAttribute('data-permata-fb-fullh') !== '1') {
+                        el.setAttribute('data-permata-fb-fullh', '1');
+                        fixed++;
+                      }
+                    }
+                  }
+
+                  if (fixed > 0) {
+                    if (!fbReclaimLogged) {
+                      fbReclaimLogged = true;
+                      var afterTop = curV ? curV.getBoundingClientRect().top : -1;
+                      logSync('fb_header_reclaimed_t' + Math.round(beforeTop) + '_to_' + Math.round(afterTop), Math.round(beforeTop - afterTop), fixed);
+                    }
+                    isDispatchingFbResize = true;
+                    try { window.dispatchEvent(new Event('resize')); } catch(re) {} finally { isDispatchingFbResize = false; }
+                  }
+                  return fixed;
+                } catch(e) { return 0; }
+              }
+
               function armCinemaFullScreen() {
                 if (isDouyinHost || !(isTikTokHost || isInstagramHost || isFacebookHost)) return 'SKIP_HOST';
                 if (cinemaFsArmed) {
-                  if (activeVideo && activeVideo.isConnected) untrapVideoAncestors(activeVideo);
+                  if (isFacebookHost) {
+                    reclaimFacebookHeaderGap();
+                  } else if (activeVideo && activeVideo.isConnected) {
+                    untrapVideoAncestors(activeVideo);
+                  }
                   return 'ALREADY_ARMED';
                 }
                 cinemaFsArmed = true;
@@ -2568,13 +2726,20 @@ public class PermataWebClient extends WebViewClientCompat {
                         '  margin-left: 0 !important; margin-right: 0 !important; padding: 0 !important; width: 100vw !important; max-width: 100vw !important; background: #000000 !important;' +
                         '}';
                     } else if (isFacebookHost) {
-                      // Non-destructive Facebook Reels theater CSS: hide ONLY the top header banner and
-                      // right comment panel; never override [role="main"] height or <video> parent wrappers
-                      // so Comet preserves native centering & aspect-ratio for both portrait and landscape videos.
+                      // Surgical Facebook Reels Cinema CSS: zero Comet's --header-height variable, hide
+                      // the top banner & right comment panel, and expose outer-shell height/offset hooks
+                      // without touching inner <video> aspect-ratio wrappers.
                       css +=
+                        ':root, html, body { --header-height: 0px !important; --topbar-height: 0px !important; }' +
                         '[role="banner"], [role="complementary"] {' +
                         '  display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; pointer-events: none !important;' +
                         '}' +
+                        '[data-permata-fb-top0="1"] { top: 0 !important; inset-block-start: 0 !important; }' +
+                        '[data-permata-fb-pt0="1"] { padding-top: 0 !important; }' +
+                        '[data-permata-fb-pb0="1"] { padding-bottom: 0 !important; }' +
+                        '[data-permata-fb-mt0="1"] { margin-top: 0 !important; }' +
+                        '[data-permata-fb-mb0="1"] { margin-bottom: 0 !important; }' +
+                        '[data-permata-fb-fullh="1"] { height: 100vh !important; min-height: 100vh !important; max-height: 100vh !important; }' +
                         '[aria-label="Next Card" i], [aria-label="Previous Card" i], [aria-label*="Next reel" i], [aria-label*="Previous reel" i] { opacity: 0.08 !important; }';
                     }
                     var fsStyle = document.createElement('style');
@@ -2582,7 +2747,22 @@ public class PermataWebClient extends WebViewClientCompat {
                     fsStyle.textContent = css;
                     (document.head || document.documentElement).appendChild(fsStyle);
                   }
-                  if (!isFacebookHost) {
+                  if (isFacebookHost) {
+                    reclaimFacebookHeaderGap();
+                    setTimeout(reclaimFacebookHeaderGap, 240);
+                    setTimeout(reclaimFacebookHeaderGap, 700);
+                    if (!fbResizeBound) {
+                      fbResizeBound = true;
+                      window.addEventListener('resize', function() {
+                        if (isDispatchingFbResize || !cinemaFsArmed || isPageHidden()) return;
+                        if (fbResizeTimer) clearTimeout(fbResizeTimer);
+                        fbResizeTimer = setTimeout(function() {
+                          fbResizeTimer = null;
+                          reclaimFacebookHeaderGap();
+                        }, 120);
+                      });
+                    }
+                  } else {
                     hideDesktopSidebarsOnce();
                     var curV = (activeVideo && activeVideo.isConnected) ? activeVideo : null;
                     if (!curV) {
