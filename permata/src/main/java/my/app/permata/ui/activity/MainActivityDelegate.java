@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.7 | 2026-12-15 | Forward Car touch event timestamps to CarSmartRenderEngine.recordTouchEvent for Option 3 Burden HUD & [CAR][BURDEN] spike telemetry
+// [PERMATA_VER] MAD-v4.8 | 2026-12-18 | Add setWebCinemaFullScreen/enforceWebCinemaFullScreenBars to hide ToolBar/NavBar/ControlPanel/ProgressBar/StatusBar on Reels while keeping FloatingButton BACK/Menu circle visible and topmost
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -163,7 +163,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.7";
+    public static final String MODULE_VER = "MAD-v4.8";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -187,6 +187,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	@Nullable private Runnable progressHideGuard;
 	private boolean barsHidden;
 	private boolean cockpitFullScreen;
+	private boolean webCinemaFullScreen;
 	private boolean floatingButtonHiddenByCockpit;
 	private int savedCutoutMode = -1;
 	private boolean pendingCockpitAutoStart;
@@ -479,6 +480,10 @@ public class MainActivityDelegate extends ActivityDelegate
 			enforceCockpitFullScreenBars();
 			applyCockpitSystemBars(true);
 			setSystemUiVisibility();
+		} else if (webCinemaFullScreen) {
+			enforceWebCinemaFullScreenBars();
+			applyCockpitSystemBars(true);
+			setSystemUiVisibility();
 		}
 		for (PermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof PermataActivityAddon)
@@ -652,7 +657,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	@Override
 	public boolean isFullScreen() {
-		if (cockpitFullScreen) return true;
+		if (cockpitFullScreen || webCinemaFullScreen) return true;
 		if (videoMode || getPrefs().getFullscreenPref(this)) {
 			if (isCarActivityNotMirror()) {
 				PermataServiceUiBinder b = getMediaServiceBinder();
@@ -742,11 +747,15 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	public boolean isBarsHidden() {
-		return barsHidden || cockpitFullScreen;
+		return barsHidden || cockpitFullScreen || webCinemaFullScreen;
 	}
 
 	public boolean isCockpitFullScreen() {
 		return cockpitFullScreen;
+	}
+
+	public boolean isWebCinemaFullScreen() {
+		return webCinemaFullScreen;
 	}
 
 	public boolean shouldAutoStartCockpitFullScreen() {
@@ -831,6 +840,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			}
 			return;
 		}
+		if (fullScreen) this.webCinemaFullScreen = false;
 		this.cockpitFullScreen = fullScreen;
 		if (isCarActivity()) {
 			CarSmartRenderEngine.get().setCockpitVisible(fullScreen);
@@ -905,12 +915,135 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 	}
 
+	public void enforceWebCinemaFullScreenBars() {
+		if (!this.webCinemaFullScreen || this.cockpitFullScreen) return;
+		ControlPanelView cp = getControlPanel();
+		if (cp != null) {
+			cp.setCockpitFullScreenHidden(true);
+			if (cp.getVisibility() != GONE) cp.setVisibility(GONE);
+		}
+		ToolBarView tb = getToolBar();
+		if (tb != null) {
+			tb.animate().withEndAction(null).cancel();
+			tb.setAlpha(1f);
+			if (tb.getVisibility() != GONE) tb.setVisibility(GONE);
+		}
+		NavBarView nb = getNavBar();
+		if (nb != null) {
+			nb.animate().withEndAction(null).cancel();
+			nb.setAlpha(1f);
+			if (nb.getVisibility() != GONE) nb.setVisibility(GONE);
+		}
+		if (progressBar != null && progressBar.getVisibility() != GONE) {
+			progressBar.setVisibility(GONE);
+		}
+		// Explicitly keep main floating BACK/Menu circle button visible and topmost
+		FloatingButton fb = getFloatingButton();
+		if (fb != null) {
+			if (floatingButtonHiddenByCockpit) {
+				floatingButtonHiddenByCockpit = false;
+				fb.setVisibility(VISIBLE);
+			}
+			if (fb.getVisibility() == VISIBLE) {
+				fb.bringToFront();
+			}
+		}
+		View root = findViewById(R.id.main_activity);
+		if (root != null && (root.getPaddingLeft() != 0 || root.getPaddingTop() != 0
+				|| root.getPaddingRight() != 0 || root.getPaddingBottom() != 0)) {
+			root.setPadding(0, 0, 0, 0);
+		}
+	}
+
+	private void applyWebCinemaFullScreenImmediate(boolean fullScreen, boolean broadcast) {
+		if (fullScreen && this.cockpitFullScreen) return;
+		if (this.webCinemaFullScreen == fullScreen) {
+			if (fullScreen) {
+				enforceWebCinemaFullScreenBars();
+				applyCockpitSystemBars(true);
+			}
+			return;
+		}
+		this.webCinemaFullScreen = fullScreen;
+		Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] WebCinemaFullScreen Changed | enabled=" + fullScreen);
+
+		ControlPanelView cp = getControlPanel();
+		if (cp != null && !this.cockpitFullScreen) {
+			cp.setCockpitFullScreenHidden(fullScreen);
+		}
+
+		ToolBarView tb = getToolBar();
+		NavBarView nb = getNavBar();
+		if (tb != null && !this.cockpitFullScreen) {
+			tb.animate().withEndAction(null).cancel();
+			tb.setAlpha(1f);
+			if (fullScreen) {
+				tb.setVisibility(GONE);
+			} else if (!barsHidden && tb.getMediator() != ToolBarView.Mediator.Invisible.instance) {
+				tb.setVisibility(VISIBLE);
+			}
+		}
+		if (nb != null && !this.cockpitFullScreen) {
+			nb.animate().withEndAction(null).cancel();
+			nb.setAlpha(1f);
+			if (fullScreen) {
+				nb.setVisibility(GONE);
+			} else if (!barsHidden) {
+				nb.setVisibility(VISIBLE);
+			}
+		}
+		FloatingButton fb = getFloatingButton();
+		if (fb != null && !this.cockpitFullScreen) {
+			if (floatingButtonHiddenByCockpit) {
+				floatingButtonHiddenByCockpit = false;
+				fb.setVisibility(VISIBLE);
+			}
+			if (fb.getVisibility() == VISIBLE) {
+				fb.bringToFront();
+			}
+		}
+
+		View root = findViewById(R.id.main_activity);
+		if (root != null && !this.cockpitFullScreen) {
+			if (fullScreen) {
+				root.setPadding(0, 0, 0, 0);
+			} else if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !getAppActivity().isCarActivity()) {
+				ViewCompat.requestApplyInsets(root);
+			}
+		}
+
+		if (!this.cockpitFullScreen) {
+			applyCockpitSystemBars(fullScreen);
+			setSystemUiVisibility();
+		}
+		if (broadcast) fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
+		if (fullScreen) enforceWebCinemaFullScreenBars();
+	}
+
+	/**
+	 * True Full-Screen toggle for Web Reels Cinema Mode (TikTok / Instagram Reels / Facebook Reels):
+	 * Hides URL bar (ToolBarView), Navigation Bar (NavBarView), Media Control/Progress Bar
+	 * (ControlPanelView), Loading ProgressBar, and System Status Bar while keeping the main
+	 * floating BACK/Menu circle button visible so all bars can be restored with 1 tap.
+	 */
+	public void setWebCinemaFullScreen(boolean fullScreen) {
+		if (android.os.Looper.myLooper() == App.get().getHandler().getLooper()) {
+			applyWebCinemaFullScreenImmediate(fullScreen, true);
+		} else {
+			App.get().getHandler().post(() -> applyWebCinemaFullScreenImmediate(fullScreen, true));
+		}
+	}
+
 	public void setBarsHidden(boolean barsHidden) {
 		App.get().getHandler().post(() -> {
 			if (this.barsHidden == barsHidden) return;
 			this.barsHidden = barsHidden;
 			if (this.cockpitFullScreen) {
 				enforceCockpitFullScreenBars();
+				return;
+			}
+			if (this.webCinemaFullScreen) {
+				enforceWebCinemaFullScreenBars();
 				return;
 			}
 			ToolBarView tb = getToolBar();
@@ -1079,7 +1212,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			hideContentLoadingBar();
 			return;
 		}
-		if (progressBar != null && !cockpitFullScreen) {
+		if (progressBar != null && !cockpitFullScreen && !webCinemaFullScreen) {
 			progressBar.show();
 		}
 
@@ -1126,6 +1259,9 @@ public class MainActivityDelegate extends ActivityDelegate
 		if (id != R.id.web_browser_fragment && cockpitFullScreen) {
 			setCockpitFullScreen(false);
 		}
+		if (id != R.id.web_browser_fragment && webCinemaFullScreen) {
+			setWebCinemaFullScreen(false);
+		}
 		if (b != null && !b.isVideoMode() && !b.isBothMode()) {
 			if (isVideoMode()) setVideoMode(false, null);
 			setBarsHidden(false);
@@ -1137,6 +1273,9 @@ public class MainActivityDelegate extends ActivityDelegate
 		if (id == R.id.web_browser_fragment && cockpitFullScreen) {
 			enforceCockpitFullScreenBars();
 			post(this::enforceCockpitFullScreenBars);
+		} else if (id == R.id.web_browser_fragment && webCinemaFullScreen) {
+			enforceWebCinemaFullScreenBars();
+			post(this::enforceWebCinemaFullScreenBars);
 		}
 		if (frag != null) {
 			final int targetId = id;
@@ -1554,7 +1693,7 @@ public class MainActivityDelegate extends ActivityDelegate
 					var bars = insets.getInsets(
 							WindowInsetsCompat.Type.systemBars()
 					);
-					if (cockpitFullScreen) {
+					if (cockpitFullScreen || webCinemaFullScreen) {
 						v.setPadding(0, 0, 0, 0);
 					} else {
 						v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
