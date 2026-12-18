@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.24 | 2026-12-18 | Enable top-edge double-tap native bar reveal (permata://cinema/exit) on Douyin when #permata-douyin-fs is active, matching TikTok/Instagram/Facebook Reels while keeping Douyin CSS and swipe untouched
+// [PERMATA_VER] PWC-v6.25 | 2026-12-18 | Fix Facebook Reels landscape video distortion & auto-pause: exempt Facebook from untrapVideoAncestors/hideDesktopSidebarsOnce & 100vh [role=main] lock (hide only banner/complementary), relax landscape video min-height visibility threshold (72px), and restrict FG_BTN to TikTok while Facebook foreground uses reliable hardware swipe
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.24";
+    public static final String MODULE_VER = "PWC-v6.25";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -755,7 +755,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     return { score: 0, ratio: 0 };
                   }
                   var rect = v.getBoundingClientRect();
-                  if (rect.width < 120 || rect.height < 120) return { score: 0, ratio: 0 };
+                  if (rect.width < 100 || rect.height < 72) return { score: 0, ratio: 0 };
                   var vw = window.innerWidth || document.documentElement.clientWidth || 1000;
                   var vh = window.innerHeight || document.documentElement.clientHeight || 800;
                   var visW = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0));
@@ -1445,7 +1445,7 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   enforceSingleProducer(target, !!strictSingle);
                   forceUnmuteVideo(target);
-                  if (cinemaFsArmed && !isDouyinHost && !isPageHidden()) {
+                  if (cinemaFsArmed && !isDouyinHost && !isFacebookHost && !isPageHidden()) {
                     untrapVideoAncestors(target);
                   }
                   if (isPlayingEvent) {
@@ -2342,7 +2342,7 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function untrapVideoAncestors(v) {
-                if (!cinemaFsArmed || isDouyinHost || !(isTikTokHost || isInstagramHost || isFacebookHost)) return;
+                if (!cinemaFsArmed || isDouyinHost || isFacebookHost || !(isTikTokHost || isInstagramHost)) return;
                 if (!v || !v.isConnected || v.__permataFsUntrapped) return;
                 v.__permataFsUntrapped = true;
                 try {
@@ -2368,7 +2368,7 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function hideDesktopSidebarsOnce() {
-                if (!cinemaFsArmed || isDouyinHost || !(isTikTokHost || isInstagramHost || isFacebookHost)) return;
+                if (!cinemaFsArmed || isDouyinHost || isFacebookHost || !(isTikTokHost || isInstagramHost)) return;
                 try {
                   var vw = window.innerWidth || document.documentElement.clientWidth || 1000;
                   var vh = window.innerHeight || document.documentElement.clientHeight || 800;
@@ -2435,12 +2435,12 @@ public class PermataWebClient extends WebViewClientCompat {
                         '  margin-left: 0 !important; margin-right: 0 !important; padding: 0 !important; width: 100vw !important; max-width: 100vw !important; background: #000000 !important;' +
                         '}';
                     } else if (isFacebookHost) {
+                      // Non-destructive Facebook Reels theater CSS: hide ONLY the top header banner and
+                      // right comment panel; never override [role="main"] height or <video> parent wrappers
+                      // so Comet preserves native centering & aspect-ratio for both portrait and landscape videos.
                       css +=
-                        '[role="banner"], [role="navigation"], [role="complementary"], header, nav, aside {' +
+                        '[role="banner"], [role="complementary"] {' +
                         '  display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; pointer-events: none !important;' +
-                        '}' +
-                        '[role="main"] {' +
-                        '  top: 0 !important; left: 0 !important; right: 0 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; max-width: 100vw !important; height: 100vh !important; min-height: 100vh !important; background: #000000 !important;' +
                         '}' +
                         '[aria-label="Next Card" i], [aria-label="Previous Card" i], [aria-label*="Next reel" i], [aria-label*="Previous reel" i] { opacity: 0.08 !important; }';
                     }
@@ -2449,19 +2449,21 @@ public class PermataWebClient extends WebViewClientCompat {
                     fsStyle.textContent = css;
                     (document.head || document.documentElement).appendChild(fsStyle);
                   }
-                  hideDesktopSidebarsOnce();
-                  var curV = (activeVideo && activeVideo.isConnected) ? activeVideo : null;
-                  if (!curV) {
-                    var allV = document.getElementsByTagName('video');
-                    var bestSc = 0;
-                    for (var k = 0; k < allV.length; k++) {
-                      var sc = getVideoVisibilityScore(allV[k]);
-                      if (sc > bestSc) { bestSc = sc; curV = allV[k]; }
+                  if (!isFacebookHost) {
+                    hideDesktopSidebarsOnce();
+                    var curV = (activeVideo && activeVideo.isConnected) ? activeVideo : null;
+                    if (!curV) {
+                      var allV = document.getElementsByTagName('video');
+                      var bestSc = 0;
+                      for (var k = 0; k < allV.length; k++) {
+                        var sc = getVideoVisibilityScore(allV[k]);
+                        if (sc > bestSc) { bestSc = sc; curV = allV[k]; }
+                      }
                     }
-                  }
-                  if (curV) {
-                    untrapVideoAncestors(curV);
-                    try { curV.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch(se) {}
+                    if (curV) {
+                      untrapVideoAncestors(curV);
+                      try { curV.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch(se) {}
+                    }
                   }
                   logSync('cinema_fs_armed', 0, 0);
                   return 'CINEMA_FS_ARMED';
@@ -2471,7 +2473,7 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               function skipForeground(isNext) {
-                if (isDouyinHost || !(isTikTokHost || isFacebookHost)) return 'NEED_TOUCH_SWIPE';
+                if (isDouyinHost || !isTikTokHost) return 'NEED_TOUCH_SWIPE';
                 try {
                   window.__permataUserPausedMs = 0;
                   lastSwipeOrScrollMs = Date.now();
