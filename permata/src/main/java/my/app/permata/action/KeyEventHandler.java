@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.14 | 2026-12-18 | Add 3-layer auto full-screen (native bar auto-hide + in-flow Cinema CSS + verified foreground BTN skip with hardware-swipe fallback) on first steering NEXT/PREV for TikTok, Instagram Reels & Facebook Reels while keeping Douyin 100% untouched
+// [PERMATA_VER] KEH-v4.15 | 2026-12-18 | Enable Layer-1 native bar auto-hide (URL/ToolBar/NavBar/ControlPanel/ProgressBar/StatusBar) for Douyin too on first steering NEXT/PREV while keeping Douyin's #permata-douyin-fs webpage CSS and hardware swipe 100% untouched
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.14";
+    public static final String MODULE_VER = "KEH-v4.15";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1166,7 +1166,8 @@ public class KeyEventHandler {
         final String lowerHost = (hostTag != null) ? hostTag.toLowerCase(java.util.Locale.US) : "";
         final boolean isInstagram = lowerHost.contains("instagram");
         final boolean isFacebook = lowerHost.contains("facebook") || lowerHost.contains("fb.watch") || lowerHost.contains("fb.com");
-        final boolean isCinemaTarget = !isDouyin && (isTikTok || isInstagram || isFacebook);
+        final boolean isNativeCinemaBarHost = isDouyin || isTikTok || isInstagram || isFacebook;
+        final boolean isCinemaCssTarget = !isDouyin && (isTikTok || isInstagram || isFacebook);
         final boolean isVerifiedBtnFgHost = !isDouyin && (isTikTok || isFacebook);
         boolean isHeavyFeed = isTikTok || isInstagram;
         long minScrollGapMs = isHeavyFeed ? 420L : 250L;
@@ -1227,8 +1228,8 @@ public class KeyEventHandler {
                 });
             }
 
-            final boolean newlyEnteredCinema = isCinemaTarget && setWebCinemaMode(wv, true);
-            if (isCinemaTarget) {
+            final boolean newlyEnteredCinema = isNativeCinemaBarHost && setWebCinemaMode(wv, true);
+            if (isCinemaCssTarget) {
                 wv.evaluateJavascript(
                         "(function(){var e=window.__permataMediaEngineV65;return (e&&e.armCinemaFullScreen)?e.armCinemaFullScreen():'NO_ENGINE';})();",
                         val -> {
