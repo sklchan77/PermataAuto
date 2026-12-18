@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.8 | 2026-12-18 | Add setWebCinemaFullScreen/enforceWebCinemaFullScreenBars to hide ToolBar/NavBar/ControlPanel/ProgressBar/StatusBar on Reels while keeping FloatingButton BACK/Menu circle visible and topmost
+// [PERMATA_VER] MAD-v4.9 | 2026-12-18 | Fix FloatingButton BACK crash on CarActivity: remove re-entrant fb.bringToFront() child-array mutations in ConstraintLayout, skip phone WindowInsetsController on CarActivity in WebCinemaFullScreen, and guard bar transitions with try/catch
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -163,7 +163,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.8";
+    public static final String MODULE_VER = "MAD-v4.9";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -482,7 +482,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			setSystemUiVisibility();
 		} else if (webCinemaFullScreen) {
 			enforceWebCinemaFullScreenBars();
-			applyCockpitSystemBars(true);
+			if (!getAppActivity().isCarActivity()) applyCockpitSystemBars(true);
 			setSystemUiVisibility();
 		}
 		for (PermataAddon addon : AddonManager.get().getAddons()) {
@@ -917,107 +917,107 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	public void enforceWebCinemaFullScreenBars() {
 		if (!this.webCinemaFullScreen || this.cockpitFullScreen) return;
-		ControlPanelView cp = getControlPanel();
-		if (cp != null) {
-			cp.setCockpitFullScreenHidden(true);
-			if (cp.getVisibility() != GONE) cp.setVisibility(GONE);
-		}
-		ToolBarView tb = getToolBar();
-		if (tb != null) {
-			tb.animate().withEndAction(null).cancel();
-			tb.setAlpha(1f);
-			if (tb.getVisibility() != GONE) tb.setVisibility(GONE);
-		}
-		NavBarView nb = getNavBar();
-		if (nb != null) {
-			nb.animate().withEndAction(null).cancel();
-			nb.setAlpha(1f);
-			if (nb.getVisibility() != GONE) nb.setVisibility(GONE);
-		}
-		if (progressBar != null && progressBar.getVisibility() != GONE) {
-			progressBar.setVisibility(GONE);
-		}
-		// Explicitly keep main floating BACK/Menu circle button visible and topmost
-		FloatingButton fb = getFloatingButton();
-		if (fb != null) {
-			if (floatingButtonHiddenByCockpit) {
+		try {
+			ControlPanelView cp = getControlPanel();
+			if (cp != null) {
+				cp.setCockpitFullScreenHidden(true);
+				if (cp.getVisibility() != GONE) cp.setVisibility(GONE);
+			}
+			ToolBarView tb = getToolBar();
+			if (tb != null) {
+				tb.animate().withEndAction(null).cancel();
+				tb.setAlpha(1f);
+				if (tb.getVisibility() != GONE) tb.setVisibility(GONE);
+			}
+			NavBarView nb = getNavBar();
+			if (nb != null) {
+				nb.animate().withEndAction(null).cancel();
+				nb.setAlpha(1f);
+				if (nb.getVisibility() != GONE) nb.setVisibility(GONE);
+			}
+			if (progressBar != null && progressBar.getVisibility() != GONE) {
+				progressBar.setVisibility(GONE);
+			}
+			// Keep FloatingButton visible without mutating ConstraintLayout child order (never call bringToFront)
+			FloatingButton fb = getFloatingButton();
+			if (fb != null && floatingButtonHiddenByCockpit) {
 				floatingButtonHiddenByCockpit = false;
 				fb.setVisibility(VISIBLE);
 			}
-			if (fb.getVisibility() == VISIBLE) {
-				fb.bringToFront();
+			View root = findViewById(R.id.main_activity);
+			if (root != null && (root.getPaddingLeft() != 0 || root.getPaddingTop() != 0
+					|| root.getPaddingRight() != 0 || root.getPaddingBottom() != 0)) {
+				root.setPadding(0, 0, 0, 0);
 			}
-		}
-		View root = findViewById(R.id.main_activity);
-		if (root != null && (root.getPaddingLeft() != 0 || root.getPaddingTop() != 0
-				|| root.getPaddingRight() != 0 || root.getPaddingBottom() != 0)) {
-			root.setPadding(0, 0, 0, 0);
+		} catch (Throwable t) {
+			Log.e(t, sessionTag() + "[" + MODULE_VER + "] enforceWebCinemaFullScreenBars failed");
 		}
 	}
 
 	private void applyWebCinemaFullScreenImmediate(boolean fullScreen, boolean broadcast) {
 		if (fullScreen && this.cockpitFullScreen) return;
-		if (this.webCinemaFullScreen == fullScreen) {
-			if (fullScreen) {
-				enforceWebCinemaFullScreenBars();
-				applyCockpitSystemBars(true);
+		try {
+			if (this.webCinemaFullScreen == fullScreen) {
+				if (fullScreen) {
+					enforceWebCinemaFullScreenBars();
+					if (!getAppActivity().isCarActivity()) applyCockpitSystemBars(true);
+				}
+				return;
 			}
-			return;
-		}
-		this.webCinemaFullScreen = fullScreen;
-		Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] WebCinemaFullScreen Changed | enabled=" + fullScreen);
+			this.webCinemaFullScreen = fullScreen;
+			Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] WebCinemaFullScreen Changed | enabled=" + fullScreen);
 
-		ControlPanelView cp = getControlPanel();
-		if (cp != null && !this.cockpitFullScreen) {
-			cp.setCockpitFullScreenHidden(fullScreen);
-		}
+			ControlPanelView cp = getControlPanel();
+			if (cp != null && !this.cockpitFullScreen) {
+				cp.setCockpitFullScreenHidden(fullScreen);
+			}
 
-		ToolBarView tb = getToolBar();
-		NavBarView nb = getNavBar();
-		if (tb != null && !this.cockpitFullScreen) {
-			tb.animate().withEndAction(null).cancel();
-			tb.setAlpha(1f);
-			if (fullScreen) {
-				tb.setVisibility(GONE);
-			} else if (!barsHidden && tb.getMediator() != ToolBarView.Mediator.Invisible.instance) {
-				tb.setVisibility(VISIBLE);
+			ToolBarView tb = getToolBar();
+			NavBarView nb = getNavBar();
+			if (tb != null && !this.cockpitFullScreen) {
+				tb.animate().withEndAction(null).cancel();
+				tb.setAlpha(1f);
+				if (fullScreen) {
+					tb.setVisibility(GONE);
+				} else if (!barsHidden && tb.getMediator() != ToolBarView.Mediator.Invisible.instance) {
+					tb.setVisibility(VISIBLE);
+				}
 			}
-		}
-		if (nb != null && !this.cockpitFullScreen) {
-			nb.animate().withEndAction(null).cancel();
-			nb.setAlpha(1f);
-			if (fullScreen) {
-				nb.setVisibility(GONE);
-			} else if (!barsHidden) {
-				nb.setVisibility(VISIBLE);
+			if (nb != null && !this.cockpitFullScreen) {
+				nb.animate().withEndAction(null).cancel();
+				nb.setAlpha(1f);
+				if (fullScreen) {
+					nb.setVisibility(GONE);
+				} else if (!barsHidden) {
+					nb.setVisibility(VISIBLE);
+				}
 			}
-		}
-		FloatingButton fb = getFloatingButton();
-		if (fb != null && !this.cockpitFullScreen) {
-			if (floatingButtonHiddenByCockpit) {
+			FloatingButton fb = getFloatingButton();
+			if (fb != null && !this.cockpitFullScreen && floatingButtonHiddenByCockpit) {
 				floatingButtonHiddenByCockpit = false;
 				fb.setVisibility(VISIBLE);
 			}
-			if (fb.getVisibility() == VISIBLE) {
-				fb.bringToFront();
-			}
-		}
 
-		View root = findViewById(R.id.main_activity);
-		if (root != null && !this.cockpitFullScreen) {
-			if (fullScreen) {
-				root.setPadding(0, 0, 0, 0);
-			} else if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !getAppActivity().isCarActivity()) {
-				ViewCompat.requestApplyInsets(root);
+			View root = findViewById(R.id.main_activity);
+			if (root != null && !this.cockpitFullScreen) {
+				if (fullScreen) {
+					root.setPadding(0, 0, 0, 0);
+				} else if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !getAppActivity().isCarActivity()) {
+					ViewCompat.requestApplyInsets(root);
+				}
 			}
-		}
 
-		if (!this.cockpitFullScreen) {
-			applyCockpitSystemBars(fullScreen);
-			setSystemUiVisibility();
+			if (!this.cockpitFullScreen) {
+				if (!getAppActivity().isCarActivity()) {
+					applyCockpitSystemBars(fullScreen);
+				}
+				setSystemUiVisibility();
+			}
+			if (broadcast) fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
+			if (fullScreen) enforceWebCinemaFullScreenBars();
+		} catch (Throwable t) {
+			Log.e(t, sessionTag() + "[" + MODULE_VER + "] applyWebCinemaFullScreenImmediate failed | enabled=" + fullScreen);
 		}
-		if (broadcast) fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
-		if (fullScreen) enforceWebCinemaFullScreenBars();
 	}
 
 	/**
