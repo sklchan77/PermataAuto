@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.18 | 2026-12-18 | Option 1 Zero-Reflow Steady Playback in JS_UNIVERSAL_PAYLOAD: gate Instagram/Facebook MutationObserver UI surgery strictly to clip transitions (<=4.5s after scroll/play) and skip redundant video bounding-rect scans when PermataWebClient engine is active
+// [PERMATA_VER] KEH-v4.20 | 2026-12-19 | Remove all audio pause/reset hooks (steering media-change resync & Play/Pause double-tap deep reset); preserve Option 1 Zero-Reflow steady playback, Cinema Full-Screen, and verified FG/BG skip routing
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.18";
+    public static final String MODULE_VER = "KEH-v4.20";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1233,11 +1233,6 @@ public class KeyEventHandler {
                 });
             }
 
-            if (isNativeCinemaBarHost) {
-                wv.evaluateJavascript(
-                        "(function(){var e=window.__permataMediaEngineV65;if(e&&e.notifySteeringMediaChange)e.notifySteeringMediaChange();})();",
-                        null);
-            }
             final boolean newlyEnteredCinema = isNativeCinemaBarHost && setWebCinemaMode(wv, true);
             if (isCinemaCssTarget) {
                 wv.evaluateJavascript(
