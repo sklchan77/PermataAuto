@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.21 | 2026-12-18 | Add Layer-1 Web Cinema Mode (setWebCinemaMode) to auto-hide Permata native URL/nav bars on first steering NEXT/PREV for TikTok/Instagram/Facebook Reels, with instant Back-key & top-edge double-tap restore
+// [PERMATA_VER] WBF-v5.22 | 2026-12-18 | Upgrade Web Cinema Mode to MainActivityDelegate.setWebCinemaFullScreen (hides URL/ToolBar/NavBar/ControlPanel/ProgressBar/StatusBar while keeping FloatingButton BACK/Menu circle active), enforce against ToolBarView relayouts, and add 'Show Bars (Exit Full Screen)' to floating Menu
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,9 +79,10 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.21";
+	public static final String MODULE_VER = "WBF-v5.22";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
+	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
 	private boolean fullScreenOnResume;
 	@Nullable
@@ -135,6 +136,13 @@ public class WebBrowserFragment extends MainActivityFragment
 					return;
 				}
 				if (!showingCockpit && !isHidden() && isAdded() && v instanceof ToolBarView tb) {
+					if (webCinemaBarsHidden) {
+						MainActivityDelegate del = MainActivityDelegate.getActivityDelegate(v.getContext()).peek();
+						if (del != null && del.isWebCinemaFullScreen() && tb.getVisibility() != View.GONE) {
+							del.enforceWebCinemaFullScreenBars();
+						}
+						return;
+					}
 					if (tb.findViewById(URL_BAR_HOME_BTN_ID) == null && tb.getChildCount() > 0) {
 						tb.post(() -> {
 							if (!showingCockpit && !isHidden() && isAdded()
@@ -527,7 +535,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (ctx != null) {
 			MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
 				if (frag.isHidden() || frag.showingCockpit || a.getActiveFragment() != frag) return;
-				a.setBarsHidden(enable);
+				a.setWebCinemaFullScreen(enable);
 				if (!enable) {
 					frag.updateUrlBarHomeButton(true);
 				}
@@ -539,7 +547,8 @@ public class WebBrowserFragment extends MainActivityFragment
 				}
 			}));
 		}
-		Log.i("[" + MODULE_VER + "] WebBrowserFragment: Web Cinema Mode -> " + (enable ? "ARMED (native bars hidden)" : "EXITED (native bars restored)"));
+		Log.i("[" + MODULE_VER + "] WebBrowserFragment: Web Cinema Full-Screen -> "
+				+ (enable ? "ARMED (bars/status/progress hidden, floating button active)" : "EXITED (all bars restored)"));
 		return true;
 	}
 
@@ -662,7 +671,12 @@ public class WebBrowserFragment extends MainActivityFragment
 		cancelBgBrowserIdleDemote();
 		cancelBgWakeSleep();
 		if (urlToLoad != null && !urlToLoad.trim().isEmpty()) {
-			webCinemaBarsHidden = false;
+			if (webCinemaBarsHidden) {
+				webCinemaBarsHidden = false;
+				if (del != null && del.isWebCinemaFullScreen()) {
+					del.setWebCinemaFullScreen(false);
+				}
+			}
 		}
 		showingCockpit = false;
 		CarSmartRenderEngine.get().setCockpitVisible(false);
@@ -1261,7 +1275,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			Context ctx = getContext();
 			if (ctx != null) {
 				MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
-					if (a.isBarsHidden()) a.setBarsHidden(false);
+					if (a.isWebCinemaFullScreen()) a.setWebCinemaFullScreen(false);
 				}));
 			}
 		}
@@ -1413,7 +1427,7 @@ public class WebBrowserFragment extends MainActivityFragment
 				Context ctx = getContext();
 				if (ctx != null) {
 					MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
-						if (a.isBarsHidden()) a.setBarsHidden(false);
+						if (a.isWebCinemaFullScreen()) a.setWebCinemaFullScreen(false);
 					}));
 				}
 			}
@@ -1517,6 +1531,9 @@ public class WebBrowserFragment extends MainActivityFragment
 				&& (e == FRAGMENT_CONTENT_CHANGED || e == FRAGMENT_CHANGED)) {
 			if (showingCockpit && a.isCockpitFullScreen()) {
 				a.enforceCockpitFullScreenBars();
+			} else if (!showingCockpit && webCinemaBarsHidden && a.isWebCinemaFullScreen()) {
+				a.enforceWebCinemaFullScreenBars();
+				return;
 			}
 			boolean showHome = (a.getActiveFragment() == this) && !showingCockpit && !isHidden() && isAdded();
 			updateUrlBarHomeButton(showHome);
@@ -1685,6 +1702,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		Resources.Theme theme = ctx.getTheme();
 		if (!(this instanceof YoutubeFragment)) {
 			if (!showingCockpit) {
+				if (webCinemaBarsHidden) {
+					b.addItem(MENU_ID_EXIT_CINEMA_FS,
+							ResourcesCompat.getDrawable(res, R.drawable.fullscreen_exit, theme),
+							"Show Bars (Exit Full Screen)").setHandler(this);
+				}
 				b.addItem(MENU_ID_STANDBY_HOME,
 						ResourcesCompat.getDrawable(res, R.drawable.standby_home, theme),
 						"Standby Home").setHandler(this);
@@ -1739,7 +1761,11 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		int id = item.getItemId();
 
-		if (id == MENU_ID_STANDBY_HOME) {
+		if (id == MENU_ID_EXIT_CINEMA_FS) {
+			PermataWebView bWv = getBrowserWebView();
+			if (bWv != null) setWebCinemaMode(bWv, false);
+			return true;
+		} else if (id == MENU_ID_STANDBY_HOME) {
 			showCockpitLayer();
 			return true;
 		} else if (id == MENU_ID_RESUME_WEB) {
