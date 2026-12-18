@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.16 | 2026-12-18 | Route foreground Facebook Reels steering Prev/Next through reliable accelerating hardware swipe (eliminating Comet FG_BTN sticky-pause loops on landscape Reels) while keeping TikTok on verified FG_BTN and Douyin 100% untouched
+// [PERMATA_VER] KEH-v4.17 | 2026-12-18 | Notify PermataWebClient.notifySteeringMediaChange() on every foreground steering NEXT/PREV for Douyin, TikTok, Instagram Reels & Facebook Reels to trigger deterministic per-clip audio pipeline resync
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.16";
+    public static final String MODULE_VER = "KEH-v4.17";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1228,6 +1228,11 @@ public class KeyEventHandler {
                 });
             }
 
+            if (isNativeCinemaBarHost) {
+                wv.evaluateJavascript(
+                        "(function(){var e=window.__permataMediaEngineV65;if(e&&e.notifySteeringMediaChange)e.notifySteeringMediaChange();})();",
+                        null);
+            }
             final boolean newlyEnteredCinema = isNativeCinemaBarHost && setWebCinemaMode(wv, true);
             if (isCinemaCssTarget) {
                 wv.evaluateJavascript(
