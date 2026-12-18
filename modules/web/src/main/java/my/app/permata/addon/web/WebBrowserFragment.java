@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.19 | 2026-12-18 | Notify PermataWebClient layerHidden=true inside onPause() for foreground web pages so brief AA/Coolwalk switches never trigger false ultra_smooth_drop latches while audio continues seamlessly
+// [PERMATA_VER] WBF-v5.21 | 2026-12-18 | Add Layer-1 Web Cinema Mode (setWebCinemaMode) to auto-hide Permata native URL/nav bars on first steering NEXT/PREV for TikTok/Instagram/Facebook Reels, with instant Back-key & top-edge double-tap restore
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -79,7 +79,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.19";
+	public static final String MODULE_VER = "WBF-v5.21";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int URL_BAR_HOME_BTN_ID = View.generateViewId();
@@ -112,6 +112,7 @@ public class WebBrowserFragment extends MainActivityFragment
 	private int browserResumeGen;
 	private long lastCockpitHealMs;
 	private boolean browserHasLoadedUrl;
+	private boolean webCinemaBarsHidden;
 
 	// State for restoring URL bar constraints & watching ToolBarView rebuilds
 	private boolean urlBarHomeSavedConstraints;
@@ -498,6 +499,50 @@ public class WebBrowserFragment extends MainActivityFragment
 		frag.mainHandler.postDelayed(sleepTask, Math.max(250L, delayMs));
 	}
 
+	/**
+	 * Layer-1 Native Web Cinema Mode: hides or restores Permata's native URL/nav bars on
+	 * TikTok, Instagram Reels, and Facebook Reels so the WebView expands edge-to-edge (100vh)
+	 * while keeping the virtualized feed scroll container active in-flow.
+	 */
+	@Keep
+	public static boolean setWebCinemaMode(@Nullable WebView targetWv, boolean enable) {
+		if (targetWv == null || !targetWv.isAttachedToWindow() || Looper.myLooper() != Looper.getMainLooper()) {
+			return false;
+		}
+		WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+		if (frag == null || (frag instanceof YoutubeFragment) || frag.showingCockpit
+				|| frag.isHidden() || !frag.isAdded()) {
+			return false;
+		}
+		PermataWebView bWv = frag.getBrowserWebView();
+		if (bWv == null || bWv != targetWv) {
+			return false;
+		}
+		if (frag.webCinemaBarsHidden == enable) {
+			return false;
+		}
+		frag.webCinemaBarsHidden = enable;
+		Context ctx = frag.getContext();
+		if (ctx != null) {
+			MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
+				if (frag.isHidden() || frag.showingCockpit || a.getActiveFragment() != frag) return;
+				a.setBarsHidden(enable);
+				if (!enable) {
+					frag.updateUrlBarHomeButton(true);
+				}
+				PermataWebView cur = frag.getBrowserWebView();
+				if (cur != null && cur.isAttachedToWindow()) {
+					cur.invalidate();
+					cur.postInvalidateOnAnimation();
+					cur.requestLayout();
+				}
+			}));
+		}
+		Log.i("[" + MODULE_VER + "] WebBrowserFragment: Web Cinema Mode -> " + (enable ? "ARMED (native bars hidden)" : "EXITED (native bars restored)"));
+		return true;
+	}
+
 	private void scheduleBgBrowserIdleDemote(@NonNull PermataWebView bWv, int expectedGen) {
 		cancelBgBrowserIdleDemote();
 		if (!browserHasLoadedUrl) return;
@@ -548,6 +593,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (cWv == null) return;
 
 		cancelBgWakeSleep();
+		webCinemaBarsHidden = false;
 		showingCockpit = true;
 		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
 		CarSmartRenderEngine.get().setCockpitVisible(!isHidden() && isResumed());
@@ -615,6 +661,9 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		cancelBgBrowserIdleDemote();
 		cancelBgWakeSleep();
+		if (urlToLoad != null && !urlToLoad.trim().isEmpty()) {
+			webCinemaBarsHidden = false;
+		}
 		showingCockpit = false;
 		CarSmartRenderEngine.get().setCockpitVisible(false);
 		CarSmartRenderEngine.get().notifyUserInteraction("web_layer");
@@ -635,11 +684,14 @@ public class WebBrowserFragment extends MainActivityFragment
 			PermataMediaService.prepareWebMediaAudio(bWv.getContext());
 		}
 
+		boolean wasGone = (bWv.getVisibility() == View.GONE);
 		if (bWv.getAlpha() < 1.0f) bWv.setAlpha(1.0f);
 		if (bWv.getVisibility() != View.VISIBLE) bWv.setVisibility(View.VISIBLE);
 		bWv.bringToFront();
 		bWv.setWebRendererPriority(true);
-		bWv.onResume();
+		if (wasGone || (urlToLoad != null && !urlToLoad.trim().isEmpty())) {
+			bWv.onResume();
+		}
 		notifyBrowserMediaLayerHidden(bWv, false);
 		bWv.invalidate();
 		bWv.postInvalidateOnAnimation();
@@ -1057,6 +1109,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (ctx == null) return;
 		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
 			if (isHidden() || showingCockpit || a.getActiveFragment() != this) return;
+			if (webCinemaBarsHidden) return;
 			PermataChromeClient chrome = bWv.getWebChromeClient();
 			if (chrome != null && chrome.isFullScreen()) return;
 			BodyLayout body = a.getBody();
@@ -1180,6 +1233,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		browserHasLoadedUrl = false;
+		webCinemaBarsHidden = false;
 		showingCockpit = false;
 		super.onDestroyView();
 	}
@@ -1202,6 +1256,15 @@ public class WebBrowserFragment extends MainActivityFragment
 		super.switchingTo(to);
 		if (this instanceof YoutubeFragment) return;
 
+		if (webCinemaBarsHidden) {
+			webCinemaBarsHidden = false;
+			Context ctx = getContext();
+			if (ctx != null) {
+				MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
+					if (a.isBarsHidden()) a.setBarsHidden(false);
+				}));
+			}
+		}
 		updateUrlBarHomeButton(false);
 		if (cockpitBridge != null) {
 			cockpitBridge.syncCockpitFullScreenToActivity(false);
@@ -1345,6 +1408,15 @@ public class WebBrowserFragment extends MainActivityFragment
 			// flush active trip checkpoint and suspend Cockpit WebView cleanly.
 			CarSmartRenderEngine.get().setCockpitVisible(false);
 			CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
+			if (webCinemaBarsHidden) {
+				webCinemaBarsHidden = false;
+				Context ctx = getContext();
+				if (ctx != null) {
+					MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
+						if (a.isBarsHidden()) a.setBarsHidden(false);
+					}));
+				}
+			}
 			updateUrlBarHomeButton(false);
 			forceCockpitFullScreen(false);
 			if (cWv != null) {
@@ -1543,6 +1615,10 @@ public class WebBrowserFragment extends MainActivityFragment
 				PermataChromeClient chrome = bWv.getWebChromeClient();
 				if (chrome != null && chrome.isFullScreen()) {
 					chrome.forceExitFullScreen();
+					return true;
+				}
+				if (webCinemaBarsHidden) {
+					setWebCinemaMode(bWv, false);
 					return true;
 				}
 				if (bWv.canGoBack()) {
