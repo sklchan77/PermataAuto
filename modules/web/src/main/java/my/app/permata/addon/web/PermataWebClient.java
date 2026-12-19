@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.39 | 2026-12-20 | Default all Car web media to 1080p Full HD with smart auto-fallback to 720p when 1080p is unavailable (MediaCapabilities.decodingInfo 1080p-preferred/2K-4K capped + Douyin/Bilibili/generic player 1080p->720p selector), plus Java text-block regex escape hardening
+// [PERMATA_VER] PWC-v6.40 | 2026-12-20 | Fix 3 Cinema Mode regressions from Permata_6.log: (1) fix Douyin grey-screen by removing .right-container & broad wrapper selectors and adding :not(:has(video)) safety lock, (2) hide Instagram fixed-div left icon rail + bottom-left caption/author & bottom-right floating pills + reclaim full 100vw, (3) hide Facebook Reels left nav rail (For you/Following/Profile) + reclaim full horizontal width & stretch video stage into reclaimed left space; keep TikTok Cinema Mode untouched
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.39";
+    public static final String MODULE_VER = "PWC-v6.40";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -1982,6 +1982,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     if (isFacebookHost) {
                       reclaimFacebookHeaderGap();
                     } else if (!isDouyinHost) {
+                      if (isInstagramHost) hideDesktopSidebarsOnce();
                       untrapVideoAncestors(target);
                     }
                     cleanActiveCinemaCard(target);
@@ -2939,17 +2940,68 @@ public class PermataWebClient extends WebViewClientCompat {
                     var b = blocks[i];
                     if (!b || !b.isConnected || b.querySelector('video') || b.querySelector(skipSel)) continue;
                     var r = b.getBoundingClientRect();
-                    if (r.width >= 48 && r.width <= 360 && r.height >= vh * 0.45 && (r.left <= 16 || r.right >= vw - 16)) {
+                    if (r.width >= 40 && r.width <= 380 && r.height >= vh * 0.45 && (r.left <= 24 || r.right >= vw - 24)) {
                       b.setAttribute('data-permata-fs-hide', '1');
+                    }
+                  }
+                  // Instagram desktop web renders its collapsed left icon rail (72px) & expanded rail (244px)
+                  // inside plain <div> wrappers with no <nav>/<aside>/role="navigation". Locate it via
+                  // left-docked Instagram nav links/SVGs and sibling columns, then reclaim the horizontal space.
+                  if (isInstagramHost) {
+                    var igNavSeeds = document.querySelectorAll(
+                      'svg[aria-label="Instagram" i], svg[aria-label="Home" i], svg[aria-label="Reels" i], svg[aria-label="Search" i], svg[aria-label="Explore" i], svg[aria-label="Settings" i], svg[aria-label="Notifications" i], a[href="/"], a[href="/reels/"], a[href="/explore/"], a[href="/direct/inbox/"]'
+                    );
+                    for (var s = 0; s < igNavSeeds.length; s++) {
+                      var seed = igNavSeeds[s];
+                      if (!seed || !seed.isConnected) continue;
+                      var sr = seed.getBoundingClientRect();
+                      if (sr.width <= 0 || sr.height <= 0 || sr.left > 260) continue;
+                      var bestRail = null;
+                      var walk = seed.parentElement;
+                      for (var up = 0; up < 12 && walk && walk !== document.body && walk !== document.documentElement; up++, walk = walk.parentElement) {
+                        if (walk.querySelector && (walk.querySelector('video') || walk.querySelector(skipSel))) break;
+                        var wr = walk.getBoundingClientRect();
+                        if (wr.left <= 24 && wr.width >= 40 && wr.width <= 360 && wr.height >= vh * 0.45) {
+                          bestRail = walk;
+                        }
+                      }
+                      if (bestRail && bestRail.getAttribute('data-permata-fs-hide') !== '1') {
+                        bestRail.setAttribute('data-permata-fs-hide', '1');
+                      }
+                    }
+                    // Also hide any direct left-column non-video sibling of activeVideo / main ancestors
+                    var igRef = (activeVideo && activeVideo.isConnected) ? activeVideo : document.querySelector('main, [role="main"]');
+                    var igAnc = igRef;
+                    for (var ia = 0; ia < 14 && igAnc && igAnc !== document.body && igAnc !== document.documentElement; ia++, igAnc = igAnc.parentElement) {
+                      var igPrev = igAnc.previousElementSibling;
+                      for (var ip = 0; ip < 3 && igPrev; ip++, igPrev = igPrev.previousElementSibling) {
+                        if (igPrev.getAttribute('data-permata-fs-hide') === '1') continue;
+                        if (igPrev.querySelector && (igPrev.querySelector('video') || igPrev.querySelector(skipSel))) continue;
+                        var ipr = igPrev.getBoundingClientRect();
+                        if (ipr.left <= 24 && ipr.width >= 40 && ipr.width <= 360 && ipr.height >= vh * 0.45) {
+                          igPrev.setAttribute('data-permata-fs-hide', '1');
+                        }
+                      }
+                      var ics = window.getComputedStyle(igAnc);
+                      if (ics) {
+                        var iml = parseFloat(ics.marginLeft) || 0;
+                        var ipl = parseFloat(ics.paddingLeft) || 0;
+                        var ileft = (ics.position !== 'static') ? (parseFloat(ics.left) || 0) : 0;
+                        var ir = igAnc.getBoundingClientRect();
+                        if ((iml >= 36 && iml <= 380) || (ipl >= 36 && ipl <= 380) || (ileft >= 36 && ileft <= 380)
+                            || (ir.left >= 36 && ir.left <= 380 && ir.width >= vw * 0.55)) {
+                          igAnc.setAttribute('data-permata-fs-expand', '1');
+                        }
+                      }
                     }
                   }
                   if (activeVideo && activeVideo.isConnected) {
                     var p = activeVideo.parentElement;
-                    for (var d = 0; d < 10 && p && p !== document.body && p !== document.documentElement; d++, p = p.parentElement) {
+                    for (var d = 0; d < 12 && p && p !== document.body && p !== document.documentElement; d++, p = p.parentElement) {
                       var pcs = window.getComputedStyle(p);
                       var ml = pcs ? parseFloat(pcs.marginLeft) : 0;
                       var pl = pcs ? parseFloat(pcs.paddingLeft) : 0;
-                      if ((ml >= 48 && ml <= 360) || (pl >= 48 && pl <= 360)) {
+                      if ((ml >= 40 && ml <= 380) || (pl >= 40 && pl <= 380)) {
                         p.setAttribute('data-permata-fs-expand', '1');
                       }
                     }
@@ -2990,12 +3042,54 @@ public class PermataWebClient extends WebViewClientCompat {
                   var mains = document.querySelectorAll('[role="main"], [role="dialog"]');
                   for (var m = 0; m < mains.length; m++) addEl(mains[m]);
 
-                  // 1. Hide empty top header spacer <div>s (56px fixed-header placeholder siblings)
+                  var fbSkipSel = '[aria-label="Next Card" i], [aria-label="Previous Card" i], [aria-label*="Next reel" i], [aria-label*="Previous reel" i]';
+
+                  // 1a. Hide Facebook Reels left navigation sidebar (For you / Following / Profile / Explore)
+                  try {
+                    var fbNavs = document.querySelectorAll('aside, nav, [role="navigation"], [role="complementary"]');
+                    for (var fn = 0; fn < fbNavs.length; fn++) {
+                      var nb = fbNavs[fn];
+                      if (!nb || !nb.isConnected || nb.getAttribute('data-permata-fs-hide') === '1') continue;
+                      if (nb.querySelector && (nb.querySelector('video') || nb.querySelector(fbSkipSel))) continue;
+                      var nr = nb.getBoundingClientRect();
+                      if (nr.width >= 48 && nr.width <= 420 && nr.height >= 80 && (nr.left <= 32 || nr.right >= vw - 32)) {
+                        nb.setAttribute('data-permata-fs-hide', '1');
+                        fixed++;
+                      }
+                    }
+                    // Also detect left-rail menu by its exact tab/link labels ("For you", "Following", "Profile")
+                    // even when Facebook Comet omits role="navigation" on the sidebar wrapper.
+                    var fbMenuItems = document.querySelectorAll('a, [role="link"], [role="tab"], [role="button"], span');
+                    var fbLim = Math.min(fbMenuItems.length, 320);
+                    for (var fm = 0; fm < fbLim; fm++) {
+                      var mi = fbMenuItems[fm];
+                      if (!mi || !mi.isConnected || mi.childElementCount > 2) continue;
+                      var mt = (mi.textContent || '').trim();
+                      if (!/^(for you|following|profile|explore|reels|notifications|为你推荐|关注|个人主页)$/i.test(mt)) continue;
+                      var mir = mi.getBoundingClientRect();
+                      if (mir.width <= 0 || mir.height <= 0 || mir.left > vw * 0.30 || mir.top > vh * 0.55) continue;
+                      var bestSide = null;
+                      var sw = mi.parentElement;
+                      for (var su = 0; su < 12 && sw && sw !== document.body && sw !== document.documentElement; su++, sw = sw.parentElement) {
+                        if (sw.querySelector && (sw.querySelector('video') || sw.querySelector(fbSkipSel))) break;
+                        var swr = sw.getBoundingClientRect();
+                        if (swr.left <= 32 && swr.width >= 60 && swr.width <= 420 && swr.height >= 90) {
+                          bestSide = sw;
+                        }
+                      }
+                      if (bestSide && bestSide.getAttribute('data-permata-fs-hide') !== '1') {
+                        bestSide.setAttribute('data-permata-fs-hide', '1');
+                        fixed++;
+                      }
+                    }
+                  } catch(eFbNav) {}
+
+                  // 1b. Hide empty top header spacer <div>s AND left-rail sibling columns adjacent to video ancestors
                   for (var s = 0; s < seen.length; s++) {
                     var prev = seen[s].previousElementSibling;
-                    for (var pSteps = 0; pSteps < 2 && prev; pSteps++, prev = prev.previousElementSibling) {
+                    for (var pSteps = 0; pSteps < 3 && prev; pSteps++, prev = prev.previousElementSibling) {
                       if (prev.getAttribute('data-permata-fs-hide') === '1') continue;
-                      if (prev.querySelector && prev.querySelector('video')) continue;
+                      if (prev.querySelector && (prev.querySelector('video') || prev.querySelector(fbSkipSel))) continue;
                       var pr = prev.getBoundingClientRect();
                       if (pr.width >= vw * 0.80 && pr.height >= 28 && pr.height <= 96 && pr.top >= -8 && pr.top <= 24) {
                         var isBanner = (prev.getAttribute('role') === 'banner');
@@ -3005,6 +3099,9 @@ public class PermataWebClient extends WebViewClientCompat {
                           prev.setAttribute('data-permata-fs-hide', '1');
                           fixed++;
                         }
+                      } else if (pr.left <= 32 && pr.width >= 60 && pr.width <= 420 && pr.height >= vh * 0.30) {
+                        prev.setAttribute('data-permata-fs-hide', '1');
+                        fixed++;
                       }
                     }
                   }
@@ -3028,6 +3125,19 @@ public class PermataWebClient extends WebViewClientCompat {
                     var pbPx = parseFloat(cs.paddingBottom);
                     var mtPx = parseFloat(cs.marginTop);
                     var mbPx = parseFloat(cs.marginBottom);
+                    var mlPx = parseFloat(cs.marginLeft);
+                    var plPx = parseFloat(cs.paddingLeft);
+                    var mrPx = parseFloat(cs.marginRight);
+                    var prPx = parseFloat(cs.paddingRight);
+                    var leftPx = (cs.position !== 'static') ? parseFloat(cs.left) : 0;
+
+                    if (((isFinite(mlPx) && mlPx >= 24) || (isFinite(plPx) && plPx >= 24)
+                        || (isFinite(mrPx) && mrPx >= 24) || (isFinite(prPx) && prPx >= 24)
+                        || (isFinite(leftPx) && leftPx >= 24) || (r.left >= 24 && r.width >= vw * 0.45))
+                        && el.getAttribute('data-permata-fb-fullw') !== '1') {
+                      el.setAttribute('data-permata-fb-fullw', '1');
+                      fixed++;
+                    }
 
                     if (isOuterWideShell) {
                       if (cs.position !== 'static' && isFinite(topPx) && topPx >= 8 && topPx <= 96
@@ -3128,6 +3238,35 @@ public class PermataWebClient extends WebViewClientCompat {
                       }
                     }
                   } catch(eHdr) {}
+
+                  // 3b. Expand the active Facebook video stage across the full 100vw x 100vh viewport
+                  //     (uses object-fit:contain so 16:9 landscape videos stretch into reclaimed left-rail space
+                  //      while 9:16 portrait Reels stay crisp full-height centered with zero aspect distortion).
+                  try {
+                    if (curV && curV.isConnected) {
+                      var curVRect = curV.getBoundingClientRect();
+                      var isLandscapeFb = (curV.videoWidth > 0 && curV.videoHeight > 0)
+                          ? (curV.videoWidth > curV.videoHeight)
+                          : (curVRect.width > curVRect.height);
+                      if (curVRect.left >= 24 || (isLandscapeFb && curVRect.width < vw - 32)) {
+                        var stEl = curV.parentElement;
+                        for (var sd = 0; sd < 10 && stEl && stEl !== document.body && stEl !== document.documentElement; sd++, stEl = stEl.parentElement) {
+                          if (stEl.getAttribute('data-permata-fb-fullw') !== '1') {
+                            stEl.setAttribute('data-permata-fb-fullw', '1');
+                            fixed++;
+                          }
+                          if (isLandscapeFb && sd < 4 && stEl.getAttribute('data-permata-fb-stage') !== '1') {
+                            stEl.setAttribute('data-permata-fb-stage', '1');
+                            fixed++;
+                          }
+                        }
+                        if (isLandscapeFb && curV.getAttribute('data-permata-fb-video') !== '1') {
+                          curV.setAttribute('data-permata-fb-video', '1');
+                          fixed++;
+                        }
+                      }
+                    }
+                  } catch(eFbSt) {}
 
                   // 4. Strip rounded corners (border-radius:0) from video, its clipping ancestors, and card overlays
                   //    (zero layout/aspect-ratio mutation; keeps circular action buttons untouched).
@@ -3233,9 +3372,58 @@ public class PermataWebClient extends WebViewClientCompat {
 
                     var r = el.getBoundingClientRect();
                     if (r.width <= 0 || r.height <= 0) continue;
-                    // Never wipe a giant page container (>85% of both width & height)
-                    if (r.width > vw * 0.85 && r.height > vh * 0.85) continue;
+                    // Never wipe a giant page container (>75% of both width & height)
+                    if (r.width > vw * 0.75 && r.height > vh * 0.75) continue;
                     el.setAttribute('data-permata-cinema-clean', '1');
+                  }
+
+                  // Instagram Reels extra Cinema clean pass:
+                  // Instagram uses obfuscated StyleX class names on the bottom-left caption/author box
+                  // and bottom-right audio thumbnail / floating Messages pill.
+                  if (isInstagramHost) {
+                    var igExtra = document.querySelectorAll(
+                      'a[href*="/reels/audio/"], a[href*="/direct/"], svg[aria-label="Direct" i], svg[aria-label="Messenger" i], svg[aria-label="Audio" i], svg[aria-label="Like" i], svg[aria-label="Unlike" i], svg[aria-label="Comment" i], svg[aria-label="Share" i], svg[aria-label="Save" i], svg[aria-label="More" i]'
+                    );
+                    for (var igi = 0; igi < igExtra.length; igi++) {
+                      var ie = igExtra[igi];
+                      if (!ie || !ie.isConnected) continue;
+                      var btnWrap = ie.closest('button, [role="button"], a[href]') || ie;
+                      if (!btnWrap || btnWrap === targetV || btnWrap.contains(targetV) || isProtectedSkipControl(btnWrap)) continue;
+                      if (btnWrap.querySelector && btnWrap.querySelector('video')) continue;
+                      var bwr = btnWrap.getBoundingClientRect();
+                      if (bwr.width > 0 && bwr.height > 0 && bwr.width <= 320 && bwr.height <= 140) {
+                        btnWrap.setAttribute('data-permata-cinema-clean', '1');
+                      }
+                    }
+                    // Hide bottom-left author/caption/translation block & bottom-right floating Messages pill
+                    var igLeaf = scope.querySelectorAll('a[href^="/"], span, div');
+                    var igLim = Math.min(igLeaf.length, 420);
+                    for (var igj = 0; igj < igLim; igj++) {
+                      var nl = igLeaf[igj];
+                      if (!nl || !nl.isConnected || nl === targetV || nl.contains(targetV)) continue;
+                      if (nl.getAttribute('data-permata-cinema-clean') === '1' || isProtectedSkipControl(nl)) continue;
+                      if (nl.querySelector && nl.querySelector('video')) continue;
+                      var nlr = nl.getBoundingClientRect();
+                      if (nlr.width <= 0 || nlr.height <= 0 || nlr.top < vh * 0.60) continue;
+                      if (nlr.width > vw * 0.72 || nlr.height > vh * 0.36) continue;
+                      var nTxt = (nl.childElementCount <= 3) ? (nl.textContent || '').trim() : '';
+                      var isBottomLeftOverlay = (nlr.left < vr.left + vr.width * 0.45 && nlr.right <= vr.right + 40 && nlr.height <= vh * 0.30
+                          && (/(see translation|original audio|follow|people|more|…|\\.\\.\\.)/i.test(nTxt) || (nl.tagName === 'A' && nTxt.length > 0 && nTxt.length <= 40)));
+                      var isBottomRightCornerPill = (nlr.left >= vw * 0.65 && nlr.bottom >= vh - 120 && nlr.width <= 260 && nlr.height <= 96
+                          && (nl.tagName === 'A' || (nl.querySelector && nl.querySelector('img, svg'))));
+                      if (isBottomLeftOverlay || isBottomRightCornerPill) {
+                        // Hide the immediate small overlay card wrapper if safe, else hide the node itself
+                        var hideNode = nl;
+                        if (isBottomLeftOverlay && nl.parentElement && nl.parentElement !== scope && !nl.parentElement.contains(targetV)
+                            && !(nl.parentElement.querySelector && nl.parentElement.querySelector('video'))) {
+                          var prIg = nl.parentElement.getBoundingClientRect();
+                          if (prIg.width > 0 && prIg.width <= vw * 0.65 && prIg.height > 0 && prIg.height <= vh * 0.30 && prIg.top >= vh * 0.60) {
+                            hideNode = nl.parentElement;
+                          }
+                        }
+                        hideNode.setAttribute('data-permata-cinema-clean', '1');
+                      }
+                    }
                   }
                 } catch(eCl) {}
               }
@@ -3243,16 +3431,23 @@ public class PermataWebClient extends WebViewClientCompat {
               function disarmCinemaFullScreen() {
                 cinemaFsArmed = false;
                 try {
-                  var fsCss = document.getElementById('permata-cinema-fs-css');
-                  if (fsCss && fsCss.parentNode) fsCss.parentNode.removeChild(fsCss);
-                  var dyCss = document.getElementById('permata-douyin-fs');
-                  if (dyCss && dyCss.parentNode) dyCss.parentNode.removeChild(dyCss);
-                  var marked = document.querySelectorAll('[data-permata-cinema-clean], [data-permata-fs-hide], [data-permata-fs-expand], [data-permata-fs-card]');
+                  var ids = ['permata-cinema-fs-css', 'permata-douyin-fs', 'permata-ig-css', 'permata-tt-css', 'permata-god-mode-css', 'permata-common-css'];
+                  for (var idIdx = 0; idIdx < ids.length; idIdx++) {
+                    var stEl = document.getElementById(ids[idIdx]);
+                    if (stEl && stEl.parentNode) stEl.parentNode.removeChild(stEl);
+                  }
+                  window.__permataWipeHost = '';
+                  var attrs = [
+                    'data-permata-cinema-clean', 'data-permata-fs-hide', 'data-permata-fs-expand', 'data-permata-fs-card',
+                    'data-permata-fb-top0', 'data-permata-fb-pt0', 'data-permata-fb-pb0', 'data-permata-fb-mt0',
+                    'data-permata-fb-mb0', 'data-permata-fb-fullh', 'data-permata-fb-fullw', 'data-permata-fb-stage',
+                    'data-permata-fb-video', 'data-permata-fb-noradius'
+                  ];
+                  var marked = document.querySelectorAll('[data-permata-cinema-clean], [data-permata-fs-hide], [data-permata-fs-expand], [data-permata-fs-card], [data-permata-fb-fullw], [data-permata-fb-stage], [data-permata-fb-video], [data-permata-fb-fullh], [data-permata-fb-top0], [data-permata-fb-pt0], [data-permata-fb-pb0], [data-permata-fb-mt0], [data-permata-fb-mb0], [data-permata-fb-noradius]');
                   for (var i = 0; i < marked.length; i++) {
-                    marked[i].removeAttribute('data-permata-cinema-clean');
-                    marked[i].removeAttribute('data-permata-fs-hide');
-                    marked[i].removeAttribute('data-permata-fs-expand');
-                    marked[i].removeAttribute('data-permata-fs-card');
+                    for (var a = 0; a < attrs.length; a++) {
+                      marked[i].removeAttribute(attrs[a]);
+                    }
                   }
                   var vids = document.getElementsByTagName('video');
                   for (var j = 0; j < vids.length; j++) {
@@ -3297,16 +3492,19 @@ public class PermataWebClient extends WebViewClientCompat {
                       '  display: none !important; opacity: 0 !important; pointer-events: none !important;' +
                       '}';
                     if (isDouyinHost) {
-                      // Supplemental ultra-clean Cinema overlay wipe for Douyin (complements KEH #permata-douyin-fs)
+                      // Safe leaf-only Cinema overlay wipe for Douyin (complements KEH #permata-douyin-fs).
+                      // NEVER hide .right-container / .bottom-container / broad [class*="..."] wrappers, and guard
+                      // every selector with :not(:has(video)) so Douyin's main video player can NEVER disappear.
                       css +=
-                        'xg-controls, .xgplayer-controls, .xg-right-bar, .xg-left-bar, .xg-top-bar, .xgplayer-bottom,' +
-                        '.video-info-container, .right-container, .bottom-container, .account-info, .danmaku-container,' +
-                        '[data-e2e="video-player-digg"], [data-e2e="feed-comment-icon"], [data-e2e="video-player-collect"],' +
-                        '[data-e2e="video-player-share"], [data-e2e="video-desc"], [data-e2e="feed-video-nickname"],' +
-                        '[data-e2e="video-music"], [data-e2e="video-author-avatar"], [data-e2e="video-side-bar"],' +
-                        '[class*="video-info" i], [class*="action-bar" i], [class*="author-info" i], [class*="comment" i],' +
-                        '[class*="sidebar" i], [class*="danmaku" i], [class*="barrage" i], [class*="anchor" i], [class*="bottom-bar" i],' +
-                        '[class*="Prompt"], [class*="Banner"], [class*="download-btn" i], [class*="app-open" i], [class*="login-dialog" i] {' +
+                        'xg-controls:not(:has(video)), .xgplayer-controls:not(:has(video)),' +
+                        '.xg-right-bar:not(:has(video)), .xg-left-bar:not(:has(video)), .xg-top-bar:not(:has(video)), .xgplayer-bottom:not(:has(video)),' +
+                        '.video-info-container:not(:has(video)), .account-info:not(:has(video)), .danmaku-container:not(:has(video)),' +
+                        '[data-e2e="video-player-digg"]:not(:has(video)), [data-e2e="feed-comment-icon"]:not(:has(video)),' +
+                        '[data-e2e="video-player-collect"]:not(:has(video)), [data-e2e="video-player-share"]:not(:has(video)),' +
+                        '[data-e2e="video-desc"]:not(:has(video)), [data-e2e="feed-video-nickname"]:not(:has(video)),' +
+                        '[data-e2e="video-music"]:not(:has(video)), [data-e2e="video-author-avatar"]:not(:has(video)),' +
+                        '[data-e2e="video-side-bar"]:not(:has(video)), [data-e2e="video-player-danmaku"]:not(:has(video)),' +
+                        '.dy-account-close:not(:has(video)), .login-mask-enter-done:not(:has(video)) {' +
                         '  display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;' +
                         '}' +
                         '.xgplayer-playswitch-next, .xgplayer-playswitch-prev, [data-e2e="video-switch-next-arrow"], [data-e2e="video-switch-prev-arrow"] { opacity: 0.02 !important; }';
@@ -3352,10 +3550,11 @@ public class PermataWebClient extends WebViewClientCompat {
                       // the top banner, comment sidebar, and action/caption chrome without touching
                       // inner <video> aspect-ratio wrappers or Next/Previous Card skip controls.
                       css +=
-                        ':root, html, body { --header-height: 0px !important; --topbar-height: 0px !important; }' +
-                        '[role="banner"], [role="complementary"],' +
+                        ':root, html, body { --header-height: 0px !important; --topbar-height: 0px !important; background: #000000 !important; }' +
+                        '[role="banner"]:not(:has(video)), [role="complementary"]:not(:has(video)), [role="navigation"]:not(:has(video)),' +
                         '[aria-label="Like" i], [aria-label="Unlike" i], [aria-label="Comment" i], [aria-label="Share" i],' +
-                        '[aria-label*="Send in Messenger" i], [aria-label*="Messages" i], [aria-label*="Chat" i], [aria-label*="More" i] {' +
+                        '[aria-label*="Send in Messenger" i], [aria-label*="Messages" i], [aria-label*="Chat" i], [aria-label*="More" i],' +
+                        '[aria-label="Mute" i], [aria-label="Unmute" i], [aria-label*="Volume" i] {' +
                         '  display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;' +
                         '}' +
                         '[data-permata-fb-top0="1"] { top: 0 !important; inset-block-start: 0 !important; }' +
@@ -3364,6 +3563,9 @@ public class PermataWebClient extends WebViewClientCompat {
                         '[data-permata-fb-mt0="1"] { margin-top: 0 !important; }' +
                         '[data-permata-fb-mb0="1"] { margin-bottom: 0 !important; }' +
                         '[data-permata-fb-fullh="1"] { height: 100vh !important; min-height: 100vh !important; max-height: 100vh !important; }' +
+                        '[data-permata-fb-fullw="1"] { left: 0 !important; margin-left: 0 !important; padding-left: 0 !important; margin-right: 0 !important; padding-right: 0 !important; width: 100vw !important; max-width: 100vw !important; flex: 1 1 100vw !important; }' +
+                        '[data-permata-fb-stage="1"] { width: 100vw !important; max-width: 100vw !important; height: 100vh !important; max-height: 100vh !important; background: #000000 !important; }' +
+                        'video[data-permata-fb-video="1"] { width: 100vw !important; max-width: 100vw !important; height: 100vh !important; max-height: 100vh !important; object-fit: contain !important; background: #000000 !important; }' +
                         'video, [data-permata-fb-noradius="1"] { border-radius: 0 !important; -webkit-border-radius: 0 !important; }' +
                         '[role="progressbar"], [aria-label*="Seek" i], [aria-label*="Video time" i] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }' +
                         '[aria-label="Next Card" i], [aria-label="Previous Card" i], [aria-label*="Next reel" i], [aria-label*="Previous reel" i] { opacity: 0.04 !important; }';
@@ -3403,6 +3605,10 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   } else if (!isDouyinHost) {
                     hideDesktopSidebarsOnce();
+                    if (isInstagramHost) {
+                      setTimeout(hideDesktopSidebarsOnce, 260);
+                      setTimeout(hideDesktopSidebarsOnce, 720);
+                    }
                     if (curV) {
                       untrapVideoAncestors(curV);
                       try { curV.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch(se) {}
