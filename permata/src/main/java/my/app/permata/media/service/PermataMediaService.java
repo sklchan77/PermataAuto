@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.9 | 2026-12-15 | Deduplicate redundant back-to-back AUDIOFOCUS_GAIN Binder requests when Silent Anchor and audio focus are already active
+// [PERMATA_VER] PMS-v6.10 | 2026-12-19 | Fix AA 1Hz KEYCODE_MEDIA_PAUSE storm (genuine STATE_PAUSED + 0.0f speed on web pause & LOSS_TRANSIENT), eliminate Silent AudioTrack Focus LOSS overlap on Car web pause/resume (keep MediaSession active in STATE_PAUSED without Silent Anchor on AA pause), and replace Nuclear Teardown IPC churn with lightweight cleanup on idle phone MediaBrowserService probes
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -88,7 +88,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.9";
+    public static final String MODULE_VER = "PMS-v6.10";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -152,6 +152,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private volatile boolean serviceHoldsAudioFocus = false;
 	private static volatile WeakReference<PermataMediaService> activeServiceRef;
 	private volatile boolean webAudioPipelinePrimed = false;
+	private volatile boolean webMediaPaused = false;
+	private volatile boolean hasActiveRuntimeWork = false;
 	private volatile boolean isTeardownActive = false;
 	private volatile boolean isForYouBrowseSession = false;
 	private boolean sessionReleased = false;
@@ -196,6 +198,24 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				&& !isActiveEnginePlayingForCar() && !isCallOrRingtoneActive()) {
 			ensureSilentAudioAnchorRunning();
 		}
+	};
+
+	private final Runnable delayedPausedAnchorRunnable = () -> {
+		if (isTeardownActive || !webMediaPaused || isActiveEnginePlayingForCar() || isCallOrRingtoneActive()) {
+			return;
+		}
+		if (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB) return;
+		PermataApplication app = PermataApplication.get();
+		boolean autoConnected = (app != null && app.isConnectedToAuto())
+				|| (callback != null && callback.isCarConnected());
+		boolean mirroring = (app != null && app.isMirroringMode());
+		// On Android Auto (non-mirroring), active MediaSessionCompat in STATE_PAUSED already keeps
+		// steering keys routed cleanly with 0 Silent AudioTrack contention. Only re-engage Silent
+		// Anchor on pause for BT-only A2DP or Mirroring sessions.
+		if (autoConnected && !mirroring) return;
+		if (!isCarOrBluetoothActive()) return;
+		Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PAUSED (5s BT/Mirror hold) -> action=KEEP_SILENT_ANCHOR_PAUSED");
+		ensureSilentAudioAnchorRunning();
 	};
 	// ================================================
 
@@ -263,6 +283,21 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (car == null) return false;
 		MainActivityDelegate d = car.getActivityDelegate().peek();
 		return (d != null) && (d.getActiveFragmentId() == R.id.web_browser_fragment);
+	}
+
+	private boolean isExternalWebPageForegroundInCar() {
+		MainCarActivity car = MainCarActivity.activeInstance;
+		if (car == null) return false;
+		MainActivityDelegate d = car.getActivityDelegate().peek();
+		if (d == null || d.getActiveFragmentId() != R.id.web_browser_fragment) return false;
+		try {
+			Object frag = d.getActiveFragment();
+			if (frag != null && "my.app.permata.addon.web.WebBrowserFragment".equals(frag.getClass().getName())) {
+				Object showingCockpit = frag.getClass().getMethod("isShowingCockpit").invoke(frag);
+				return Boolean.FALSE.equals(showingCockpit);
+			}
+		} catch (Throwable ignored) {}
+		return false;
 	}
 
 	private boolean isActiveEnginePlayingForCar() {
@@ -476,6 +511,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	}
 
 	void onUiClientAttached() {
+		hasActiveRuntimeWork = true;
 		isForYouBrowseSession = false;
 		if (isTeardownActive) {
 			Log.i(sessionTag() + "[LIFECYCLE] PermataMediaService revived for UI client | clearing teardown state");
@@ -498,6 +534,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			audioFocusHeldByMirroredApp = false;
 			serviceHoldsAudioFocus = false;
 			webAudioPipelinePrimed = false;
+			webMediaPaused = false;
 			anchorGeneration.incrementAndGet();
 			lifecycleHandler.removeCallbacksAndMessages(null);
 			isHardwareDropCountdownActive = false;
@@ -572,6 +609,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			activeServiceRef = null;
 		}
 		webAudioPipelinePrimed = false;
+		webMediaPaused = false;
 		Log.i(sessionTag() + "[LIFECYCLE] PermataMediaService.onDestroy | " + connectionSnapshot());
 		isForYouBrowseSession = false;
 		clearTeardownTimers();
@@ -592,7 +630,22 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			disconnectReceiver = null;
 		}
 
-		executeNuclearTeardown(true);
+		boolean hasEngineOrAudio = (callback != null && (callback.getEngine() != null || callback.isPlaying()))
+				|| (silentAudioTrackRef.get() != null) || serviceHoldsAudioFocus;
+		if (!hasActiveRuntimeWork && !hasEstablishedSession && !hasEngineOrAudio && !isCarOrBluetoothActive()) {
+			// Lightweight cleanup for passive phone-only MediaBrowserService probes (zero Nuclear Teardown IPC churn)
+			isTeardownActive = true;
+			if (session != null && !sessionReleased) {
+				try {
+					session.setActive(false);
+					session.release();
+					sessionReleased = true;
+				} catch (Exception ignored) {}
+			}
+			Log.i("[FOR_YOU][LIFECYCLE][" + MODULE_VER + "] Lightweight Idle Browse Cleanup | " + connectionSnapshot());
+		} else {
+			executeNuclearTeardown(true);
+		}
 		session = null;
 
 		if (intentReceiver != null) {
@@ -639,6 +692,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	public int onStartCommand(Intent intent, int flags, int startId) {
 		if (intent != null) {
 			String action = intent.getAction();
+			if (action != null && !ACTION_FORCE_SHUTDOWN.equals(action)) {
+				hasActiveRuntimeWork = true;
+			}
 
 			if (ACTION_HIJACK_FOCUS.equals(action)) {
 				isCarOrBluetoothActive();
@@ -740,7 +796,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	 */
 	void clearWebAudioPipelinePrimedForNativePlayback() {
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+		lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
 		webAudioPipelinePrimed = false;
+		webMediaPaused = false;
 	}
 
 	/**
@@ -753,7 +811,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		PermataMediaService svc = (ref != null) ? ref.get() : null;
 		if (svc != null) {
 			svc.lifecycleHandler.removeCallbacks(svc.delayedWebAnchorRunnable);
+			svc.lifecycleHandler.removeCallbacks(svc.delayedPausedAnchorRunnable);
 			svc.webAudioPipelinePrimed = false;
+			svc.webMediaPaused = false;
 		}
 	}
 
@@ -770,11 +830,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	void pauseSilentAudioAnchorForNativePlayback() {
 		if (isTeardownActive) return;
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+		lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
 		anchorDesired = false;
 		resumeAnchorOnFocusGain = false;
 		audioFocusHeldByMirroredApp = false;
 		serviceHoldsAudioFocus = false;
 		webAudioPipelinePrimed = false;
+		webMediaPaused = false;
 		final long gen = anchorGeneration.incrementAndGet();
 		AudioTrack existing = silentAudioTrackRef.get();
 		if (existing == null) return;
@@ -873,8 +935,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (!isCarOrBluetoothActive()) return;
 
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+		lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
 		boolean hadFocusOrTrack = serviceHoldsAudioFocus || (silentAudioTrackRef.get() != null);
-		webAudioPipelinePrimed = true;
+		if (!webMediaPaused) {
+			webAudioPipelinePrimed = true;
+		}
 		if (!hadFocusOrTrack) return;
 
 		Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] Preparing Clean WebView Audio Sink | " + connectionSnapshot()
@@ -885,7 +950,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (session != null) {
 			applyAnchorMetadataIfNeeded();
 			session.setActive(true);
-			updatePlaybackState(STATE_PLAYING);
+			updatePlaybackState(webMediaPaused ? STATE_PAUSED : STATE_PLAYING);
 		}
 	}
 
@@ -916,13 +981,15 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			MirrorDisplay.shutdownForCarMedia();
 		}
 
+		lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
+		webMediaPaused = false;
+
 		if (isCarOrBluetoothActive()) {
 			lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
 			// Keep Chromium WebView as the SOLE active USAGE_MEDIA AudioTrack during active playback
 			// (same single-producer architecture as ExoPlayerEngine): opening a second Silent AudioTrack
 			// mid-stream triggers AudioFlinger mixer reconfiguration and permanent Douyin A/V desync.
-			// MediaSessionCompat remains active in STATE_PLAYING for steering-wheel routing, and the
-			// silent anchor re-engages automatically on pause or when returning to Cockpit.
+			// MediaSessionCompat remains active in STATE_PLAYING for steering-wheel routing.
 			webAudioPipelinePrimed = true;
 			resumeAnchorOnFocusGain = false;
 			boolean hadStaleAnchor = serviceHoldsAudioFocus || (silentAudioTrackRef.get() != null);
@@ -956,18 +1023,38 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
+		lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
 		webAudioPipelinePrimed = false;
+		webMediaPaused = true;
 		if (!isCarOrBluetoothActive() || isActiveEnginePlayingForCar()
 				|| PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB) {
 			return;
 		}
-		Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PAUSED | action=REENGAGE_SILENT_ANCHOR");
+
+		// Immediately report genuine STATE_PAUSED (0.0f speed) on the active MediaSessionCompat
+		// so Android Auto stops retrying KEYCODE_MEDIA_PAUSE every 1s during pause / Google Maps prompts.
 		if (session != null) {
 			applyAnchorMetadataIfNeeded();
 			session.setActive(true);
-			updatePlaybackState(STATE_PLAYING);
+			updatePlaybackState(STATE_PAUSED);
 		}
-		hijackCarAudioAndSteering();
+
+		PermataApplication app = PermataApplication.get();
+		boolean autoConnected = (app != null && app.isConnectedToAuto())
+				|| (callback != null && callback.isCarConnected());
+		boolean mirroring = (app != null && app.isMirroringMode());
+
+		if (autoConnected && !mirroring) {
+			// On Android Auto, active MediaSession in STATE_PAUSED already keeps steering keys routed.
+			// Leaving Silent AudioTrack off prevents LOSS_TRANSIENT thrash & Focus LOSS on web resume.
+			resumeAnchorOnFocusGain = false;
+			if (silentAudioTrackRef.get() != null) stopSilentAudioAnchorAsync();
+			if (serviceHoldsAudioFocus) releaseAudioFocus();
+			Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PAUSED | action=STATE_PAUSED_NO_SILENT_ANCHOR");
+		} else {
+			Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PAUSED | action=STATE_PAUSED_SCHEDULE_BT_ANCHOR(5s)");
+			lifecycleHandler.postDelayed(delayedPausedAnchorRunnable, 5000L);
+		}
 	}
 
 	private void hijackCarAudioAndSteering() {
@@ -986,7 +1073,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 
 		// Protect active WebBrowser playback (Douyin/TikTok/Reels) from MainCarActivity.onResume HIJACK_FOCUS
-		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout — ONLY while web audio
+		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout ��� ONLY while web audio
 		// is actively primed/playing AND a real web page is still alive (so onWebMediaPaused() can re-engage
 		// Silent Anchor on genuine pause while preventing stale state from blocking cold-boot anchor).
 		if (!mirroring && webAudioPipelinePrimed) {
@@ -1004,6 +1091,22 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		} else if (!mirroring && PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB && !hasLiveBrowserWebPage()) {
 			Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Clearing Stale Web Crown | reason=NO_LIVE_WEB_PAGE");
 			PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
+		}
+
+		// Protect a paused external webpage (Douyin/TikTok/IG/FB) when returning to Car UI:
+		// keep MediaSession active in STATE_PAUSED without starting Silent AudioTrack, so resuming
+		// playback never triggers Focus LOSS overlap or AA 1Hz PAUSE retries.
+		if (!mirroring && webMediaPaused && hasLiveBrowserWebPage() && isExternalWebPageForegroundInCar()) {
+			Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Silent Anchor Skipped | reason=PAUSED_WEB_MEDIA_PRESERVED");
+			if (session != null) {
+				applyAnchorMetadataIfNeeded();
+				session.setActive(true);
+				updatePlaybackState(STATE_PAUSED);
+			}
+			return;
+		}
+		if (!isExternalWebPageForegroundInCar()) {
+			webMediaPaused = false;
 		}
 
 		// Protect a paused native/YouTube engine when returning to Car UI (not WebBrowser)
@@ -1060,8 +1163,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 									serviceHoldsAudioFocus = false;
 									resumeAnchorOnFocusGain = false;
 									PermataApplication currentApp = PermataApplication.get();
-									if (currentApp != null && currentApp.isMirroringMode() && !isCarUiForeground()) {
+									boolean bgMirroring = (currentApp != null && currentApp.isMirroringMode() && !isCarUiForeground());
+									if (bgMirroring) {
 										audioFocusHeldByMirroredApp = true;
+									} else if (silentAudioTrackRef.get() != null) {
+										// Never leave a zombie Silent AudioTrack streaming after OS focus loss
+										stopSilentAudioAnchorAsync();
 									}
 									Log.w(sessionTag() + "[AUDIO] Focus Changed | state=LOSS");
 								} else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
@@ -1075,8 +1182,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 									} else {
 										Log.i(sessionTag() + "[AUDIO] Focus Changed | state=LOSS_TRANSIENT"
 												+ " -> action=PAUSE_SILENT_ANCHOR");
-										resumeAnchorOnFocusGain = anchorDesired;
+										resumeAnchorOnFocusGain = anchorDesired && !webMediaPaused;
 										stopSilentAudioAnchorAsync();
+										if (session != null && !isTeardownActive && isWebAnchorMetadataActive()) {
+											updatePlaybackState(STATE_PAUSED);
+										}
 									}
 								} else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
 									Log.i(sessionTag() + "[AUDIO] Focus Changed | state=LOSS_TRANSIENT_CAN_DUCK");
@@ -1086,6 +1196,15 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 									if (isActiveEnginePlayingForCar()) {
 										resumeAnchorOnFocusGain = false;
 										Log.i(sessionTag() + "[AUDIO] Focus Changed | state=GAIN -> action=SKIP_REANCHOR_ENGINE_PLAYING");
+										return;
+									}
+									if (webMediaPaused) {
+										resumeAnchorOnFocusGain = false;
+										Log.i(sessionTag() + "[AUDIO] Focus Changed | state=GAIN -> action=KEEP_PAUSED_WEB_STATE");
+										if (session != null && !isTeardownActive && isWebAnchorMetadataActive()) {
+											session.setActive(true);
+											updatePlaybackState(STATE_PAUSED);
+										}
 										return;
 									}
 									Log.i(sessionTag() + "[AUDIO] Focus Changed | state=GAIN -> action=REANCHOR_SESSION");
@@ -1274,7 +1393,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						PlaybackStateCompat.ACTION_SKIP_TO_NEXT |
 						PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS |
 						PlaybackStateCompat.ACTION_STOP)
-				.setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f);
+				.setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, (state == STATE_PLAYING) ? 1.0f : 0.0f);
 		session.setPlaybackState(stateBuilder.build());
 	}
 
@@ -1285,6 +1404,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			isForYouBrowseSession = true;
 			Log.i("[FOR_YOU][LIFECYCLE] PermataMediaService.onBind | action=" + action);
 		} else if (ACTION_MEDIA_SERVICE.equals(action)) {
+			hasActiveRuntimeWork = true;
 			isForYouBrowseSession = false;
 			isTeardownActive = false;
 			clearTeardownTimers();
@@ -1308,6 +1428,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		super.onRebind(intent);
 		String action = intent != null ? intent.getAction() : null;
 		if (ACTION_MEDIA_SERVICE.equals(action)) {
+			hasActiveRuntimeWork = true;
 			isForYouBrowseSession = false;
 			isTeardownActive = false;
 			clearTeardownTimers();
@@ -1331,7 +1452,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			lifecycleHandler.removeCallbacks(unbindRecheckRunnable);
 			lifecycleHandler.postDelayed(unbindRecheckRunnable, 500L);
 		}
-		return super.onUnbind(intent);
+		return ACTION_MEDIA_SERVICE.equals(action) || SERVICE_INTERFACE.equals(action) || super.onUnbind(intent);
 	}
 
 	@Override
