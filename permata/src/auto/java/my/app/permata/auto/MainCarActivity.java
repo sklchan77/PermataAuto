@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MCA-v3.2 | 2026-12-13 | Request native 60Hz CarWindow refresh preference across create/resume/config for full 60fps Permata Auto UI
+// [PERMATA_VER] MCA-v3.3 | 2026-12-19 | On Car onResume(), send ACTION_PREPARE_WEB_MEDIA_AUDIO instead of ACTION_HIJACK_FOCUS when returning directly to an active external webpage to prevent Silent AudioTrack Focus LOSS overlap
 
 import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -81,7 +81,7 @@ import my.app.utils.ui.menu.OverlayMenu;
  * @author sklchan77
  */
 public class MainCarActivity extends CarActivity implements PermataActivity {
-	public static final String MODULE_VER = "MCA-v3.2";
+	public static final String MODULE_VER = "MCA-v3.3";
 	public static MainCarActivity activeInstance;
 
 	static PermataMediaServiceConnection service;
@@ -222,10 +222,27 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		renderEngine.onCarResume(this, getDecorViewSafe());
 
 		try {
+			boolean visibleExternalWeb = isExternalWebPageVisible();
 			Intent focusIntent = new Intent(this, my.app.permata.media.service.PermataMediaService.class);
-			focusIntent.setAction(my.app.permata.media.service.PermataMediaService.ACTION_HIJACK_FOCUS);
+			focusIntent.setAction(visibleExternalWeb
+					? my.app.permata.media.service.PermataMediaService.ACTION_PREPARE_WEB_MEDIA_AUDIO
+					: my.app.permata.media.service.PermataMediaService.ACTION_HIJACK_FOCUS);
 			startService(focusIntent);
 		} catch (Exception e) {}
+	}
+
+	private boolean isExternalWebPageVisible() {
+		try {
+			MainActivityDelegate d = delegate.peek();
+			if (d == null) return false;
+			ActivityFragment active = d.getActiveFragment();
+			if (active == null || active.getFragmentId() != R.id.web_browser_fragment) return false;
+			if ("my.app.permata.addon.web.WebBrowserFragment".equals(active.getClass().getName())) {
+				Object showingCockpit = active.getClass().getMethod("isShowingCockpit").invoke(active);
+				return Boolean.FALSE.equals(showingCockpit);
+			}
+		} catch (Throwable ignored) {}
+		return false;
 	}
 
 	@Override
