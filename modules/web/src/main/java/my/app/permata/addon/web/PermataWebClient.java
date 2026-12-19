@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.40 | 2026-12-20 | Fix 3 Cinema Mode regressions from Permata_6.log: (1) fix Douyin grey-screen by removing .right-container & broad wrapper selectors and adding :not(:has(video)) safety lock, (2) hide Instagram fixed-div left icon rail + bottom-left caption/author & bottom-right floating pills + reclaim full 100vw, (3) hide Facebook Reels left nav rail (For you/Following/Profile) + reclaim full horizontal width & stretch video stage into reclaimed left space; keep TikTok Cinema Mode untouched
+// [PERMATA_VER] PWC-v6.41 | 2026-12-20 | Split oversized embedded JS text blocks in PermataWebClient (6 chunks, each <36KB UTF-8, well under javac 65,535-byte CONSTANT_Utf8 limit) to fix 'constant string too long' compile error while preserving 100% of PWC-v6.40 Cinema Mode, 1080p/720p quality, and zero-blur GPU logic
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.40";
+    public static final String MODULE_VER = "PWC-v6.41";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -167,7 +167,7 @@ public class PermataWebClient extends WebViewClientCompat {
         Uri parsed = Uri.parse(url);
         if (isYoutubeUri(parsed) || StandbyBridge.isStandbyUrl(url)) return;
 
-        StringBuilder jsBuilder = new StringBuilder(64_000);
+        StringBuilder jsBuilder = new StringBuilder(196_000);
         jsBuilder.append("""
             (function() {
               try {
@@ -997,6 +997,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 } catch(e) { return '0x0'; }
               }
 
+            """);
+        jsBuilder.append("""
               function isQualityItemLocked(el, txt, cls) {
                 if (!el) return true;
                 if (el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
@@ -2903,6 +2905,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }
 
+            """);
+        jsBuilder.append("""
               function untrapVideoAncestors(v) {
                 if (!cinemaFsArmed || isDouyinHost || isFacebookHost || !(isTikTokHost || isInstagramHost)) return;
                 if (!v || !v.isConnected || v.__permataFsUntrapped) return;
@@ -3458,6 +3462,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 return 'DISARMED';
               }
 
+            """);
+        jsBuilder.append("""
               function armCinemaFullScreen(onlyIfVideo) {
                 var curV = (activeVideo && activeVideo.isConnected) ? activeVideo : null;
                 if (!curV) {
