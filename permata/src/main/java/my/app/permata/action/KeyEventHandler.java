@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.20 | 2026-12-19 | Remove all audio pause/reset hooks (steering media-change resync & Play/Pause double-tap deep reset); preserve Option 1 Zero-Reflow steady playback, Cinema Full-Screen, and verified FG/BG skip routing
+// [PERMATA_VER] KEH-v4.21 | 2026-12-19 | Add Car Steering PREV -> NEXT (<=2000ms) gesture to trigger Deep Audio Pipeline Flush after returning to current web media clip; normal single PREV/NEXT skips remain 100% fast & untouched
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -47,7 +47,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.20";
+    public static final String MODULE_VER = "KEH-v4.21";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -62,6 +62,9 @@ public class KeyEventHandler {
     
     // Thread-safe lock-free debouncer to prevent input flooding & ANRs
     private static final java.util.concurrent.atomic.AtomicLong lastGlobalActionTime = new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final java.util.concurrent.atomic.AtomicLong lastWebPrevKeyTimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final java.util.concurrent.atomic.AtomicInteger prevNextAudioFlushSeq = new java.util.concurrent.atomic.AtomicInteger(0);
+    private static final long PREV_NEXT_AUDIO_FLUSH_WINDOW_MS = 2000L;
     
     // Reusable Main Thread Handler to prevent UI thread crashes
     private static final android.os.Handler mainThreadHandler = new android.os.Handler(Looper.getMainLooper());
@@ -414,6 +417,9 @@ public class KeyEventHandler {
                             if (crown != PermataApplication.CROWN_WEB) {
                                 PermataApplication.setMediaCrown(PermataApplication.CROWN_WEB);
                             }
+                            lastWebPrevKeyTimeMs.set(0L);
+                            prevNextAudioFlushSeq.incrementAndGet();
+                            cancelWebDeepAudioFlush(webView, "transport_key");
                             Log.i(sTag + "[DECISION][" + MODULE_VER + "] WebBrowser Transport Route | key=" + KeyEvent.keyCodeToString(code));
                             dispatchWebVideoPlayPause(webView, code);
                         }
@@ -478,6 +484,23 @@ public class KeyEventHandler {
                 Log.i(sTag + "[DECISION] Steering Route | key=" + keyLabel + ", target=" + crownName(currentCrown));
 
                 if (currentCrown == PermataApplication.CROWN_WEB) {
+                    final boolean triggerPrevNextFlush;
+                    final long prevNextGapMs;
+                    if (!isNext) {
+                        lastWebPrevKeyTimeMs.set(currentUptime);
+                        prevNextAudioFlushSeq.incrementAndGet();
+                        triggerPrevNextFlush = false;
+                        prevNextGapMs = -1L;
+                    } else {
+                        long prevMs = lastWebPrevKeyTimeMs.getAndSet(0L);
+                        prevNextGapMs = (prevMs > 0L) ? (currentUptime - prevMs) : -1L;
+                        triggerPrevNextFlush = (prevNextGapMs >= 0L && prevNextGapMs <= PREV_NEXT_AUDIO_FLUSH_WINDOW_MS);
+                        if (!triggerPrevNextFlush) {
+                            prevNextAudioFlushSeq.incrementAndGet();
+                        }
+                    }
+                    final int myFlushSeq = triggerPrevNextFlush ? prevNextAudioFlushSeq.incrementAndGet() : prevNextAudioFlushSeq.get();
+
                     mainThreadHandler.post(() -> {
                         try {
                             boolean webHandled = false;
@@ -485,6 +508,7 @@ public class KeyEventHandler {
                                 WebView resolvedWebView = resolveVisibleWebBrowserView(finalTargetActivity);
                                 if (resolvedWebView != null) {
                                     webHandled = true;
+                                    cancelWebDeepAudioFlush(resolvedWebView, isNext ? "steering_next" : "steering_prev");
                                     String currentUrl = resolvedWebView.getUrl();
                                     String host = "unknown";
                                     boolean isMediaHost = false;
@@ -504,7 +528,12 @@ public class KeyEventHandler {
                                         } catch (Exception ignored) {}
                                     }
                                     View touchTargetView = isMediaHost ? resolvedWebView : findTopmostTouchTarget(finalTargetActivity, resolvedWebView);
-                                    smartScrollWebView(resolvedWebView, touchTargetView, !isNext, "[Host: " + host + "] ", isMediaHost, isDouyin, isTikTok);
+                                    smartScrollWebView(resolvedWebView, touchTargetView, !isNext, "[Host: " + host + "] ", isMediaHost, isDouyin, isTikTok, triggerPrevNextFlush);
+                                    if (triggerPrevNextFlush) {
+                                        Log.i(sTag + "[DECISION][" + MODULE_VER + "] Steering Gesture PREV->NEXT (" + prevNextGapMs
+                                                + "ms <= " + PREV_NEXT_AUDIO_FLUSH_WINDOW_MS + "ms) -> Scheduling Deep Audio Pipeline Flush | host=" + host);
+                                        scheduleWebDeepAudioFlush(resolvedWebView, myFlushSeq, 750L, "steering_prev_next", false, sTag);
+                                    }
                                 }
                             }
                             
@@ -514,6 +543,7 @@ public class KeyEventHandler {
                                 WebView bgWebView = resolveBackgroundBrowserWebView();
                                 if (bgWebView != null) {
                                     webHandled = true;
+                                    cancelWebDeepAudioFlush(bgWebView, isNext ? "steering_next_bg" : "steering_prev_bg");
                                     String bgUrl = bgWebView.getUrl();
                                     String bgHost = "unknown";
                                     boolean bgMediaHost = false;
@@ -535,7 +565,12 @@ public class KeyEventHandler {
                                     }
                                     Log.i(sTag + "[DECISION][" + MODULE_VER + "] Background WebBrowser Skip | key=" + keyLabel
                                             + ", host=" + bgHost + ", mediaHost=" + bgMediaHost);
-                                    dispatchBackgroundWebSkip(bgWebView, isNext, "[BG-Host: " + bgHost + "] ", bgMediaHost, bgDouyin, bgTikTok);
+                                    dispatchBackgroundWebSkip(bgWebView, isNext, "[BG-Host: " + bgHost + "] ", bgMediaHost, bgDouyin, bgTikTok, triggerPrevNextFlush);
+                                    if (triggerPrevNextFlush) {
+                                        Log.i(sTag + "[DECISION][" + MODULE_VER + "] BG Steering Gesture PREV->NEXT (" + prevNextGapMs
+                                                + "ms <= " + PREV_NEXT_AUDIO_FLUSH_WINDOW_MS + "ms) -> Scheduling Deep Audio Pipeline Flush | host=" + bgHost);
+                                        scheduleWebDeepAudioFlush(bgWebView, myFlushSeq, 950L, "steering_prev_next_bg", true, sTag);
+                                    }
                                 }
                             }
                             if (!webHandled) {
@@ -726,6 +761,41 @@ public class KeyEventHandler {
         }
 
         return currentCrown;
+    }
+
+    private static void cancelWebDeepAudioFlush(@Nullable final WebView wv, final String reason) {
+        if (wv == null || !wv.isAttachedToWindow()) return;
+        String safeR = (reason != null) ? reason.replace("'", "") : "cancel";
+        try {
+            wv.evaluateJavascript(
+                    "(function(){var e=window.__permataMediaEngineV65;if(e&&e.cancelDeepAudioPipelineFlush)e.cancelDeepAudioPipelineFlush('" + safeR + "');})();",
+                    null);
+        } catch (Exception ignored) {}
+    }
+
+    private static void scheduleWebDeepAudioFlush(final WebView wv, final int expectedSeq,
+                                                  final long settleDelayMs, final String reason,
+                                                  final boolean allowHidden, final String sTag) {
+        if (wv == null) return;
+        mainThreadHandler.postDelayed(() -> {
+            if (expectedSeq != prevNextAudioFlushSeq.get() || !wv.isAttachedToWindow()) return;
+            String safeR = (reason != null) ? reason.replace("'", "") : "steering_prev_next";
+            String js = "(function(){" +
+                    "var e = window.__permataMediaEngineV65;" +
+                    "if (e && typeof e.triggerDeepAudioPipelineFlush === 'function') {" +
+                    "  return e.triggerDeepAudioPipelineFlush('" + safeR + "', " + allowHidden + ");" +
+                    "}" +
+                    "return 'NO_ENGINE';" +
+                    "})();";
+            try {
+                wv.evaluateJavascript(js, val -> {
+                    String r = (val != null) ? val.replace("\"", "") : "";
+                    Log.i(sTag + "[REACTION][" + MODULE_VER + "] Deep Audio Pipeline Flush Trigger -> " + r);
+                });
+            } catch (Exception ex) {
+                Log.w(ex, "[KEH] Failed to trigger Deep Audio Pipeline Flush");
+            }
+        }, Math.max(250L, settleDelayMs));
     }
 
     private static void dispatchWebVideoPlayPause(final WebView wv, final int keyCode) {
@@ -1160,7 +1230,7 @@ public class KeyEventHandler {
         }
     }
 
-    private static void smartScrollWebView(final WebView wv, final View touchTarget, boolean up, final String hostTag, boolean isMediaHost, boolean isDouyin, boolean isTikTok) {
+    private static void smartScrollWebView(final WebView wv, final View touchTarget, boolean up, final String hostTag, boolean isMediaHost, boolean isDouyin, boolean isTikTok, boolean isPrevNextGesture) {
         if (wv == null || touchTarget == null || !touchTarget.isAttachedToWindow() || touchTarget.getWidth() <= 0 || touchTarget.getHeight() <= 0) return;
         if ((hostTag != null && hostTag.contains("permata.local")) || isCockpitStandbyUrl(wv.getUrl())) return;
 
@@ -1175,7 +1245,7 @@ public class KeyEventHandler {
         final boolean isCinemaCssTarget = !isDouyin && (isTikTok || isInstagram || isFacebook);
         final boolean isVerifiedBtnFgHost = !isDouyin && isTikTok;
         boolean isHeavyFeed = isTikTok || isInstagram;
-        long minScrollGapMs = isHeavyFeed ? 420L : 250L;
+        long minScrollGapMs = isPrevNextGesture ? 240L : (isHeavyFeed ? 420L : 250L);
         if (now - lastClickTime < minScrollGapMs) {
             Log.w("[CHECK] " + hostTag + "Scroll [Anti-Spam]: Event dropped (Throttle window < " + minScrollGapMs + "ms).");
             return;
@@ -1380,7 +1450,8 @@ public class KeyEventHandler {
     }
 
     private static void dispatchBackgroundWebSkip(final WebView bgWv, final boolean isNext, final String hostTag,
-                                                  final boolean isMediaHost, final boolean isDouyin, final boolean isTikTok) {
+                                                  final boolean isMediaHost, final boolean isDouyin, final boolean isTikTok,
+                                                  final boolean isPrevNextGesture) {
         if (bgWv == null || !bgWv.isAttachedToWindow()) return;
         if ((hostTag != null && hostTag.contains("permata.local")) || isCockpitStandbyUrl(bgWv.getUrl())) return;
 
@@ -1395,7 +1466,7 @@ public class KeyEventHandler {
         long now = android.os.SystemClock.uptimeMillis();
         Long lastTime = scrollTimestamps.get(bgWv);
         if (lastTime == null) lastTime = 0L;
-        long minGapMs = isFacebook ? 600L : (isTikTok ? 400L : 300L);
+        long minGapMs = isPrevNextGesture ? 240L : (isFacebook ? 600L : (isTikTok ? 400L : 300L));
         if (now - lastTime < minGapMs) {
             Log.w("[CHECK] " + hostTag + "BG Skip [Anti-Spam]: Event dropped (< " + minGapMs + "ms).");
             return;
