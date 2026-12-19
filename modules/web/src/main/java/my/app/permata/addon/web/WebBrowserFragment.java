@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.28 | 2026-12-19 | Upgrade gesture-only PREV->NEXT Deep Audio Pipeline Flush to full 5,000ms staged choreography: 350ms AUDIOFOCUS_GAIN_TRANSIENT Chromium AudioTrack force-suspend -> 4,500ms pure zero-PCM AudioFlinger/AA hardware standby drain -> t=4850ms pre-resume service sweep -> t=5000ms synchronized resume; normal playback & single skips remain 100% untouched
+// [PERMATA_VER] WBF-v5.29 | 2026-12-19 | Yield PermataMediaService Silent AudioTrack on Car onResume() when returning directly to an active external webpage (!showingCockpit && browserHasLoadedUrl) immediately + at +160ms post-HIJACK_FOCUS to prevent Focus LOSS overlap on web playback resume
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.28";
+	public static final String MODULE_VER = "WBF-v5.29";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -1581,6 +1581,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (bWv.getVisibility() != View.VISIBLE) bWv.setVisibility(View.VISIBLE);
 		bWv.setWebRendererPriority(true);
 		bWv.onResume();
+		if (bWv.isCar() && browserHasLoadedUrl) {
+			PermataMediaService.prepareWebMediaAudio(bWv.getContext());
+		}
 		bWv.invalidate();
 		bWv.postInvalidateOnAnimation();
 		bWv.requestLayout();
@@ -1590,6 +1593,9 @@ public class WebBrowserFragment extends MainActivityFragment
 			mainHandler.postDelayed(() -> {
 				if (browserResumeGen == resumeGen && !showingCockpit && !isHidden()
 						&& isResumed() && bWv.isAttachedToWindow()) {
+					if (browserHasLoadedUrl) {
+						PermataMediaService.prepareWebMediaAudio(bWv.getContext());
+					}
 					bWv.invalidate();
 					bWv.postInvalidateOnAnimation();
 					notifyBrowserSurfaceResumed(bWv);
