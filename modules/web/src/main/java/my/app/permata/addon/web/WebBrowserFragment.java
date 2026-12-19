@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.29 | 2026-12-19 | Yield PermataMediaService Silent AudioTrack on Car onResume() when returning directly to an active external webpage (!showingCockpit && browserHasLoadedUrl) immediately + at +160ms post-HIJACK_FOCUS to prevent Focus LOSS overlap on web playback resume
+// [PERMATA_VER] WBF-v5.30 | 2026-12-19 | Cleanly disarm JS Cinema Mode overlay CSS when exiting Web Cinema Full-Screen (setWebCinemaMode=false) so login, search, comments, and site controls restore immediately
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.29";
+	public static final String MODULE_VER = "WBF-v5.30";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -541,6 +541,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		frag.webCinemaBarsHidden = enable;
 		if (!enable) {
 			frag.lastWebCinemaExitMs = SystemClock.uptimeMillis();
+			try {
+				bWv.evaluateJavascript(
+						"(function(){var e=window.__permataMediaEngineV65;if(e&&e.disarmCinemaFullScreen)e.disarmCinemaFullScreen();})();",
+						null);
+			} catch (Throwable ignored) {}
 		}
 		Context ctx = frag.getContext();
 		if (ctx != null) {
