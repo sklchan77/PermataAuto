@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.36 | 2026-12-19 | Fix two Permata_5.log race conditions in 5,000ms PREV->NEXT Deep Audio Pipeline Flush: (1) stop calling bridge.onMediaPause() during flush so UniversalMediaBridge's 5,000ms doReleaseAudioFocus/REENGAGE_SILENT_ANCHOR timer never fires on top of t=5000ms resume, (2) hard-lock activateMedia/preUnmuteVisible/timeupdate/reconcile/intObserver & clear reconcile timers during active flush so 0 stray video/audio/Video-state leaks occur
+// [PERMATA_VER] PWC-v6.37 | 2026-12-19 | Add 100% read-only Video Stutter Diagnostic Probe (waiting/stalled events, buffered ahead ms, WxH resolution, mid-clip droppedVideoFrames, rVFC inter-frame maxGap/compLag, 15s clean mid-clip heartbeat, and UMB 3s cooldown-aware post-flush clip_sync_lag) with zero playback mutations
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.36";
+    public static final String MODULE_VER = "PWC-v6.37";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -419,6 +419,18 @@ public class PermataWebClient extends WebViewClientCompat {
               var prevRvfcPresMs = 0;
               var ewmaFrameIntMs = 0;
               var clipJitterSpikes = 0;
+              var lastLogSyncWallMs = 0;
+              var probeLastEmitMs = 0;
+              var probeWinDrop = 0;
+              var probeWinTotal = 0;
+              var probeMaxFrameGapMs = 0;
+              var probeGapSpikes = 0;
+              var probeWaitCount = 0;
+              var probeStallCount = 0;
+              var probeWaitStartMs = 0;
+              var probeMaxWaitMs = 0;
+              var probeLastCompLagMs = 0;
+              var probeLastSkewMs = 0;
               var pipelineFlushActive = false;
               var pipelineFlushHoldUntilMs = 0;
               var pipelineFlushSeq = 0;
@@ -876,12 +888,42 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               var ENGINE_VER = '__PWC_VER__';
+              function canLogSyncNow(nowMs) {
+                return ((nowMs || Date.now()) - lastLogSyncWallMs) >= 3150;
+              }
               function logSync(action, skewMs, dropped) {
                 try {
                   if (bridge && bridge.onAvSyncEvent) {
+                    var nowLog = Date.now();
+                    if ((nowLog - lastLogSyncWallMs) >= 3000) {
+                      lastLogSyncWallMs = nowLog;
+                    }
                     bridge.onAvSyncEvent(ENGINE_VER + ':' + action, Math.round(skewMs || 0), Math.round(dropped || 0));
                   }
                 } catch(e) {}
+              }
+              function getBufferAheadMs(v) {
+                try {
+                  if (!v || !v.buffered || v.buffered.length === 0) return 0;
+                  var ct = v.currentTime || 0;
+                  var bestAhead = 0;
+                  for (var i = 0; i < v.buffered.length; i++) {
+                    var s = v.buffered.start(i);
+                    var e = v.buffered.end(i);
+                    if (ct >= (s - 0.35) && ct <= (e + 0.35)) {
+                      var ahead = Math.max(0, e - ct);
+                      if (ahead > bestAhead) bestAhead = ahead;
+                    }
+                  }
+                  return Math.round(bestAhead * 1000);
+                } catch(e) { return -1; }
+              }
+              function getVideoResTag(v) {
+                try {
+                  var w = (v && v.videoWidth) ? v.videoWidth : 0;
+                  var h = (v && v.videoHeight) ? v.videoHeight : 0;
+                  return w + 'x' + h;
+                } catch(e) { return '0x0'; }
               }
 
               function runOffscreenVideoCleanup(keepMedia, strictSingle) {
@@ -1295,6 +1337,17 @@ public class PermataWebClient extends WebViewClientCompat {
                 ewmaFrameIntMs = 0;
                 clipJitterSpikes = 0;
                 rvfcBurstLeft = 0;
+                probeLastEmitMs = clipStartWallMs;
+                probeWinDrop = 0;
+                probeWinTotal = 0;
+                probeMaxFrameGapMs = 0;
+                probeGapSpikes = 0;
+                probeWaitCount = 0;
+                probeStallCount = 0;
+                probeWaitStartMs = 0;
+                probeMaxWaitMs = 0;
+                probeLastCompLagMs = 0;
+                probeLastSkewMs = 0;
                 if (v && v.getVideoPlaybackQuality) {
                   try {
                     var q = v.getVideoPlaybackQuality();
@@ -1325,17 +1378,24 @@ public class PermataWebClient extends WebViewClientCompat {
                   var nowWall = Date.now();
                   lastRvfcWallMs = nowWall;
                   if (meta && typeof meta.presentationTime === 'number') {
-                    if (prevRvfcPresMs > 0 && rvfcBurstLeft === 0) {
+                    if (typeof meta.expectedDisplayTime === 'number') {
+                      probeLastCompLagMs = meta.presentationTime - meta.expectedDisplayTime;
+                    }
+                    if (prevRvfcPresMs > 0) {
                       var dtPres = meta.presentationTime - prevRvfcPresMs;
-                      if (dtPres >= 8 && dtPres <= 250) {
-                        if (ewmaFrameIntMs === 0) {
-                          ewmaFrameIntMs = dtPres;
-                        } else {
-                          var spikeThresh = Math.max(42, ewmaFrameIntMs * 1.65);
-                          if (dtPres > spikeThresh) {
-                            clipJitterSpikes++;
-                          } else if (dtPres <= ewmaFrameIntMs * 1.45) {
-                            ewmaFrameIntMs = (ewmaFrameIntMs * 0.85) + (dtPres * 0.15);
+                      if (dtPres >= 8 && dtPres <= 2500) {
+                        if (dtPres > probeMaxFrameGapMs) probeMaxFrameGapMs = dtPres;
+                        if (dtPres >= 65) probeGapSpikes++;
+                        if (dtPres <= 250) {
+                          if (ewmaFrameIntMs === 0) {
+                            ewmaFrameIntMs = dtPres;
+                          } else {
+                            var spikeThresh = Math.max(42, ewmaFrameIntMs * 1.65);
+                            if (dtPres > spikeThresh) {
+                              clipJitterSpikes++;
+                            } else if (dtPres <= ewmaFrameIntMs * 1.45) {
+                              ewmaFrameIntMs = (ewmaFrameIntMs * 0.85) + (dtPres * 0.15);
+                            }
                           }
                         }
                       }
@@ -1343,20 +1403,23 @@ public class PermataWebClient extends WebViewClientCompat {
                     prevRvfcPresMs = meta.presentationTime;
                   }
                   if (meta && typeof meta.mediaTime === 'number') {
+                    probeLastSkewMs = (v.currentTime - meta.mediaTime) * 1000.0;
                     if (lastCheckWallMs === 0 || (nowMs - lastCheckWallMs) >= 550) {
                       lastCheckWallMs = nowMs;
-                      if (!clipTelemetrySent && clipStartWallMs > 0 && (nowWall - clipStartWallMs) >= 2200) {
+                      if (!clipTelemetrySent && clipStartWallMs > 0
+                          && (nowWall - clipStartWallMs) >= 2200 && canLogSyncNow(nowWall)) {
                         clipTelemetrySent = true;
-                        var rawSkewMs = (v.currentTime - meta.mediaTime) * 1000.0;
-                        var compLagMs = (typeof meta.presentationTime === 'number' && typeof meta.expectedDisplayTime === 'number')
-                            ? (meta.presentationTime - meta.expectedDisplayTime) : 0;
+                        var rawSkewMs = probeLastSkewMs;
+                        var compLagMs = probeLastCompLagMs;
                         var dropNow = 0;
                         try { if (v.getVideoPlaybackQuality) dropNow = v.getVideoPlaybackQuality().droppedVideoFrames || 0; } catch(e) {}
-                        logSync('clip_sync_lag' + Math.round(compLagMs) + '_j' + clipJitterSpikes, rawSkewMs, dropNow);
+                        logSync('clip_sync_lag' + Math.round(compLagMs) + '_j' + clipJitterSpikes
+                            + '_' + getVideoResTag(v) + '_buf' + getBufferAheadMs(v), rawSkewMs, dropNow);
+                        probeLastEmitMs = nowWall;
                       }
                     }
                   }
-                  var inInitialSample = !clipTelemetrySent && clipStartWallMs > 0 && (nowWall - clipStartWallMs) < 2600;
+                  var inInitialSample = !clipTelemetrySent && clipStartWallMs > 0 && (nowWall - clipStartWallMs) < 3800;
                   if (inInitialSample) {
                     rvfcBurstLeft = 0;
                     rvfcHandle = v.requestVideoFrameCallback(onFrame);
@@ -1370,7 +1433,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     rvfcCoalesceTimer = setTimeout(function() {
                       rvfcCoalesceTimer = null;
                       if (v === activeVideo && v.isConnected && !v.paused && !isViewportCollapsed(null)) {
-                        rvfcBurstLeft = 2;
+                        rvfcBurstLeft = 3;
                         rvfcHandle = v.requestVideoFrameCallback(onFrame);
                       }
                     }, 1500);
@@ -1434,6 +1497,10 @@ public class PermataWebClient extends WebViewClientCompat {
                       lastQMediaTime = v.currentTime || 0;
                       lastQRenderedFrames = curRendered;
 
+                      // Accumulate read-only mid-clip stutter telemetry
+                      if (dDrop > 0) probeWinDrop += dDrop;
+                      if (dTotal > 0) probeWinTotal += dTotal;
+
                       // On Android Auto, short-form videos can drop bursts right after swipe while audio
                       // stays smooth: lighten GPU CSS (ultraSmooth) early, NEVER seek currentTime mid-beat!
                       var minDropTotal = isCar ? 18 : 30;
@@ -1445,6 +1512,42 @@ public class PermataWebClient extends WebViewClientCompat {
                           setSmoothClasses(true, true);
                           logSync('ultra_smooth_drop', 0, dDrop);
                         }
+                      }
+
+                      // Read-only Stutter Probe:
+                      // (1) Emit every >=4s whenever mid-clip drops (>=2), waiting/stalled, or rVFC frame gap >=65ms occur
+                      // (2) Emit a clean mid-clip heartbeat every >=15s on clips >=10s so AA-projection stutters
+                      //     (where WebView itself shows buf>5000ms, d=0, gap<=36ms) are conclusively distinguished.
+                      var clipAgeMs = clipStartWallMs > 0 ? (now - clipStartWallMs) : 0;
+                      var sinceProbeMs = now - probeLastEmitMs;
+                      var activeWaitMs = (probeWaitStartMs > 0) ? (now - probeWaitStartMs) : 0;
+                      var curMaxWaitMs = Math.max(probeMaxWaitMs, activeWaitMs);
+                      var hasStutterSignal = (probeWinDrop >= 2) || (probeWaitCount > 0)
+                          || (probeStallCount > 0) || (probeMaxFrameGapMs >= 65);
+                      var dueStutterEmit = hasStutterSignal && (sinceProbeMs >= 4000);
+                      var dueCleanHeartbeat = !hasStutterSignal && (clipAgeMs >= 10000) && (sinceProbeMs >= 15000);
+
+                      if ((dueStutterEmit || dueCleanHeartbeat) && !isPipelineFlushLocked() && canLogSyncNow(now)) {
+                        var bufNowMs = getBufferAheadMs(v);
+                        var resTag = getVideoResTag(v);
+                        var tagPrefix = dueStutterEmit ? 'stutter_probe_' : 'clip_mid_ok_';
+                        var probeAction = tagPrefix + resTag
+                            + '_buf' + bufNowMs
+                            + '_d' + probeWinDrop + 'of' + probeWinTotal
+                            + '_gap' + Math.round(probeMaxFrameGapMs)
+                            + '_w' + probeWaitCount + 'x' + Math.round(curMaxWaitMs)
+                            + '_s' + probeStallCount
+                            + '_rs' + (v.readyState || 0)
+                            + '_lag' + Math.round(probeLastCompLagMs);
+                        logSync(probeAction, probeLastSkewMs, curDrop);
+                        probeLastEmitMs = now;
+                        probeWinDrop = 0;
+                        probeWinTotal = 0;
+                        probeMaxFrameGapMs = 0;
+                        probeGapSpikes = 0;
+                        probeWaitCount = 0;
+                        probeStallCount = 0;
+                        probeMaxWaitMs = 0;
                       }
                     } catch(e) {}
                   }
@@ -1670,7 +1773,49 @@ public class PermataWebClient extends WebViewClientCompat {
               }, true);
 
               document.addEventListener('playing', function(e) {
-                activateMedia(e.target, true);
+                var t = e.target;
+                if (t && t === activeVideo && probeWaitStartMs > 0) {
+                  var wDur = Date.now() - probeWaitStartMs;
+                  probeWaitStartMs = 0;
+                  if (wDur > probeMaxWaitMs) probeMaxWaitMs = wDur;
+                }
+                activateMedia(t, true);
+              }, true);
+
+              // Read-only HTML5 buffering/network stutter probe (never mutates playback)
+              document.addEventListener('waiting', function(e) {
+                var t = e.target;
+                if (!t || t !== activeVideo || isPageHidden() || isPipelineFlushLocked()) return;
+                var now = Date.now();
+                probeWaitCount++;
+                if (probeWaitStartMs === 0) probeWaitStartMs = now;
+                if (canLogSyncNow(now)) {
+                  var dropW = 0;
+                  try { if (t.getVideoPlaybackQuality) dropW = t.getVideoPlaybackQuality().droppedVideoFrames || 0; } catch(ex) {}
+                  logSync('stutter_waiting_' + getVideoResTag(t)
+                      + '_buf' + getBufferAheadMs(t)
+                      + '_rs' + (t.readyState || 0)
+                      + '_ns' + (t.networkState || 0),
+                      Math.round((t.currentTime || 0) * 1000), dropW);
+                  probeLastEmitMs = now;
+                }
+              }, true);
+
+              document.addEventListener('stalled', function(e) {
+                var t = e.target;
+                if (!t || t !== activeVideo || isPageHidden() || isPipelineFlushLocked()) return;
+                var now = Date.now();
+                probeStallCount++;
+                if (canLogSyncNow(now)) {
+                  var dropS = 0;
+                  try { if (t.getVideoPlaybackQuality) dropS = t.getVideoPlaybackQuality().droppedVideoFrames || 0; } catch(ex) {}
+                  logSync('stutter_stalled_' + getVideoResTag(t)
+                      + '_buf' + getBufferAheadMs(t)
+                      + '_rs' + (t.readyState || 0)
+                      + '_ns' + (t.networkState || 0),
+                      Math.round((t.currentTime || 0) * 1000), dropS);
+                  probeLastEmitMs = now;
+                }
               }, true);
 
               document.addEventListener('seeked', function(e) {
