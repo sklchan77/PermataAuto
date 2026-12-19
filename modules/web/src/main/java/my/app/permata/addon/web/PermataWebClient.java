@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.33 | 2026-12-19 | Remove ALL audio pause/reset/reanchor/flush/elastic-rate/jitter-cushion mechanisms so Chromium & Android Auto run untouched native playback; preserve Option 1 Zero-Reflow steady playback, passive rVFC telemetry, auto-unmute, single-producer lock, Cinema FS & FG/BG skip
+// [PERMATA_VER] PWC-v6.35 | 2026-12-19 | Upgrade gesture-only PREV->NEXT Deep Audio Pipeline Flush to full 5,000ms staged choreography: t=0..350ms Chromium AudioTrack force-suspend kick + all-DOM pause/mute/play()-lockout + STATE_PAUSED -> t=350..4850ms 4.5s pure zero-PCM AudioFlinger/AA hardware standby drain -> t=4850..5000ms pre-resume service sweep + paused MediaCodec seek flush -> t=5000ms synchronized resume; normal playback & single skips untouched
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.33";
+    public static final String MODULE_VER = "PWC-v6.35";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -419,6 +419,16 @@ public class PermataWebClient extends WebViewClientCompat {
               var prevRvfcPresMs = 0;
               var ewmaFrameIntMs = 0;
               var clipJitterSpikes = 0;
+              var pipelineFlushActive = false;
+              var pipelineFlushHoldUntilMs = 0;
+              var pipelineFlushSeq = 0;
+              var pipelineFlushTimer = null;
+              var pipelineFlushSeekTimer = null;
+              var pipelineFlushCountdownTimer = null;
+              var pipelineFlushDoneToastTimer = null;
+              var pipelineFlushGuardTimer1 = null;
+              var pipelineFlushGuardTimer2 = null;
+              var isInternalFlushResume = false;
               var cinemaFsArmed = false;
               var fbResizeBound = false;
               var fbResizeTimer = null;
@@ -591,6 +601,10 @@ public class PermataWebClient extends WebViewClientCompat {
                   var nativePlayFn = HTMLMediaElement.prototype.play;
                   if (typeof nativePlayFn === 'function') {
                     HTMLMediaElement.prototype.play = function() {
+                      if (window.__permataFlushPlayLockUntilMs && Date.now() < window.__permataFlushPlayLockUntilMs
+                          && !window.__permataInternalFlushResume) {
+                        return Promise.resolve();
+                      }
                       try {
                         if (this && this.tagName === 'VIDEO' && !this.__permataUserMuted
                             && (!isPageHidden() || isBgSkipWindow())) {
@@ -609,6 +623,21 @@ public class PermataWebClient extends WebViewClientCompat {
                         }
                       } catch(e) {}
                       return nativePlayFn.apply(this, arguments);
+                    };
+                  }
+                } catch(e) {}
+              }
+              if (!isAutoUnmuteHost && !window.__permataFlushPlayHooked) {
+                window.__permataFlushPlayHooked = true;
+                try {
+                  var genericNativePlayFn = HTMLMediaElement.prototype.play;
+                  if (typeof genericNativePlayFn === 'function') {
+                    HTMLMediaElement.prototype.play = function() {
+                      if (window.__permataFlushPlayLockUntilMs && Date.now() < window.__permataFlushPlayLockUntilMs
+                          && !window.__permataInternalFlushResume) {
+                        return Promise.resolve();
+                      }
+                      return genericNativePlayFn.apply(this, arguments);
                     };
                   }
                 } catch(e) {}
@@ -936,7 +965,309 @@ public class PermataWebClient extends WebViewClientCompat {
                 } catch(e) { return false; }
               }
 
-              // Audio pause/reset/cushion hooks intentionally omitted: Chromium & Android Auto manage native A/V timing untouched.
+              // Normal playback & single skips run 100% untouched.
+              // The 5,000ms Staged Deep Audio Pipeline Flush below runs ONLY when explicitly triggered
+              // by the car steering PREV -> NEXT (<=2000ms) gesture:
+              //   t=0..350ms:     Pause+mute ALL DOM <video>/<audio>, lock play(), STATE_PAUSED, and fire
+              //                   native 350ms AUDIOFOCUS_GAIN_TRANSIENT kick to force-suspend Chromium AudioTrack
+              //   t=350..4850ms:  4,500ms pure zero-PCM, zero-focus hardware standby drain (clears AOSP 3.0s
+              //                   AudioFlinger RemoteSubmix standby & Android Auto MEDIA_AUDIO_STOP FIFO)
+              //   t=4850..5000ms: Native pre_resume service sweep + paused -50ms seek flush (150ms settle)
+              //                   to purge Chromium MediaCodec & AudioDecoder queues before any audio starts
+              //   t=5000ms:       Unlock play(), strict single-producer, unmute, v.play() & clean resume.
+              function hidePipelineFlushPill() {
+                if (pipelineFlushCountdownTimer) { clearInterval(pipelineFlushCountdownTimer); pipelineFlushCountdownTimer = null; }
+                if (pipelineFlushDoneToastTimer) { clearTimeout(pipelineFlushDoneToastTimer); pipelineFlushDoneToastTimer = null; }
+                try {
+                  var el = document.getElementById('permata-audio-flush-pill');
+                  if (el && el.parentNode) el.parentNode.removeChild(el);
+                } catch(e) {}
+              }
+
+              function showPipelineFlushPill(text, isSuccess) {
+                try {
+                  if (isPageHidden()) return;
+                  var el = document.getElementById('permata-audio-flush-pill');
+                  if (!el) {
+                    el = document.createElement('div');
+                    el.id = 'permata-audio-flush-pill';
+                    el.style.cssText =
+                      'position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:2147483646;' +
+                      'pointer-events:none;border-radius:999px;padding:8px 18px;' +
+                      'font:600 13px/1.2 -apple-system,Roboto,sans-serif;letter-spacing:0.25px;' +
+                      'white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,0.45);';
+                    (document.body || document.documentElement).appendChild(el);
+                  }
+                  if (isSuccess) {
+                    el.style.background = 'rgba(14,42,28,0.90)';
+                    el.style.color = '#B7FFCE';
+                    el.style.border = '1px solid rgba(74,222,128,0.60)';
+                  } else {
+                    el.style.background = 'rgba(12,18,28,0.88)';
+                    el.style.color = '#E8F4FF';
+                    el.style.border = '1px solid rgba(90,190,255,0.55)';
+                  }
+                  el.textContent = text;
+                } catch(e) {}
+              }
+
+              function clearPipelineFlushTimers() {
+                if (pipelineFlushTimer) { clearTimeout(pipelineFlushTimer); pipelineFlushTimer = null; }
+                if (pipelineFlushSeekTimer) { clearTimeout(pipelineFlushSeekTimer); pipelineFlushSeekTimer = null; }
+                if (pipelineFlushGuardTimer1) { clearTimeout(pipelineFlushGuardTimer1); pipelineFlushGuardTimer1 = null; }
+                if (pipelineFlushGuardTimer2) { clearTimeout(pipelineFlushGuardTimer2); pipelineFlushGuardTimer2 = null; }
+              }
+
+              function cancelDeepAudioPipelineFlush(cancelReason) {
+                var wasActive = pipelineFlushActive || !!pipelineFlushTimer || !!pipelineFlushSeekTimer;
+                pipelineFlushSeq++;
+                pipelineFlushActive = false;
+                pipelineFlushHoldUntilMs = 0;
+                isInternalFlushResume = false;
+                window.__permataFlushPlayLockUntilMs = 0;
+                window.__permataInternalFlushResume = false;
+                clearPipelineFlushTimers();
+                hidePipelineFlushPill();
+                if (wasActive && cancelReason) {
+                  ensureFrame();
+                  try {
+                    if (window.__permataFrame) {
+                      var cleanC = String(cancelReason).replace(/[^a-zA-Z0-9_-]/g, '_');
+                      window.__permataFrame.src = 'permata://audio/pipeline_flush_cancel?reason=' + cleanC + '&t=' + Date.now();
+                    }
+                  } catch(eC) {}
+                  logSync('audio_pipeline_flush_cancelled_' + cancelReason, 0, 0);
+                }
+                return wasActive ? 'CANCELLED' : 'IDLE';
+              }
+
+              function resolveFlushTargetVideo(preferred, allowHidden) {
+                if (!allowHidden) {
+                  if (preferred && preferred.isConnected && getVideoVisibilityScore(preferred) > 0) return preferred;
+                  if (activeVideo && activeVideo.isConnected && getVideoVisibilityScore(activeVideo) > 0) return activeVideo;
+                  var vids = document.getElementsByTagName('video');
+                  var best = null;
+                  var bestSc = 0;
+                  for (var i = 0; i < vids.length; i++) {
+                    var sc = getVideoVisibilityScore(vids[i]);
+                    if (sc > bestSc) { bestSc = sc; best = vids[i]; }
+                  }
+                  if (best) return best;
+                }
+                if (preferred && preferred.isConnected) return preferred;
+                if (activeVideo && activeVideo.isConnected) return activeVideo;
+                var allV = document.getElementsByTagName('video');
+                return allV.length ? allV[0] : null;
+              }
+
+              function triggerDeepAudioPipelineFlush(reason, allowHidden) {
+                try {
+                  var bgOk = !!allowHidden;
+                  if (isPageHidden() && !bgOk) return 'HIDDEN';
+                  var targetV = resolveFlushTargetVideo(activeVideo, bgOk);
+                  if (!targetV || !targetV.isConnected) return 'NO_VIDEO';
+
+                  cancelDeepAudioPipelineFlush(null);
+                  var mySeq = ++pipelineFlushSeq;
+                  var now = Date.now();
+                  // Full 5,000 ms overall timeline:
+                  //   t=0..350ms:     Chromium AudioTrack force-suspend kick (native AUDIOFOCUS_GAIN_TRANSIENT)
+                  //   t=350..4850ms:  4,500 ms pure uninterrupted zero-PCM AudioFlinger/AA hardware standby drain
+                  //   t=4850..5000ms: Pre-resume service sweep + paused MediaCodec seek flush (150ms settle)
+                  //   t=5000ms:       Clean unmute & synchronized resume
+                  var totalTimelineMs = 5000;
+                  var seekSettleMs = 150;
+                  var standbyDrainEndMs = totalTimelineMs - seekSettleMs;
+                  var cleanReason = String(reason || 'steering_prev_next').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+                  activeVideo = targetV;
+                  window.__permataUserPausedMs = 0;
+                  pipelineFlushActive = true;
+                  pipelineFlushHoldUntilMs = now + totalTimelineMs + 250;
+                  window.__permataFlushPlayLockUntilMs = pipelineFlushHoldUntilMs;
+                  window.__permataInternalFlushResume = false;
+                  surfaceKickUntilMs = Math.max(surfaceKickUntilMs, now + totalTimelineMs + 900);
+
+                  if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
+                  if (playDebounce) { clearTimeout(playDebounce); playDebounce = null; }
+                  if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
+                  if (bgSkipPauseResumeTimer) { clearTimeout(bgSkipPauseResumeTimer); bgSkipPauseResumeTimer = null; }
+                  stopFrameClockMonitor(targetV);
+                  stopQualityMonitor();
+
+                  // Phase 1 (t=0ms): Pause & internally mute EVERY <video>/<audio> element in DOM (0 PCM writers)
+                  try {
+                    var allM = document.querySelectorAll('video, audio');
+                    for (var i = 0; i < allM.length; i++) {
+                      var m = allM[i];
+                      try { if (Math.abs((m.playbackRate || 1.0) - 1.0) > 0.01) m.playbackRate = 1.0; } catch(eR) {}
+                      try { if (!m.paused) m.pause(); } catch(eP) {}
+                      try { if (!m.muted) muteVideoInternally(m); } catch(eM) {}
+                    }
+                  } catch(eAll) {}
+
+                  // Notify Chromium MediaSession + Android Auto STATE_PAUSED + trigger native Phase-1 focus kick
+                  try {
+                    if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused';
+                  } catch(eMs) {}
+                  ensureFrame();
+                  try {
+                    if (window.__permataFrame) {
+                      window.__permataFrame.src = 'permata://audio/pipeline_flush?phase=start&ms=' + totalTimelineMs + '&reason=' + cleanReason + '&t=' + now;
+                    }
+                  } catch(eF) {}
+                  notifySmoothState(false);
+                  try { if (bridge && bridge.onMediaPause) bridge.onMediaPause(); } catch(eB) {}
+
+                  logSync('audio_pipeline_flush_start_' + cleanReason + '_' + totalTimelineMs + 'ms', Math.round((targetV.currentTime || 0) * 1000), 0);
+
+                  if (!bgOk && !isPageHidden()) {
+                    showPipelineFlushPill('Flushing Audio: Stopping Streams... (5s)', false);
+                    pipelineFlushCountdownTimer = setInterval(function() {
+                      if (!pipelineFlushActive || pipelineFlushSeq !== mySeq) {
+                        hidePipelineFlushPill();
+                        return;
+                      }
+                      var elapsed = Date.now() - now;
+                      var remSec = Math.max(0.1, (now + totalTimelineMs - Date.now()) / 1000.0);
+                      if (elapsed < 400) {
+                        showPipelineFlushPill('Flushing Audio: Stopping Streams... (' + Math.max(1, Math.ceil(remSec)) + 's)', false);
+                      } else if (elapsed < standbyDrainEndMs) {
+                        showPipelineFlushPill('Flushing Audio: Standby Drain... (' + Math.max(1, Math.ceil(remSec)) + 's)', false);
+                      } else {
+                        showPipelineFlushPill('Flushing Audio: Clearing Decoders...', false);
+                      }
+                    }, 300);
+                  }
+
+                  // Phase 3 (t=4850ms): After 4.5s pure zero-PCM hardware standby drain, sweep any stray
+                  // service anchor and execute a paused -50ms seek flush (150ms settle) to purge Chromium
+                  // MediaCodec & AudioDecoder queues before resuming at exact t=5000ms.
+                  pipelineFlushTimer = setTimeout(function() {
+                    pipelineFlushTimer = null;
+                    if (pipelineFlushSeq !== mySeq) return;
+                    if (isPageHidden() && !bgOk) {
+                      cancelDeepAudioPipelineFlush('hidden_during_flush');
+                      return;
+                    }
+                    var v = resolveFlushTargetVideo(targetV, bgOk);
+                    if (!v || !v.isConnected) {
+                      cancelDeepAudioPipelineFlush('video_detached');
+                      return;
+                    }
+                    activeVideo = v;
+
+                    if (!bgOk && !isPageHidden()) {
+                      showPipelineFlushPill('Flushing Audio: Clearing Decoders...', false);
+                    }
+                    ensureFrame();
+                    try {
+                      if (window.__permataFrame) {
+                        window.__permataFrame.src = 'permata://audio/pipeline_flush?phase=pre_resume&ms=' + totalTimelineMs + '&reason=' + cleanReason + '&t=' + Date.now();
+                      }
+                    } catch(ePre) {}
+
+                    // Paused seek flush: discards stale decoded audio+video frames inside Chromium MediaCodec
+                    try {
+                      if (!isLiveStream(v) && v.readyState >= 1) {
+                        var ct = Math.max(0, v.currentTime || 0);
+                        var dur = v.duration;
+                        var flushT = (ct >= 0.15) ? Math.max(0, ct - 0.05) : (ct + 0.01);
+                        if (!isFinite(dur) || flushT < Math.max(0.2, dur - 0.35)) {
+                          v.currentTime = flushT;
+                        }
+                      }
+                    } catch(eSeek) {}
+
+                    // Wait 150ms for Chromium PipelineImpl::StartSeeking to finish flushing decoders while silent
+                    pipelineFlushSeekTimer = setTimeout(function() {
+                      pipelineFlushSeekTimer = null;
+                      if (pipelineFlushSeq !== mySeq) return;
+
+                      pipelineFlushActive = false;
+                      pipelineFlushHoldUntilMs = 0;
+                      window.__permataFlushPlayLockUntilMs = 0;
+                      resetVideoTelemetry(v);
+                      enforceSingleProducer(v, true);
+
+                      try {
+                        if (!v.__permataUserMuted) {
+                          forceUnmuteVideo(v);
+                          syncSiteUnmuteUi(v);
+                        }
+                        try {
+                          if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing';
+                        } catch(eMs2) {}
+                        isInternalFlushResume = true;
+                        window.__permataInternalFlushResume = true;
+                        var pr = v.play();
+                        if (pr && pr.catch) pr.catch(function(){});
+                      } catch(ePlay) {
+                      } finally {
+                        isInternalFlushResume = false;
+                        window.__permataInternalFlushResume = false;
+                      }
+
+                      if (!isPageHidden()) {
+                        armFrameClockMonitor(v);
+                        startQualityMonitor();
+                        notifySmoothState(true);
+                      }
+                      try { if (bridge && bridge.onMediaPlay) bridge.onMediaPlay(); } catch(eBp) {}
+
+                      ensureFrame();
+                      try {
+                        if (window.__permataFrame) {
+                          window.__permataFrame.src = 'permata://audio/pipeline_flush_done?reason=' + cleanReason + '&t=' + Date.now();
+                        }
+                      } catch(eFd) {}
+                      logSync('audio_pipeline_flush_done_' + cleanReason + '_' + totalTimelineMs + 'ms', 0, 0);
+
+                      if (pipelineFlushCountdownTimer) { clearInterval(pipelineFlushCountdownTimer); pipelineFlushCountdownTimer = null; }
+                      if (!bgOk && !isPageHidden()) {
+                        showPipelineFlushPill('Audio Pipeline Synced', true);
+                        pipelineFlushDoneToastTimer = setTimeout(function() {
+                          pipelineFlushDoneToastTimer = null;
+                          hidePipelineFlushPill();
+                        }, 1300);
+                      } else {
+                        hidePipelineFlushPill();
+                      }
+
+                      // Dual post-resume verification guards (+260ms & +700ms) so Douyin/TikTok/IG/FB never stall paused or muted
+                      var verifyResumed = function() {
+                        if (pipelineFlushSeq !== mySeq || pipelineFlushActive || isUserPausedRecently()) return;
+                        if (isPageHidden() && !bgOk) return;
+                        if (v === activeVideo && v.isConnected && !v.ended && (Date.now() - lastUserTapMs) >= 900) {
+                          if (!v.__permataUserMuted && (v.muted || v.volume < 0.05)) {
+                            forceUnmuteVideo(v);
+                            syncSiteUnmuteUi(v);
+                          }
+                          if (v.paused) {
+                            try {
+                              isInternalFlushResume = true;
+                              window.__permataInternalFlushResume = true;
+                              var pr2 = v.play();
+                              if (pr2 && pr2.catch) pr2.catch(function(){});
+                            } catch(e2) {
+                            } finally {
+                              isInternalFlushResume = false;
+                              window.__permataInternalFlushResume = false;
+                            }
+                          }
+                        }
+                      };
+                      pipelineFlushGuardTimer1 = setTimeout(function() { pipelineFlushGuardTimer1 = null; verifyResumed(); }, 260);
+                      pipelineFlushGuardTimer2 = setTimeout(function() { pipelineFlushGuardTimer2 = null; verifyResumed(); }, 700);
+                    }, seekSettleMs);
+                  }, standbyDrainEndMs);
+
+                  return 'ARMED:' + totalTimelineMs;
+                } catch(e) {
+                  cancelDeepAudioPipelineFlush('error');
+                  return 'ERR:' + e.message;
+                }
+              }
 
             """);
         jsBuilder.append("""
@@ -1296,6 +1627,10 @@ public class PermataWebClient extends WebViewClientCompat {
 
               document.addEventListener('volumechange', function(e) {
                 var t = e.target;
+                if (pipelineFlushActive && Date.now() < pipelineFlushHoldUntilMs) {
+                  try { e.stopPropagation(); e.stopImmediatePropagation(); } catch(ex) {}
+                  return;
+                }
                 if (!isAutoUnmuteHost || !t || t.tagName !== 'VIDEO' || t !== activeVideo) return;
                 if ((isPageHidden() && !isBgSkipWindow()) || t.__permataUserMuted) return;
                 if (t.muted || t.volume < 0.05) {
@@ -1331,6 +1666,11 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (target !== activeVideo) return;
 
                 var now = Date.now();
+                if (pipelineFlushActive && now < pipelineFlushHoldUntilMs) {
+                  if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
+                  try { e.stopPropagation(); e.stopImmediatePropagation(); } catch(ex) {}
+                  return;
+                }
                 if (now < surfaceKickUntilMs) {
                   if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
                   return;
@@ -1668,6 +2008,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     try { activeVideo.classList.remove('permata-active-gpu'); } catch(e) {}
                   }
                   stopQualityMonitor();
+                  cancelDeepAudioPipelineFlush('layer_hidden');
                   if (reconcileTimer1) { clearTimeout(reconcileTimer1); reconcileTimer1 = null; }
                   if (reconcileTimer2) { clearTimeout(reconcileTimer2); reconcileTimer2 = null; }
                   if (reconcileTimer3) { clearTimeout(reconcileTimer3); reconcileTimer3 = null; }
@@ -2548,6 +2889,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 setLayerHidden: setLayerHidden,
                 onSurfaceResumed: onSurfaceResumed,
                 armCinemaFullScreen: armCinemaFullScreen,
+                triggerDeepAudioPipelineFlush: triggerDeepAudioPipelineFlush,
+                cancelDeepAudioPipelineFlush: cancelDeepAudioPipelineFlush,
                 skipForeground: skipForeground,
                 verifyFgSkip: verifyFgSkip,
                 skipBackground: skipBackground,
@@ -2585,6 +2928,25 @@ public class PermataWebClient extends WebViewClientCompat {
                                             @NonNull WebResourceRequest request) {
         Uri url = request.getUrl();
         String scheme = url.getScheme();
+
+        if ("permata".equals(scheme) && "audio".equals(url.getHost())) {
+            String path = url.getPath();
+            String reason = url.getQueryParameter("reason");
+            if (path != null && path.contains("pipeline_flush_done")) {
+                WebBrowserFragment.onDeepAudioPipelineFlushCompleted(view, reason);
+            } else if (path != null && path.contains("pipeline_flush_cancel")) {
+                WebBrowserFragment.cancelDeepAudioPipelineFlushNative(view, reason);
+            } else if (path != null && path.contains("pipeline_flush")) {
+                long holdMs = 5000L;
+                try {
+                    String msParam = url.getQueryParameter("ms");
+                    if (msParam != null) holdMs = Long.parseLong(msParam);
+                } catch (Exception ignored) {}
+                String phase = url.getQueryParameter("phase");
+                WebBrowserFragment.prepareDeepAudioPipelineFlush(view, holdMs, phase, reason);
+            }
+            return true;
+        }
 
         if ("permata".equals(scheme) && "cinema".equals(url.getHost())) {
             boolean enable = url.getPath() != null && url.getPath().contains("enter");
