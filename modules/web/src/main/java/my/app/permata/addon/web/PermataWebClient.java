@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.41 | 2026-12-20 | Split oversized embedded JS text blocks in PermataWebClient (6 chunks, each <36KB UTF-8, well under javac 65,535-byte CONSTANT_Utf8 limit) to fix 'constant string too long' compile error while preserving 100% of PWC-v6.40 Cinema Mode, 1080p/720p quality, and zero-blur GPU logic
+// [PERMATA_VER] PWC-v6.42 | 2026-12-20 | Fix Facebook Reels Cinema Mode vertical clipping/blocking: unlock full 100vw x 100vh best-fit stage across all single-video ancestors (clearing aspect-ratio/padding-top/max-height traps while preserving vertical swipe scroll container) and pin <video> with object-fit:contain so both landscape & portrait Reels maximize space in original aspect ratio
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.41";
+    public static final String MODULE_VER = "PWC-v6.42";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -1983,6 +1983,7 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (cinemaFsArmed && !isPageHidden()) {
                     if (isFacebookHost) {
                       reclaimFacebookHeaderGap();
+                      setTimeout(function() { if (cinemaFsArmed && !isPageHidden()) reclaimFacebookHeaderGap(); }, 220);
                     } else if (!isDouyinHost) {
                       if (isInstagramHost) hideDesktopSidebarsOnce();
                       untrapVideoAncestors(target);
@@ -3118,8 +3119,8 @@ public class PermataWebClient extends WebViewClientCompat {
                     if (el === curV || el === directVideoParent) continue;
                     var r = el.getBoundingClientRect();
                     if (r.width <= 0 || r.height <= 0) continue;
-                    var isOuterWideShell = (r.width >= vw * 0.82 && r.height >= vh * 0.62);
-                    var isTallCardShell = (r.width >= vw * 0.40 && r.height >= vh * 0.72 && r.height <= vh - 16);
+                    var isOuterWideShell = (r.width >= vw * 0.78 && r.height >= vh * 0.35);
+                    var isTallCardShell = (r.width >= vw * 0.25 && r.height >= vh * 0.35 && r.height <= vh - 12);
                     if (!isOuterWideShell && !isTallCardShell) continue;
 
                     var cs = window.getComputedStyle(el);
@@ -3243,31 +3244,75 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   } catch(eHdr) {}
 
-                  // 3b. Expand the active Facebook video stage across the full 100vw x 100vh viewport
-                  //     (uses object-fit:contain so 16:9 landscape videos stretch into reclaimed left-rail space
-                  //      while 9:16 portrait Reels stay crisp full-height centered with zero aspect distortion).
+                  // 3b. Full-Viewport Best-Fit Stage for ALL Facebook Reels (both landscape & portrait):
+                  //     Walks every single-video ancestor up to the feed scroller/multi-card stack so no
+                  //     intermediate aspect-ratio/padding-top/max-height wrapper clips vertical height,
+                  //     and pins <video> to 100% x 100% with object-fit:contain (original aspect ratio).
                   try {
                     if (curV && curV.isConnected) {
-                      var curVRect = curV.getBoundingClientRect();
-                      var isLandscapeFb = (curV.videoWidth > 0 && curV.videoHeight > 0)
-                          ? (curV.videoWidth > curV.videoHeight)
-                          : (curVRect.width > curVRect.height);
-                      if (curVRect.left >= 24 || (isLandscapeFb && curVRect.width < vw - 32)) {
-                        var stEl = curV.parentElement;
-                        for (var sd = 0; sd < 10 && stEl && stEl !== document.body && stEl !== document.documentElement; sd++, stEl = stEl.parentElement) {
+                      var vWrap = curV.parentElement;
+                      if (vWrap && vWrap !== document.body && vWrap !== document.documentElement) {
+                        if (vWrap.getAttribute('data-permata-fb-vwrap') !== '1') {
+                          vWrap.setAttribute('data-permata-fb-vwrap', '1');
+                          fixed++;
+                        }
+                      }
+                      var stEl = curV.parentElement;
+                      var hitMultiOrScroll = false;
+                      for (var sd = 0; sd < 14 && stEl && stEl !== document.body && stEl !== document.documentElement; sd++, stEl = stEl.parentElement) {
+                        var vidCount = 1;
+                        try { vidCount = stEl.querySelectorAll('video').length; } catch(eVc) {}
+                        var stCs = window.getComputedStyle(stEl);
+                        var stOv = stCs ? (stCs.overflowY || stCs.overflow || '') : '';
+                        var isScroller = ((stOv.indexOf('auto') !== -1 || stOv.indexOf('scroll') !== -1 || stOv.indexOf('overlay') !== -1)
+                            && stEl.scrollHeight > stEl.clientHeight + 80);
+                        var isTallStack = (vidCount > 1 || stEl.scrollHeight > vh * 1.45);
+
+                        if (isScroller) {
+                          if (stEl.getAttribute('data-permata-fb-scroll') !== '1') {
+                            stEl.setAttribute('data-permata-fb-scroll', '1');
+                            fixed++;
+                          }
+                          hitMultiOrScroll = true;
+                          continue;
+                        }
+                        if (isTallStack) {
                           if (stEl.getAttribute('data-permata-fb-fullw') !== '1') {
                             stEl.setAttribute('data-permata-fb-fullw', '1');
                             fixed++;
                           }
-                          if (isLandscapeFb && sd < 4 && stEl.getAttribute('data-permata-fb-stage') !== '1') {
+                          hitMultiOrScroll = true;
+                          continue;
+                        }
+                        if (!hitMultiOrScroll) {
+                          if (stEl.getAttribute('data-permata-fb-stage') !== '1') {
                             stEl.setAttribute('data-permata-fb-stage', '1');
                             fixed++;
                           }
+                          if (stCs && stCs.position !== 'static') {
+                            var stTop = parseFloat(stCs.top);
+                            if (isFinite(stTop) && stTop >= 1 && stTop <= 260
+                                && stEl.getAttribute('data-permata-fb-top0') !== '1') {
+                              stEl.setAttribute('data-permata-fb-top0', '1');
+                              fixed++;
+                            }
+                          }
+                        } else {
+                          if (stEl.getAttribute('data-permata-fb-fullw') !== '1') {
+                            stEl.setAttribute('data-permata-fb-fullw', '1');
+                            fixed++;
+                          }
+                          var stR = stEl.getBoundingClientRect();
+                          if (stR.height >= vh * 0.35 && stR.height <= vh - 8
+                              && stEl.getAttribute('data-permata-fb-fullh') !== '1') {
+                            stEl.setAttribute('data-permata-fb-fullh', '1');
+                            fixed++;
+                          }
                         }
-                        if (isLandscapeFb && curV.getAttribute('data-permata-fb-video') !== '1') {
-                          curV.setAttribute('data-permata-fb-video', '1');
-                          fixed++;
-                        }
+                      }
+                      if (curV.getAttribute('data-permata-fb-video') !== '1') {
+                        curV.setAttribute('data-permata-fb-video', '1');
+                        fixed++;
                       }
                     }
                   } catch(eFbSt) {}
@@ -3445,9 +3490,9 @@ public class PermataWebClient extends WebViewClientCompat {
                     'data-permata-cinema-clean', 'data-permata-fs-hide', 'data-permata-fs-expand', 'data-permata-fs-card',
                     'data-permata-fb-top0', 'data-permata-fb-pt0', 'data-permata-fb-pb0', 'data-permata-fb-mt0',
                     'data-permata-fb-mb0', 'data-permata-fb-fullh', 'data-permata-fb-fullw', 'data-permata-fb-stage',
-                    'data-permata-fb-video', 'data-permata-fb-noradius'
+                    'data-permata-fb-vwrap', 'data-permata-fb-scroll', 'data-permata-fb-video', 'data-permata-fb-noradius'
                   ];
-                  var marked = document.querySelectorAll('[data-permata-cinema-clean], [data-permata-fs-hide], [data-permata-fs-expand], [data-permata-fs-card], [data-permata-fb-fullw], [data-permata-fb-stage], [data-permata-fb-video], [data-permata-fb-fullh], [data-permata-fb-top0], [data-permata-fb-pt0], [data-permata-fb-pb0], [data-permata-fb-mt0], [data-permata-fb-mb0], [data-permata-fb-noradius]');
+                  var marked = document.querySelectorAll('[data-permata-cinema-clean], [data-permata-fs-hide], [data-permata-fs-expand], [data-permata-fs-card], [data-permata-fb-fullw], [data-permata-fb-stage], [data-permata-fb-vwrap], [data-permata-fb-scroll], [data-permata-fb-video], [data-permata-fb-fullh], [data-permata-fb-top0], [data-permata-fb-pt0], [data-permata-fb-pb0], [data-permata-fb-mt0], [data-permata-fb-mb0], [data-permata-fb-noradius]');
                   for (var i = 0; i < marked.length; i++) {
                     for (var a = 0; a < attrs.length; a++) {
                       marked[i].removeAttribute(attrs[a]);
@@ -3563,15 +3608,17 @@ public class PermataWebClient extends WebViewClientCompat {
                         '[aria-label="Mute" i], [aria-label="Unmute" i], [aria-label*="Volume" i] {' +
                         '  display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;' +
                         '}' +
-                        '[data-permata-fb-top0="1"] { top: 0 !important; inset-block-start: 0 !important; }' +
+                        '[data-permata-fb-top0="1"] { top: 0 !important; bottom: 0 !important; inset-block-start: 0 !important; inset-block-end: 0 !important; }' +
                         '[data-permata-fb-pt0="1"] { padding-top: 0 !important; }' +
                         '[data-permata-fb-pb0="1"] { padding-bottom: 0 !important; }' +
                         '[data-permata-fb-mt0="1"] { margin-top: 0 !important; }' +
                         '[data-permata-fb-mb0="1"] { margin-bottom: 0 !important; }' +
                         '[data-permata-fb-fullh="1"] { height: 100vh !important; min-height: 100vh !important; max-height: 100vh !important; }' +
-                        '[data-permata-fb-fullw="1"] { left: 0 !important; margin-left: 0 !important; padding-left: 0 !important; margin-right: 0 !important; padding-right: 0 !important; width: 100vw !important; max-width: 100vw !important; flex: 1 1 100vw !important; }' +
-                        '[data-permata-fb-stage="1"] { width: 100vw !important; max-width: 100vw !important; height: 100vh !important; max-height: 100vh !important; background: #000000 !important; }' +
-                        'video[data-permata-fb-video="1"] { width: 100vw !important; max-width: 100vw !important; height: 100vh !important; max-height: 100vh !important; object-fit: contain !important; background: #000000 !important; }' +
+                        '[data-permata-fb-fullw="1"] { left: 0 !important; margin-left: 0 !important; padding-left: 0 !important; margin-right: 0 !important; padding-right: 0 !important; width: 100vw !important; min-width: 100vw !important; max-width: 100vw !important; }' +
+                        '[data-permata-fb-scroll="1"] { left: 0 !important; top: 0 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; min-width: 100vw !important; max-width: 100vw !important; height: 100vh !important; min-height: 100vh !important; max-height: 100vh !important; background: #000000 !important; }' +
+                        '[data-permata-fb-stage="1"] { left: 0 !important; right: 0 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; min-width: 100vw !important; max-width: 100vw !important; height: 100vh !important; min-height: 100vh !important; max-height: 100vh !important; aspect-ratio: auto !important; flex-shrink: 0 !important; background: #000000 !important; }' +
+                        '[data-permata-fb-vwrap="1"] { position: relative !important; display: flex !important; align-items: center !important; justify-content: center !important; overflow: hidden !important; }' +
+                        'video[data-permata-fb-video="1"] { position: absolute !important; top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; max-width: 100vw !important; max-height: 100vh !important; aspect-ratio: auto !important; margin: 0 !important; padding: 0 !important; object-fit: contain !important; object-position: center center !important; background: #000000 !important; }' +
                         'video, [data-permata-fb-noradius="1"] { border-radius: 0 !important; -webkit-border-radius: 0 !important; }' +
                         '[role="progressbar"], [aria-label*="Seek" i], [aria-label*="Video time" i] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }' +
                         '[aria-label="Next Card" i], [aria-label="Previous Card" i], [aria-label*="Next reel" i], [aria-label*="Previous reel" i] { opacity: 0.04 !important; }';
