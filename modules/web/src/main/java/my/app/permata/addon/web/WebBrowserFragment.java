@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.26 | 2026-12-19 | Clean audio pipeline baseline: all WebView audio pause/flush/standby-reset hooks removed (pure WBF-v5.23 stability + FloatingButton BACK crash fix + Dual-WebView Cockpit + Web Cinema Mode)
+// [PERMATA_VER] WBF-v5.28 | 2026-12-19 | Upgrade gesture-only PREV->NEXT Deep Audio Pipeline Flush to full 5,000ms staged choreography: 350ms AUDIOFOCUS_GAIN_TRANSIENT Chromium AudioTrack force-suspend -> 4,500ms pure zero-PCM AudioFlinger/AA hardware standby drain -> t=4850ms pre-resume service sweep -> t=5000ms synchronized resume; normal playback & single skips remain 100% untouched
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -9,6 +9,9 @@ import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -79,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.26";
+	public static final String MODULE_VER = "WBF-v5.28";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -115,6 +118,10 @@ public class WebBrowserFragment extends MainActivityFragment
 	private boolean browserHasLoadedUrl;
 	private boolean webCinemaBarsHidden;
 	private long lastWebCinemaExitMs;
+	@Nullable private AudioFocusRequest gestureAudioFlushRequest;
+	@Nullable private AudioManager.OnAudioFocusChangeListener gestureLegacyFlushListener;
+	@Nullable private Runnable gestureAudioFlushAbandonRunnable;
+	private int gestureAudioFlushSeq;
 
 	// State for restoring URL bar constraints & watching ToolBarView rebuilds
 	private boolean urlBarHomeSavedConstraints;
@@ -572,6 +579,180 @@ public class WebBrowserFragment extends MainActivityFragment
 		return true;
 	}
 
+	/**
+	 * Gesture-only 5,000ms Staged Native Audio Pipeline Flush (invoked ONLY on explicit steering
+	 * PREV -> NEXT <= 2000ms; normal playback & single skips never call this):
+	 * - phase="start" (t=0ms): Yields PermataMediaService Silent AudioTrack, then fires a 350ms
+	 *   AUDIOFOCUS_GAIN_TRANSIENT kick so Chromium's AudioFocusDelegateAndroid immediately suspends
+	 *   and flushes its native AudioTrack, then abandons transient focus at t=350ms so the remaining
+	 *   ~4,500ms runs in pure zero-PCM, zero-focus silence (crossing AOSP AudioFlinger 3.0s standby
+	 *   and Android Auto MEDIA_AUDIO_STOP FIFO purge).
+	 * - phase="pre_resume" (t=4850ms): Ensures transient focus is abandoned and sweeps any stray
+	 *   PermataMediaService Silent AudioTrack right before JS paused MediaCodec seek flush & resume.
+	 */
+	@Keep
+	public static boolean prepareDeepAudioPipelineFlush(@Nullable WebView targetWv, long holdMs,
+														@Nullable String phase, @Nullable String reason) {
+		if (targetWv == null || !targetWv.isAttachedToWindow()) return false;
+		WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+		if (frag == null || (frag instanceof YoutubeFragment)) return false;
+		PermataWebView bWv = frag.getBrowserWebView();
+		if (bWv == null || bWv != targetWv) return false;
+		final String safePhase = (phase != null && !phase.trim().isEmpty()) ? phase.trim() : "start";
+		final String safeReason = (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "steering_prev_next";
+		final long safeHoldMs = Math.max(2000L, Math.min(8000L, holdMs));
+		Runnable task = () -> frag.handleDeepAudioPipelineFlushPhaseOnMain(bWv, safeHoldMs, safePhase, safeReason);
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			task.run();
+		} else {
+			frag.mainHandler.post(task);
+		}
+		return true;
+	}
+
+	@Keep
+	public static void cancelDeepAudioPipelineFlushNative(@Nullable WebView targetWv, @Nullable String reason) {
+		if (targetWv == null) return;
+		WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+		if (frag == null || (frag instanceof YoutubeFragment)) return;
+		PermataWebView bWv = frag.getBrowserWebView();
+		if (bWv == null || bWv != targetWv) return;
+		final String safeReason = (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "cancelled";
+		Runnable task = () -> {
+			boolean hadPending = (frag.gestureAudioFlushRequest != null
+					|| frag.gestureLegacyFlushListener != null
+					|| frag.gestureAudioFlushAbandonRunnable != null);
+			frag.releasePendingGestureAudioFlush();
+			if (hadPending) {
+				Log.i("[" + MODULE_VER + "] [AUDIO_FLUSH] Native Deep Audio Flush CANCELLED | reason=" + safeReason);
+			}
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			task.run();
+		} else {
+			frag.mainHandler.post(task);
+		}
+	}
+
+	@Keep
+	public static void onDeepAudioPipelineFlushCompleted(@Nullable WebView targetWv, @Nullable String reason) {
+		if (targetWv == null) return;
+		WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+		if (frag == null || (frag instanceof YoutubeFragment)) return;
+		PermataWebView bWv = frag.getBrowserWebView();
+		if (bWv == null || bWv != targetWv) return;
+		final String safeReason = (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "steering_prev_next";
+		Runnable task = () -> {
+			frag.releasePendingGestureAudioFlush();
+			Log.i("[" + MODULE_VER + "] [AUDIO_FLUSH] 5000ms Deep Audio Pipeline Flush DONE -> Resuming Synchronized Playback | reason="
+					+ safeReason + ", car=" + bWv.isCar());
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			task.run();
+		} else {
+			frag.mainHandler.post(task);
+		}
+	}
+
+	@SuppressWarnings("deprecation")
+	private void releasePendingGestureAudioFlush() {
+		gestureAudioFlushSeq++;
+		if (gestureAudioFlushAbandonRunnable != null) {
+			mainHandler.removeCallbacks(gestureAudioFlushAbandonRunnable);
+			gestureAudioFlushAbandonRunnable = null;
+		}
+		Context ctx = getContext();
+		AudioManager am = (ctx != null)
+				? (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE) : null;
+		if (VERSION.SDK_INT >= VERSION_CODES.O) {
+			AudioFocusRequest req = gestureAudioFlushRequest;
+			gestureAudioFlushRequest = null;
+			if (am != null && req != null) {
+				try { am.abandonAudioFocusRequest(req); } catch (Throwable ignored) {}
+			}
+		} else {
+			AudioManager.OnAudioFocusChangeListener l = gestureLegacyFlushListener;
+			gestureLegacyFlushListener = null;
+			if (am != null && l != null) {
+				try { am.abandonAudioFocus(l); } catch (Throwable ignored) {}
+			}
+		}
+	}
+
+	@SuppressWarnings("deprecation")
+	private void handleDeepAudioPipelineFlushPhaseOnMain(@NonNull PermataWebView bWv, long totalHoldMs,
+														 @NonNull String phase, @NonNull String reason) {
+		if (!bWv.isAttachedToWindow()) return;
+		Context ctx = bWv.getContext();
+		if (ctx == null) return;
+
+		if ("pre_resume".equals(phase)) {
+			releasePendingGestureAudioFlush();
+			if (bWv.isCar()) {
+				PermataMediaService.prepareWebMediaAudio(ctx);
+			}
+			Log.i("[" + MODULE_VER + "] [AUDIO_FLUSH] Phase-3 Pre-Resume Clean Sink Sweep | reason="
+					+ reason + ", car=" + bWv.isCar());
+			return;
+		}
+
+		// Phase-1 (t=0..350ms): yield service Silent AudioTrack, then fire 350ms transient focus kick
+		// to immediately suspend Chromium's native AudioTrack before the 4,500ms hardware standby drain.
+		releasePendingGestureAudioFlush();
+		if (bWv.isCar()) {
+			PermataMediaService.prepareWebMediaAudio(ctx);
+		}
+		final int mySeq = ++gestureAudioFlushSeq;
+		final long kickHoldMs = 350L;
+		int grantResult = AudioManager.AUDIOFOCUS_REQUEST_FAILED;
+		AudioManager am = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+		if (am != null) {
+			try {
+				AudioManager.OnAudioFocusChangeListener noopListener = focusChange -> {};
+				if (VERSION.SDK_INT >= VERSION_CODES.O) {
+					AudioAttributes attrs = new AudioAttributes.Builder()
+							.setUsage(AudioAttributes.USAGE_MEDIA)
+							.setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+							.build();
+					AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+							.setAudioAttributes(attrs)
+							.setAcceptsDelayedFocusGain(false)
+							.setWillPauseWhenDucked(false)
+							.setOnAudioFocusChangeListener(noopListener, mainHandler)
+							.build();
+					gestureAudioFlushRequest = req;
+					grantResult = am.requestAudioFocus(req);
+				} else {
+					gestureLegacyFlushListener = noopListener;
+					grantResult = am.requestAudioFocus(noopListener, AudioManager.STREAM_MUSIC,
+							AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+				}
+			} catch (Throwable t) {
+				Log.w(t, "[" + MODULE_VER + "] [AUDIO_FLUSH] Transient focus kick failed");
+				releasePendingGestureAudioFlush();
+			}
+		}
+
+		Log.i("[" + MODULE_VER + "] [AUDIO_FLUSH] 5000ms Deep Audio Pipeline Flush START | phase=1_chromium_suspend_kick, kickMs="
+				+ kickHoldMs + ", totalMs=" + totalHoldMs + ", grant=" + grantResult + ", reason=" + reason + ", car=" + bWv.isCar());
+
+		Runnable abandonTask = () -> {
+			if (gestureAudioFlushSeq != mySeq) return;
+			gestureAudioFlushAbandonRunnable = null;
+			releasePendingGestureAudioFlush();
+			if (bWv.isAttachedToWindow() && bWv.isCar()) {
+				PermataMediaService.prepareWebMediaAudio(bWv.getContext());
+			}
+			Log.i("[" + MODULE_VER + "] [AUDIO_FLUSH] Phase-2 Pure Zero-PCM Hardware Standby Drain ACTIVE (~"
+					+ Math.max(0L, totalHoldMs - kickHoldMs) + "ms remaining) | reason=" + reason + ", car=" + bWv.isCar());
+		};
+		gestureAudioFlushAbandonRunnable = abandonTask;
+		mainHandler.postDelayed(abandonTask, kickHoldMs);
+	}
+
 	private void scheduleBgBrowserIdleDemote(@NonNull PermataWebView bWv, int expectedGen) {
 		cancelBgBrowserIdleDemote();
 		if (!browserHasLoadedUrl) return;
@@ -622,6 +803,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (cWv == null) return;
 
 		cancelBgWakeSleep();
+		releasePendingGestureAudioFlush();
 		webCinemaBarsHidden = false;
 		showingCockpit = true;
 		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
@@ -1226,6 +1408,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
 		cancelBgBrowserIdleDemote();
 		cancelBgWakeSleep();
+		releasePendingGestureAudioFlush();
 		cockpitStateGen++;
 		browserResumeGen++;
 		cockpitWebViewPaused = false;
@@ -1437,6 +1620,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (hidden) {
 			cancelBgBrowserIdleDemote();
 			cancelBgWakeSleep();
+			releasePendingGestureAudioFlush();
 			browserResumeGen++;
 			// Option #3: Keep CockpitTelemetryEngine running in background & cockpitWebView alive in RAM;
 			// flush active trip checkpoint and suspend Cockpit WebView cleanly.
