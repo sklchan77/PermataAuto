@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] UMB-v3.2 | 2026-12-13 | Allow continuous background WebBrowser audio when CROWN_WEB owns playback across tab/Cockpit/Coolwalk switches
+// [PERMATA_VER] UMB-v3.3 | 2026-12-19 | Delegate ACTION_WEB_MEDIA_PAUSED immediately on pause (no 5s STATE_PLAYING lag causing AA 1Hz PAUSE storms) and remove redundant ACTION_HIJACK_FOCUS intent from doReleaseAudioFocus()
 
 import android.content.Context;
 import android.content.Intent;
@@ -27,7 +27,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class UniversalMediaBridge {
-    public static final String MODULE_VER = "UMB-v3.2";
+    public static final String MODULE_VER = "UMB-v3.3";
     private static final String TAG = "UniversalMediaBridge";
     private static final long METRIC_LOG_COOLDOWN_MS = 3_000L;
 
@@ -235,7 +235,7 @@ public class UniversalMediaBridge {
 
         Log.i("[JavaBridge][" + MODULE_VER + "]", TAG + ": Universal HTML5 Media PAUSE detected.");
         mainHandler.removeCallbacks(focusReleaseRunnable);
-        mainHandler.postDelayed(focusReleaseRunnable, 5000L);
+        doReleaseAudioFocus();
     }
 
     private void stealAudioFocus() {
@@ -278,13 +278,6 @@ public class UniversalMediaBridge {
             Intent intent = new Intent(context, PermataMediaService.class);
             intent.setAction(PermataMediaService.ACTION_WEB_MEDIA_PAUSED);
             context.startService(intent);
-
-            // [SURGICAL FIX] Force the silent anchor to re-ignite to keep AVRCP alive.
-            // This bypasses the "null package" block in the main service, guaranteeing
-            // the Bluetooth steering wheel link doesn't die when Web Media pauses.
-            Intent hijackIntent = new Intent(context, PermataMediaService.class);
-            hijackIntent.setAction(PermataMediaService.ACTION_HIJACK_FOCUS);
-            context.startService(hijackIntent);
         } catch (Exception e) {
             Log.e(e, "[JavaBridge]", TAG + ": Failed to delegate PAUSE state.");
         }
