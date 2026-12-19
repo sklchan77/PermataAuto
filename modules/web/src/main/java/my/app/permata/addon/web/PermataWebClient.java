@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.35 | 2026-12-19 | Upgrade gesture-only PREV->NEXT Deep Audio Pipeline Flush to full 5,000ms staged choreography: t=0..350ms Chromium AudioTrack force-suspend kick + all-DOM pause/mute/play()-lockout + STATE_PAUSED -> t=350..4850ms 4.5s pure zero-PCM AudioFlinger/AA hardware standby drain -> t=4850..5000ms pre-resume service sweep + paused MediaCodec seek flush -> t=5000ms synchronized resume; normal playback & single skips untouched
+// [PERMATA_VER] PWC-v6.36 | 2026-12-19 | Fix two Permata_5.log race conditions in 5,000ms PREV->NEXT Deep Audio Pipeline Flush: (1) stop calling bridge.onMediaPause() during flush so UniversalMediaBridge's 5,000ms doReleaseAudioFocus/REENGAGE_SILENT_ANCHOR timer never fires on top of t=5000ms resume, (2) hard-lock activateMedia/preUnmuteVisible/timeupdate/reconcile/intObserver & clear reconcile timers during active flush so 0 stray video/audio/Video-state leaks occur
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -26,7 +26,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.35";
+    public static final String MODULE_VER = "PWC-v6.36";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -975,6 +975,10 @@ public class PermataWebClient extends WebViewClientCompat {
               //   t=4850..5000ms: Native pre_resume service sweep + paused -50ms seek flush (150ms settle)
               //                   to purge Chromium MediaCodec & AudioDecoder queues before any audio starts
               //   t=5000ms:       Unlock play(), strict single-producer, unmute, v.play() & clean resume.
+              function isPipelineFlushLocked() {
+                return !!(pipelineFlushActive && Date.now() < pipelineFlushHoldUntilMs);
+              }
+
               function hidePipelineFlushPill() {
                 if (pipelineFlushCountdownTimer) { clearInterval(pipelineFlushCountdownTimer); pipelineFlushCountdownTimer = null; }
                 if (pipelineFlushDoneToastTimer) { clearTimeout(pipelineFlushDoneToastTimer); pipelineFlushDoneToastTimer = null; }
@@ -1090,6 +1094,10 @@ public class PermataWebClient extends WebViewClientCompat {
 
                   if (pauseDebounce) { clearTimeout(pauseDebounce); pauseDebounce = null; }
                   if (playDebounce) { clearTimeout(playDebounce); playDebounce = null; }
+                  if (smoothOffDebounce) { clearTimeout(smoothOffDebounce); smoothOffDebounce = null; }
+                  if (reconcileTimer1) { clearTimeout(reconcileTimer1); reconcileTimer1 = null; }
+                  if (reconcileTimer2) { clearTimeout(reconcileTimer2); reconcileTimer2 = null; }
+                  if (reconcileTimer3) { clearTimeout(reconcileTimer3); reconcileTimer3 = null; }
                   if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
                   if (bgSkipPauseResumeTimer) { clearTimeout(bgSkipPauseResumeTimer); bgSkipPauseResumeTimer = null; }
                   stopFrameClockMonitor(targetV);
@@ -1106,7 +1114,10 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   } catch(eAll) {}
 
-                  // Notify Chromium MediaSession + Android Auto STATE_PAUSED + trigger native Phase-1 focus kick
+                  // Notify Chromium MediaSession + trigger native Phase-1 focus kick.
+                  // Intentionally DO NOT call bridge.onMediaPause() here: UniversalMediaBridge schedules a
+                  // 5,000ms delayed REENGAGE_SILENT_ANCHOR timer on pause, which otherwise fires at t=5000ms
+                  // and starts a competing Silent AudioTrack right on top of the clean resume.
                   try {
                     if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused';
                   } catch(eMs) {}
@@ -1116,8 +1127,8 @@ public class PermataWebClient extends WebViewClientCompat {
                       window.__permataFrame.src = 'permata://audio/pipeline_flush?phase=start&ms=' + totalTimelineMs + '&reason=' + cleanReason + '&t=' + now;
                     }
                   } catch(eF) {}
-                  notifySmoothState(false);
-                  try { if (bridge && bridge.onMediaPause) bridge.onMediaPause(); } catch(eB) {}
+                  setSmoothClasses(false, false);
+                  try { if (bridge && bridge.onVideoSmoothState) bridge.onVideoSmoothState(false); } catch(eVs) {}
 
                   logSync('audio_pipeline_flush_start_' + cleanReason + '_' + totalTimelineMs + 'ms', Math.round((targetV.currentTime || 0) * 1000), 0);
 
@@ -1554,6 +1565,12 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function activateMedia(target, isPlayingEvent, strictSingle) {
                 if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
+                if (isPipelineFlushLocked() && !isInternalFlushResume) {
+                  if (playDebounce) { clearTimeout(playDebounce); playDebounce = null; }
+                  try { if (!target.paused) target.pause(); } catch(eP) {}
+                  try { if (!target.muted) muteVideoInternally(target); } catch(eM) {}
+                  return;
+                }
                 if (target.tagName === 'VIDEO') {
                   if (!strictSingle && !canTakeOverActiveVideo(target)) {
                     // Reject off-screen preloaded / secondary muted videos so they never steal
@@ -1607,6 +1624,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
                 if (playDebounce) clearTimeout(playDebounce);
                 playDebounce = setTimeout(function() {
+                  if (isPipelineFlushLocked()) return;
                   if (bridge && bridge.onMediaPlay) bridge.onMediaPlay();
                 }, 120);
               }
@@ -1615,6 +1633,7 @@ public class PermataWebClient extends WebViewClientCompat {
               // gating activation strictly on visible foreground media.
               // Pre-unmute visible videos BEFORE play() so Chromium opens real 48kHz AudioTrack on frame 0
               function preUnmuteVisible(e) {
+                if (isPipelineFlushLocked()) return;
                 var t = e.target;
                 if (t && t.tagName === 'VIDEO' && (!isPageHidden() || isBgSkipWindow()) && !t.__permataUserMuted && getVideoVisibilityScore(t) > 0) {
                   forceUnmuteVideo(t);
@@ -1754,6 +1773,13 @@ public class PermataWebClient extends WebViewClientCompat {
               // activeVideo is null/stale or muted, immediately adopt and unmute it.
               document.addEventListener('timeupdate', function(e) {
                 var t = e.target;
+                if (isPipelineFlushLocked()) {
+                  if (t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) {
+                    try { if (!t.paused) t.pause(); } catch(eP) {}
+                    try { if (!t.muted) muteVideoInternally(t); } catch(eM) {}
+                  }
+                  return;
+                }
                 if (!t || t.tagName !== 'VIDEO' || t.paused || isPageHidden()) return;
                 var needAdopt = (t !== activeVideo);
                 var needUnmute = isAutoUnmuteHost && !t.__permataUserMuted && (t.muted || t.volume < 0.05);
@@ -1774,7 +1800,7 @@ public class PermataWebClient extends WebViewClientCompat {
             """);
         jsBuilder.append("""
               function reconcileForegroundVideo(reason) {
-                if (isPageHidden()) return;
+                if (isPageHidden() || isPipelineFlushLocked()) return;
                 var vids = document.getElementsByTagName('video');
                 var best = null;
                 var bestScore = 0;
@@ -1816,6 +1842,7 @@ public class PermataWebClient extends WebViewClientCompat {
 
               var lastScrollSchedMs = 0;
               function scheduleForegroundReconcile(reason) {
+                if (isPipelineFlushLocked()) return;
                 var now = Date.now();
                 lastSwipeOrScrollMs = now;
                 if (isTikTokHost && reason === 'scroll' && (now - lastScrollSchedMs) < 140) {
@@ -1844,6 +1871,7 @@ public class PermataWebClient extends WebViewClientCompat {
 
               // Viewport IntersectionObserver: auto-play visible swipe clip & pause off-screen decoders
               var intObserver = new IntersectionObserver(function(entries) {
+                if (isPipelineFlushLocked()) return;
                 var lostActive = false;
                 for (var i = 0; i < entries.length; i++) {
                   var entry = entries[i];
