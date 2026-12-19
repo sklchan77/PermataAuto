@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.21 | 2026-12-19 | Add Car Steering PREV -> NEXT (<=2000ms) gesture to trigger Deep Audio Pipeline Flush after returning to current web media clip; normal single PREV/NEXT skips remain 100% fast & untouched
+// [PERMATA_VER] KEH-v4.22 | 2026-12-19 | Suppress 1Hz redundant KEYCODE_MEDIA_PAUSE storm on WebBrowser (3000ms sliding dedup + already-paused JS guard) and pre-yield PermataMediaService Silent AudioTrack before post-pause steering NEXT/PREV or PLAY resume to eliminate Focus LOSS overlap
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -40,6 +40,7 @@ import my.app.permata.auto.EventDispatcher;
 import my.app.permata.media.engine.MediaEngine;
 import my.app.permata.media.pref.MediaPrefs;
 import my.app.permata.media.service.MediaSessionCallback;
+import my.app.permata.media.service.PermataMediaService;
 import my.app.permata.ui.activity.MainActivityDelegate;
 import my.app.utils.function.IntObjectFunction;
 import my.app.utils.log.Log;
@@ -47,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.21";
+    public static final String MODULE_VER = "KEH-v4.22";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -65,6 +66,8 @@ public class KeyEventHandler {
     private static final java.util.concurrent.atomic.AtomicLong lastWebPrevKeyTimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
     private static final java.util.concurrent.atomic.AtomicInteger prevNextAudioFlushSeq = new java.util.concurrent.atomic.AtomicInteger(0);
     private static final long PREV_NEXT_AUDIO_FLUSH_WINDOW_MS = 2000L;
+    private static final java.util.concurrent.atomic.AtomicLong lastWebPauseKeyTimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final long REDUNDANT_WEB_PAUSE_SUPPRESS_MS = 3000L;
     
     // Reusable Main Thread Handler to prevent UI thread crashes
     private static final android.os.Handler mainThreadHandler = new android.os.Handler(Looper.getMainLooper());
@@ -414,6 +417,18 @@ public class KeyEventHandler {
                         long now = android.os.SystemClock.uptimeMillis();
                         if (now - lastGlobalActionTime.get() >= 250) {
                             lastGlobalActionTime.set(now);
+                            if (code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                                long prevPauseMs = lastWebPauseKeyTimeMs.getAndSet(now);
+                                if (prevPauseMs > 0L && (now - prevPauseMs) < REDUNDANT_WEB_PAUSE_SUPPRESS_MS) {
+                                    // Swallow 1Hz Android Auto redundant PAUSE storm while already paused / during LOSS_TRANSIENT
+                                    return true;
+                                }
+                            } else {
+                                lastWebPauseKeyTimeMs.set(0L);
+                                if (isCarActive) {
+                                    PermataMediaService.prepareWebMediaAudio(webView.getContext());
+                                }
+                            }
                             if (crown != PermataApplication.CROWN_WEB) {
                                 PermataApplication.setMediaCrown(PermataApplication.CROWN_WEB);
                             }
@@ -484,6 +499,7 @@ public class KeyEventHandler {
                 Log.i(sTag + "[DECISION] Steering Route | key=" + keyLabel + ", target=" + crownName(currentCrown));
 
                 if (currentCrown == PermataApplication.CROWN_WEB) {
+                    final boolean wasWebPaused = (lastWebPauseKeyTimeMs.getAndSet(0L) > 0L);
                     final boolean triggerPrevNextFlush;
                     final long prevNextGapMs;
                     if (!isNext) {
@@ -508,6 +524,9 @@ public class KeyEventHandler {
                                 WebView resolvedWebView = resolveVisibleWebBrowserView(finalTargetActivity);
                                 if (resolvedWebView != null) {
                                     webHandled = true;
+                                    if (isCarActive && wasWebPaused) {
+                                        PermataMediaService.prepareWebMediaAudio(resolvedWebView.getContext());
+                                    }
                                     cancelWebDeepAudioFlush(resolvedWebView, isNext ? "steering_next" : "steering_prev");
                                     String currentUrl = resolvedWebView.getUrl();
                                     String host = "unknown";
@@ -543,6 +562,9 @@ public class KeyEventHandler {
                                 WebView bgWebView = resolveBackgroundBrowserWebView();
                                 if (bgWebView != null) {
                                     webHandled = true;
+                                    if (isCarActive && wasWebPaused) {
+                                        PermataMediaService.prepareWebMediaAudio(bgWebView.getContext());
+                                    }
                                     cancelWebDeepAudioFlush(bgWebView, isNext ? "steering_next_bg" : "steering_prev_bg");
                                     String bgUrl = bgWebView.getUrl();
                                     String bgHost = "unknown";
@@ -817,6 +839,7 @@ public class KeyEventHandler {
                     "const mode = '" + mode + "';" +
                     "if (mode === 'PAUSE' || (mode === 'TOGGLE' && !primary.paused)) {" +
                     "  window.__permataUserPausedMs = Date.now();" +
+                    "  if (primary.paused) return 'ALREADY_PAUSED';" +
                     "  primary.pause(); return 'PAUSED';" +
                     "} else {" +
                     "  window.__permataUserPausedMs = 0;" +
