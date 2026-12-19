@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.22 | 2026-12-19 | Suppress 1Hz redundant KEYCODE_MEDIA_PAUSE storm on WebBrowser (3000ms sliding dedup + already-paused JS guard) and pre-yield PermataMediaService Silent AudioTrack before post-pause steering NEXT/PREV or PLAY resume to eliminate Focus LOSS overlap
+// [PERMATA_VER] KEH-v4.23 | 2026-12-19 | Extend first PREV/NEXT Cinema Mode arming to ALL web media/video hosts (Douyin supplemental clean wipe, TikTok, Instagram, Facebook, Bilibili, Reddit, Moj, and generic sites with active <video>) while preserving pre-input login/interaction
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.22";
+    public static final String MODULE_VER = "KEH-v4.23";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1264,8 +1264,9 @@ public class KeyEventHandler {
         final String lowerHost = (hostTag != null) ? hostTag.toLowerCase(java.util.Locale.US) : "";
         final boolean isInstagram = lowerHost.contains("instagram");
         final boolean isFacebook = lowerHost.contains("facebook") || lowerHost.contains("fb.watch") || lowerHost.contains("fb.com");
-        final boolean isNativeCinemaBarHost = isDouyin || isTikTok || isInstagram || isFacebook;
-        final boolean isCinemaCssTarget = !isDouyin && (isTikTok || isInstagram || isFacebook);
+        final boolean isNativeCinemaBarHost = isDouyin || isTikTok || isInstagram || isFacebook || isMediaHost;
+        final boolean isCinemaCssTarget = true;
+        final boolean onlyIfVideoCinema = !isNativeCinemaBarHost;
         final boolean isVerifiedBtnFgHost = !isDouyin && isTikTok;
         boolean isHeavyFeed = isTikTok || isInstagram;
         long minScrollGapMs = isPrevNextGesture ? 240L : (isHeavyFeed ? 420L : 250L);
@@ -1329,10 +1330,10 @@ public class KeyEventHandler {
             final boolean newlyEnteredCinema = isNativeCinemaBarHost && setWebCinemaMode(wv, true);
             if (isCinemaCssTarget) {
                 wv.evaluateJavascript(
-                        "(function(){var e=window.__permataMediaEngineV65;return (e&&e.armCinemaFullScreen)?e.armCinemaFullScreen():'NO_ENGINE';})();",
+                        "(function(){var e=window.__permataMediaEngineV65;return (e&&e.armCinemaFullScreen)?e.armCinemaFullScreen(" + onlyIfVideoCinema + "):'NO_ENGINE';})();",
                         val -> {
                             if (val != null && val.contains("CINEMA_FS_ARMED")) {
-                                Log.i(hostTag + "[CINEMA_FS][" + MODULE_VER + "] In-Flow Cinema Stage ARMED (native bars hidden + ancestor untrap).");
+                                Log.i(hostTag + "[CINEMA_FS][" + MODULE_VER + "] Ultra-Clean Cinema Stage ARMED (native bars hidden + ads/comments/social chrome stripped).");
                             }
                         });
             }
