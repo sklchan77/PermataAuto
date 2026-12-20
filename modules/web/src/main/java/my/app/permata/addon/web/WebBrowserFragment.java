@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.30 | 2026-12-19 | Cleanly disarm JS Cinema Mode overlay CSS when exiting Web Cinema Full-Screen (setWebCinemaMode=false) so login, search, comments, and site controls restore immediately
+// [PERMATA_VER] WBF-v5.31 | 2026-12-20 | Wake browserWebView renderer during Coolwalk Split-Screen background PREV/NEXT even when !showingCockpit (matching Cockpit Homepage behavior) and track activeYoutubeWebViewRef/getActiveYoutubeUrl() so PermataMediaService extracts the actual YouTube video banner for the Coolwalk left panel
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.30";
+	public static final String MODULE_VER = "WBF-v5.31";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -93,6 +93,7 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	private static volatile WeakReference<PermataWebView> activeBrowserWebViewRef;
 	private static volatile WeakReference<WebBrowserFragment> activeBrowserFragmentRef;
+	private static volatile WeakReference<PermataWebView> activeYoutubeWebViewRef;
 	private static volatile String activeBrowserUrl;
 	@Nullable private Runnable bgWakeSleepRunnable;
 
@@ -281,6 +282,7 @@ public class WebBrowserFragment extends MainActivityFragment
 				showCockpitLayer();
 			}
 		} else {
+			activeYoutubeWebViewRef = new WeakReference<>(browserWv);
 			showingCockpit = false;
 			browserHasLoadedUrl = true;
 			browserWv.loadUrl(addon.getLastUrl());
@@ -452,13 +454,25 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 		WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
 		WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
-		if (frag == null || (frag instanceof YoutubeFragment) || !frag.showingCockpit || frag.isHidden()) {
+		if (frag == null || (frag instanceof YoutubeFragment)) {
+			return false;
+		}
+		PermataWebView bWv = frag.getBrowserWebView();
+		if (bWv == null || bWv != bgWv) {
+			return false;
+		}
+		// Coolwalk Split-Screen / off-activity path: browserWebView is the active tab (not behind Cockpit),
+		// but Android Auto paused MainCarActivity. Wake its renderer priority & compositor cleanly without
+		// touching visibility or alpha so PREV/NEXT behaves identically to Cockpit Homepage background playback.
+		if (!frag.showingCockpit || frag.isHidden()) {
+			frag.cancelBgBrowserIdleDemote();
+			bWv.setWebRendererPriority(true);
+			bWv.onResume();
+			bWv.invalidate();
 			return false;
 		}
 		PermataWebView cWv = frag.cockpitWebView;
-		PermataWebView bWv = frag.getBrowserWebView();
-		if (cWv == null || !cWv.isAttachedToWindow() || cWv.getVisibility() != View.VISIBLE
-				|| bWv == null || bWv != bgWv) {
+		if (cWv == null || !cWv.isAttachedToWindow() || cWv.getVisibility() != View.VISIBLE) {
 			return false;
 		}
 		frag.cancelBgBrowserIdleDemote();
@@ -1054,6 +1068,27 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 	}
 
+	@Keep
+	@Nullable
+	public static String getActiveYoutubeUrl() {
+		WeakReference<PermataWebView> ref = activeYoutubeWebViewRef;
+		PermataWebView ytWv = (ref != null) ? ref.get() : null;
+		if (ytWv == null || !ytWv.isAttachedToWindow()) return null;
+		try {
+			return ytWv.getUrl();
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	@Keep
+	@Nullable
+	public static PermataWebView getActiveYoutubeWebView() {
+		WeakReference<PermataWebView> ref = activeYoutubeWebViewRef;
+		PermataWebView ytWv = (ref != null) ? ref.get() : null;
+		return (ytWv != null && ytWv.isAttachedToWindow()) ? ytWv : null;
+	}
+
 	@Nullable
 	public static String getActiveBrowserUrl() {
 		PermataWebView wv = getActiveBrowserWebView();
@@ -1440,6 +1475,10 @@ public class WebBrowserFragment extends MainActivityFragment
 			WeakReference<WebBrowserFragment> fragRef = activeBrowserFragmentRef;
 			if (fragRef != null && fragRef.get() == this) {
 				activeBrowserFragmentRef = null;
+			}
+			WeakReference<PermataWebView> ytRef = activeYoutubeWebViewRef;
+			if (ytRef != null && ytRef.get() == bWv) {
+				activeYoutubeWebViewRef = null;
 			}
 			WeakReference<PermataWebView> curRef = activeBrowserWebViewRef;
 			if (curRef != null && curRef.get() == bWv) {
