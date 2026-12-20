@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MSFS-v2.1 | 2026-12-20 | Eliminate rogue Coolwalk MirrorServiceFS launches: hard-reject non-main displays, nav/geo intents, and binds during Coolwalk media skips (+finishCarApp), stop onCreate() shutdown-flag clearing, and guard active Car Media with Safe Standby + Start Mirror tap confirmation
+// [PERMATA_VER] MSFS-v2.2 | 2026-12-21 | Auto-dismiss unsolicited Android Auto MEDIA_SHOW_PLAYBACK_VIEW / media-playback CarAppService intents immediately via finishCarApp() so MirrorServiceFS never pops up on startup or Coolwalk Media Card tap
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -43,7 +43,7 @@ import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	public static final String MODULE_VER = "MSFS-v2.1";
+	public static final String MODULE_VER = "MSFS-v2.2";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
@@ -85,7 +85,8 @@ public class MirrorServiceFS extends CarAppService {
 		String action = intent.getAction();
 		if (action != null) {
 			String upper = action.toUpperCase(Locale.US);
-			if (upper.contains("NAVIGATE") || upper.contains("SEARCH") || upper.contains("VOICE")) {
+			if (upper.contains("NAVIGATE") || upper.contains("SEARCH") || upper.contains("VOICE")
+					|| upper.contains("MEDIA") || upper.contains("PLAYBACK")) {
 				return true;
 			}
 		}
@@ -179,6 +180,13 @@ public class MirrorServiceFS extends CarAppService {
 				Log.i("[MIRROR_FS][LIFECYCLE][" + MODULE_VER + "] onCreateScreen | displayType=" + displayType
 						+ ", " + describeIntent(intent));
 				screen = new MirrorScreen(getCarContext(), displayType, intent);
+				if (displayType != SessionInfo.DISPLAY_TYPE_MAIN || isUnsolicitedNavigationIntent(intent)) {
+					Log.w("[MIRROR_FS][DECISION][" + MODULE_VER + "] Auto-finishing unsolicited CarAppService launch | "
+							+ describeIntent(intent));
+					try {
+						getCarContext().finishCarApp();
+					} catch (Exception ignored) {}
+				}
 				return screen;
 			}
 
