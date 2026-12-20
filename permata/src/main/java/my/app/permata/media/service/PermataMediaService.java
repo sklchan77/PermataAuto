@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.18 | 2026-12-20 | Allow iframe-embedded streaming site metadata (anime/movie pages without top-level <video>) to update Coolwalk media panel when WebBrowser is live and no native engine (YouTube/IPTV) is playing
+// [PERMATA_VER] PMS-v6.19 | 2026-12-21 | Fix YouTube Coolwalk backdrop reverting to generic after video starts playing (re-apply cached HD banner on external MediaSessionCallback overwrite with zero-loop echo guard + publish ALBUM_ART & ART) and eliminate stale-title/\"YouTube\" double-flash on YT PREV/NEXT
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -118,7 +118,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.18";
+    public static final String MODULE_VER = "PMS-v6.19";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -206,6 +206,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	@Nullable private volatile String lastYoutubeBannerTitle = null;
 	@Nullable private volatile String lastAppliedYoutubeBannerKey = null;
 	@Nullable private volatile String lastPendingYoutubeBannerKey = null;
+	@Nullable private volatile Bitmap lastRenderedYoutubeCard = null;
+	@Nullable private volatile String lastRenderedYoutubeCardVid = null;
+	@Nullable private volatile WeakReference<Bitmap> lastPublishedEnhancedArtRef = null;
 	@Nullable private volatile WeakReference<WebView> cachedYoutubeWebViewRef = null;
 	private final AtomicLong youtubeSkipProbeSeq = new AtomicLong(0L);
 	@Nullable private Runnable youtubeBannerRecheckRunnable = null;
@@ -1799,12 +1802,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) return;
 		if (!isActiveEngineYoutube() && findActiveYoutubeWebViewOnMain() == null) return;
 		final long seq = youtubeSkipProbeSeq.incrementAndGet();
-		final long[] delaysMs = new long[] { 950L, 2400L, 4500L, 7000L };
-		scheduleYoutubeSkipProbeStep(seq, delaysMs, 0, lastYoutubeBannerVid);
+		final long[] delaysMs = new long[] { 500L, 1250L, 2400L, 4200L, 6400L };
+		scheduleYoutubeSkipProbeStep(seq, delaysMs, 0, lastYoutubeBannerVid, lastYoutubeBannerTitle);
 	}
 
 	private void scheduleYoutubeSkipProbeStep(final long seq, final long[] delaysMs,
-											  final int idx, @Nullable final String prevVid) {
+											  final int idx, @Nullable final String prevVid,
+											  @Nullable final String prevTitle) {
 		if (youtubeSkipProbeRunnable != null) {
 			lifecycleHandler.removeCallbacks(youtubeSkipProbeRunnable);
 			youtubeSkipProbeRunnable = null;
@@ -1819,8 +1823,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			probeActiveYoutubeMetadataOnMain(false);
 			if (idx + 1 < delaysMs.length) {
 				String curVid = lastYoutubeBannerVid;
-				if (prevVid == null || prevVid.equals(curVid)) {
-					scheduleYoutubeSkipProbeStep(seq, delaysMs, idx + 1, prevVid);
+				String curTitle = lastYoutubeBannerTitle;
+				boolean titleStillGeneric = (curTitle == null || curTitle.isEmpty() || "YouTube".equalsIgnoreCase(curTitle));
+				boolean vidUnchanged = (prevVid == null || prevVid.equals(curVid));
+				boolean titleStale = (prevTitle != null && prevTitle.equals(curTitle) && !vidUnchanged);
+				if (vidUnchanged || titleStillGeneric || titleStale) {
+					scheduleYoutubeSkipProbeStep(seq, delaysMs, idx + 1, prevVid, prevTitle);
 				}
 			}
 		};
@@ -1852,13 +1860,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			}
 			return;
 		}
-		// Immediate synchronous URL check so Coolwalk banner updates even before JS callback returns
-		try {
-			String liveUrlVid = extractYoutubeVideoId(ytWv.getUrl(), false);
-			if (liveUrlVid != null && !liveUrlVid.equals(lastYoutubeBannerVid)) {
-				applyProbedYoutubeVideoOnMain(liveUrlVid, null, null, -1L, false);
-			}
-		} catch (Throwable ignored) {}
+		// Query live player video_id + title + author atomically via JS so we never flash a new videoId paired with the previous video's stale title.
 		final String js = "(function(){try{"
 				+ "var p=document.getElementById('movie_player');"
 				+ "var d=(p&&p.getVideoData)?p.getVideoData():null;"
@@ -1866,11 +1868,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				+ "var t=(d&&d.title)||'';"
 				+ "var a=(d&&d.author)||'';"
 				+ "var dur=(p&&p.getDuration)?Math.round((Number(p.getDuration())||0)*1000):-1;"
+				+ "var pr=(p&&p.getPlayerResponse)?p.getPlayerResponse():null;"
+				+ "if(pr&&pr.videoDetails){if(!v)v=pr.videoDetails.videoId||'';if(!t&&(!v||pr.videoDetails.videoId===v))t=pr.videoDetails.title||'';if(!a&&(!v||pr.videoDetails.videoId===v))a=pr.videoDetails.author||'';}"
 				+ "if(!v){var m=(location.href||'').match(/(?:[?&]v=|youtu\\.be\\/|\\/shorts\\/|\\/live\\/)([A-Za-z0-9_-]{11})/);if(m)v=m[1];}"
 				+ "if(!t&&navigator.mediaSession&&navigator.mediaSession.metadata){t=navigator.mediaSession.metadata.title||'';if(!a)a=navigator.mediaSession.metadata.artist||'';}"
 				+ "if(!t){var h=document.querySelector('h2.slim-video-information-title,.slim-video-information-title,h1.title,h1');if(h)t=(h.textContent||'').trim();}"
 				+ "if(!a){var c=document.querySelector('.slim-owner-channel-name,ytm-slim-owner-renderer .slim-owner-icon-and-title,[class*=\"channel-name\"]');if(c)a=(c.textContent||'').trim();}"
-				+ "if(!t&&document.title)t=document.title.replace(/\\s*-\\s*YouTube\\s*$/i,'').trim();"
+				+ "if(!t&&document.title){var dt=document.title.replace(/\\s*-\\s*YouTube\\s*$/i,'').trim();if(dt&&!/^youtube$/i.test(dt))t=dt;}"
 				+ "return JSON.stringify({vid:v,title:t,author:a,dur:dur});"
 				+ "}catch(e){return '';}})();";
 		try {
@@ -1914,15 +1918,22 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			} catch (Throwable ignored) {}
 		}
 
-		String cleanProbedTitle = isPlaceholderUrlTitle(probedTitle) ? null : probedTitle;
+		String cleanProbedTitle = (isPlaceholderUrlTitle(probedTitle) || "YouTube".equalsIgnoreCase(probedTitle != null ? probedTitle.trim() : ""))
+				? null : probedTitle.trim();
 		String baseDisp = baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE) : null;
 		String baseTitle = baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_TITLE) : null;
-		String effectiveTitle = firstNonEmpty(
-				cleanProbedTitle,
-				isPlaceholderUrlTitle(baseDisp) ? null : baseDisp,
-				isPlaceholderUrlTitle(baseTitle) ? null : baseTitle,
-				"YouTube"
-		);
+		String baseVid = (baseMeta != null) ? extractYoutubeVideoId(
+				firstNonEmpty(baseMeta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_URI),
+						baseMeta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID), ""), true) : null;
+		// Only inherit baseMeta's title if baseMeta actually belongs to the SAME videoId (never pair new vid with previous video's title!)
+		boolean baseMatchesVid = (baseVid != null && baseVid.equals(videoId));
+		String safeBaseDisp = (baseMatchesVid && !isPlaceholderUrlTitle(baseDisp) && !"YouTube".equalsIgnoreCase(baseDisp != null ? baseDisp.trim() : "")) ? baseDisp : null;
+		String safeBaseTitle = (baseMatchesVid && !isPlaceholderUrlTitle(baseTitle) && !"YouTube".equalsIgnoreCase(baseTitle != null ? baseTitle.trim() : "")) ? baseTitle : null;
+		String effectiveTitle = firstNonEmpty(cleanProbedTitle, safeBaseDisp, safeBaseTitle, "");
+		if (effectiveTitle.isEmpty()) {
+			if (!forceApply) return;
+			effectiveTitle = "YouTube";
+		}
 		String effectiveAuthor = firstNonEmpty(
 				probedAuthor,
 				baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE) : null,
@@ -1964,6 +1975,17 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		String sig = buildMetadataSignature(meta);
 		boolean isYt = isActiveEngineYoutube();
+		// Ignore async MediaController echo of our OWN enhanced 440x440 RGB_565 card (prevents infinite loop)
+		Bitmap incomingArt = meta.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART);
+		WeakReference<Bitmap> pubRef = lastPublishedEnhancedArtRef;
+		Bitmap lastPubArt = (pubRef != null) ? pubRef.get() : null;
+		boolean isOwnEnhancedEcho = (incomingArt != null && !incomingArt.isRecycled())
+				&& (incomingArt == lastPubArt
+				|| (sig.equals(lastEnhancedMetaSignature)
+				&& incomingArt.getWidth() == COOLWALK_CARD_PX
+				&& incomingArt.getHeight() == COOLWALK_CARD_PX
+				&& incomingArt.getConfig() == Bitmap.Config.RGB_565));
+		if (isOwnEnhancedEcho) return;
 		if (sig.equals(lastEnhancedMetaSignature) && !isYt) return;
 
 		String itemKey = buildNativeItemKey(meta);
@@ -1973,7 +1995,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			cachedNativeVideoSnapKey = null;
 		}
 		lastRawNativeMetadata = meta;
-		enhanceNativeMetadataAsync(meta, itemKey, null);
+		enhanceNativeMetadataAsync(meta, itemKey, null, null, 0, true);
 
 		lifecycleHandler.removeCallbacks(nativeVideoSnapshotRunnable);
 		if (callback != null && callback.isPlaying()) {
@@ -1984,7 +2006,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private void enhanceNativeMetadataAsync(@NonNull MediaMetadataCompat rawMeta,
 											@NonNull String itemKey,
 											@Nullable Bitmap liveVideoFrame) {
-		enhanceNativeMetadataAsync(rawMeta, itemKey, liveVideoFrame, null, 0);
+		enhanceNativeMetadataAsync(rawMeta, itemKey, liveVideoFrame, null, 0, false);
 	}
 
 	private void enhanceNativeMetadataAsync(@NonNull MediaMetadataCompat rawMeta,
@@ -1992,6 +2014,15 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 											@Nullable Bitmap liveVideoFrame,
 											@Nullable String explicitYoutubeVid,
 											final int ytRecheckAttempt) {
+		enhanceNativeMetadataAsync(rawMeta, itemKey, liveVideoFrame, explicitYoutubeVid, ytRecheckAttempt, false);
+	}
+
+	private void enhanceNativeMetadataAsync(@NonNull MediaMetadataCompat rawMeta,
+											@NonNull String itemKey,
+											@Nullable Bitmap liveVideoFrame,
+											@Nullable String explicitYoutubeVid,
+											final int ytRecheckAttempt,
+											final boolean fromExternalOverwrite) {
 		ExecutorService exec = coolwalkArtExecutor;
 		if (exec == null || exec.isShutdown() || isTeardownActive) return;
 		final long seq = coolwalkArtSeq.incrementAndGet();
@@ -2017,8 +2048,25 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			return;
 		}
 
-		// Skip redundant or already-in-flight re-renders for the exact same YouTube video_id + title
-		if (isYoutubeEngine && resolvedYtVid != null && !metaTitleForYt.isEmpty()) {
+		// Fast-path: if an external MediaSessionCallback.setMetadata() just overwrote the session with
+		// generic/default artwork for the SAME YouTube video, re-apply our cached 440x440 HD Coolwalk card
+		// immediately on the main thread (<1ms, zero network I/O, zero reversion to generic backdrop!).
+		if (isYoutubeEngine && fromExternalOverwrite && resolvedYtVid != null
+				&& resolvedYtVid.equals(lastRenderedYoutubeCardVid)) {
+			Bitmap cachedCard = lastRenderedYoutubeCard;
+			if (cachedCard != null && !cachedCard.isRecycled()) {
+				String preserveTitle = (isPlaceholderUrlTitle(metaTitleForYt) || "YouTube".equalsIgnoreCase(metaTitleForYt))
+						? lastYoutubeBannerTitle : null;
+				MediaMetadataCompat rebuiltFast = rebuildMetadataWithCoolwalkBitmap(
+						rawMeta, cachedCard, "yt:" + resolvedYtVid, preserveTitle);
+				publishEnhancedMetadataOnMain(rebuiltFast, buildMetadataSignature(rebuiltFast));
+				return;
+			}
+		}
+
+		// Skip redundant internal probe re-renders for the exact same YouTube video_id + title
+		// (NEVER skip when fromExternalOverwrite=true, because the external write wiped our HD bitmap!)
+		if (isYoutubeEngine && !fromExternalOverwrite && resolvedYtVid != null && !metaTitleForYt.isEmpty()) {
 			String curYtKey = resolvedYtVid + "|" + metaTitleForYt;
 			if ((curYtKey.equals(lastAppliedYoutubeBannerKey) || curYtKey.equals(lastPendingYoutubeBannerKey))
 					&& liveVideoFrame == null) {
@@ -2108,7 +2156,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				);
 				if (vibrantCard == null || seq != coolwalkArtSeq.get() || isTeardownActive) return;
 
-				MediaMetadataCompat rebuilt = rebuildMetadataWithCoolwalkBitmap(rawMeta, vibrantCard);
+				if (fetchedYtBanner && resolvedYtVid != null) {
+					lastRenderedYoutubeCard = vibrantCard;
+					lastRenderedYoutubeCardVid = resolvedYtVid;
+				}
+				String overrideMediaId = (isYoutubeEngine && resolvedYtVid != null) ? ("yt:" + resolvedYtVid) : null;
+				MediaMetadataCompat rebuilt = rebuildMetadataWithCoolwalkBitmap(rawMeta, vibrantCard, overrideMediaId, null);
 				final String sig = buildMetadataSignature(rebuilt);
 				lifecycleHandler.post(() -> {
 					if (seq != coolwalkArtSeq.get() || session == null || isTeardownActive) return;
@@ -2378,6 +2431,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private void publishEnhancedMetadataOnMain(@NonNull MediaMetadataCompat enhanced, @NonNull String sig) {
 		if (session == null || isTeardownActive) return;
 		lastEnhancedMetaSignature = sig;
+		Bitmap pubBmp = enhanced.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART);
+		lastPublishedEnhancedArtRef = (pubBmp != null) ? new WeakReference<>(pubBmp) : null;
 		isSelfMetadataUpdate = true;
 		try {
 			session.setMetadata(enhanced);
@@ -2414,7 +2469,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	}
 
 	private static MediaMetadataCompat rebuildMetadataWithCoolwalkBitmap(@NonNull MediaMetadataCompat src,
-																		 @NonNull Bitmap vibrantBitmap) {
+																		 @NonNull Bitmap vibrantBitmap,
+																		 @Nullable String overrideMediaId,
+																		 @Nullable String overrideTitle) {
 		MediaMetadataCompat.Builder b = new MediaMetadataCompat.Builder();
 		String[] textKeys = new String[] {
 				MediaMetadataCompat.METADATA_KEY_MEDIA_ID,
@@ -2438,6 +2495,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				if (cs != null) b.putText(k, cs);
 			}
 		}
+		if (overrideMediaId != null && !overrideMediaId.isEmpty()) {
+			b.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, overrideMediaId);
+		}
+		if (overrideTitle != null && !overrideTitle.isEmpty()) {
+			b.putString(MediaMetadataCompat.METADATA_KEY_TITLE, overrideTitle);
+			b.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, overrideTitle);
+		}
 		String[] longKeys = new String[] {
 				MediaMetadataCompat.METADATA_KEY_DURATION,
 				MediaMetadataCompat.METADATA_KEY_TRACK_NUMBER,
@@ -2451,6 +2515,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			}
 		}
 		b.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, vibrantBitmap);
+		b.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, vibrantBitmap);
 		return b.build();
 	}
 
