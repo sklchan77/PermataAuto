@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.25 | 2026-12-20 | Tighten steering PREV->NEXT Deep Audio Pipeline Flush gesture window from 2000ms to 1300ms to prevent accidental flush triggers during casual browsing while keeping deliberate quick PREV->NEXT responsive
+// [PERMATA_VER] KEH-v4.26 | 2026-12-20 | Trigger PermataMediaService.onYoutubeSkipDispatched() on YouTube/IPTV NEXT/PREV for reliable Coolwalk HD banners, upgrade TikTok/IG background fling span to 48% with accelerating release curve, and enable deterministic Instagram Reels foreground snap
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.25";
+    public static final String MODULE_VER = "KEH-v4.26";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -663,6 +663,7 @@ public class KeyEventHandler {
                             }
                             final String methodName = isNext ? "skipNext" : "skipPrev";
                             mainThreadHandler.post(() -> invokeYoutubeVoid(ytWeb, methodName));
+                            PermataMediaService.onYoutubeSkipDispatched();
                             return true;
                         }
                     }
@@ -674,10 +675,12 @@ public class KeyEventHandler {
                     if (k != null && k.getClickAction() != null && k.getClickAction() != Action.NONE) {
                         Log.i(sTag + "[DECISION] IPTV Route | action=" + k.getClickAction().name());
                         performAction(k.getClickAction(), cb, finalTargetActivity, currentUptime);
+                        PermataMediaService.onYoutubeSkipDispatched();
                     } else if (defaultHandler != null) {
                         defaultHandler.apply(code, event);
                         KeyEvent upEvent = new KeyEvent(event.getDownTime(), android.os.SystemClock.uptimeMillis() + 10, KeyEvent.ACTION_UP, code, 0);
                         defaultHandler.apply(code, upEvent);
+                        PermataMediaService.onYoutubeSkipDispatched();
                     }
                 } catch (Exception e) {
                     Log.e("KeyEventHandler", "[ROUTING_ERROR] Media payload failed.", e);
@@ -1267,7 +1270,7 @@ public class KeyEventHandler {
         final boolean isNativeCinemaBarHost = isDouyin || isTikTok || isInstagram || isFacebook || isMediaHost;
         final boolean isCinemaCssTarget = true;
         final boolean onlyIfVideoCinema = !isNativeCinemaBarHost;
-        final boolean isVerifiedBtnFgHost = !isDouyin && isTikTok;
+        final boolean isVerifiedBtnFgHost = !isDouyin && (isTikTok || isInstagram);
         boolean isHeavyFeed = isTikTok || isInstagram;
         long minScrollGapMs = isPrevNextGesture ? 240L : (isHeavyFeed ? 420L : 250L);
         if (now - lastClickTime < minScrollGapMs) {
@@ -1358,8 +1361,8 @@ public class KeyEventHandler {
                     wv.evaluateJavascript(fgJs, resRaw -> {
                         if (!wv.isAttachedToWindow() || seq != fgSkipSeq.get()) return;
                         String res = (resRaw != null) ? resRaw.replace("\"", "") : "";
-                        if ("FG_BTN".equals(res)) {
-                            Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "FG Skip Step-1 -> FG_BTN");
+                        if ("FG_BTN".equals(res) || "IG_REEL_SNAP".equals(res) || "IG_SCROLL_STEP".equals(res)) {
+                            Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "FG Skip Step-1 -> " + res);
                             wv.postDelayed(() -> {
                                 if (!wv.isAttachedToWindow() || seq != fgSkipSeq.get()) return;
                                 String vJs = "(function(){var e=window.__permataMediaEngineV65;return (e&&e.verifyFgSkip)?e.verifyFgSkip(" + isNext + "):'NEED_TOUCH_SWIPE';})();";
@@ -1630,7 +1633,7 @@ public class KeyEventHandler {
 
         final float actionX = w * 0.50f;
         final float centerY = h * 0.50f;
-        final float span = h * (isTikTok ? 0.24f : 0.34f);
+        final float span = h * (isTikTok ? 0.48f : 0.44f);
         final float yStart = up ? (centerY - span / 2f) : (centerY + span / 2f);
         final float yEnd = up ? (centerY + span / 2f) : (centerY - span / 2f);
 
@@ -1645,11 +1648,13 @@ public class KeyEventHandler {
                 if (eventDown != null) eventDown.recycle();
             }
 
-            final int stepCount = 8;
-            final long swipeDuration = up ? 90 : (isTikTok ? 70 : 80);
+            final int stepCount = 10;
+            final long swipeDuration = up ? 110 : (isTikTok ? 105 : 100);
             for (int i = 1; i <= stepCount; i++) {
                 final float linearT = (float) i / stepCount;
-                final float currentY = yStart + (yEnd - yStart) * linearT;
+                // Accelerating release curve matches executeHardwareTouchSwipe so TikTok/IG cross 50% snap threshold
+                final float easedT = linearT * (0.65f + 0.35f * linearT);
+                final float currentY = yStart + (yEnd - yStart) * easedT;
                 final long moveTime = startTime + (long) (swipeDuration * linearT);
                 mainThreadHandler.postDelayed(() -> {
                     MotionEvent eventMove = null;
