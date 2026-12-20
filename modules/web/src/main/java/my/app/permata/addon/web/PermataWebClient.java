@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.49 | 2026-12-20 | Add active-episode number extraction (Bilibili/anime/drama/movie sites + same-URL episode switches) and top-page metadata/poster fallback for iframe-embedded streaming players while preserving all Douyin/TikTok/IG/FB fixes
+// [PERMATA_VER] PWC-v6.50 | 2026-12-21 | Fix Facebook Reels BG NEXT/PREV false-CHANGED lock & generic Next button mismatch, fix TikTok outer-article card scoping for Coolwalk metadata, strip glued caption UI suffixes (Hide translation/See more/more), and suppress transient Live Feed flash
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -27,7 +27,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.49";
+    public static final String MODULE_VER = "PWC-v6.50";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -2769,8 +2769,8 @@ public class PermataWebClient extends WebViewClientCompat {
                     : ['button[aria-label*="Go to previous video" i]', 'button[aria-label*="Previous video" i]', '[role="button"][aria-label*="Go to previous video" i]', 'button[data-e2e="arrow-up"]', 'button[data-e2e="browse-prev"]'];
                 } else if (isFacebookHost) {
                   sels = isNext
-                    ? ['[aria-label="Next Card" i]', '[aria-label*="Next reel" i]', '[aria-label*="Next video" i]', '[aria-label="Next" i]']
-                    : ['[aria-label="Previous Card" i]', '[aria-label*="Previous reel" i]', '[aria-label*="Previous video" i]', '[aria-label="Previous" i]'];
+                    ? ['[aria-label="Next Card" i]', '[aria-label*="Next reel" i]', '[aria-label*="Next video" i]']
+                    : ['[aria-label="Previous Card" i]', '[aria-label*="Previous reel" i]', '[aria-label*="Previous video" i]'];
                 } else if (isInstagramHost) {
                   sels = isNext
                     ? ['button[aria-label*="Next reel" i]', 'button[aria-label*="Next video" i]']
@@ -2937,6 +2937,10 @@ public class PermataWebClient extends WebViewClientCompat {
                   var nextIdx = (curIdx >= 0) ? (curIdx + (isNext ? 1 : -1)) : -1;
                   var target = (nextIdx >= 0 && nextIdx < list.length) ? list[nextIdx] : null;
                   dispatchFeedArrowKey(!!isNext, document.body || document.documentElement);
+                  try {
+                    var fbWh = new WheelEvent('wheel', { deltaY: isNext ? 680 : -680, deltaMode: 0, bubbles: true, cancelable: true });
+                    (scrollEl || (activeVideo && activeVideo.parentElement) || document.body || document.documentElement).dispatchEvent(fbWh);
+                  } catch(eFbWh) {}
                   if (target && target.el && target.el.isConnected) {
                     bgSkipTargetVideo = (target.video && target.video.isConnected) ? target.video : null;
                     try {
@@ -3281,19 +3285,21 @@ public class PermataWebClient extends WebViewClientCompat {
                   var durChanged = (curDur > 0 && bgSkipBeforeDuration > 0 && curDur !== bgSkipBeforeDuration);
                   var prevDisconnected = !!(bgSkipBeforeVideo && !bgSkipBeforeVideo.isConnected);
                   var prevTransitioned = (!bgSkipBeforePaused && bgSkipBeforeVideo && bgSkipBeforeVideo.paused);
-                  var videoChanged = containerChanged
+                  var realMediaSwapped = containerChanged
                       || prevDisconnected
                       || (curVid && curVid !== bgSkipBeforeVideo)
                       || (curSrc && curSrc !== bgSkipBeforeSrc)
-                      || durChanged
-                      || prevTransitioned;
+                      || durChanged;
+                  // On Facebook Reels, clicking a disabled/stale Next Card button or hitting the end of the
+                  // mounted DOM pool can momentarily pause or bounce-scroll the SAME video without switching Reels.
+                  // Require an actual URL/element/src/duration change so stuck Reels escalate to NEED_TOUCH_SWIPE.
+                  var videoChanged = isFacebookHost ? realMediaSwapped : (realMediaSwapped || prevTransitioned);
 
-                  // On short-form feeds (TikTok/IG/FB), don't accept scrollMoved alone if the exact same
-                  // outgoing video element is STILL actively playing with the same src & duration!
                   var staleOldStillPlaying = !!(isAutoUnmuteHost && !isDouyinHost && !videoChanged && !hrefChanged
                       && bgSkipBeforeVideo && bgSkipBeforeVideo.isConnected && !bgSkipBeforeVideo.paused
                       && (!curVid || curVid === bgSkipBeforeVideo));
-                  if ((scrollMoved && !staleOldStillPlaying) || hrefChanged || videoChanged) {
+                  var acceptScrollOnly = isFacebookHost ? false : (scrollMoved && !staleOldStillPlaying);
+                  if (acceptScrollOnly || hrefChanged || videoChanged) {
                     adoptAfterBgSkip();
                     setTimeout(adoptAfterBgSkip, 420);
                     setTimeout(adoptAfterBgSkip, 950);
@@ -4350,7 +4356,13 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function cleanMetaText(s, maxLen) {
                 if (!s) return '';
-                var t = String(s).replace(/[\\r\\n\\t]+/g, ' ').replace(/\\s{2,}/g, ' ').trim();
+                var t = String(s)
+                    .replace(/[\\r\\n\\t]+/g, ' ')
+                    .replace(/(?:\\s*[\\u2026.]{0,3}\\s*)(?:hide\\s+translation|see\\s+translation|see\\s+original|see\\s+more|see\\s+less|show\\s+more|show\\s+less)\\s*$/i, '')
+                    .replace(/([\\u4e00-\\u9fff])(?:more|展开|收起)\\s*$/i, '$1')
+                    .replace(/\\s*[\\u2026.]{1,3}\\s*(?:more|展开|收起)\\s*$/i, '')
+                    .replace(/\\s{2,}/g, ' ')
+                    .trim();
                 if (!t) return '';
                 if (maxLen && t.length > maxLen) t = t.slice(0, maxLen - 1).trim() + '\\u2026';
                 return t;
@@ -4397,10 +4409,19 @@ public class PermataWebClient extends WebViewClientCompat {
                     var dySlide = v.closest('[data-e2e="feed-active-video"], .swiper-slide-active, [class*="slider-video"]');
                     if (dySlide) return dySlide;
                   } else if (isTikTokHost) {
-                    var ttCard = v.closest('article[data-e2e="recommend-list-item-container"], [data-e2e="recommend-list-item-container"], article[data-scroll-index], div[id^="column-item-video-container-"], [data-e2e="feed-video"], [class*="DivItemContainer"]');
-                    if (ttCard) return ttCard;
+                    var ttArticle = v.closest('article[data-e2e="recommend-list-item-container"], [data-e2e="recommend-list-item-container"], article[data-scroll-index], article');
+                    if (ttArticle) return ttArticle;
                     var actCard = getTikTokActiveCard();
                     if (actCard && actCard.contains(v)) return actCard;
+                    var ttOuter = v.closest('[class*="DivItemContainer"], [data-e2e="feed-video"], div[id^="column-item-video-container-"]');
+                    if (ttOuter) {
+                      if (ttOuter.parentElement && !ttOuter.querySelector('[data-e2e="video-desc"], [data-e2e="video-author-uniqueid"]')) {
+                        var pvCount = 1;
+                        try { pvCount = ttOuter.parentElement.querySelectorAll('video').length; } catch(ePv) {}
+                        if (pvCount <= 1) return ttOuter.parentElement;
+                      }
+                      return ttOuter;
+                    }
                   }
                   // Universal single-video card boundary (crucial for Instagram Reels & Facebook Reels):
                   // walk up until just before an ancestor contains >1 <video> or reaches main/body.
@@ -4727,6 +4748,10 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
                 if (sig === lastPushedMetaSig && (now - lastMetaPushMs) < 1800) {
                   return !!snapB64;
+                }
+                if (isAutoUnmuteHost && info.title && info.title.indexOf('Live Feed') !== -1
+                    && lastBgSkipMs > 0 && (now - lastBgSkipMs) < 950) {
+                  return false;
                 }
                 lastMetaPushMs = now;
                 lastPushedMetaSig = sig;
