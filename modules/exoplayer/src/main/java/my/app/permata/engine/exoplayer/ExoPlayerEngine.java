@@ -1,5 +1,5 @@
 package my.app.permata.engine.exoplayer;
-// [PERMATA_VER] EXO-v4.2 | 2026-12-13 | Universal CarSmartRender + 30Hz frame lock + underrun/drop clock re-anchor (preserves audioDelayMs)
+// [PERMATA_VER] EXO-v4.3 | 2026-12-20 | Cache sniffed extensionless IPTV MIME types to eliminate double EXO_PROXY_SANITIZED launch on zap, deduplicate identical concurrent strategy launches, and catch Throwable on Cronet init fallback
 
 import static java.util.Collections.emptyList;
 import static java.util.Objects.requireNonNull;
@@ -99,7 +99,7 @@ import my.app.utils.text.SharedTextBuilder;
 
 @UnstableApi
 public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener {
-    public static final String MODULE_VER = "EXO-v4.2";
+    public static final String MODULE_VER = "EXO-v4.3";
     @Override
     public int getId() {
         return 1;
@@ -120,6 +120,14 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     @Nullable private static final DataSource.Factory cronetDsFactory;
     private static final DataSource.Factory http11DsFactory;
     private static final ExecutorService asyncIoExecutor = Executors.newFixedThreadPool(3);
+    private static final java.util.Map<String, String> SNIFFED_MIME_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, String>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, String> eldest) {
+                    return size() > 64;
+                }
+            });
+    private static final long DUPLICATE_LAUNCH_GUARD_MS = 2500L;
 
     static {
         // Global CookieManager for HTTP/1.1 IPTV relays & tokenized redirect chains
@@ -145,8 +153,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         CronetEngine cre = null;
         try {
             cre = CronetUtil.buildCronetEngine(PermataApplication.get(), standardUserAgent, true);
-        } catch (Exception e) {
-            Log.e(e, "Cronet engine initialization failed safely falling back to HTTP/1.1.");
+        } catch (Throwable e) {
+            Log.w("[EXO][" + MODULE_VER + "] Cronet engine unavailable (" + e.getClass().getSimpleName()
+                    + "); falling back cleanly to HTTP/1.1.");
         }
 
         if (cre != null) {
@@ -214,6 +223,8 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
     @Nullable private Runnable stabilityRewardRunnable;
 
     private final AtomicLong activeStreamId = new AtomicLong(0);
+    @Nullable private volatile String lastLaunchKey;
+    private volatile long lastLaunchUptimeMs;
 
     // Universal A/V sync & Car projection underrun/frame-drop telemetry (additive on top of audioDelayMs)
     private static final long AV_REANCHOR_COOLDOWN_MS = 15_000L;
@@ -619,6 +630,23 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                                    @NonNull PlaybackBrain.Strategy strategy,
                                    @Nullable String forcedMime,
                                    final long generation) {
+        final String effectiveForcedMime = (forcedMime != null)
+                ? forcedMime
+                : SNIFFED_MIME_CACHE.get(parsed.cleanUrl);
+        final String launchKey = generation + "|" + strategy.name() + "|"
+                + (effectiveForcedMime != null ? effectiveForcedMime : "") + "|" + parsed.cleanUrl;
+        final long nowLaunchMs = SystemClock.elapsedRealtime();
+        synchronized (engineLock) {
+            if (generation != activeStreamId.get() || this.source != sourceItem) return;
+            if (launchKey.equals(this.lastLaunchKey)
+                    && (nowLaunchMs - this.lastLaunchUptimeMs) < DUPLICATE_LAUNCH_GUARD_MS) {
+                Log.i("[PHOENIX_EXO][" + MODULE_VER + "] Coalesced duplicate concurrent launch | strategy=",
+                        strategy, " -> ", parsed.cleanUrl);
+                return;
+            }
+            this.lastLaunchKey = launchKey;
+            this.lastLaunchUptimeMs = nowLaunchMs;
+        }
         closeActiveProxySession();
         cancelAvGuards();
         this.activeStrategy = strategy;
@@ -637,13 +665,13 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
         final int prof;
         if (learnedMirror != null && !learnedMirror.preferVlc) {
             upstreamUri = learnedMirror.mirrorUri;
-            initialMime = (forcedMime != null) ? forcedMime : learnedMirror.detectedMimeType;
+            initialMime = (effectiveForcedMime != null) ? effectiveForcedMime : learnedMirror.detectedMimeType;
             hdrs = learnedMirror.headers;
             prof = learnedMirror.profileIndex;
             this.usingLearnedMirror = true;
         } else {
             upstreamUri = parsed.cleanUri;
-            initialMime = forcedMime;
+            initialMime = effectiveForcedMime;
             IptvStreamProfile.HostPolicy policy = IptvStreamProfile.getHostPolicy(upstreamUri);
             prof = (policy != null) ? policy.profileIndex : IptvStreamProfile.PROFILE_BROWSER_CHROME;
             hdrs = IptvStreamProfile.resolveInitialHeaders(parsed, sourceItem.getUserAgent());
@@ -735,6 +763,8 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
             closeActiveProxySession();
             this.attemptedStrategies.clear();
             this.activeStrategy = PlaybackBrain.Strategy.EXO_DIRECT;
+            this.lastLaunchKey = null;
+            this.lastLaunchUptimeMs = 0L;
             this.preferSoftwareVideoDecoder = false;
             this.usingLearnedMirror = false;
             this.headerNegotiationAttempted = false;
@@ -1832,6 +1862,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                                     req, curSrc.getName(), curSrc.getUserAgent(), siblings);
                     if (currentGeneration != activeStreamId.get()) return;
                     if (res.success && !res.preferVlc) {
+                        if (res.detectedMimeType != null && !res.detectedMimeType.isEmpty()) {
+                            SNIFFED_MIME_CACHE.put(req.cleanUrl, res.detectedMimeType);
+                        }
                         synchronized (engineLock) {
                             if (currentGeneration != activeStreamId.get() || this.source != curSrc) return;
                             launchExoStrategy(curSrc, req, PlaybackBrain.Strategy.EXO_PROXY_SANITIZED,
@@ -1871,6 +1904,9 @@ public class ExoPlayerEngine extends MediaEngineBase implements Player.Listener 
                             IptvStreamProfile.sniffFormat(req, curSrc.getUserAgent());
                     if (currentGeneration != activeStreamId.get()) return;
                     if (sniff.success && sniff.detectedMimeType != null && !sniff.preferVlc) {
+                        SNIFFED_MIME_CACHE.put(req.cleanUrl, sniff.detectedMimeType);
+                        Log.i("[PHOENIX_EXO][" + MODULE_VER + "] Sniffed & cached extensionless MIME -> ",
+                                sniff.detectedMimeType, " for ", req.cleanUrl);
                         synchronized (engineLock) {
                             if (currentGeneration != activeStreamId.get() || this.source != curSrc) return;
                             // Relaunch through EXO_PROXY_SANITIZED with forcedMime so extensionless
