@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] CSRE-v3.8 | 2026-12-18 | Lock COCKPIT_LIVE profile over background web_video audio while Cockpit is visible, stop 30fps video clips from falsely latching auto_30hz_vsync/ultraSmooth (faster 6-frame 60Hz promote), and raise ViewRootImpl stall confirmation to 3 frames with mStopped pre-check
+// [PERMATA_VER] CSRE-v3.9 | 2026-12-20 | Raise ViewRootImpl layout-stall confirmation from 3 to 5 frames during the first 1500ms after onCarResume()/attach() so benign Coolwalk resume frames that self-clear natively no longer emit false stall warnings
 
 import android.app.ActivityManager;
 import android.content.ComponentCallbacks2;
@@ -70,7 +70,7 @@ import my.app.utils.log.Log;
  * 5. API 29+ Thermal Governor protecting video framerate & touch latency on long drives
  */
 public final class CarSmartRenderEngine {
-	public static final String MODULE_VER = "CSRE-v3.8";
+	public static final String MODULE_VER = "CSRE-v3.9";
 
 	public interface MemoryPressureListener {
 		void onCarMemoryPressure(int level, long availMemMb, @NonNull String source);
@@ -462,6 +462,8 @@ public final class CarSmartRenderEngine {
 	private int pumpCleanFrames;
 	private int nativeCleanFrames;
 	private long lastPreDrawDeepScanMs;
+	private long lastCarResumeUptimeMs;
+	private static final long RESUME_STALL_GRACE_MS = 1500L;
 
 	private final Runnable touchBoostExpiryRunnable = this::recomputeProfileAndSchedule;
 	private final Runnable idleTransitionRunnable = this::recomputeProfileAndSchedule;
@@ -637,11 +639,13 @@ public final class CarSmartRenderEngine {
 			return;
 		}
 		stallConfirmFrames++;
-		if (stallConfirmFrames <= 2) {
+		boolean inResumeGrace = (SystemClock.uptimeMillis() - lastCarResumeUptimeMs) < RESUME_STALL_GRACE_MS;
+		int unstickFrame = inResumeGrace ? 5 : 3;
+		if (stallConfirmFrames < unstickFrame) {
 			scheduleStallCheck();
 			return;
 		}
-		if (stallConfirmFrames == 3) {
+		if (stallConfirmFrames == unstickFrame) {
 			boolean unstickCalled = tryUnstickViewRoot(decor);
 			if (!loggedCurrentStall) {
 				loggedCurrentStall = true;
@@ -977,6 +981,7 @@ public final class CarSmartRenderEngine {
 		lastTrimUptimeMs = 0L;
 		lastActivityMs = SystemClock.uptimeMillis();
 		sessionAttachUptimeMs = lastActivityMs;
+		lastCarResumeUptimeMs = lastActivityMs;
 		registerAppMemoryCallbacks(appCtx);
 		attachDecorView(decorView);
 		detectDisplayRefreshRate(decorView);
@@ -1025,6 +1030,7 @@ public final class CarSmartRenderEngine {
 		appCtxRef = new WeakReference<>(ctx.getApplicationContext());
 		attached = true;
 		resumed = true;
+		lastCarResumeUptimeMs = SystemClock.uptimeMillis();
 		loggedCurrentStall = false;
 		lastPreDrawDeepScanMs = 0L;
 		loadBurdenHudPrefIfNeeded(ctx);
