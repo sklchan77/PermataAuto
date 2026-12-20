@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.10 | 2026-12-19 | Fix AA 1Hz KEYCODE_MEDIA_PAUSE storm (genuine STATE_PAUSED + 0.0f speed on web pause & LOSS_TRANSIENT), eliminate Silent AudioTrack Focus LOSS overlap on Car web pause/resume (keep MediaSession active in STATE_PAUSED without Silent Anchor on AA pause), and replace Nuclear Teardown IPC churn with lightweight cleanup on idle phone MediaBrowserService probes
+// [PERMATA_VER] PMS-v6.11 | 2026-12-20 | Vibrant Coolwalk Media Card Engine across ALL playback sources (Web Media live video snapshots + real title/creator/progress, IPTV/Local Video live PixelCopy snapshots + frosted channel logo badge, Radio/IPTV logos over color-extracted Aurora wave backdrop, and vibrant Studio Aurora covers replacing dull grey default Permata icon)
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -24,7 +24,25 @@ import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.net.Uri;
+import android.os.HandlerThread;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewGroup;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
@@ -59,7 +77,11 @@ import androidx.media.MediaBrowserServiceCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
 import androidx.media.session.MediaButtonReceiver;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -88,7 +110,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.10";
+    public static final String MODULE_VER = "PMS-v6.11";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -101,6 +123,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	public static final String INTENT_ATTR_NOTIF_COLOR = "my.app.permata.notif.color";
 	public static final String DEFAULT_NOTIF_COLOR = "#3D2562";
 	private static final String ANCHOR_METADATA_TITLE = "IHU Web Mode Active";
+	private static final String WEB_ANCHOR_MEDIA_ID = "permata_web_anchor";
+	private static final int COOLWALK_CARD_PX = 440;
+	private static final long NATIVE_VIDEO_SNAP_INTERVAL_MS = 14_000L;
 	private static final String ACTION_CAR_CONNECTION_UPDATED =
 			"androidx.car.app.connection.action.CAR_CONNECTION_UPDATED";
 	private static final String CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED";
@@ -141,6 +166,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private Bitmap defaultVideoIcon;
 
 	private ExecutorService audioHardwareExecutor;
+	private ExecutorService coolwalkArtExecutor;
+	@Nullable private HandlerThread pixelCopyThread;
+	@Nullable private Handler pixelCopyHandler;
 	private final AtomicReference<AudioTrack> silentAudioTrackRef = new AtomicReference<>(null);
 	private final AtomicLong anchorGeneration = new AtomicLong(0L);
 	private final AtomicLong lastAggressiveReclaimTime = new AtomicLong(0L);
@@ -151,6 +179,39 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private volatile boolean audioFocusHeldByMirroredApp = false;
 	private volatile boolean serviceHoldsAudioFocus = false;
 	private static volatile WeakReference<PermataMediaService> activeServiceRef;
+	private static final AtomicReference<WebMediaSnapshot> latestWebMediaSnapshotRef = new AtomicReference<>(null);
+	private final AtomicLong coolwalkArtSeq = new AtomicLong(0L);
+	private volatile boolean isSelfMetadataUpdate = false;
+	@Nullable private volatile String lastEnhancedMetaSignature = null;
+	@Nullable private volatile String lastNativeMediaKey = null;
+	@Nullable private volatile Bitmap cachedNativeVideoSnap = null;
+	@Nullable private volatile String cachedNativeVideoSnapKey = null;
+	@Nullable private volatile MediaMetadataCompat lastRawNativeMetadata = null;
+	@Nullable private MediaControllerCompat.Callback coolwalkMetadataObserver = null;
+
+	private static final class WebMediaSnapshot {
+		final String title;
+		final String subtitle;
+		final String platform;
+		@Nullable final Bitmap bitmap;
+		final boolean isLiveFrame;
+		final long durationMs;
+		final long positionMs;
+		final long timestampMs;
+
+		WebMediaSnapshot(String title, String subtitle, String platform,
+						 @Nullable Bitmap bitmap, boolean isLiveFrame,
+						 long durationMs, long positionMs) {
+			this.title = title;
+			this.subtitle = subtitle;
+			this.platform = platform;
+			this.bitmap = bitmap;
+			this.isLiveFrame = isLiveFrame;
+			this.durationMs = durationMs;
+			this.positionMs = positionMs;
+			this.timestampMs = SystemClock.uptimeMillis();
+		}
+	}
 	private volatile boolean webAudioPipelinePrimed = false;
 	private volatile boolean webMediaPaused = false;
 	private volatile boolean hasActiveRuntimeWork = false;
@@ -217,6 +278,19 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PAUSED (5s BT/Mirror hold) -> action=KEEP_SILENT_ANCHOR_PAUSED");
 		ensureSilentAudioAnchorRunning();
 	};
+
+	private final Runnable nativeVideoSnapshotRunnable = new Runnable() {
+		@Override
+		public void run() {
+			if (isTeardownActive || session == null || callback == null) return;
+			if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) {
+				return;
+			}
+			if (!callback.isPlaying()) return;
+			captureNativeVideoSnapshotIfVisible();
+			lifecycleHandler.postDelayed(this, NATIVE_VIDEO_SNAP_INTERVAL_MS);
+		}
+	};
 	// ================================================
 
 	private void clearTeardownTimers() {
@@ -253,6 +327,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			if (controller == null) return false;
 			MediaMetadataCompat meta = controller.getMetadata();
 			if (meta == null) return false;
+			String mediaId = meta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID);
+			if (WEB_ANCHOR_MEDIA_ID.equals(mediaId)) return true;
 			String title = meta.getString(MediaMetadataCompat.METADATA_KEY_TITLE);
 			return ANCHOR_METADATA_TITLE.equals(title);
 		} catch (Exception ignored) {
@@ -262,12 +338,20 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 	private void applyAnchorMetadataIfNeeded() {
 		if (session == null || isWebAnchorMetadataActive()) return;
-		try {
-			session.setMetadata(new MediaMetadataCompat.Builder()
-					.putString(MediaMetadataCompat.METADATA_KEY_TITLE, ANCHOR_METADATA_TITLE)
-					.putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Permata")
-					.build());
-		} catch (Exception ignored) {}
+		WebMediaSnapshot snap = latestWebMediaSnapshotRef.get();
+		if (snap != null) {
+			applyWebMediaSnapshotAsync(snap);
+		} else {
+			applyWebMediaSnapshotAsync(new WebMediaSnapshot(
+					"Permata Web Media",
+					"Web Cinema Active",
+					"Web",
+					null,
+					false,
+					-1L,
+					-1L
+			));
+		}
 	}
 
 	private boolean isCarUiForeground() {
@@ -343,6 +427,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		Log.i(sessionTag() + "[LIFECYCLE][" + MODULE_VER + "] PermataMediaService.onCreate | " + connectionSnapshot());
 		Context ctx = this;
 		audioHardwareExecutor = Executors.newSingleThreadExecutor();
+		coolwalkArtExecutor = Executors.newSingleThreadExecutor(r -> {
+			Thread t = new Thread(r, "PermataCoolwalkArt");
+			t.setPriority(Thread.MIN_PRIORITY + 1);
+			t.setDaemon(true);
+			return t;
+		});
 
 		lib = new DefaultMediaLib(PermataApplication.get());
 		session = new MediaSessionCompat(this, "PermataMediaService");
@@ -358,6 +448,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		);
 		session.setCallback(callback);
 		session.setActive(false);
+		registerCoolwalkMetadataObserver();
 
 		Intent mediaButtonIntent = new Intent(Intent.ACTION_MEDIA_BUTTON, null, ctx, MediaButtonReceiver.class);
 		session.setMediaButtonReceiver(PendingIntent.getBroadcast(ctx, 0, mediaButtonIntent, FLAG_IMMUTABLE));
@@ -614,6 +705,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		isForYouBrowseSession = false;
 		clearTeardownTimers();
 		lifecycleHandler.removeCallbacksAndMessages(null);
+		unregisterCoolwalkMetadataObserver();
 
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && btSinkMonitorCallback != null) {
 			try {
@@ -655,6 +747,15 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (audioHardwareExecutor != null) {
 			audioHardwareExecutor.shutdownNow();
 			audioHardwareExecutor = null;
+		}
+		if (coolwalkArtExecutor != null) {
+			coolwalkArtExecutor.shutdownNow();
+			coolwalkArtExecutor = null;
+		}
+		if (pixelCopyThread != null) {
+			try { pixelCopyThread.quitSafely(); } catch (Throwable ignored) {}
+			pixelCopyThread = null;
+			pixelCopyHandler = null;
 		}
 		PermataApplication.get().getHandler().removeCallbacksAndMessages(null);
 		for (PermataAddon a : AddonManager.get().getAddons()) {
@@ -799,6 +900,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
 		webAudioPipelinePrimed = false;
 		webMediaPaused = false;
+		latestWebMediaSnapshotRef.set(null);
 	}
 
 	/**
@@ -807,6 +909,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	 * Silent Anchor on the next cold Car reconnect.
 	 */
 	public static void clearWebMediaStateOnDestroy() {
+		latestWebMediaSnapshotRef.set(null);
 		WeakReference<PermataMediaService> ref = activeServiceRef;
 		PermataMediaService svc = (ref != null) ? ref.get() : null;
 		if (svc != null) {
@@ -1386,6 +1489,16 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	}
 
 	private void updatePlaybackState(int state) {
+		WebMediaSnapshot snap = latestWebMediaSnapshotRef.get();
+		long pos = PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN;
+		if (snap != null && snap.durationMs > 0L && snap.positionMs >= 0L) {
+			long elapsed = (state == STATE_PLAYING) ? Math.max(0L, SystemClock.uptimeMillis() - snap.timestampMs) : 0L;
+			pos = Math.min(snap.durationMs, snap.positionMs + elapsed);
+		}
+		updatePlaybackState(state, pos);
+	}
+
+	private void updatePlaybackState(int state, long positionMs) {
 		if (session == null) return;
 		PlaybackStateCompat.Builder stateBuilder = new PlaybackStateCompat.Builder()
 				.setActions(PlaybackStateCompat.ACTION_PLAY |
@@ -1393,8 +1506,839 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						PlaybackStateCompat.ACTION_SKIP_TO_NEXT |
 						PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS |
 						PlaybackStateCompat.ACTION_STOP)
-				.setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, (state == STATE_PLAYING) ? 1.0f : 0.0f);
+				.setState(state, positionMs, (state == STATE_PLAYING) ? 1.0f : 0.0f);
 		session.setPlaybackState(stateBuilder.build());
+	}
+
+
+	// =========================================================================
+	// === [VIBRANT COOLWALK MEDIA CARD ENGINE (PMS-v6.11)] ====================
+	// =========================================================================
+
+	public static void updateWebMediaMetadata(@Nullable Context context,
+											  @Nullable String title,
+											  @Nullable String subtitle,
+											  @Nullable String platform,
+											  @Nullable Bitmap snapshotOrPoster,
+											  boolean isLiveFrame,
+											  long durationMs,
+											  long positionMs) {
+		String cleanTitle = (title != null && !title.trim().isEmpty())
+				? title.trim()
+				: ((platform != null && !platform.trim().isEmpty()) ? (platform.trim() + " Live Feed") : "Permata Web Media");
+		String cleanSub = (subtitle != null && !subtitle.trim().isEmpty())
+				? subtitle.trim()
+				: ((platform != null && !platform.trim().isEmpty()) ? platform.trim() : "Permata");
+		String cleanPlatform = (platform != null) ? platform.trim() : "";
+
+		WebMediaSnapshot prev = latestWebMediaSnapshotRef.get();
+		Bitmap effectiveBmp = snapshotOrPoster;
+		boolean effectiveLive = isLiveFrame;
+		if (effectiveBmp == null && prev != null && prev.bitmap != null && !prev.bitmap.isRecycled()
+				&& cleanTitle.equals(prev.title) && cleanPlatform.equals(prev.platform)) {
+			effectiveBmp = prev.bitmap;
+			effectiveLive = prev.isLiveFrame;
+		}
+		final WebMediaSnapshot snap = new WebMediaSnapshot(
+				cleanTitle, cleanSub, cleanPlatform, effectiveBmp, effectiveLive, durationMs, positionMs);
+		latestWebMediaSnapshotRef.set(snap);
+
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if (svc != null && !svc.isTeardownActive) {
+			svc.lifecycleHandler.post(() -> svc.onWebMediaSnapshotDelivered(snap));
+		}
+	}
+
+	private void onWebMediaSnapshotDelivered(@NonNull WebMediaSnapshot snap) {
+		if (isTeardownActive || session == null) return;
+		if (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB) return;
+		if (isActiveEnginePlayingForCar()) return;
+		applyWebMediaSnapshotAsync(snap);
+	}
+
+	private void applyWebMediaSnapshotAsync(@NonNull WebMediaSnapshot snap) {
+		if (session == null || isTeardownActive) return;
+		ExecutorService exec = coolwalkArtExecutor;
+		if (exec == null || exec.isShutdown()) return;
+		final long seq = coolwalkArtSeq.incrementAndGet();
+		exec.execute(() -> {
+			try {
+				Bitmap card = renderCoolwalkCardBitmap(
+						snap.bitmap,
+						snap.isLiveFrame,
+						false,
+						null,
+						snap.title,
+						snap.subtitle,
+						snap.platform
+				);
+				if (seq != coolwalkArtSeq.get() || isTeardownActive) return;
+				MediaMetadataCompat.Builder mb = new MediaMetadataCompat.Builder()
+						.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, WEB_ANCHOR_MEDIA_ID)
+						.putString(MediaMetadataCompat.METADATA_KEY_TITLE, snap.title)
+						.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, snap.title)
+						.putString(MediaMetadataCompat.METADATA_KEY_ARTIST, snap.subtitle)
+						.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, snap.subtitle)
+						.putString(MediaMetadataCompat.METADATA_KEY_ALBUM,
+								(snap.platform != null && !snap.platform.isEmpty()) ? snap.platform : "Permata Web");
+				if (snap.durationMs > 0L) {
+					mb.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, snap.durationMs);
+				}
+				if (card != null) {
+					mb.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, card);
+				}
+				final MediaMetadataCompat built = mb.build();
+				final String sig = buildMetadataSignature(built);
+				lifecycleHandler.post(() -> {
+					if (seq != coolwalkArtSeq.get() || session == null || isTeardownActive) return;
+					if (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB && !isWebAnchorMetadataActive()) {
+						return;
+					}
+					publishEnhancedMetadataOnMain(built, sig);
+					if (snap.durationMs > 0L && snap.positionMs >= 0L && !webMediaPaused) {
+						updatePlaybackState(STATE_PLAYING, snap.positionMs);
+					}
+				});
+			} catch (Throwable t) {
+				Log.w(t, "[" + MODULE_VER + "] Coolwalk web card render failed");
+			}
+		});
+	}
+
+	private void registerCoolwalkMetadataObserver() {
+		if (session == null) return;
+		try {
+			MediaControllerCompat ctrl = session.getController();
+			if (ctrl == null) return;
+			unregisterCoolwalkMetadataObserver();
+			coolwalkMetadataObserver = new MediaControllerCompat.Callback() {
+				@Override
+				public void onMetadataChanged(MediaMetadataCompat metadata) {
+					handleObservedSessionMetadata(metadata);
+				}
+
+				@Override
+				public void onPlaybackStateChanged(PlaybackStateCompat state) {
+					if (isTeardownActive) return;
+					boolean nativePlaying = (state != null && state.getState() == STATE_PLAYING)
+							&& (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB)
+							&& !isWebAnchorMetadataActive();
+					lifecycleHandler.removeCallbacks(nativeVideoSnapshotRunnable);
+					if (nativePlaying) {
+						lifecycleHandler.postDelayed(nativeVideoSnapshotRunnable, 1600L);
+					}
+				}
+			};
+			ctrl.registerCallback(coolwalkMetadataObserver, lifecycleHandler);
+		} catch (Throwable t) {
+			Log.w(t, "[" + MODULE_VER + "] Failed to register Coolwalk metadata observer");
+		}
+	}
+
+	private void unregisterCoolwalkMetadataObserver() {
+		lifecycleHandler.removeCallbacks(nativeVideoSnapshotRunnable);
+		if (session != null && coolwalkMetadataObserver != null) {
+			try {
+				MediaControllerCompat ctrl = session.getController();
+				if (ctrl != null) ctrl.unregisterCallback(coolwalkMetadataObserver);
+			} catch (Throwable ignored) {}
+		}
+		coolwalkMetadataObserver = null;
+	}
+
+	private void handleObservedSessionMetadata(@Nullable MediaMetadataCompat meta) {
+		if (meta == null || isSelfMetadataUpdate || isTeardownActive || session == null) return;
+		String mediaId = meta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID);
+		if (WEB_ANCHOR_MEDIA_ID.equals(mediaId)) return;
+		String title = meta.getString(MediaMetadataCompat.METADATA_KEY_TITLE);
+		if (ANCHOR_METADATA_TITLE.equals(title)) return;
+
+		String sig = buildMetadataSignature(meta);
+		if (sig.equals(lastEnhancedMetaSignature)) return;
+
+		String itemKey = buildNativeItemKey(meta);
+		if (!itemKey.equals(lastNativeMediaKey)) {
+			lastNativeMediaKey = itemKey;
+			cachedNativeVideoSnap = null;
+			cachedNativeVideoSnapKey = null;
+		}
+		lastRawNativeMetadata = meta;
+		enhanceNativeMetadataAsync(meta, itemKey, null);
+
+		lifecycleHandler.removeCallbacks(nativeVideoSnapshotRunnable);
+		if (callback != null && callback.isPlaying()) {
+			lifecycleHandler.postDelayed(nativeVideoSnapshotRunnable, 1600L);
+		}
+	}
+
+	private void enhanceNativeMetadataAsync(@NonNull MediaMetadataCompat rawMeta,
+											@NonNull String itemKey,
+											@Nullable Bitmap liveVideoFrame) {
+		ExecutorService exec = coolwalkArtExecutor;
+		if (exec == null || exec.isShutdown() || isTeardownActive) return;
+		final long seq = coolwalkArtSeq.incrementAndGet();
+		final Bitmap cachedSnap = (liveVideoFrame != null)
+				? liveVideoFrame
+				: (itemKey.equals(cachedNativeVideoSnapKey) ? cachedNativeVideoSnap : null);
+
+		exec.execute(() -> {
+			try {
+				String title = firstNonEmpty(
+						rawMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE),
+						rawMeta.getString(MediaMetadataCompat.METADATA_KEY_TITLE),
+						"Permata"
+				);
+				String subtitle = firstNonEmpty(
+						rawMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE),
+						rawMeta.getString(MediaMetadataCompat.METADATA_KEY_ARTIST),
+						rawMeta.getString(MediaMetadataCompat.METADATA_KEY_ALBUM),
+						""
+				);
+
+				Bitmap rawArt = rawMeta.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART);
+				if (rawArt == null) rawArt = rawMeta.getBitmap(MediaMetadataCompat.METADATA_KEY_ART);
+				if (rawArt == null) rawArt = rawMeta.getBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON);
+
+				if (rawArt == null) {
+					String artUri = firstNonEmpty(
+							rawMeta.getString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI),
+							rawMeta.getString(MediaMetadataCompat.METADATA_KEY_ART_URI),
+							rawMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI),
+							""
+					);
+					if (!artUri.isEmpty()) {
+						rawArt = loadBitmapFromUri(artUri);
+					}
+				}
+
+				boolean isDefaultArt = (rawArt == null) || (callback != null && callback.isDefaultImage(rawArt));
+				Bitmap usableOriginal = isDefaultArt ? null : rawArt;
+				boolean hasLiveFrame = (cachedSnap != null && !cachedSnap.isRecycled());
+				boolean isLogo = !hasLiveFrame && usableOriginal != null && isLikelyLogoBitmap(usableOriginal);
+				Bitmap badgeLogo = (hasLiveFrame && usableOriginal != null && isLikelyLogoBitmap(usableOriginal))
+						? usableOriginal : null;
+
+				Bitmap vibrantCard = renderCoolwalkCardBitmap(
+						hasLiveFrame ? cachedSnap : usableOriginal,
+						hasLiveFrame,
+						isLogo,
+						badgeLogo,
+						title,
+						subtitle,
+						""
+				);
+				if (vibrantCard == null || seq != coolwalkArtSeq.get() || isTeardownActive) return;
+
+				MediaMetadataCompat rebuilt = rebuildMetadataWithCoolwalkBitmap(rawMeta, vibrantCard);
+				final String sig = buildMetadataSignature(rebuilt);
+				lifecycleHandler.post(() -> {
+					if (seq != coolwalkArtSeq.get() || session == null || isTeardownActive) return;
+					if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) {
+						return;
+					}
+					publishEnhancedMetadataOnMain(rebuilt, sig);
+				});
+			} catch (Throwable t) {
+				Log.w(t, "[" + MODULE_VER + "] Coolwalk native card render failed");
+			}
+		});
+	}
+
+	private void publishEnhancedMetadataOnMain(@NonNull MediaMetadataCompat enhanced, @NonNull String sig) {
+		if (session == null || isTeardownActive) return;
+		lastEnhancedMetaSignature = sig;
+		isSelfMetadataUpdate = true;
+		try {
+			session.setMetadata(enhanced);
+		} catch (Throwable t) {
+			Log.w(t, "[" + MODULE_VER + "] session.setMetadata(enhanced) failed");
+		} finally {
+			isSelfMetadataUpdate = false;
+		}
+	}
+
+	private static String buildMetadataSignature(@NonNull MediaMetadataCompat m) {
+		String id = m.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID);
+		String t = firstNonEmpty(m.getString(MediaMetadataCompat.METADATA_KEY_TITLE),
+				m.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE), "");
+		String s = firstNonEmpty(m.getString(MediaMetadataCompat.METADATA_KEY_ARTIST),
+				m.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE), "");
+		long d = m.getLong(MediaMetadataCompat.METADATA_KEY_DURATION);
+		return (id != null ? id : "") + "|" + t + "|" + s + "|" + d;
+	}
+
+	private static String buildNativeItemKey(@NonNull MediaMetadataCompat m) {
+		String id = m.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID);
+		String t = firstNonEmpty(m.getString(MediaMetadataCompat.METADATA_KEY_TITLE),
+				m.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE), "");
+		return (id != null ? id : "") + "|" + t;
+	}
+
+	private static String firstNonEmpty(@Nullable String... vals) {
+		if (vals == null) return "";
+		for (String v : vals) {
+			if (v != null && !v.trim().isEmpty()) return v.trim();
+		}
+		return "";
+	}
+
+	private static MediaMetadataCompat rebuildMetadataWithCoolwalkBitmap(@NonNull MediaMetadataCompat src,
+																		 @NonNull Bitmap vibrantBitmap) {
+		MediaMetadataCompat.Builder b = new MediaMetadataCompat.Builder();
+		String[] textKeys = new String[] {
+				MediaMetadataCompat.METADATA_KEY_MEDIA_ID,
+				MediaMetadataCompat.METADATA_KEY_TITLE,
+				MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE,
+				MediaMetadataCompat.METADATA_KEY_ARTIST,
+				MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,
+				MediaMetadataCompat.METADATA_KEY_ALBUM,
+				MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION,
+				MediaMetadataCompat.METADATA_KEY_GENRE,
+				MediaMetadataCompat.METADATA_KEY_AUTHOR,
+				MediaMetadataCompat.METADATA_KEY_WRITER,
+				MediaMetadataCompat.METADATA_KEY_COMPOSER,
+				MediaMetadataCompat.METADATA_KEY_ALBUM_ARTIST,
+				MediaMetadataCompat.METADATA_KEY_DATE,
+				MediaMetadataCompat.METADATA_KEY_MEDIA_URI
+		};
+		for (String k : textKeys) {
+			if (src.containsKey(k)) {
+				CharSequence cs = src.getText(k);
+				if (cs != null) b.putText(k, cs);
+			}
+		}
+		String[] longKeys = new String[] {
+				MediaMetadataCompat.METADATA_KEY_DURATION,
+				MediaMetadataCompat.METADATA_KEY_TRACK_NUMBER,
+				MediaMetadataCompat.METADATA_KEY_NUM_TRACKS,
+				MediaMetadataCompat.METADATA_KEY_DISC_NUMBER,
+				MediaMetadataCompat.METADATA_KEY_YEAR
+		};
+		for (String k : longKeys) {
+			if (src.containsKey(k)) {
+				b.putLong(k, src.getLong(k));
+			}
+		}
+		b.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, vibrantBitmap);
+		return b.build();
+	}
+
+	@Nullable
+	private Bitmap loadBitmapFromUri(@NonNull String uriStr) {
+		try {
+			if (uriStr.startsWith("content://") || uriStr.startsWith("file://")) {
+				try (InputStream in = getContentResolver().openInputStream(Uri.parse(uriStr))) {
+					if (in == null) return null;
+					BitmapFactory.Options opts = new BitmapFactory.Options();
+					opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+					return BitmapFactory.decodeStream(in, null, opts);
+				}
+			}
+			if (uriStr.startsWith("http://") || uriStr.startsWith("https://")) {
+				HttpURLConnection conn = null;
+				try {
+					conn = (HttpURLConnection) new URL(uriStr).openConnection();
+					conn.setConnectTimeout(3000);
+					conn.setReadTimeout(4000);
+					if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+					try (InputStream in = conn.getInputStream()) {
+						ByteArrayOutputStream bos = new ByteArrayOutputStream();
+						byte[] buf = new byte[8192];
+						int n;
+						int total = 0;
+						while ((n = in.read(buf)) > 0) {
+							total += n;
+							if (total > 2_000_000) return null;
+							bos.write(buf, 0, n);
+						}
+						byte[] data = bos.toByteArray();
+						BitmapFactory.Options opts = new BitmapFactory.Options();
+						opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+						return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+					}
+				} finally {
+					if (conn != null) conn.disconnect();
+				}
+			}
+		} catch (Throwable ignored) {}
+		return null;
+	}
+
+	/**
+	 * Captures a real live frame from Permata's native VideoView (IPTV / Local Video)
+	 * via PixelCopy (API 24+ SurfaceView) or TextureView.getBitmap() while visible.
+	 */
+	private void captureNativeVideoSnapshotIfVisible() {
+		if (callback == null || !callback.isPlaying() || isTeardownActive) return;
+		final MediaMetadataCompat rawMeta = lastRawNativeMetadata;
+		final String itemKey = lastNativeMediaKey;
+		if (rawMeta == null || itemKey == null) return;
+
+		View vv = null;
+		try {
+			vv = callback.getVideoView();
+		} catch (Throwable ignored) {}
+		if (vv == null || !vv.isAttachedToWindow() || !vv.isShown() || vv.getWidth() < 64 || vv.getHeight() < 64) {
+			return;
+		}
+
+		TextureView tv = findFirstTextureView(vv);
+		if (tv != null && tv.isAvailable() && tv.isShown() && tv.getWidth() > 0 && tv.getHeight() > 0) {
+			try {
+				Bitmap snap = tv.getBitmap(COOLWALK_CARD_PX, COOLWALK_CARD_PX);
+				if (snap != null && !isDarkBlankBitmap(snap)) {
+					cachedNativeVideoSnap = snap;
+					cachedNativeVideoSnapKey = itemKey;
+					enhanceNativeMetadataAsync(rawMeta, itemKey, snap);
+				} else if (snap != null) {
+					snap.recycle();
+				}
+			} catch (Throwable ignored) {}
+			return;
+		}
+
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+			SurfaceView sv = findFirstSurfaceView(vv);
+			if (sv == null || !sv.isAttachedToWindow() || !sv.isShown()
+					|| sv.getWidth() < 64 || sv.getHeight() < 64
+					|| sv.getHolder() == null || sv.getHolder().getSurface() == null
+					|| !sv.getHolder().getSurface().isValid()) {
+				return;
+			}
+			try {
+				if (pixelCopyThread == null) {
+					pixelCopyThread = new HandlerThread("PermataPixelCopy");
+					pixelCopyThread.start();
+					pixelCopyHandler = new Handler(pixelCopyThread.getLooper());
+				}
+				int sw = sv.getWidth();
+				int sh = sv.getHeight();
+				int targetW = COOLWALK_CARD_PX;
+				int targetH = Math.max(200, Math.min(COOLWALK_CARD_PX, (int) ((long) targetW * sh / Math.max(1, sw))));
+				final Bitmap copyBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+				PixelCopy.request(sv, copyBmp, copyResult -> {
+					if (copyResult == PixelCopy.SUCCESS && !isTeardownActive && !isDarkBlankBitmap(copyBmp)) {
+						lifecycleHandler.post(() -> {
+							if (isTeardownActive || !itemKey.equals(lastNativeMediaKey)) {
+								copyBmp.recycle();
+								return;
+							}
+							cachedNativeVideoSnap = copyBmp;
+							cachedNativeVideoSnapKey = itemKey;
+							MediaMetadataCompat curRaw = lastRawNativeMetadata;
+							if (curRaw != null) {
+								enhanceNativeMetadataAsync(curRaw, itemKey, copyBmp);
+							}
+						});
+					} else {
+						copyBmp.recycle();
+					}
+				}, pixelCopyHandler);
+			} catch (Throwable ignored) {}
+		}
+	}
+
+	@Nullable
+	private static SurfaceView findFirstSurfaceView(@Nullable View root) {
+		if (root == null) return null;
+		if (root instanceof SurfaceView sv) return sv;
+		if (root instanceof ViewGroup vg) {
+			for (int i = 0; i < vg.getChildCount(); i++) {
+				SurfaceView found = findFirstSurfaceView(vg.getChildAt(i));
+				if (found != null) return found;
+			}
+		}
+		return null;
+	}
+
+	@Nullable
+	private static TextureView findFirstTextureView(@Nullable View root) {
+		if (root == null) return null;
+		if (root instanceof TextureView tv) return tv;
+		if (root instanceof ViewGroup vg) {
+			for (int i = 0; i < vg.getChildCount(); i++) {
+				TextureView found = findFirstTextureView(vg.getChildAt(i));
+				if (found != null) return found;
+			}
+		}
+		return null;
+	}
+
+	private static boolean isDarkBlankBitmap(@NonNull Bitmap bmp) {
+		int w = bmp.getWidth();
+		int h = bmp.getHeight();
+		if (w < 8 || h < 8) return true;
+		double lumaSum = 0;
+		int samples = 0;
+		for (int gx = 1; gx <= 4; gx++) {
+			for (int gy = 1; gy <= 4; gy++) {
+				int px = bmp.getPixel((w * gx) / 5, (h * gy) / 5);
+				lumaSum += (Color.red(px) * 0.299 + Color.green(px) * 0.587 + Color.blue(px) * 0.114);
+				samples++;
+			}
+		}
+		return (samples == 0) || ((lumaSum / samples) < 10.0);
+	}
+
+	private static boolean isLikelyLogoBitmap(@NonNull Bitmap bmp) {
+		int w = bmp.getWidth();
+		int h = bmp.getHeight();
+		if (w <= 0 || h <= 0) return false;
+		if (bmp.hasAlpha()) {
+			int transparentCorners = 0;
+			int[] pts = new int[] {
+					bmp.getPixel(0, 0),
+					bmp.getPixel(w - 1, 0),
+					bmp.getPixel(0, h - 1),
+					bmp.getPixel(w - 1, h - 1),
+					bmp.getPixel(w / 2, 0),
+					bmp.getPixel(0, h / 2)
+			};
+			for (int p : pts) {
+				if (Color.alpha(p) < 220) transparentCorners++;
+			}
+			if (transparentCorners >= 2) return true;
+		}
+		int c0 = bmp.getPixel(2, 2);
+		int c1 = bmp.getPixel(Math.max(0, w - 3), 2);
+		int c2 = bmp.getPixel(2, Math.max(0, h - 3));
+		int c3 = bmp.getPixel(Math.max(0, w - 3), Math.max(0, h - 3));
+		if (colorClose(c0, c1, 14) && colorClose(c0, c2, 14) && colorClose(c0, c3, 14)) {
+			float[] hsv = new float[3];
+			Color.colorToHSV(c0, hsv);
+			if (hsv[1] < 0.12f || hsv[2] > 0.92f || hsv[2] < 0.10f) {
+				return true;
+			}
+		}
+		return Math.max(w, h) <= 220;
+	}
+
+	private static boolean colorClose(int a, int b, int tol) {
+		return Math.abs(Color.red(a) - Color.red(b)) <= tol
+				&& Math.abs(Color.green(a) - Color.green(b)) <= tol
+				&& Math.abs(Color.blue(a) - Color.blue(b)) <= tol;
+	}
+
+	private static int extractDominantVibrantColor(@Nullable Bitmap bmp, @NonNull String seedKey, @Nullable String platform) {
+		if (bmp != null && !bmp.isRecycled() && bmp.getWidth() >= 8 && bmp.getHeight() >= 8) {
+			int w = bmp.getWidth();
+			int h = bmp.getHeight();
+			int bestColor = 0;
+			float bestScore = -1f;
+			float[] hsv = new float[3];
+			int stepX = Math.max(1, w / 16);
+			int stepY = Math.max(1, h / 16);
+			for (int y = stepY / 2; y < h; y += stepY) {
+				for (int x = stepX / 2; x < w; x += stepX) {
+					int p = bmp.getPixel(x, y);
+					if (Color.alpha(p) < 180) continue;
+					Color.colorToHSV(p, hsv);
+					if (hsv[1] < 0.22f || hsv[2] < 0.18f) continue;
+					float score = hsv[1] * 1.35f + hsv[2] * 0.65f;
+					if (score > bestScore) {
+						bestScore = score;
+						bestColor = p;
+					}
+				}
+			}
+			if (bestScore > 0.55f) {
+				Color.colorToHSV(bestColor, hsv);
+				hsv[1] = Math.max(0.76f, Math.min(0.96f, hsv[1] * 1.18f));
+				hsv[2] = Math.max(0.82f, Math.min(0.98f, hsv[2] * 1.10f));
+				return Color.HSVToColor(hsv);
+			}
+		}
+		return resolveVibrantPalettePrimary(seedKey, platform);
+	}
+
+	private static int resolveVibrantPalettePrimary(@NonNull String seedKey, @Nullable String platform) {
+		String p = (platform != null) ? platform.toLowerCase(java.util.Locale.US) : "";
+		if (p.contains("douyin")) return 0xFFFF2C6D;
+		if (p.contains("tiktok")) return 0xFFFE2C55;
+		if (p.contains("instagram")) return 0xFFE1306C;
+		if (p.contains("facebook")) return 0xFF1890FF;
+		if (p.contains("bilibili")) return 0xFFFB7299;
+
+		int[] jewelPalette = new int[] {
+				0xFFE91E8C,
+				0xFF00C2FF,
+				0xFFFF5E3A,
+				0xFF8B5CF6,
+				0xFF10B981,
+				0xFFF59E0B,
+				0xFF3B82F6,
+				0xFFEC4899,
+				0xFF14B8A6,
+				0xFFFF3D71
+		};
+		int idx = Math.abs(seedKey.hashCode()) % jewelPalette.length;
+		return jewelPalette[idx];
+	}
+
+	private static int deriveSecondaryVibrantColor(int primary, @Nullable String platform) {
+		String p = (platform != null) ? platform.toLowerCase(java.util.Locale.US) : "";
+		if (p.contains("douyin") || p.contains("tiktok")) return 0xFF00F2EA;
+		if (p.contains("instagram")) return 0xFFFF9800;
+		if (p.contains("facebook")) return 0xFF00E5FF;
+		if (p.contains("bilibili")) return 0xFF23ADE5;
+
+		float[] hsv = new float[3];
+		Color.colorToHSV(primary, hsv);
+		hsv[0] = (hsv[0] + 46f) % 360f;
+		hsv[1] = Math.max(0.78f, hsv[1]);
+		hsv[2] = Math.max(0.88f, hsv[2]);
+		return Color.HSVToColor(hsv);
+	}
+
+	private static int darkenColor(int color, float valueFactor) {
+		float[] hsv = new float[3];
+		Color.colorToHSV(color, hsv);
+		hsv[1] = Math.min(1.0f, hsv[1] * 1.10f);
+		hsv[2] = Math.max(0.10f, Math.min(1.0f, hsv[2] * valueFactor));
+		return Color.HSVToColor(hsv);
+	}
+
+	private static int withAlpha(int color, int alpha) {
+		return Color.argb(Math.max(0, Math.min(255, alpha)), Color.red(color), Color.green(color), Color.blue(color));
+	}
+
+	@Nullable
+	private static Bitmap renderCoolwalkCardBitmap(@Nullable Bitmap sourceArt,
+												   boolean isLiveVideoFrame,
+												   boolean isLogoSource,
+												   @Nullable Bitmap cornerLogoBadge,
+												   @NonNull String title,
+												   @NonNull String subtitle,
+												   @Nullable String platform) {
+		final int S = COOLWALK_CARD_PX;
+		Bitmap out = Bitmap.createBitmap(S, S, Bitmap.Config.RGB_565);
+		Canvas canvas = new Canvas(out);
+		String seed = title + "|" + subtitle;
+		int primary = extractDominantVibrantColor(
+				(cornerLogoBadge != null) ? cornerLogoBadge : sourceArt, seed, platform);
+		int secondary = deriveSecondaryVibrantColor(primary, platform);
+		int deepBase = darkenColor(primary, 0.22f);
+
+		if (sourceArt != null && !sourceArt.isRecycled() && !isLogoSource) {
+			int sw = sourceArt.getWidth();
+			int sh = sourceArt.getHeight();
+			int crop = Math.min(sw, sh);
+			int left = (sw - crop) / 2;
+			int top = Math.max(0, (int) ((sh - crop) * 0.42f));
+			if (top + crop > sh) top = sh - crop;
+			Rect srcRect = new Rect(left, top, left + crop, top + crop);
+			RectF dstRect = new RectF(0, 0, S, S);
+
+			Paint imgPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+			ColorMatrix cm = new ColorMatrix();
+			cm.setSaturation(isLiveVideoFrame ? 1.32f : 1.26f);
+			float contrast = isLiveVideoFrame ? 1.08f : 1.05f;
+			float shift = (-0.5f * contrast + 0.5f) * 255f;
+			ColorMatrix contrastM = new ColorMatrix(new float[] {
+					contrast, 0, 0, 0, shift,
+					0, contrast, 0, 0, shift,
+					0, 0, contrast, 0, shift,
+					0, 0, 0, 1, 0
+			});
+			cm.postConcat(contrastM);
+			imgPaint.setColorFilter(new ColorMatrixColorFilter(cm));
+			canvas.drawBitmap(sourceArt, srcRect, dstRect, imgPaint);
+
+			Paint topAura = new Paint(Paint.ANTI_ALIAS_FLAG);
+			topAura.setShader(new LinearGradient(0, 0, S, S * 0.30f,
+					withAlpha(primary, 96), withAlpha(secondary, 0), Shader.TileMode.CLAMP));
+			canvas.drawRect(0, 0, S, S * 0.34f, topAura);
+
+			Paint bottomScrim = new Paint(Paint.ANTI_ALIAS_FLAG);
+			bottomScrim.setShader(new LinearGradient(0, S * 0.50f, 0, S,
+					new int[] { 0x00000000, withAlpha(deepBase, 165), withAlpha(darkenColor(primary, 0.14f), 232) },
+					new float[] { 0.0f, 0.56f, 1.0f },
+					Shader.TileMode.CLAMP));
+			canvas.drawRect(0, S * 0.50f, S, S, bottomScrim);
+
+			if (cornerLogoBadge != null && !cornerLogoBadge.isRecycled()) {
+				drawTopRightLogoBadge(canvas, cornerLogoBadge, S, primary);
+			} else if (platform != null && !platform.isEmpty()) {
+				drawTopLeftAccentPill(canvas, S, primary, secondary);
+			}
+		} else {
+			Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+			bgPaint.setShader(new LinearGradient(0, 0, S, S,
+					new int[] { darkenColor(primary, 0.42f), deepBase, darkenColor(secondary, 0.34f) },
+					new float[] { 0.0f, 0.52f, 1.0f },
+					Shader.TileMode.CLAMP));
+			canvas.drawRect(0, 0, S, S, bgPaint);
+
+			Paint orb1 = new Paint(Paint.ANTI_ALIAS_FLAG);
+			orb1.setShader(new RadialGradient(S * 0.22f, S * 0.24f, S * 0.64f,
+					new int[] { withAlpha(primary, 225), withAlpha(primary, 95), 0x00000000 },
+					new float[] { 0.0f, 0.48f, 1.0f },
+					Shader.TileMode.CLAMP));
+			canvas.drawRect(0, 0, S, S, orb1);
+
+			Paint orb2 = new Paint(Paint.ANTI_ALIAS_FLAG);
+			orb2.setShader(new RadialGradient(S * 0.84f, S * 0.54f, S * 0.58f,
+					new int[] { withAlpha(secondary, 215), withAlpha(secondary, 75), 0x00000000 },
+					new float[] { 0.0f, 0.50f, 1.0f },
+					Shader.TileMode.CLAMP));
+			canvas.drawRect(0, 0, S, S, orb2);
+
+			drawLuminousSoundWaves(canvas, S, primary, secondary);
+
+			if (sourceArt != null && !sourceArt.isRecycled()) {
+				float cardSize = S * 0.46f;
+				float cx = S * 0.50f;
+				float cy = S * 0.40f;
+				RectF badgeRect = new RectF(cx - cardSize / 2f, cy - cardSize / 2f,
+						cx + cardSize / 2f, cy + cardSize / 2f);
+
+				Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
+				halo.setShader(new RadialGradient(cx, cy, cardSize * 0.85f,
+						withAlpha(primary, 130), 0x00000000, Shader.TileMode.CLAMP));
+				canvas.drawCircle(cx, cy, cardSize * 0.85f, halo);
+
+				Paint glassBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+				glassBg.setColor(0xD8FFFFFF);
+				canvas.drawRoundRect(badgeRect, 34f, 34f, glassBg);
+
+				Paint glassBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+				glassBorder.setStyle(Paint.Style.STROKE);
+				glassBorder.setStrokeWidth(3f);
+				glassBorder.setColor(withAlpha(Color.WHITE, 190));
+				canvas.drawRoundRect(badgeRect, 34f, 34f, glassBorder);
+
+				float pad = cardSize * 0.12f;
+				float innerMax = cardSize - pad * 2f;
+				float scale = Math.min(innerMax / Math.max(1, sourceArt.getWidth()),
+						innerMax / Math.max(1, sourceArt.getHeight()));
+				float dw = sourceArt.getWidth() * scale;
+				float dh = sourceArt.getHeight() * scale;
+				RectF logoDst = new RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f);
+				Paint lp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+				canvas.drawBitmap(sourceArt, null, logoDst, lp);
+			} else {
+				drawVibrantMusicEmblem(canvas, S, primary, secondary);
+			}
+
+			Paint bottomScrim = new Paint(Paint.ANTI_ALIAS_FLAG);
+			bottomScrim.setShader(new LinearGradient(0, S * 0.56f, 0, S,
+					new int[] { 0x00000000, withAlpha(darkenColor(primary, 0.14f), 215) },
+					new float[] { 0.0f, 1.0f },
+					Shader.TileMode.CLAMP));
+			canvas.drawRect(0, S * 0.56f, S, S, bottomScrim);
+		}
+		return out;
+	}
+
+	private static void drawTopRightLogoBadge(@NonNull Canvas canvas, @NonNull Bitmap logo, int S, int accent) {
+		float box = S * 0.21f;
+		float margin = S * 0.045f;
+		RectF pill = new RectF(S - margin - box, margin, S - margin, margin + box);
+		Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+		bg.setColor(0xCC121622);
+		canvas.drawRoundRect(pill, 22f, 22f, bg);
+		Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+		border.setStyle(Paint.Style.STROKE);
+		border.setStrokeWidth(2.5f);
+		border.setColor(withAlpha(accent, 210));
+		canvas.drawRoundRect(pill, 22f, 22f, border);
+
+		float pad = box * 0.15f;
+		float inner = box - pad * 2f;
+		float scale = Math.min(inner / Math.max(1, logo.getWidth()), inner / Math.max(1, logo.getHeight()));
+		float dw = logo.getWidth() * scale;
+		float dh = logo.getHeight() * scale;
+		float cx = pill.centerX();
+		float cy = pill.centerY();
+		Paint lp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+		canvas.drawBitmap(logo, null, new RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f), lp);
+	}
+
+	private static void drawTopLeftAccentPill(@NonNull Canvas canvas, int S, int primary, int secondary) {
+		float r = S * 0.018f;
+		float cx = S * 0.07f;
+		float cy = S * 0.07f;
+		Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+		glow.setShader(new RadialGradient(cx, cy, r * 3.4f,
+				withAlpha(primary, 190), 0x00000000, Shader.TileMode.CLAMP));
+		canvas.drawCircle(cx, cy, r * 3.4f, glow);
+		Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+		dot.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r, primary, secondary, Shader.TileMode.CLAMP));
+		canvas.drawCircle(cx, cy, r, dot);
+	}
+
+	private static void drawLuminousSoundWaves(@NonNull Canvas canvas, int S, int primary, int secondary) {
+		Paint waveGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+		waveGlow.setStyle(Paint.Style.STROKE);
+		waveGlow.setStrokeCap(Paint.Cap.ROUND);
+
+		float baseY = S * 0.67f;
+		int[] widths = new int[] { 10, 4 };
+		int[] alphas = new int[] { 70, 210 };
+		for (int pass = 0; pass < 2; pass++) {
+			waveGlow.setStrokeWidth(widths[pass]);
+			waveGlow.setShader(new LinearGradient(0, baseY, S, baseY,
+					withAlpha(primary, alphas[pass]), withAlpha(secondary, alphas[pass]), Shader.TileMode.CLAMP));
+			Path p1 = new Path();
+			Path p2 = new Path();
+			for (int x = 0; x <= S; x += 8) {
+				float nx = (float) x / S;
+				float env = (float) Math.sin(nx * Math.PI);
+				float y1 = baseY + (float) Math.sin(nx * Math.PI * 4.0) * (S * 0.055f) * env;
+				float y2 = baseY + (float) Math.cos(nx * Math.PI * 3.2 + 0.8) * (S * 0.038f) * env;
+				if (x == 0) {
+					p1.moveTo(x, y1);
+					p2.moveTo(x, y2);
+				} else {
+					p1.lineTo(x, y1);
+					p2.lineTo(x, y2);
+				}
+			}
+			canvas.drawPath(p1, waveGlow);
+			waveGlow.setShader(new LinearGradient(0, baseY, S, baseY,
+					withAlpha(secondary, alphas[pass]), withAlpha(primary, alphas[pass]), Shader.TileMode.CLAMP));
+			canvas.drawPath(p2, waveGlow);
+		}
+	}
+
+	private static void drawVibrantMusicEmblem(@NonNull Canvas canvas, int S, int primary, int secondary) {
+		float cx = S * 0.50f;
+		float cy = S * 0.37f;
+		float outerR = S * 0.21f;
+
+		Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+		ring.setStyle(Paint.Style.STROKE);
+		ring.setStrokeWidth(2.5f);
+		ring.setColor(withAlpha(Color.WHITE, 48));
+		canvas.drawCircle(cx, cy, outerR * 1.48f, ring);
+		ring.setColor(withAlpha(Color.WHITE, 82));
+		canvas.drawCircle(cx, cy, outerR * 1.22f, ring);
+
+		Paint disc = new Paint(Paint.ANTI_ALIAS_FLAG);
+		disc.setShader(new LinearGradient(cx - outerR, cy - outerR, cx + outerR, cy + outerR,
+				withAlpha(primary, 215), withAlpha(secondary, 225), Shader.TileMode.CLAMP));
+		canvas.drawCircle(cx, cy, outerR, disc);
+
+		Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+		rim.setStyle(Paint.Style.STROKE);
+		rim.setStrokeWidth(3f);
+		rim.setColor(withAlpha(Color.WHITE, 190));
+		canvas.drawCircle(cx, cy, outerR, rim);
+
+		Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG);
+		bar.setColor(0xF5FFFFFF);
+		float[] heights = new float[] { 0.34f, 0.64f, 0.86f, 0.56f, 0.38f };
+		float barW = outerR * 0.14f;
+		float gap = outerR * 0.11f;
+		float totalW = heights.length * barW + (heights.length - 1) * gap;
+		float startX = cx - totalW / 2f;
+		for (int i = 0; i < heights.length; i++) {
+			float bh = outerR * heights[i];
+			float bx = startX + i * (barW + gap);
+			RectF br = new RectF(bx, cy - bh / 2f, bx + barW, cy + bh / 2f);
+			canvas.drawRoundRect(br, barW / 2f, barW / 2f, bar);
+		}
 	}
 
 	@Override
