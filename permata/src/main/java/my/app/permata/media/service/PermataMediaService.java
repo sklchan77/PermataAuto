@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.19 | 2026-12-21 | Fix YouTube Coolwalk backdrop reverting to generic after video starts playing (re-apply cached HD banner on external MediaSessionCallback overwrite with zero-loop echo guard + publish ALBUM_ART & ART) and eliminate stale-title/\"YouTube\" double-flash on YT PREV/NEXT
+// [PERMATA_VER] PMS-v6.20 | 2026-12-21 | Defer external MediaSessionCallback metadata when new YouTube videoId arrives paired with previous video's stale title or generic \"YouTube\" during LOAD_BY_ID history PREV/NEXT skips
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -118,7 +118,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.19";
+    public static final String MODULE_VER = "PMS-v6.20";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -2046,6 +2046,23 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				scheduleYoutubeBannerRecheck(rawMeta, itemKey, resolvedYtVid, ytRecheckAttempt + 1);
 			}
 			return;
+		}
+
+		// Prevent brief stale-title / generic-"YouTube" flash during in-page LOAD_BY_ID history PREV/NEXT:
+		// when MediaSessionCallback fires an external setMetadata() right after YoutubeWebView.getUrl()
+		// switched to a NEW videoId, its title can still hold the previous video's title (or "YouTube").
+		// Defer rendering and let the atomic JS probe publish once the new video's real title arrives.
+		if (isYoutubeEngine && fromExternalOverwrite && resolvedYtVid != null
+				&& lastYoutubeBannerVid != null && !resolvedYtVid.equals(lastYoutubeBannerVid)
+				&& ytRecheckAttempt < 4) {
+			boolean stalePrevTitle = (lastYoutubeBannerTitle != null
+					&& !lastYoutubeBannerTitle.isEmpty()
+					&& lastYoutubeBannerTitle.equals(metaTitleForYt));
+			boolean genericTitle = "YouTube".equalsIgnoreCase(metaTitleForYt.trim());
+			if (stalePrevTitle || genericTitle) {
+				scheduleYoutubeBannerRecheck(rawMeta, itemKey, lastYoutubeBannerVid, ytRecheckAttempt + 1);
+				return;
+			}
 		}
 
 		// Fast-path: if an external MediaSessionCallback.setMetadata() just overwrote the session with
