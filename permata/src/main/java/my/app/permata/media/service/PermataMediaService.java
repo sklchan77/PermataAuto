@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.13 | 2026-12-20 | Fix passive Google QuickSearchBox MediaBrowserService probes triggering Nuclear Teardown while auto=true (use Lightweight Idle Browse Cleanup whenever !hasActiveRuntimeWork && !hasEngineOrAudio) and debounce duplicate cold-start HIJACK_FOCUS intents within 1500ms
+// [PERMATA_VER] PMS-v6.14 | 2026-12-20 | Fix YouTube Coolwalk split-screen metadata & HD banner on ALL subsequent NEXT/PREV & auto-advance videos: probe live movie_player.getVideoData() across the full 7s background SPA window, update title/channel/duration + 1280x720 HD banner directly, and deduplicate repeat metadata pushes
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -78,6 +78,8 @@ import androidx.media.MediaBrowserServiceCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
 import androidx.media.session.MediaButtonReceiver;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
@@ -116,7 +118,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.13";
+    public static final String MODULE_VER = "PMS-v6.14";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -197,7 +199,10 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	@Nullable private volatile MediaMetadataCompat lastRawNativeMetadata = null;
 	@Nullable private volatile String lastYoutubeBannerVid = null;
 	@Nullable private volatile String lastYoutubeBannerTitle = null;
+	@Nullable private volatile String lastAppliedYoutubeBannerKey = null;
+	private final AtomicLong youtubeSkipProbeSeq = new AtomicLong(0L);
 	@Nullable private Runnable youtubeBannerRecheckRunnable = null;
+	@Nullable private Runnable youtubeSkipProbeRunnable = null;
 	@Nullable private MediaControllerCompat.Callback coolwalkMetadataObserver = null;
 	private static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile(
 			"(?:[?&]v=|youtu\\.be/|/shorts/|/embed/|/live/|/vi/)([A-Za-z0-9_-]{11})(?:[^A-Za-z0-9_-]|$)");
@@ -308,6 +313,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				return;
 			}
 			if (!callback.isPlaying()) return;
+			if (isActiveEngineYoutube()) {
+				probeActiveYoutubeMetadataOnMain(false);
+				lifecycleHandler.postDelayed(this, 6_000L);
+				return;
+			}
 			captureNativeVideoSnapshotIfVisible();
 			lifecycleHandler.postDelayed(this, NATIVE_VIDEO_SNAP_INTERVAL_MS);
 		}
@@ -1662,7 +1672,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 							&& !isWebAnchorMetadataActive();
 					lifecycleHandler.removeCallbacks(nativeVideoSnapshotRunnable);
 					if (nativePlaying) {
-						lifecycleHandler.postDelayed(nativeVideoSnapshotRunnable, 1600L);
+						if (isActiveEngineYoutube()) {
+							probeActiveYoutubeMetadataOnMain(false);
+							lifecycleHandler.postDelayed(nativeVideoSnapshotRunnable, 3500L);
+						} else {
+							lifecycleHandler.postDelayed(nativeVideoSnapshotRunnable, 1600L);
+						}
 					}
 				}
 			};
@@ -1678,6 +1693,10 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			lifecycleHandler.removeCallbacks(youtubeBannerRecheckRunnable);
 			youtubeBannerRecheckRunnable = null;
 		}
+		if (youtubeSkipProbeRunnable != null) {
+			lifecycleHandler.removeCallbacks(youtubeSkipProbeRunnable);
+			youtubeSkipProbeRunnable = null;
+		}
 		if (session != null && coolwalkMetadataObserver != null) {
 			try {
 				MediaControllerCompat ctrl = session.getController();
@@ -1685,6 +1704,175 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			} catch (Throwable ignored) {}
 		}
 		coolwalkMetadataObserver = null;
+	}
+
+	/**
+	 * Triggered by KeyEventHandler when steering NEXT/PREV routes to YouTube/IPTV so
+	 * Coolwalk background SPA transitions (which take 4-7s in paused WebView) always
+	 * update the left panel title, channel, and 1280x720 HD YouTube banner.
+	 */
+	public static void onYoutubeSkipDispatched() {
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if (svc == null || svc.isTeardownActive) return;
+		svc.lifecycleHandler.post(svc::scheduleYoutubeSkipProbeSequenceOnMain);
+	}
+
+	/**
+	 * Optional direct push hook for YouTube bridge layers when a video_id changes.
+	 */
+	public static void onYoutubeVideoChanged(@Nullable String videoId,
+											 @Nullable String title,
+											 @Nullable String author) {
+		String cleanVid = extractYoutubeVideoId(videoId, true);
+		if (cleanVid == null) return;
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if (svc == null || svc.isTeardownActive) return;
+		svc.lifecycleHandler.post(() -> svc.applyProbedYoutubeVideoOnMain(cleanVid, title, author, -1L, false));
+	}
+
+	private void scheduleYoutubeSkipProbeSequenceOnMain() {
+		if (isTeardownActive || session == null) return;
+		if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) return;
+		if (!isActiveEngineYoutube() && findActiveYoutubeWebViewOnMain() == null) return;
+		final long seq = youtubeSkipProbeSeq.incrementAndGet();
+		final long[] delaysMs = new long[] { 950L, 2400L, 4500L, 7000L };
+		scheduleYoutubeSkipProbeStep(seq, delaysMs, 0, lastYoutubeBannerVid);
+	}
+
+	private void scheduleYoutubeSkipProbeStep(final long seq, final long[] delaysMs,
+											  final int idx, @Nullable final String prevVid) {
+		if (youtubeSkipProbeRunnable != null) {
+			lifecycleHandler.removeCallbacks(youtubeSkipProbeRunnable);
+			youtubeSkipProbeRunnable = null;
+		}
+		if (idx >= delaysMs.length) return;
+		final long waitMs = (idx == 0) ? delaysMs[0] : Math.max(400L, delaysMs[idx] - delaysMs[idx - 1]);
+		Runnable step = () -> {
+			youtubeSkipProbeRunnable = null;
+			if (isTeardownActive || session == null || seq != youtubeSkipProbeSeq.get()) return;
+			if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) return;
+			if (!isActiveEngineYoutube()) return;
+			probeActiveYoutubeMetadataOnMain(false);
+			if (idx + 1 < delaysMs.length) {
+				String curVid = lastYoutubeBannerVid;
+				if (prevVid == null || prevVid.equals(curVid)) {
+					scheduleYoutubeSkipProbeStep(seq, delaysMs, idx + 1, prevVid);
+				}
+			}
+		};
+		youtubeSkipProbeRunnable = step;
+		lifecycleHandler.postDelayed(step, waitMs);
+	}
+
+	private void probeActiveYoutubeMetadataOnMain(final boolean forceApply) {
+		if (isTeardownActive || session == null) return;
+		if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) return;
+		if (!isActiveEngineYoutube()) return;
+
+		WebView ytWv = findActiveYoutubeWebViewOnMain();
+		if (ytWv == null || !ytWv.isAttachedToWindow()) {
+			MediaMetadataCompat raw = lastRawNativeMetadata;
+			if (raw != null) {
+				String vid = resolveYoutubeVideoIdOnMain(raw, true);
+				if (vid != null) {
+					applyProbedYoutubeVideoOnMain(vid, null, null, -1L, forceApply);
+				}
+			}
+			return;
+		}
+		final String js = "(function(){try{"
+				+ "var p=document.getElementById('movie_player');"
+				+ "var d=(p&&p.getVideoData)?p.getVideoData():null;"
+				+ "var v=(d&&d.video_id)||'';"
+				+ "var t=(d&&d.title)||'';"
+				+ "var a=(d&&d.author)||'';"
+				+ "var dur=(p&&p.getDuration)?Math.round((Number(p.getDuration())||0)*1000):-1;"
+				+ "if(!v){var m=(location.href||'').match(/(?:[?&]v=|youtu\\.be\\/|\\/shorts\\/|\\/live\\/)([A-Za-z0-9_-]{11})/);if(m)v=m[1];}"
+				+ "if(!t&&navigator.mediaSession&&navigator.mediaSession.metadata){t=navigator.mediaSession.metadata.title||'';if(!a)a=navigator.mediaSession.metadata.artist||'';}"
+				+ "if(!t){var h=document.querySelector('h2.slim-video-information-title,.slim-video-information-title,h1.title,h1');if(h)t=(h.textContent||'').trim();}"
+				+ "if(!a){var c=document.querySelector('.slim-owner-channel-name,ytm-slim-owner-renderer .slim-owner-icon-and-title,[class*=\"channel-name\"]');if(c)a=(c.textContent||'').trim();}"
+				+ "if(!t&&document.title)t=document.title.replace(/\\s*-\\s*YouTube\\s*$/i,'').trim();"
+				+ "return JSON.stringify({vid:v,title:t,author:a,dur:dur});"
+				+ "}catch(e){return '';}})();";
+		try {
+			ytWv.evaluateJavascript(js, rawResult -> {
+				if (isTeardownActive || session == null) return;
+				if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) return;
+				if (!isActiveEngineYoutube()) return;
+				if (rawResult == null || "null".equals(rawResult) || rawResult.length() < 4) return;
+				try {
+					String unquoted = rawResult;
+					if (unquoted.startsWith("\"") && unquoted.endsWith("\"")) {
+						unquoted = new JSONObject("{\"s\":" + unquoted + "}").optString("s", "");
+					}
+					if (unquoted.isEmpty()) return;
+					JSONObject obj = new JSONObject(unquoted);
+					String jsVid = extractYoutubeVideoId(obj.optString("vid", ""), true);
+					String jsTitle = obj.optString("title", "").trim();
+					String jsAuthor = obj.optString("author", "").trim();
+					long jsDur = obj.optLong("dur", -1L);
+					if (jsVid != null) {
+						applyProbedYoutubeVideoOnMain(jsVid, jsTitle, jsAuthor, jsDur, forceApply);
+					}
+				} catch (Throwable ignored) {}
+			});
+		} catch (Throwable ignored) {}
+	}
+
+	private void applyProbedYoutubeVideoOnMain(@NonNull String videoId,
+											   @Nullable String probedTitle,
+											   @Nullable String probedAuthor,
+											   long probedDurMs,
+											   boolean forceApply) {
+		if (isTeardownActive || session == null) return;
+		if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) return;
+
+		MediaMetadataCompat baseMeta = lastRawNativeMetadata;
+		if (baseMeta == null) {
+			try {
+				MediaControllerCompat ctrl = session.getController();
+				if (ctrl != null) baseMeta = ctrl.getMetadata();
+			} catch (Throwable ignored) {}
+		}
+
+		String effectiveTitle = firstNonEmpty(
+				probedTitle,
+				baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE) : null,
+				baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_TITLE) : null,
+				"YouTube"
+		);
+		String effectiveAuthor = firstNonEmpty(
+				probedAuthor,
+				baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE) : null,
+				baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_ARTIST) : null,
+				"YouTube"
+		);
+		String appliedKey = videoId + "|" + effectiveTitle;
+		if (!forceApply && appliedKey.equals(lastAppliedYoutubeBannerKey)) {
+			return;
+		}
+
+		MediaMetadataCompat.Builder mb = new MediaMetadataCompat.Builder()
+				.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, "yt:" + videoId)
+				.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_URI, "https://m.youtube.com/watch?v=" + videoId)
+				.putString(MediaMetadataCompat.METADATA_KEY_TITLE, effectiveTitle)
+				.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, effectiveTitle)
+				.putString(MediaMetadataCompat.METADATA_KEY_ARTIST, effectiveAuthor)
+				.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, effectiveAuthor)
+				.putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "YouTube");
+		if (probedDurMs > 0L) {
+			mb.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, probedDurMs);
+		} else if (baseMeta != null && baseMeta.containsKey(MediaMetadataCompat.METADATA_KEY_DURATION)) {
+			long baseDur = baseMeta.getLong(MediaMetadataCompat.METADATA_KEY_DURATION);
+			if (baseDur > 0L) mb.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, baseDur);
+		}
+		MediaMetadataCompat syntheticMeta = mb.build();
+		String itemKey = "yt|" + videoId;
+		lastNativeMediaKey = itemKey;
+		lastRawNativeMetadata = syntheticMeta;
+		enhanceNativeMetadataAsync(syntheticMeta, itemKey, null, videoId, 0);
 	}
 
 	private void handleObservedSessionMetadata(@Nullable MediaMetadataCompat meta) {
@@ -1695,7 +1883,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (ANCHOR_METADATA_TITLE.equals(title)) return;
 
 		String sig = buildMetadataSignature(meta);
-		if (sig.equals(lastEnhancedMetaSignature)) return;
+		boolean isYt = isActiveEngineYoutube();
+		if (sig.equals(lastEnhancedMetaSignature) && !isYt) return;
 
 		String itemKey = buildNativeItemKey(meta);
 		if (!itemKey.equals(lastNativeMediaKey)) {
@@ -1708,7 +1897,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		lifecycleHandler.removeCallbacks(nativeVideoSnapshotRunnable);
 		if (callback != null && callback.isPlaying()) {
-			lifecycleHandler.postDelayed(nativeVideoSnapshotRunnable, 1600L);
+			lifecycleHandler.postDelayed(nativeVideoSnapshotRunnable, isYt ? 2200L : 1600L);
 		}
 	}
 
@@ -1740,9 +1929,17 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				? explicitYoutubeVid
 				: resolveYoutubeVideoIdOnMain(rawMeta, isYoutubeEngine);
 
+		// Skip redundant re-renders when the exact same YouTube video_id + title banner is already published
+		if (isYoutubeEngine && resolvedYtVid != null && !metaTitleForYt.isEmpty()) {
+			String curYtKey = resolvedYtVid + "|" + metaTitleForYt;
+			if (curYtKey.equals(lastAppliedYoutubeBannerKey) && liveVideoFrame == null) {
+				return;
+			}
+		}
+
 		// If YouTube skipped to a new video in Coolwalk split-screen and YoutubeWebView.getUrl()
-		// still reports the previous video ID (or null), schedule a race-free re-check via getUrl()/JS.
-		if (isYoutubeEngine && ytRecheckAttempt < 2) {
+		// still reports the previous video ID (or null), schedule progressive SPA re-checks up to 6.8s.
+		if (isYoutubeEngine && ytRecheckAttempt < 4) {
 			boolean vidMissingOrStale = (resolvedYtVid == null)
 					|| (resolvedYtVid.equals(lastYoutubeBannerVid)
 					&& lastYoutubeBannerTitle != null
@@ -1796,8 +1993,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						fetchedYtBanner = true;
 						lastYoutubeBannerVid = resolvedYtVid;
 						lastYoutubeBannerTitle = title;
+						lastAppliedYoutubeBannerKey = resolvedYtVid + "|" + title;
 						Log.i("[" + MODULE_VER + "] Coolwalk YT Banner Applied | vid=" + resolvedYtVid
-								+ ", sz=" + ytBanner.getWidth() + "x" + ytBanner.getHeight());
+								+ ", title=" + title + ", sz=" + ytBanner.getWidth() + "x" + ytBanner.getHeight());
 					}
 				}
 
@@ -1983,42 +2181,15 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			lifecycleHandler.removeCallbacks(youtubeBannerRecheckRunnable);
 			youtubeBannerRecheckRunnable = null;
 		}
-		final long delayMs = (attempt == 1) ? 700L : 1700L;
+		final long delayMs = (attempt == 1) ? 900L : ((attempt == 2) ? 1500L : ((attempt == 3) ? 2000L : 2400L));
 		Runnable task = () -> {
 			youtubeBannerRecheckRunnable = null;
-			if (isTeardownActive || session == null || !itemKey.equals(lastNativeMediaKey)) return;
+			if (isTeardownActive || session == null) return;
 			if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) return;
 			if (!isActiveEngineYoutube()) return;
 
-			String freshVid = resolveYoutubeVideoIdOnMain(rawMeta, true);
-			if (freshVid != null && !freshVid.equals(staleVid)) {
-				enhanceNativeMetadataAsync(rawMeta, itemKey, null, freshVid, attempt);
-				return;
-			}
-			// Query YouTube SPA live URL/player video_id directly from YoutubeWebView JS (works in Coolwalk background!)
-			WebView ytWv = findActiveYoutubeWebViewOnMain();
-			if (ytWv != null && ytWv.isAttachedToWindow()) {
-				try {
-					ytWv.evaluateJavascript(
-							"(function(){try{" +
-							"var p=document.getElementById('movie_player');" +
-							"if(p&&p.getVideoData){var d=p.getVideoData();if(d&&d.video_id)return d.video_id;}" +
-							"return location.href||'';" +
-							"}catch(e){return '';}})();",
-							val -> {
-								if (isTeardownActive || !itemKey.equals(lastNativeMediaKey)) return;
-								String clean = (val != null) ? val.replace("\"", "").trim() : "";
-								String jsVid = extractYoutubeVideoId(clean, true);
-								if (jsVid != null && !jsVid.equals(staleVid)) {
-									enhanceNativeMetadataAsync(rawMeta, itemKey, null, jsVid, attempt);
-								} else if (attempt < 2) {
-									scheduleYoutubeBannerRecheck(rawMeta, itemKey, staleVid, attempt + 1);
-								}
-							});
-					return;
-				} catch (Throwable ignored) {}
-			}
-			if (attempt < 2) {
+			probeActiveYoutubeMetadataOnMain(false);
+			if (attempt < 4 && (staleVid == null || staleVid.equals(lastYoutubeBannerVid))) {
 				scheduleYoutubeBannerRecheck(rawMeta, itemKey, staleVid, attempt + 1);
 			}
 		};
