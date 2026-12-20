@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] UMB-v3.4 | 2026-12-20 | Receive live Web Media metadata & video frame snapshots from PermataWebClient (decoding JPEG base64 or downloading CORS-fallback poster artwork off-main-thread) and forward directly to PermataMediaService for Vibrant Coolwalk Media Cards
+// [PERMATA_VER] UMB-v3.5 | 2026-12-20 | Bypass 3s metric log cooldown for critical audio_pipeline_flush_* (start/done/cancelled) and quality-lock events so flush cancellations are never silently dropped in Permata.log
 
 import android.content.Context;
 import android.content.Intent;
@@ -38,7 +38,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class UniversalMediaBridge {
-    public static final String MODULE_VER = "UMB-v3.4";
+    public static final String MODULE_VER = "UMB-v3.5";
     private static final String TAG = "UniversalMediaBridge";
     private static final long METRIC_LOG_COOLDOWN_MS = 3_000L;
 
@@ -296,10 +296,16 @@ public class UniversalMediaBridge {
 
     @JavascriptInterface
     public void onAvSyncEvent(String action, int driftMs, int droppedFrames) {
+        boolean bypassCooldown = (action != null) && (action.contains("audio_pipeline_flush_")
+                || action.contains("default_1080p_") || action.contains("fallback_720p_"));
         long now = SystemClock.uptimeMillis();
-        long prev = lastMetricLogTime.get();
-        if ((now - prev) < METRIC_LOG_COOLDOWN_MS) return;
-        if (!lastMetricLogTime.compareAndSet(prev, now)) return;
+        if (!bypassCooldown) {
+            long prev = lastMetricLogTime.get();
+            if ((now - prev) < METRIC_LOG_COOLDOWN_MS) return;
+            if (!lastMetricLogTime.compareAndSet(prev, now)) return;
+        } else {
+            lastMetricLogTime.set(now);
+        }
         Log.i("[WEB_AV_SYNC][" + MODULE_VER + "] action=" + action + ", driftMs=" + driftMs + ", dropped=" + droppedFrames
                 + ", car=" + isCarSession());
     }
