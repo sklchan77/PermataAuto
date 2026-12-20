@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.50 | 2026-12-21 | Fix Facebook Reels BG NEXT/PREV false-CHANGED lock & generic Next button mismatch, fix TikTok outer-article card scoping for Coolwalk metadata, strip glued caption UI suffixes (Hide translation/See more/more), and suppress transient Live Feed flash
+// [PERMATA_VER] PWC-v6.51 | 2026-12-21 | Fix Instagram AA VirtualDisplay freeze (eliminate per-skip resize storm, 16-level ig-stage layer explosion, and absolute video detachment; center-snap on FG return), fix Instagram Cinema Mode metadata scope, and add TikTok viewport/poster-alt metadata extraction
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -27,7 +27,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.50";
+    public static final String MODULE_VER = "PWC-v6.51";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -2685,6 +2685,16 @@ public class PermataWebClient extends WebViewClientCompat {
                   setSmoothClasses(false, false);
                 } else {
                   ensureAttached();
+                  if (isInstagramHost && activeVideo && activeVideo.isConnected) {
+                    try { activeVideo.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch(eIgC) {}
+                    if (activeVideo.paused && !isUserPausedRecently() && (Date.now() - lastBgSkipMs) < 15000) {
+                      try {
+                        forceUnmuteVideo(activeVideo);
+                        var igPr = activeVideo.play();
+                        if (igPr && igPr.catch) igPr.catch(function(){});
+                      } catch(eIgP) {}
+                    }
+                  }
                   if (!activeVideo || !activeVideo.isConnected || getVideoVisibilityScore(activeVideo) <= 0) {
                     reconcileForegroundVideo('fg_return');
                   }
@@ -3838,6 +3848,9 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   }
 
+                  // Identify the SINGLE outermost Reel card directly below the multi-video stack/scroller
+                  // (never stamp 100vw x 100vh on all 16 nested wrappers, which explodes GPU layers on AA VirtualDisplay).
+                  var outerCard = null;
                   var stEl = curV.parentElement;
                   var hitMultiOrScroll = false;
                   for (var sd = 0; sd < 16 && stEl && stEl !== document.body && stEl !== document.documentElement; sd++, stEl = stEl.parentElement) {
@@ -3866,18 +3879,7 @@ public class PermataWebClient extends WebViewClientCompat {
                       continue;
                     }
                     if (!hitMultiOrScroll) {
-                      if (stEl.getAttribute('data-permata-ig-stage') !== '1') {
-                        stEl.setAttribute('data-permata-ig-stage', '1');
-                        fixed++;
-                      }
-                      if (stCs && stCs.position !== 'static') {
-                        var stTop = parseFloat(stCs.top);
-                        if (isFinite(stTop) && stTop >= 1 && stTop <= 260
-                            && stEl.getAttribute('data-permata-ig-top0') !== '1') {
-                          stEl.setAttribute('data-permata-ig-top0', '1');
-                          fixed++;
-                        }
-                      }
+                      outerCard = stEl;
                     } else {
                       if (stEl.getAttribute('data-permata-ig-fullw') !== '1') {
                         stEl.setAttribute('data-permata-ig-fullw', '1');
@@ -3887,6 +3889,19 @@ public class PermataWebClient extends WebViewClientCompat {
                       if (stR.height >= vh * 0.35 && stR.height <= vh - 8
                           && stEl.getAttribute('data-permata-ig-fullh') !== '1') {
                         stEl.setAttribute('data-permata-ig-fullh', '1');
+                        fixed++;
+                      }
+                    }
+                  }
+                  if (outerCard && outerCard.getAttribute('data-permata-ig-stage') !== '1') {
+                    outerCard.setAttribute('data-permata-ig-stage', '1');
+                    fixed++;
+                    var ocCs = window.getComputedStyle(outerCard);
+                    if (ocCs && ocCs.position !== 'static') {
+                      var ocTop = parseFloat(ocCs.top);
+                      if (isFinite(ocTop) && ocTop >= 1 && ocTop <= 260
+                          && outerCard.getAttribute('data-permata-ig-top0') !== '1') {
+                        outerCard.setAttribute('data-permata-ig-top0', '1');
                         fixed++;
                       }
                     }
@@ -3910,14 +3925,10 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                   } catch(eIgRad) {}
 
-                  if (fixed > 0) {
-                    if (!igReclaimLogged) {
-                      igReclaimLogged = true;
-                      var afterTop = curV.getBoundingClientRect().top;
-                      logSync('ig_stage_reclaimed_t' + Math.round(beforeTop) + '_to_' + Math.round(afterTop), Math.round(beforeTop - afterTop), fixed);
-                    }
-                    isDispatchingIgResize = true;
-                    try { window.dispatchEvent(new Event('resize')); } catch(re) {} finally { isDispatchingIgResize = false; }
+                  if (fixed > 0 && !igReclaimLogged) {
+                    igReclaimLogged = true;
+                    var afterTop = curV.getBoundingClientRect().top;
+                    logSync('ig_stage_reclaimed_t' + Math.round(beforeTop) + '_to_' + Math.round(afterTop), Math.round(beforeTop - afterTop), fixed);
                   }
                   return fixed;
                 } catch(e) { return 0; }
@@ -4168,8 +4179,8 @@ public class PermataWebClient extends WebViewClientCompat {
                         '[data-permata-ig-fullw="1"] { left: 0 !important; margin-left: 0 !important; padding-left: 0 !important; margin-right: 0 !important; padding-right: 0 !important; width: 100vw !important; min-width: 100vw !important; max-width: 100vw !important; }' +
                         '[data-permata-ig-scroll="1"] { left: 0 !important; top: 0 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; min-width: 100vw !important; max-width: 100vw !important; height: 100vh !important; min-height: 100vh !important; max-height: 100vh !important; background: #000000 !important; }' +
                         '[data-permata-ig-stage="1"] { left: 0 !important; right: 0 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; min-width: 100vw !important; max-width: 100vw !important; height: 100vh !important; min-height: 100vh !important; max-height: 100vh !important; aspect-ratio: auto !important; flex-shrink: 0 !important; background: #000000 !important; }' +
-                        '[data-permata-ig-vwrap="1"] { position: relative !important; display: flex !important; align-items: center !important; justify-content: center !important; overflow: hidden !important; width: 100% !important; height: 100% !important; }' +
-                        'video[data-permata-ig-video="1"] { position: absolute !important; top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; max-width: 100vw !important; max-height: 100vh !important; aspect-ratio: auto !important; margin: 0 !important; padding: 0 !important; object-fit: contain !important; object-position: center center !important; background: #000000 !important; }' +
+                        '[data-permata-ig-vwrap="1"] { display: flex !important; align-items: center !important; justify-content: center !important; width: 100% !important; height: 100% !important; max-height: 100vh !important; }' +
+                        'video[data-permata-ig-video="1"] { width: 100% !important; height: 100% !important; max-width: 100vw !important; max-height: 100vh !important; aspect-ratio: auto !important; margin: 0 auto !important; padding: 0 !important; object-fit: contain !important; object-position: center center !important; background: #000000 !important; }' +
                         'video, [data-permata-ig-noradius="1"] { border-radius: 0 !important; -webkit-border-radius: 0 !important; }' +
                         '[role="progressbar"] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }';
                     } else if (isFacebookHost) {
@@ -4409,25 +4420,20 @@ public class PermataWebClient extends WebViewClientCompat {
                     var dySlide = v.closest('[data-e2e="feed-active-video"], .swiper-slide-active, [class*="slider-video"]');
                     if (dySlide) return dySlide;
                   } else if (isTikTokHost) {
+                    var ttMetaSel = '[data-e2e="video-desc"], [data-e2e="browse-video-desc"], [data-e2e="new-desc-span"], [data-e2e="video-author-uniqueid"], [data-e2e="browse-username"], [class*="DivDescription"], [class*="DivVideoInfoContainer"], a[href*="/@"]';
                     var ttArticle = v.closest('article[data-e2e="recommend-list-item-container"], [data-e2e="recommend-list-item-container"], article[data-scroll-index], article');
-                    if (ttArticle) return ttArticle;
+                    if (ttArticle && ttArticle.querySelector(ttMetaSel)) return ttArticle;
                     var actCard = getTikTokActiveCard();
-                    if (actCard && actCard.contains(v)) return actCard;
+                    if (actCard && actCard.contains(v) && actCard.querySelector(ttMetaSel)) return actCard;
                     var ttOuter = v.closest('[class*="DivItemContainer"], [data-e2e="feed-video"], div[id^="column-item-video-container-"]');
-                    if (ttOuter) {
-                      if (ttOuter.parentElement && !ttOuter.querySelector('[data-e2e="video-desc"], [data-e2e="video-author-uniqueid"]')) {
-                        var pvCount = 1;
-                        try { pvCount = ttOuter.parentElement.querySelectorAll('video').length; } catch(ePv) {}
-                        if (pvCount <= 1) return ttOuter.parentElement;
-                      }
-                      return ttOuter;
-                    }
+                    if (ttOuter && ttOuter.querySelector(ttMetaSel)) return ttOuter;
                   }
-                  // Universal single-video card boundary (crucial for Instagram Reels & Facebook Reels):
-                  // walk up until just before an ancestor contains >1 <video> or reaches main/body.
+                  // Universal single-video card boundary (crucial for Instagram Reels, Facebook Reels, & TikTok):
+                  // always walk up to the outermost ancestor holding only this <video> so Cinema stage markers
+                  // on inner player wrappers never trap metadata extraction away from sibling captions/authors.
                   var bestSingle = v.parentElement;
                   var cur = v.parentElement;
-                  for (var d = 0; d < 14 && cur && cur !== document.body && cur !== document.documentElement; d++, cur = cur.parentElement) {
+                  for (var d = 0; d < 16 && cur && cur !== document.body && cur !== document.documentElement; d++, cur = cur.parentElement) {
                     var tag = cur.tagName;
                     var role = cur.getAttribute ? (cur.getAttribute('role') || '') : '';
                     if (tag === 'MAIN' || role === 'main') break;
@@ -4435,9 +4441,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     try { vCount = cur.querySelectorAll('video').length; } catch(eVc) {}
                     if (vCount > 1) break;
                     bestSingle = cur;
-                    if (isFacebookHost && cur.getAttribute('data-permata-fb-stage') === '1') break;
-                    if (isInstagramHost && cur.getAttribute('data-permata-ig-stage') === '1') break;
-                    if (tag === 'ARTICLE') break;
+                    if (tag === 'ARTICLE' && !isTikTokHost) break;
                   }
                   return bestSingle || v.parentElement;
                 } catch(e) {
@@ -4519,7 +4523,9 @@ public class PermataWebClient extends WebViewClientCompat {
                     title = findFirstTextIn(scope, ['[data-e2e="video-desc"]', '[data-e2e="video-title"]', '.video-info-detail', '[class*="video-desc" i]', '[class*="desc" i]'], 72, false);
                     if (!title) title = findBestCaptionInScope(scope, creator, 72);
                   } else if (isTikTokHost) {
-                    creator = findFirstTextIn(scope, ['[data-e2e="video-author-uniqueid"]', '[data-e2e="browse-username"]', '[data-e2e="browser-nickname"]', '[class*="AuthorTitle"]', '[class*="SpanUniqueId"]', 'a[href*="/@"]'], 36, true);
+                    var ttCreatorSels = ['[data-e2e="video-author-uniqueid"]', '[data-e2e="browse-username"]', '[data-e2e="browser-nickname"]', '[class*="AuthorTitle"]', '[class*="SpanUniqueId"]', 'h3', 'a[href*="/@"]'];
+                    var ttTitleSels = ['[data-e2e="video-desc"]', '[data-e2e="browse-video-desc"]', '[data-e2e="new-desc-span"]', '[class*="DivDescription"]', '[class*="SpanText"]', '[class*="DivVideoInfoContainer"]', 'h1'];
+                    creator = findFirstTextIn(scope, ttCreatorSels, 36, true);
                     if (!creator) {
                       try {
                         var aAt = scope.querySelector('a[href*="/@"]');
@@ -4528,8 +4534,66 @@ public class PermataWebClient extends WebViewClientCompat {
                         if (mAt && mAt[1]) creator = mAt[1];
                       } catch(eAt) {}
                     }
-                    title = findFirstTextIn(scope, ['[data-e2e="video-desc"]', '[data-e2e="browse-video-desc"]', '[data-e2e="new-desc-span"]', '[class*="DivDescription"]', 'h1'], 72, false);
+                    title = findFirstTextIn(scope, ttTitleSels, 72, false);
                     if (!title) title = findBestCaptionInScope(scope, creator, 72);
+                    // Fallback 1: TikTok embeds the full video caption in the card's cover <img alt="...">
+                    if (!title) {
+                      try {
+                        var ttImgs = scope.querySelectorAll('img[alt]');
+                        for (var ti = 0; ti < Math.min(ttImgs.length, 8); ti++) {
+                          var altTxt = cleanMetaText(ttImgs[ti].getAttribute('alt') || '', 72);
+                          if (altTxt && altTxt.length >= 4 && !isGenericOrChromeMetaText(altTxt) && !/avatar|profile|thumbnail/i.test(altTxt)) {
+                            title = altTxt;
+                            break;
+                          }
+                        }
+                      } catch(eTtImg) {}
+                    }
+                    // Fallback 2: Portal/sibling overlay outside the video wrapper (match element closest to viewport center)
+                    if (!title || !creator) {
+                      try {
+                        var ttVh = window.innerHeight || 800;
+                        var ttMid = ttVh * 0.5;
+                        if (v && v.isConnected) {
+                          var vrT = v.getBoundingClientRect();
+                          if (vrT.height > 80) ttMid = vrT.top + vrT.height * 0.5;
+                        }
+                        if (!title) {
+                          var docDescs = document.querySelectorAll('[data-e2e="video-desc"], [data-e2e="browse-video-desc"], [data-e2e="new-desc-span"], [class*="DivDescription"]');
+                          var bestTd = '';
+                          var bestTdDist = 1e9;
+                          for (var di = 0; di < Math.min(docDescs.length, 16); di++) {
+                            var dn = docDescs[di];
+                            var dtT = cleanMetaText(dn.textContent || '', 72);
+                            if (!dtT || dtT.length < 3 || isGenericOrChromeMetaText(dtT)) continue;
+                            var dr = dn.getBoundingClientRect();
+                            var dist = (dr.height > 0) ? Math.abs((dr.top + dr.height * 0.5) - ttMid) : 400;
+                            if (dist < ttVh * 0.85 && dist < bestTdDist) { bestTdDist = dist; bestTd = dtT; }
+                          }
+                          if (bestTd) title = bestTd;
+                        }
+                        if (!creator) {
+                          var docAuths = document.querySelectorAll('[data-e2e="video-author-uniqueid"], [data-e2e="browse-username"], a[href*="/@"]');
+                          var bestTa = '';
+                          var bestTaDist = 1e9;
+                          for (var ai2 = 0; ai2 < Math.min(docAuths.length, 20); ai2++) {
+                            var an = docAuths[ai2];
+                            if (an.closest && an.closest('nav, header, aside, [role="navigation"]')) continue;
+                            var atT = cleanMetaText(an.textContent || '', 36);
+                            if (!atT || isGenericOrChromeMetaText(atT)) {
+                              var hA = an.getAttribute('href') || '';
+                              var mA2 = hA.match(/\\/@([A-Za-z0-9._-]{2,32})/);
+                              if (mA2 && mA2[1]) atT = mA2[1];
+                            }
+                            if (!atT || isGenericOrChromeMetaText(atT)) continue;
+                            var ar = an.getBoundingClientRect();
+                            var aDist = (ar.height > 0) ? Math.abs((ar.top + ar.height * 0.5) - ttMid) : 400;
+                            if (aDist < ttVh * 0.85 && aDist < bestTaDist) { bestTaDist = aDist; bestTa = atT; }
+                          }
+                          if (bestTa) creator = bestTa;
+                        }
+                      } catch(eTtDoc) {}
+                    }
                   } else if (isInstagramHost) {
                     try {
                       var igLinks = scope.querySelectorAll('a[href^="/"]');
