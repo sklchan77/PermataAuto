@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MD-v2.0 | 2026-12-13 | Prevent LTPO 10-30Hz dim-overlay throttling via 60Hz preferredRefreshRate + apply 60fps Surface hints for Split & FS Mirror
+// [PERMATA_VER] MD-v2.1 | 2026-12-20 | Add defense-in-depth anti-hijack guard in setSurface() to block dimScreen/ProjectionActivity/LauncherActivity during Coolwalk media skips or while MainCarActivity is foreground
 
 import static android.content.Context.POWER_SERVICE;
 import static android.content.Context.WINDOW_SERVICE;
@@ -57,6 +57,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import my.app.permata.PermataApplication;
+import my.app.permata.action.KeyEventHandler;
 import my.app.permata.R;
 import my.app.permata.media.service.PermataMediaService;
 import my.app.permata.ui.activity.CarSmartRenderEngine;
@@ -68,7 +69,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class MirrorDisplay {
-	public static final String MODULE_VER = "MD-v2.0";
+	public static final String MODULE_VER = "MD-v2.1";
 	private static final int OVERLAY_FLAGS = FLAG_NOT_FOCUSABLE | FLAG_KEEP_SCREEN_ON | FLAG_DISMISS_KEYGUARD | FLAG_TURN_SCREEN_ON | FLAG_SHOW_WHEN_LOCKED | FLAG_NOT_TOUCHABLE | FLAG_WATCH_OUTSIDE_TOUCH;
 	private static final int ANCHOR_FLAGS = FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE | FLAG_KEEP_SCREEN_ON | FLAG_DISMISS_KEYGUARD | FLAG_SHOW_WHEN_LOCKED | FLAG_ALT_FOCUSABLE_IM;
 	private static final int MAX_VD_LONG_EDGE = 1920;
@@ -297,6 +298,16 @@ public class MirrorDisplay {
 			if (isDestroyed) return;
 			if (!isSurfaceUsable(sc)) {
 				Log.w("[MIRROR][SURFACE] setSurface ignored | surface invalid or zero-sized");
+				return;
+			}
+			PermataApplication app = PermataApplication.get();
+			boolean alreadyMirroring = (app != null && app.isMirroringMode());
+			if (!alreadyMirroring && MainCarActivity.activeInstance != null) {
+				Log.w("[MIRROR][DECISION][" + MODULE_VER + "] setSurface BLOCKED | reason=MAIN_CAR_ACTIVITY_FOREGROUND");
+				return;
+			}
+			if (!alreadyMirroring && KeyEventHandler.isRecentNonMirrorMediaKey(4500L)) {
+				Log.w("[MIRROR][DECISION][" + MODULE_VER + "] setSurface BLOCKED | reason=RECENT_COOLWALK_MEDIA_KEY");
 				return;
 			}
 			var oldSc = this.sc;
@@ -741,7 +752,7 @@ public class MirrorDisplay {
 	@SuppressLint("UnspecifiedRegisterReceiverFlag")
 	private void started() {
 		if (!isSurfaceUsable(sc) || isDestroyed) return;
-		MirrorActivity.clearManualShutdown();
+		if (MirrorActivity.isForeground) MirrorActivity.clearManualShutdown();
 		var app = PermataApplication.get();
 		var mode = sc.getWidth() >= sc.getHeight() ? 1 : 2;
 		String layoutType = (mode == 1) ? "LANDSCAPE" : "PORTRAIT";
