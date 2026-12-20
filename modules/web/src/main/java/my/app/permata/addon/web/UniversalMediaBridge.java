@@ -1,16 +1,27 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] UMB-v3.3 | 2026-12-19 | Delegate ACTION_WEB_MEDIA_PAUSED immediately on pause (no 5s STATE_PLAYING lag causing AA 1Hz PAUSE storms) and remove redundant ACTION_HIJACK_FOCUS intent from doReleaseAudioFocus()
+// [PERMATA_VER] UMB-v3.4 | 2026-12-20 | Receive live Web Media metadata & video frame snapshots from PermataWebClient (decoding JPEG base64 or downloading CORS-fallback poster artwork off-main-thread) and forward directly to PermataMediaService for Vibrant Coolwalk Media Cards
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Base64;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -27,7 +38,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class UniversalMediaBridge {
-    public static final String MODULE_VER = "UMB-v3.3";
+    public static final String MODULE_VER = "UMB-v3.4";
     private static final String TAG = "UniversalMediaBridge";
     private static final long METRIC_LOG_COOLDOWN_MS = 3_000L;
 
@@ -44,8 +55,17 @@ public class UniversalMediaBridge {
     private final WeakReference<WebView> webViewRef;
     private final Handler mainHandler;
 
+    private static final ExecutorService MEDIA_ART_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "PermataWebMetaArt");
+        t.setPriority(Thread.MIN_PRIORITY + 1);
+        t.setDaemon(true);
+        return t;
+    });
+
     private final AtomicLong lastBridgePlayTime = new AtomicLong(0L);
     private final AtomicLong lastMetricLogTime = new AtomicLong(0L);
+    private final AtomicLong mediaMetaGen = new AtomicLong(0L);
+    @Nullable private volatile String cachedWebUserAgent;
 
     private final Runnable handlePlayRunnable = this::handleMediaPlayOnMain;
     private final Runnable handlePauseRunnable = this::handleMediaPauseOnMain;
@@ -55,6 +75,11 @@ public class UniversalMediaBridge {
         this.contextRef = new WeakReference<>(context);
         this.webViewRef = new WeakReference<>(webView);
         this.mainHandler = new Handler(Looper.getMainLooper());
+        try {
+            if (webView.getSettings() != null) {
+                this.cachedWebUserAgent = webView.getSettings().getUserAgentString();
+            }
+        } catch (Exception ignored) {}
     }
 
     private boolean isActiveWebBrowserView(@Nullable WebView wv) {
@@ -159,6 +184,114 @@ public class UniversalMediaBridge {
             boolean valid = activeVideoPlaying && isActiveWebBrowserView(wv);
             CarSmartRenderEngine.get().setVideoPlaybackActive(valid, "web_video");
         });
+    }
+
+    @JavascriptInterface
+    public void onWebMediaMetadata(String title, String subtitle, String platform,
+                                   String artworkUrl, String snapshotBase64,
+                                   long durationMs, long positionMs) {
+        final long gen = mediaMetaGen.incrementAndGet();
+        final String safeTitle = (title != null) ? title.trim() : "";
+        final String safeSubtitle = (subtitle != null) ? subtitle.trim() : "";
+        final String safePlatform = (platform != null) ? platform.trim() : "";
+        final String safeArtUrl = (artworkUrl != null) ? artworkUrl.trim() : "";
+        final String safeB64 = (snapshotBase64 != null) ? snapshotBase64 : "";
+
+        mainHandler.post(() -> {
+            WebView wv = webViewRef.get();
+            Context ctx = contextRef.get();
+            if (ctx == null || (!isActiveWebBrowserView(wv) && !isBackgroundWebAudioContinuityAllowed(wv))) {
+                return;
+            }
+            final String pageUrl = (wv != null && wv.isAttachedToWindow()) ? wv.getUrl() : null;
+            MEDIA_ART_EXECUTOR.execute(() -> {
+                if (gen != mediaMetaGen.get()) return;
+                Bitmap decoded = null;
+                boolean isLiveFrame = false;
+                if (!safeB64.isEmpty() && safeB64.length() <= 600_000) {
+                    try {
+                        byte[] bytes = Base64.decode(safeB64, Base64.DEFAULT);
+                        if (bytes != null && bytes.length > 128) {
+                            BitmapFactory.Options opts = new BitmapFactory.Options();
+                            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                            decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+                            isLiveFrame = (decoded != null);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                if (decoded == null && safeArtUrl.startsWith("http")) {
+                    decoded = downloadPosterBitmap(safeArtUrl, pageUrl, cachedWebUserAgent);
+                }
+                if (gen != mediaMetaGen.get()) {
+                    if (decoded != null && !decoded.isRecycled()) decoded.recycle();
+                    return;
+                }
+                PermataMediaService.updateWebMediaMetadata(
+                        ctx.getApplicationContext(),
+                        safeTitle,
+                        safeSubtitle,
+                        safePlatform,
+                        decoded,
+                        isLiveFrame,
+                        durationMs,
+                        positionMs
+                );
+            });
+        });
+    }
+
+    @Nullable
+    private static Bitmap downloadPosterBitmap(@NonNull String imageUrl,
+                                               @Nullable String refererUrl,
+                                               @Nullable String userAgent) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL(imageUrl);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(3500);
+            conn.setReadTimeout(4500);
+            conn.setInstanceFollowRedirects(true);
+            if (userAgent != null && !userAgent.isEmpty()) {
+                conn.setRequestProperty("User-Agent", userAgent);
+            }
+            if (refererUrl != null && refererUrl.startsWith("http")) {
+                conn.setRequestProperty("Referer", refererUrl);
+            }
+            try {
+                String cookie = CookieManager.getInstance().getCookie(imageUrl);
+                if (cookie != null && !cookie.isEmpty()) {
+                    conn.setRequestProperty("Cookie", cookie);
+                }
+            } catch (Throwable ignored) {}
+            if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+            try (InputStream in = conn.getInputStream()) {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                int total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > 2_500_000) return null;
+                    bos.write(buf, 0, n);
+                }
+                byte[] data = bos.toByteArray();
+                if (data.length < 128) return null;
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+                int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+                int sample = 1;
+                while (maxDim / sample > 640) sample *= 2;
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+            }
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     @JavascriptInterface
