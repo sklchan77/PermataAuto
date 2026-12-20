@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.14 | 2026-12-20 | Fix YouTube Coolwalk split-screen metadata & HD banner on ALL subsequent NEXT/PREV & auto-advance videos: probe live movie_player.getVideoData() across the full 7s background SPA window, update title/channel/duration + 1280x720 HD banner directly, and deduplicate repeat metadata pushes
+// [PERMATA_VER] PMS-v6.18 | 2026-12-20 | Allow iframe-embedded streaming site metadata (anime/movie pages without top-level <video>) to update Coolwalk media panel when WebBrowser is live and no native engine (YouTube/IPTV) is playing
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -118,7 +118,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.14";
+    public static final String MODULE_VER = "PMS-v6.18";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -190,6 +190,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private volatile boolean serviceHoldsAudioFocus = false;
 	private static volatile WeakReference<PermataMediaService> activeServiceRef;
 	private static final AtomicReference<WebMediaSnapshot> latestWebMediaSnapshotRef = new AtomicReference<>(null);
+	private final AtomicReference<WebMediaSnapshot> lastPublishedWebSnapRef = new AtomicReference<>(null);
+	private static volatile String lastWebHost = "";
+	private final AtomicLong webTrackSeq = new AtomicLong(0L);
+	@Nullable private volatile String lastWebTrackIdentity = null;
+	@Nullable private volatile String currentWebMediaId = null;
 	private final AtomicLong coolwalkArtSeq = new AtomicLong(0L);
 	private volatile boolean isSelfMetadataUpdate = false;
 	@Nullable private volatile String lastEnhancedMetaSignature = null;
@@ -200,6 +205,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	@Nullable private volatile String lastYoutubeBannerVid = null;
 	@Nullable private volatile String lastYoutubeBannerTitle = null;
 	@Nullable private volatile String lastAppliedYoutubeBannerKey = null;
+	@Nullable private volatile String lastPendingYoutubeBannerKey = null;
+	@Nullable private volatile WeakReference<WebView> cachedYoutubeWebViewRef = null;
 	private final AtomicLong youtubeSkipProbeSeq = new AtomicLong(0L);
 	@Nullable private Runnable youtubeBannerRecheckRunnable = null;
 	@Nullable private Runnable youtubeSkipProbeRunnable = null;
@@ -359,7 +366,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			MediaMetadataCompat meta = controller.getMetadata();
 			if (meta == null) return false;
 			String mediaId = meta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID);
-			if (WEB_ANCHOR_MEDIA_ID.equals(mediaId)) return true;
+			if (mediaId != null && mediaId.startsWith(WEB_ANCHOR_MEDIA_ID)) return true;
 			String title = meta.getString(MediaMetadataCompat.METADATA_KEY_TITLE);
 			return ANCHOR_METADATA_TITLE.equals(title);
 		} catch (Exception ignored) {
@@ -954,8 +961,31 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	 * (e.g., Android Auto disconnect), preventing stale WEB_PLAYBACK_ACTIVE from blocking the
 	 * Silent Anchor on the next cold Car reconnect.
 	 */
+	public static void onWebHostNavigated(@Nullable String url) {
+		if (url == null) return;
+		try {
+			String host = Uri.parse(url).getHost();
+			if (host == null || host.isEmpty()) return;
+			host = host.toLowerCase(java.util.Locale.US);
+			if (host.startsWith("www.")) host = host.substring(4);
+			if (host.startsWith("m.")) host = host.substring(2);
+			String prev = lastWebHost;
+			if (!prev.isEmpty() && !prev.equals(host)) {
+				latestWebMediaSnapshotRef.set(null);
+				WeakReference<PermataMediaService> ref = activeServiceRef;
+				PermataMediaService svc = (ref != null) ? ref.get() : null;
+				if (svc != null) {
+					svc.lastPublishedWebSnapRef.set(null);
+					svc.lastWebTrackIdentity = null;
+				}
+			}
+			lastWebHost = host;
+		} catch (Throwable ignored) {}
+	}
+
 	public static void clearWebMediaStateOnDestroy() {
 		latestWebMediaSnapshotRef.set(null);
+		lastWebHost = "";
 		WeakReference<PermataMediaService> ref = activeServiceRef;
 		PermataMediaService svc = (ref != null) ? ref.get() : null;
 		if (svc != null) {
@@ -964,6 +994,20 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			svc.webAudioPipelinePrimed = false;
 			svc.webMediaPaused = false;
 		}
+	}
+
+	/**
+	 * Returns true when Permata Auto has active Car playback (WebBrowser Douyin/TikTok/IG/FB,
+	 * YouTube, or ExoPlayer/IPTV) running in Coolwalk split-screen or background.
+	 */
+	public static boolean isActiveCarMediaPlaying() {
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if (svc == null || svc.isTeardownActive) return false;
+		if (svc.isActiveEnginePlayingForCar()) return true;
+		return svc.webAudioPipelinePrimed && !svc.webMediaPaused
+				&& PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB
+				&& hasLiveBrowserWebPage();
 	}
 
 	private static boolean hasLiveBrowserWebPage() {
@@ -1160,6 +1204,10 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 
 		ensureWebAnchorSessionPlaying();
+		WebMediaSnapshot pendingSnap = latestWebMediaSnapshotRef.get();
+		if (pendingSnap != null && pendingSnap != lastPublishedWebSnapRef.get()) {
+			applyWebMediaSnapshotAsync(pendingSnap);
+		}
 	}
 
 	private void onWebMediaPaused() {
@@ -1598,8 +1646,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 	private void onWebMediaSnapshotDelivered(@NonNull WebMediaSnapshot snap) {
 		if (isTeardownActive || session == null) return;
-		if (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB) return;
-		if (isActiveEnginePlayingForCar()) return;
+		if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying())) return;
+		boolean allowWebUpdate = (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB)
+				|| (isWebAnchorMetadataActive() && hasLiveBrowserWebPage())
+				|| (webAudioPipelinePrimed && hasLiveBrowserWebPage());
+		if (!allowWebUpdate) return;
 		applyWebMediaSnapshotAsync(snap);
 	}
 
@@ -1608,6 +1659,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		ExecutorService exec = coolwalkArtExecutor;
 		if (exec == null || exec.isShutdown()) return;
 		final long seq = coolwalkArtSeq.incrementAndGet();
+		String trackIdentity = (snap.platform != null ? snap.platform : "") + "|" + snap.title;
+		if (!trackIdentity.equals(lastWebTrackIdentity) || currentWebMediaId == null) {
+			lastWebTrackIdentity = trackIdentity;
+			currentWebMediaId = WEB_ANCHOR_MEDIA_ID + ":" + webTrackSeq.incrementAndGet();
+		}
+		final String mediaIdForTrack = currentWebMediaId;
 		exec.execute(() -> {
 			try {
 				Bitmap card = renderCoolwalkCardBitmap(
@@ -1621,7 +1678,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				);
 				if (seq != coolwalkArtSeq.get() || isTeardownActive) return;
 				MediaMetadataCompat.Builder mb = new MediaMetadataCompat.Builder()
-						.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, WEB_ANCHOR_MEDIA_ID)
+						.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, mediaIdForTrack)
 						.putString(MediaMetadataCompat.METADATA_KEY_TITLE, snap.title)
 						.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, snap.title)
 						.putString(MediaMetadataCompat.METADATA_KEY_ARTIST, snap.subtitle)
@@ -1633,14 +1690,19 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				}
 				if (card != null) {
 					mb.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, card);
+					mb.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, card);
 				}
 				final MediaMetadataCompat built = mb.build();
 				final String sig = buildMetadataSignature(built);
 				lifecycleHandler.post(() -> {
 					if (seq != coolwalkArtSeq.get() || session == null || isTeardownActive) return;
-					if (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB && !isWebAnchorMetadataActive()) {
+					if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying())) return;
+					if (PermataApplication.getMediaCrown() != PermataApplication.CROWN_WEB
+							&& !isWebAnchorMetadataActive()
+							&& !webAudioPipelinePrimed) {
 						return;
 					}
+					lastPublishedWebSnapRef.set(snap);
 					publishEnhancedMetadataOnMain(built, sig);
 					if (snap.durationMs > 0L && snap.positionMs >= 0L && !webMediaPaused) {
 						updatePlaybackState(STATE_PLAYING, snap.positionMs);
@@ -1766,6 +1828,14 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		lifecycleHandler.postDelayed(step, waitMs);
 	}
 
+	private static boolean isPlaceholderUrlTitle(@Nullable String s) {
+		if (s == null) return true;
+		String t = s.trim();
+		if (t.isEmpty()) return true;
+		String lower = t.toLowerCase(java.util.Locale.US);
+		return lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("blob:");
+	}
+
 	private void probeActiveYoutubeMetadataOnMain(final boolean forceApply) {
 		if (isTeardownActive || session == null) return;
 		if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) return;
@@ -1782,6 +1852,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			}
 			return;
 		}
+		// Immediate synchronous URL check so Coolwalk banner updates even before JS callback returns
+		try {
+			String liveUrlVid = extractYoutubeVideoId(ytWv.getUrl(), false);
+			if (liveUrlVid != null && !liveUrlVid.equals(lastYoutubeBannerVid)) {
+				applyProbedYoutubeVideoOnMain(liveUrlVid, null, null, -1L, false);
+			}
+		} catch (Throwable ignored) {}
 		final String js = "(function(){try{"
 				+ "var p=document.getElementById('movie_player');"
 				+ "var d=(p&&p.getVideoData)?p.getVideoData():null;"
@@ -1837,10 +1914,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			} catch (Throwable ignored) {}
 		}
 
+		String cleanProbedTitle = isPlaceholderUrlTitle(probedTitle) ? null : probedTitle;
+		String baseDisp = baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE) : null;
+		String baseTitle = baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_TITLE) : null;
 		String effectiveTitle = firstNonEmpty(
-				probedTitle,
-				baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE) : null,
-				baseMeta != null ? baseMeta.getString(MediaMetadataCompat.METADATA_KEY_TITLE) : null,
+				cleanProbedTitle,
+				isPlaceholderUrlTitle(baseDisp) ? null : baseDisp,
+				isPlaceholderUrlTitle(baseTitle) ? null : baseTitle,
 				"YouTube"
 		);
 		String effectiveAuthor = firstNonEmpty(
@@ -1878,7 +1958,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private void handleObservedSessionMetadata(@Nullable MediaMetadataCompat meta) {
 		if (meta == null || isSelfMetadataUpdate || isTeardownActive || session == null) return;
 		String mediaId = meta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID);
-		if (WEB_ANCHOR_MEDIA_ID.equals(mediaId)) return;
+		if (mediaId != null && mediaId.startsWith(WEB_ANCHOR_MEDIA_ID)) return;
 		String title = meta.getString(MediaMetadataCompat.METADATA_KEY_TITLE);
 		if (ANCHOR_METADATA_TITLE.equals(title)) return;
 
@@ -1929,12 +2009,22 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				? explicitYoutubeVid
 				: resolveYoutubeVideoIdOnMain(rawMeta, isYoutubeEngine);
 
-		// Skip redundant re-renders when the exact same YouTube video_id + title banner is already published
+		// Ignore temporary MediaSource/blob URL titles ("https://m.youtube.com/<uuid>") and probe real title
+		if (isYoutubeEngine && isPlaceholderUrlTitle(metaTitleForYt)) {
+			if (ytRecheckAttempt < 4) {
+				scheduleYoutubeBannerRecheck(rawMeta, itemKey, resolvedYtVid, ytRecheckAttempt + 1);
+			}
+			return;
+		}
+
+		// Skip redundant or already-in-flight re-renders for the exact same YouTube video_id + title
 		if (isYoutubeEngine && resolvedYtVid != null && !metaTitleForYt.isEmpty()) {
 			String curYtKey = resolvedYtVid + "|" + metaTitleForYt;
-			if (curYtKey.equals(lastAppliedYoutubeBannerKey) && liveVideoFrame == null) {
+			if ((curYtKey.equals(lastAppliedYoutubeBannerKey) || curYtKey.equals(lastPendingYoutubeBannerKey))
+					&& liveVideoFrame == null) {
 				return;
 			}
+			lastPendingYoutubeBannerKey = curYtKey;
 		}
 
 		// If YouTube skipped to a new video in Coolwalk split-screen and YoutubeWebView.getUrl()
@@ -1984,10 +2074,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				Bitmap usableOriginal = isDefaultArt ? null : rawArt;
 				boolean fetchedYtBanner = false;
 
+				if (seq != coolwalkArtSeq.get() || isTeardownActive) return;
+
 				// Extract & download actual YouTube video HD banner thumbnail when playing YouTube
 				if ((isYoutubeEngine || resolvedYtVid != null) && resolvedYtVid != null
 						&& (usableOriginal == null || isLikelyLogoBitmap(usableOriginal))) {
 					Bitmap ytBanner = fetchYoutubeVideoBanner(resolvedYtVid);
+					if (seq != coolwalkArtSeq.get() || isTeardownActive) return;
 					if (ytBanner != null && !ytBanner.isRecycled()) {
 						usableOriginal = ytBanner;
 						fetchedYtBanner = true;
@@ -2136,23 +2229,53 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 	@Nullable
 	private WebView findActiveYoutubeWebViewOnMain() {
+		// Tier 0: Previously discovered attached YoutubeWebView (survives MainCarActivity.onPause in Coolwalk!)
+		WeakReference<WebView> cRef = cachedYoutubeWebViewRef;
+		if (cRef != null) {
+			WebView cached = cRef.get();
+			if (cached != null && cached.isAttachedToWindow()) return cached;
+		}
+		// Tier 1: WebBrowserFragment static ref
 		try {
 			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
 			Object wvObj = cls.getMethod("getActiveYoutubeWebView").invoke(null);
-			if (wvObj instanceof WebView wv && wv.isAttachedToWindow()) return wv;
-		} catch (Throwable ignored) {}
-		try {
-			MainCarActivity car = MainCarActivity.activeInstance;
-			if (car != null && car.getWindow() != null) {
-				WebView found = findYoutubeWebViewInTree(car.getWindow().getDecorView());
-				if (found != null) return found;
+			if (wvObj instanceof WebView wv && wv.isAttachedToWindow()) {
+				cachedYoutubeWebViewRef = new WeakReference<>(wv);
+				return wv;
 			}
 		} catch (Throwable ignored) {}
+		// Tier 2: Foreground OR Coolwalk-paused MainCarActivity (liveInstance survives onPause!)
+		try {
+			MainCarActivity car = (MainCarActivity.activeInstance != null)
+					? MainCarActivity.activeInstance : MainCarActivity.liveInstance;
+			if (car != null && car.getWindow() != null) {
+				WebView found = findYoutubeWebViewInTree(car.getWindow().getDecorView());
+				if (found != null) {
+					cachedYoutubeWebViewRef = new WeakReference<>(found);
+					return found;
+				}
+			}
+		} catch (Throwable ignored) {}
+		// Tier 3: MediaSessionCallback assistant delegate window
+		try {
+			if (callback != null && callback.getAssistant() instanceof MainActivityDelegate d
+					&& d.getWindow() != null) {
+				WebView found = findYoutubeWebViewInTree(d.getWindow().getDecorView());
+				if (found != null) {
+					cachedYoutubeWebViewRef = new WeakReference<>(found);
+					return found;
+				}
+			}
+		} catch (Throwable ignored) {}
+		// Tier 4: Phone MainActivity
 		try {
 			MainActivity phone = MainActivity.getActiveInstance();
 			if (phone != null && phone.getWindow() != null) {
 				WebView found = findYoutubeWebViewInTree(phone.getWindow().getDecorView());
-				if (found != null) return found;
+				if (found != null) {
+					cachedYoutubeWebViewRef = new WeakReference<>(found);
+					return found;
+				}
 			}
 		} catch (Throwable ignored) {}
 		return null;
