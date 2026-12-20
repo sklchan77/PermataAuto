@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.23 | 2026-12-19 | Extend first PREV/NEXT Cinema Mode arming to ALL web media/video hosts (Douyin supplemental clean wipe, TikTok, Instagram, Facebook, Bilibili, Reddit, Moj, and generic sites with active <video>) while preserving pre-input login/interaction
+// [PERMATA_VER] KEH-v4.25 | 2026-12-20 | Tighten steering PREV->NEXT Deep Audio Pipeline Flush gesture window from 2000ms to 1300ms to prevent accidental flush triggers during casual browsing while keeping deliberate quick PREV->NEXT responsive
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.23";
+    public static final String MODULE_VER = "KEH-v4.25";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -65,7 +65,7 @@ public class KeyEventHandler {
     private static final java.util.concurrent.atomic.AtomicLong lastGlobalActionTime = new java.util.concurrent.atomic.AtomicLong(0L);
     private static final java.util.concurrent.atomic.AtomicLong lastWebPrevKeyTimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
     private static final java.util.concurrent.atomic.AtomicInteger prevNextAudioFlushSeq = new java.util.concurrent.atomic.AtomicInteger(0);
-    private static final long PREV_NEXT_AUDIO_FLUSH_WINDOW_MS = 2000L;
+    private static final long PREV_NEXT_AUDIO_FLUSH_WINDOW_MS = 1300L;
     private static final java.util.concurrent.atomic.AtomicLong lastWebPauseKeyTimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
     private static final long REDUNDANT_WEB_PAUSE_SUPPRESS_MS = 3000L;
     
@@ -1501,7 +1501,7 @@ public class KeyEventHandler {
         // media hosts (TikTok, Douyin, Instagram Reels, Facebook Reels) so Chromium pumps real 60Hz rAF frames
         // for exact 1-clip card animations (zero partial/double skips). PWC-v6.22's Page Visibility Shield
         // prevents visibilitychange auto-pause when returning to View.INVISIBLE 550ms later.
-        final boolean needCompositorWake = isMediaHost;
+        final boolean needCompositorWake = true;
         final boolean wokeCompositor = needCompositorWake && wakeHiddenBrowserForBgSkip(bgWv);
         if (wokeCompositor) {
             // Safety sleep ceiling in case JS callback never returns
@@ -1544,7 +1544,7 @@ public class KeyEventHandler {
                 // Step 2: Verify whether platform button / ArrowKey / Direct Snap actually advanced the clip.
                 // Both Douyin and TikTok vertical feed transitions take ~350-420ms; wait long enough
                 // so we never fire a redundant fallback swipe mid-animation (which triggers tap-to-pause).
-                long verifyDelayMs = isDouyin ? 460L : ((isTikTok || isFacebook) ? 420L : 280L);
+                long verifyDelayMs = isDouyin ? 520L : ((isTikTok || isFacebook) ? 540L : 320L);
                 scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, verifyDelayMs, true, wokeCompositor);
             });
         };
