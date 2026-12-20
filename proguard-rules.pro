@@ -31,7 +31,8 @@
 }
 
 -keep class org.videolan.libvlc.** { *; }
--keep class org.chromium.net.impl.NativeCronetEngineBuilderImpl { *; }
+-keep class org.chromium.net.** { *; }
+-keep class com.google.android.gms.net.** { *; }
 
 # ==============================================================================
 # 4. VIRTUAL FILE SYSTEMS (VFS) & AUTOMOTIVE PERMISSIONS
@@ -96,3 +97,5 @@
 -dontwarn com.sun.jna.platform.win32.**
 -dontwarn com.jcraft.jsch.PageantConnector
 -dontwarn okio.**
+-dontwarn org.chromium.net.**
+-dontwarn com.google.android.gms.net.**
