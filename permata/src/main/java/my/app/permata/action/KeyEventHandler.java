@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.27 | 2026-12-20 | Export isRecentNonMirrorMediaKey() Coolwalk skip shield to permanently block rogue MirrorServiceFS/MirrorActivity auto-starts during TikTok/Reels PREV/NEXT, and remove stray executeMirrorSwipe() from CROWN_WEB path
+// [PERMATA_VER] KEH-v4.28 | 2026-12-21 | Route foreground Instagram Reels skips via Hardware Touch Swipe (eliminates Android Auto VirtualDisplay WebView freeze from JS-only IG_REEL_SNAP skips) while keeping IG_REEL_SNAP for Coolwalk background skips + postInvalidateOnAnimation on FG JS skips
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.27";
+    public static final String MODULE_VER = "KEH-v4.28";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1284,7 +1284,7 @@ public class KeyEventHandler {
         final boolean isNativeCinemaBarHost = isDouyin || isTikTok || isInstagram || isFacebook || isMediaHost;
         final boolean isCinemaCssTarget = true;
         final boolean onlyIfVideoCinema = !isNativeCinemaBarHost;
-        final boolean isVerifiedBtnFgHost = !isDouyin && (isTikTok || isInstagram);
+        final boolean isVerifiedBtnFgHost = !isDouyin && isTikTok;
         boolean isHeavyFeed = isTikTok || isInstagram;
         long minScrollGapMs = isPrevNextGesture ? 240L : (isHeavyFeed ? 420L : 250L);
         if (now - lastClickTime < minScrollGapMs) {
@@ -1376,6 +1376,7 @@ public class KeyEventHandler {
                         if (!wv.isAttachedToWindow() || seq != fgSkipSeq.get()) return;
                         String res = (resRaw != null) ? resRaw.replace("\"", "") : "";
                         if ("FG_BTN".equals(res) || "IG_REEL_SNAP".equals(res) || "IG_SCROLL_STEP".equals(res)) {
+                            wv.postInvalidateOnAnimation();
                             Log.i("[REACTION][" + MODULE_VER + "] " + hostTag + "FG Skip Step-1 -> " + res);
                             wv.postDelayed(() -> {
                                 if (!wv.isAttachedToWindow() || seq != fgSkipSeq.get()) return;
