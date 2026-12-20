@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MCA-v3.3 | 2026-12-19 | On Car onResume(), send ACTION_PREPARE_WEB_MEDIA_AUDIO instead of ACTION_HIJACK_FOCUS when returning directly to an active external webpage to prevent Silent AudioTrack Focus LOSS overlap
+// [PERMATA_VER] MCA-v3.4 | 2026-12-20 | Maintain liveInstance across onPause() (cleared only in onDestroy) so PermataMediaService resolves YoutubeWebView and updates YouTube HD banners in Coolwalk split-screen while keeping activeInstance strictly foreground-only
 
 import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -81,8 +81,9 @@ import my.app.utils.ui.menu.OverlayMenu;
  * @author sklchan77
  */
 public class MainCarActivity extends CarActivity implements PermataActivity {
-	public static final String MODULE_VER = "MCA-v3.3";
+	public static final String MODULE_VER = "MCA-v3.4";
 	public static MainCarActivity activeInstance;
+	public static volatile MainCarActivity liveInstance;
 
 	static PermataMediaServiceConnection service;
 	@SuppressWarnings("unchecked")
@@ -164,6 +165,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		applySavedLocaleToResources(this);
 		MainActivityDelegate.setTheme(this, true);
 		super.onCreate(savedInstanceState);
+		liveInstance = this;
 		applyCarThemeAndWindowBg();
 		initCarActivity(this);
 
@@ -216,6 +218,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	public void onResume() {
 		super.onResume();
 		activeInstance = this;
+		liveInstance = this;
 		Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] MainCarActivity.onResume");
 		CarSmartRenderEngine.apply60FpsWindowPreference(getWindow());
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
@@ -260,6 +263,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		renderEngine.detach();
 		super.onDestroy();
 		if (activeInstance == this) activeInstance = null;
+		if (liveInstance == this) liveInstance = null;
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityDestroy)
 				.thenRun(() -> {
 					ActivityDelegate.setContextToDelegate(null);
