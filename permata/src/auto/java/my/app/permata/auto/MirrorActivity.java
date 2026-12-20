@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MA_MIRROR-v2.1 | 2026-12-13 | Fix CarActivity window lookup: use c() for 60Hz CarWindow preference
+// [PERMATA_VER] MA_MIRROR-v2.2 | 2026-12-20 | Eliminate unsolicited Split-Screen Permata Mirror auto-starts: guard onCreate/onResume/surfaceCreated against recent Coolwalk media keys & active Car Media with zero-EGL-conflict Safe Standby tap-to-start overlay
 
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP;
@@ -18,6 +18,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -28,6 +29,7 @@ import android.view.animation.AnimationUtils;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -37,6 +39,7 @@ import androidx.car.app.SurfaceContainer;
 import com.google.android.apps.auto.sdk.CarActivity;
 
 import my.app.permata.PermataApplication;
+import my.app.permata.action.KeyEventHandler;
 import my.app.permata.R;
 import my.app.permata.media.service.PermataMediaService;
 import my.app.permata.ui.activity.CarSmartRenderEngine;
@@ -45,9 +48,11 @@ import my.app.utils.concurrent.ReschedulableTask;
 import my.app.utils.log.Log;
 
 public class MirrorActivity extends CarActivity implements SurfaceHolder.Callback {
-	public static final String MODULE_VER = "MA_MIRROR-v2.1";
+	public static final String MODULE_VER = "MA_MIRROR-v2.2";
 	private static final long FS_HANDOFF_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
+	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
+	private static final long MEDIA_KEY_BLOCK_WINDOW_MS = 4500L;
 	static volatile boolean isForeground = false;
 	@Nullable
 	private static volatile MirrorActivity activeInstance;
@@ -59,6 +64,9 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	private MirrorDisplay md;
 	private SurfaceContainer sc;
 	private ToolBar tb;
+	@Nullable private TextView standbyBanner;
+	private volatile boolean userConfirmedStart = false;
+	private volatile boolean awaitingExplicitTapToStart = false;
 
 	static void onManualShutdown() {
 		manualShutdownActive = true;
@@ -90,28 +98,88 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		if (handoffToFs) md.setSurface(fsSc);
 	};
 
+	@Nullable
+	private String evaluateStartBlockReason() {
+		PermataApplication app = PermataApplication.get();
+		boolean alreadyMirroring = (app != null && app.isMirroringMode());
+		if (manualShutdownActive && !alreadyMirroring) {
+			return "MANUAL_SHUTDOWN_ACTIVE";
+		}
+		if (!alreadyMirroring && !userConfirmedStart) {
+			if (KeyEventHandler.isRecentNonMirrorMediaKey(MEDIA_KEY_BLOCK_WINDOW_MS)) {
+				return "RECENT_COOLWALK_MEDIA_KEY";
+			}
+			if (MainCarActivity.liveInstance != null && PermataMediaService.isActiveCarMediaPlaying()) {
+				return "ACTIVE_CAR_MEDIA_CONFIRM_REQUIRED";
+			}
+		}
+		return null;
+	}
+
+	private void updateStandbyBanner(boolean visible) {
+		awaitingExplicitTapToStart = visible;
+		if (standbyBanner != null) {
+			standbyBanner.setVisibility(visible ? View.VISIBLE : View.GONE);
+		}
+	}
+
+	private void startMirrorFromExplicitTap(@NonNull String source) {
+		clearManualShutdown();
+		userConfirmedStart = true;
+		isForeground = true;
+		updateStandbyBanner(false);
+		Log.i("[MIRROR][DECISION][" + MODULE_VER + "] Starting Split-Screen Mirror on Explicit User Tap | source=" + source);
+		PermataApplication app = PermataApplication.get();
+		if (app == null || !app.isMirroringMode()) {
+			PermataMediaService.requestFocusAndAnchor(this);
+		}
+		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
+		if (sc != null && md != null) md.setSurface(sc);
+		if (tb != null) tb.show();
+	}
+
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
-		clearManualShutdown();
+		if (manualShutdownActive
+				&& (uptimeMillis() - manualShutdownUptime) >= MANUAL_SHUTDOWN_COOLDOWN_MS
+				&& !KeyEventHandler.isRecentNonMirrorMediaKey(MEDIA_KEY_BLOCK_WINDOW_MS)) {
+			clearManualShutdown();
+		}
 		activeInstance = this;
-		Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] MirrorActivity.onCreate | type=SPLIT_SCREEN_CAR_ACTIVITY");
+		userConfirmedStart = false;
+		awaitingExplicitTapToStart = false;
+		Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] MirrorActivity.onCreate | type=SPLIT_SCREEN_CAR_ACTIVITY, manualShutdown="
+				+ manualShutdownActive);
 		CarSmartRenderEngine.apply60FpsWindowPreference(c());
-		md = MirrorDisplay.get();
 		MainActivityDelegate.setTheme(this, true);
 		var s = new SurfaceView(this);
 		tb = new ToolBar(this);
+		standbyBanner = new TextView(this);
+		standbyBanner.setText("Permata Auto Media Active\nTap Screen to Start Permata Mirror");
+		standbyBanner.setTextColor(Color.WHITE);
+		standbyBanner.setTextSize(20f);
+		standbyBanner.setGravity(Gravity.CENTER);
+		standbyBanner.setBackgroundColor(0xD90A0F1A);
+		standbyBanner.setLayoutParams(new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+		standbyBanner.setVisibility(View.GONE);
 		var v = new FrameLayout(this) {
 			@SuppressLint("ClickableViewAccessibility")
 			@Override
 			public boolean onTouchEvent(MotionEvent e) {
 				int action = e.getActionMasked();
+				if (awaitingExplicitTapToStart) {
+					if (action == MotionEvent.ACTION_DOWN) {
+						startMirrorFromExplicitTap("STANDBY_TAP");
+						return true;
+					}
+					return false;
+				}
 				if (manualShutdownActive) {
 					if (action == MotionEvent.ACTION_DOWN
 							&& (uptimeMillis() - manualShutdownUptime) >= SHUTDOWN_REARM_TOUCH_MS) {
-						clearManualShutdown();
-						isForeground = true;
-						Log.i("[MIRROR][DECISION] Resuming Mirroring on Explicit Screen Tap");
+						startMirrorFromExplicitTap("POST_SHUTDOWN_TAP");
+						return true;
 					} else {
 						return false;
 					}
@@ -134,6 +202,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		s.setLayoutParams(new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 		s.getHolder().addCallback(this);
 		v.addView(s);
+		v.addView(standbyBanner);
 		v.addView(tb);
 		v.setLayoutParams(new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 		setContentView(v);
@@ -172,15 +241,24 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		boolean alreadyMirroring = (app != null) && app.isMirroringMode();
 
 		if (manualShutdownActive) {
-			if (alreadyMirroring || pausedAfterManualShutdown) {
+			long elapsed = uptimeMillis() - manualShutdownUptime;
+			boolean recentMediaKey = KeyEventHandler.isRecentNonMirrorMediaKey(MEDIA_KEY_BLOCK_WINDOW_MS);
+			if (alreadyMirroring || (pausedAfterManualShutdown && elapsed >= MANUAL_SHUTDOWN_COOLDOWN_MS && !recentMediaKey)) {
 				clearManualShutdown();
-				Log.i("[MIRROR][LIFECYCLE] MirrorActivity.onResume | clearing manual shutdown (alreadyMirroring="
+				Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] MirrorActivity.onResume | clearing manual shutdown (alreadyMirroring="
 						+ alreadyMirroring + ")");
 			} else {
-				Log.i("[MIRROR][DECISION] MirrorActivity.onResume skipped | reason=MANUAL_SHUTDOWN_ACTIVE");
+				Log.i("[MIRROR][DECISION][" + MODULE_VER + "] MirrorActivity.onResume skipped | reason=MANUAL_SHUTDOWN_ACTIVE");
 				return;
 			}
 		}
+		String blockReason = evaluateStartBlockReason();
+		if (blockReason != null) {
+			Log.w("[MIRROR][DECISION][" + MODULE_VER + "] MirrorActivity.onResume BLOCKED | reason=" + blockReason);
+			updateStandbyBanner("ACTIVE_CAR_MEDIA_CONFIRM_REQUIRED".equals(blockReason));
+			return;
+		}
+		updateStandbyBanner(false);
 		isForeground = true;
 		CarSmartRenderEngine.apply60FpsWindowPreference(c());
 		Log.i("[MIRROR][LIFECYCLE][" + MODULE_VER + "] MirrorActivity.onResume | alreadyMirroring=" + alreadyMirroring);
@@ -200,6 +278,11 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	public void onPause() {
 		super.onPause();
 		isForeground = false;
+		PermataApplication app = PermataApplication.get();
+		if (app == null || !app.isMirroringMode()) {
+			userConfirmedStart = false;
+			updateStandbyBanner(false);
+		}
 		if (manualShutdownActive) {
 			pausedAfterManualShutdown = true;
 		}
@@ -215,12 +298,13 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		CarSmartRenderEngine.apply60FpsSurfaceHint(h.getSurface());
 		Log.i("[MIRROR][SURFACE][" + MODULE_VER + "] MirrorActivity.surfaceCreated (60fps) | size=" + r.width() + "x" + r.height() + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), r.width(), r.height(), dpi);
-		PermataApplication app = PermataApplication.get();
-		if (manualShutdownActive && (app == null || !app.isMirroringMode())) {
-			Log.i("[MIRROR][DECISION] MirrorActivity.surfaceCreated deferred | reason=MANUAL_SHUTDOWN_ACTIVE");
+		String blockReason = evaluateStartBlockReason();
+		if (blockReason != null) {
+			Log.w("[MIRROR][DECISION][" + MODULE_VER + "] MirrorActivity.surfaceCreated BLOCKED | reason=" + blockReason);
+			updateStandbyBanner("ACTIVE_CAR_MEDIA_CONFIRM_REQUIRED".equals(blockReason));
 			return;
 		}
-		clearManualShutdown();
+		updateStandbyBanner(false);
 
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 		if (md != null) {
@@ -234,9 +318,12 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		CarSmartRenderEngine.apply60FpsSurfaceHint(h.getSurface());
 		Log.i("[MIRROR][SURFACE][" + MODULE_VER + "] MirrorActivity.surfaceChanged (60fps) | size=" + width + "x" + height + ", dpi=" + dpi);
 		sc = new SurfaceContainer(h.getSurface(), width, height, dpi);
-		PermataApplication app = PermataApplication.get();
-		if (manualShutdownActive && (app == null || !app.isMirroringMode())) return;
-		clearManualShutdown();
+		String blockReason = evaluateStartBlockReason();
+		if (blockReason != null) {
+			updateStandbyBanner("ACTIVE_CAR_MEDIA_CONFIRM_REQUIRED".equals(blockReason));
+			return;
+		}
+		updateStandbyBanner(false);
 
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 		if (md != null) md.setSurface(sc);
