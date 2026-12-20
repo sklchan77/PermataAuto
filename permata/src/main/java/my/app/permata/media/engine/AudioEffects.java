@@ -1,4 +1,5 @@
 package my.app.permata.media.engine;
+// [PERMATA_VER] AE-v2.1 | 2026-12-20 | Deduplicate redundant global/empty-prefix profile sync bursts on teardown while preserving full per-channel and global AudioEffects restoration
 
 import static android.os.Build.VERSION.SDK_INT;
 
@@ -68,6 +69,8 @@ public final class AudioEffects {
 
     private final AtomicLong syncSeq = new AtomicLong(0L);
     @Nullable private String activeChannelId = null;
+    private volatile boolean settingsAppliedOnce = false;
+    @Nullable private volatile String lastAppliedChannelId = null;
 
     static {
         byte s = 0;
@@ -174,11 +177,17 @@ public final class AudioEffects {
 
     public void loadAndApplyPersistedSettingsForChannel(@NonNull Context context, @NonNull String channelId) {
         if (released) return;
+        if (channelId.trim().isEmpty()) {
+            resetToGlobalSettings(context);
+            return;
+        }
+        if (settingsAppliedOnce && Objects.equals(lastAppliedChannelId, channelId)) return;
         final Context appContext = context.getApplicationContext();
         final long seq = syncSeq.incrementAndGet();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
                 if (released || seq != syncSeq.get()) return;
+                if (settingsAppliedOnce && Objects.equals(lastAppliedChannelId, channelId)) return;
                 this.activeChannelId = channelId;
                 loadAndApplyPersistedSettings(appContext);
             }
@@ -187,11 +196,13 @@ public final class AudioEffects {
 
     public void resetToGlobalSettings(@NonNull Context context) {
         if (released) return;
+        if (settingsAppliedOnce && lastAppliedChannelId == null) return;
         final Context appContext = context.getApplicationContext();
         final long seq = syncSeq.incrementAndGet();
         ASYNC_WORKER.execute(() -> {
             synchronized (ALLOCATION_LOCK) {
                 if (released || seq != syncSeq.get()) return;
+                if (settingsAppliedOnce && lastAppliedChannelId == null) return;
                 this.activeChannelId = null;
                 loadAndApplyPersistedSettings(appContext);
             }
@@ -259,7 +270,13 @@ public final class AudioEffects {
                 setLoudnessEnhancerEnabledInternal(loudEnabled);
                 this.is150PercentBoostActive = false;
             }
-            Log.i("Permata AudioEngine: State storage tracking profiles synced up successfully. Channel Pfx: " + pfx);
+            this.settingsAppliedOnce = true;
+            this.lastAppliedChannelId = activeChannelId;
+            if (pfx.isEmpty()) {
+                Log.d("Permata AudioEngine: Global audio profile synced.");
+            } else {
+                Log.i("Permata AudioEngine: State storage tracking profiles synced up successfully. Channel Pfx: " + pfx);
+            }
         } catch (Exception ex) {
             Log.e(ex, "Permata AudioEngine: Error loading structural data out of storage mapping components.");
         }
@@ -746,6 +763,8 @@ public final class AudioEffects {
             safeRelease(loudnessEnhancer); loudnessEnhancer = null; loudnessEnhancerEnabled = false;
             is150PercentBoostActive = false;
             activeChannelId = null;
+            settingsAppliedOnce = false;
+            lastAppliedChannelId = null;
         }
     }
 
