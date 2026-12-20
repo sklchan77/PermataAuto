@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.26 | 2026-12-20 | Trigger PermataMediaService.onYoutubeSkipDispatched() on YouTube/IPTV NEXT/PREV for reliable Coolwalk HD banners, upgrade TikTok/IG background fling span to 48% with accelerating release curve, and enable deterministic Instagram Reels foreground snap
+// [PERMATA_VER] KEH-v4.27 | 2026-12-20 | Export isRecentNonMirrorMediaKey() Coolwalk skip shield to permanently block rogue MirrorServiceFS/MirrorActivity auto-starts during TikTok/Reels PREV/NEXT, and remove stray executeMirrorSwipe() from CROWN_WEB path
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.26";
+    public static final String MODULE_VER = "KEH-v4.27";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -63,6 +63,12 @@ public class KeyEventHandler {
     
     // Thread-safe lock-free debouncer to prevent input flooding & ANRs
     private static final java.util.concurrent.atomic.AtomicLong lastGlobalActionTime = new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final java.util.concurrent.atomic.AtomicLong lastNonMirrorMediaKeyUptimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
+
+    public static boolean isRecentNonMirrorMediaKey(long windowMs) {
+        long last = lastNonMirrorMediaKeyUptimeMs.get();
+        return last > 0L && (android.os.SystemClock.uptimeMillis() - last) <= windowMs;
+    }
     private static final java.util.concurrent.atomic.AtomicLong lastWebPrevKeyTimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
     private static final java.util.concurrent.atomic.AtomicInteger prevNextAudioFlushSeq = new java.util.concurrent.atomic.AtomicInteger(0);
     private static final long PREV_NEXT_AUDIO_FLUSH_WINDOW_MS = 1300L;
@@ -394,6 +400,15 @@ public class KeyEventHandler {
         final String activePkg = AccessibilityEventDispatcherService.getLastActivePackage();
         final boolean isPermataPkg = activePkg != null && activePkg.startsWith("my.app.permata");
 
+        // Record non-mirroring steering/media keys so unsolicited Coolwalk MirrorServiceFS/MirrorActivity binds are blocked
+        if (!isMirroring && (code == KeyEvent.KEYCODE_MEDIA_NEXT
+                || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                || code == KeyEvent.KEYCODE_MEDIA_PLAY
+                || code == KeyEvent.KEYCODE_MEDIA_PAUSE
+                || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+            lastNonMirrorMediaKeyUptimeMs.set(android.os.SystemClock.uptimeMillis());
+        }
+
         // === [TRANSPORT PLAY/PAUSE GUARD FOR WEBBROWSER, YOUTUBE & NATIVE/MIRROR ANCHOR] ===
         if (code == KeyEvent.KEYCODE_MEDIA_PLAY
                 || code == KeyEvent.KEYCODE_MEDIA_PAUSE
@@ -613,7 +628,6 @@ public class KeyEventHandler {
                         }
                     });
                     
-                    if (isMirroring) executeMirrorSwipe(!isNext, finalTargetActivity);
                     return true; 
                 }
 
