@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] UMB-v3.5 | 2026-12-20 | Bypass 3s metric log cooldown for critical audio_pipeline_flush_* (start/done/cancelled) and quality-lock events so flush cancellations are never silently dropped in Permata.log
+// [PERMATA_VER] UMB-v3.6 | 2026-12-20 | Log deduplicated Coolwalk Web Meta transitions (platform + title) so background skip metadata updates across Douyin/TikTok/IG/FB are observable in Permata.log
 
 import android.content.Context;
 import android.content.Intent;
@@ -38,7 +38,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class UniversalMediaBridge {
-    public static final String MODULE_VER = "UMB-v3.5";
+    public static final String MODULE_VER = "UMB-v3.6";
     private static final String TAG = "UniversalMediaBridge";
     private static final long METRIC_LOG_COOLDOWN_MS = 3_000L;
 
@@ -66,6 +66,7 @@ public class UniversalMediaBridge {
     private final AtomicLong lastMetricLogTime = new AtomicLong(0L);
     private final AtomicLong mediaMetaGen = new AtomicLong(0L);
     @Nullable private volatile String cachedWebUserAgent;
+    @Nullable private volatile String lastLoggedMetaKey;
 
     private final Runnable handlePlayRunnable = this::handleMediaPlayOnMain;
     private final Runnable handlePauseRunnable = this::handleMediaPauseOnMain;
@@ -225,6 +226,12 @@ public class UniversalMediaBridge {
                 if (gen != mediaMetaGen.get()) {
                     if (decoded != null && !decoded.isRecycled()) decoded.recycle();
                     return;
+                }
+                String metaLogKey = safePlatform + "|" + safeTitle;
+                if (!metaLogKey.equals(lastLoggedMetaKey)) {
+                    lastLoggedMetaKey = metaLogKey;
+                    Log.i("[" + MODULE_VER + "] Coolwalk Web Meta -> platform=" + safePlatform
+                            + ", title=" + safeTitle + ", art=" + (decoded != null ? (isLiveFrame ? "frame" : "poster") : "aurora"));
                 }
                 PermataMediaService.updateWebMediaMetadata(
                         ctx.getApplicationContext(),
