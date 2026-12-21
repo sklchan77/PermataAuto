@@ -6,7 +6,6 @@ android {
     }
 }
 
-
 ext {
     addons = [
             [
@@ -22,8 +21,4 @@ ext {
 dependencies {
     implementation project(':utils')
     implementation project(':permata')
-    implementation libs.androidxCore
-    implementation libs.androidxAnnotation
-    implementation libs.androidxFragment
-    implementation libs.androidxAppcompat
 }
