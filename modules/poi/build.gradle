@@ -21,4 +21,9 @@ ext {
 dependencies {
     implementation project(':utils')
     implementation project(':permata')
+
+    compileOnly libs.androidxCore
+    compileOnly libs.androidxAnnotation
+    compileOnly libs.androidxFragment
+    compileOnly libs.androidxAppcompat
 }
