@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.41","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.42","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -513,6 +513,43 @@
     .cockpit-shell.ih-compact .matrix-grid {
       padding: calc(max(3px, var(--card-gap)) * var(--ui-scale));
       gap: calc(var(--card-gap) * var(--ui-scale));
+    }
+    /* v3.9.42 AA Beta 18.3+ Rounded-Corner Safe Inset & Narrow Coolwalk Split-Screen Optimization */
+    .cockpit-shell.aa-rounded-safe .matrix-grid {
+      padding: calc(max(5px, var(--card-gap)) * var(--ui-scale)) calc(max(7px, var(--card-gap)) * var(--ui-scale)) calc(max(7px, var(--card-gap)) * var(--ui-scale));
+    }
+    .cockpit-shell.ih-coolwalk-narrow .matrix-grid {
+      gap: calc(max(4px, var(--card-gap) * 0.78) * var(--ui-scale));
+    }
+    .cockpit-shell.ih-coolwalk-narrow .widget-card {
+      border-radius: calc(max(12px, var(--radius-xl) * 0.86) * var(--ui-scale));
+    }
+    .widget-card.sc-slim-mode .shortcuts-body {
+      padding: 2px calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+      gap: calc(5px * var(--ui-scale));
+    }
+    .widget-card.sc-slim-mode .widget-kicker span:nth-child(2),
+    .widget-card.sc-slim-mode .card-theme-pill,
+    .widget-card.sc-slim-mode .sc-count-chip {
+      display: none !important;
+    }
+    .widget-card.sc-slim-mode .sc-cats {
+      gap: 3px;
+    }
+    .widget-card.sc-slim-mode .sc-cat-btn {
+      padding: calc(3px * var(--ui-scale)) calc(6px * var(--ui-scale));
+      font-size: calc(10px * var(--ui-scale) * var(--fs-overall) * var(--fs-shortcuts));
+    }
+    .widget-card.sc-slim-mode .sc-grid {
+      grid-template-columns: repeat(auto-fill, minmax(calc(68px * var(--ui-scale)), 1fr)) !important;
+      gap: calc(5px * var(--ui-scale));
+    }
+    .widget-card.sc-slim-mode .sc-tile {
+      padding: calc(6px * var(--ui-scale)) calc(4px * var(--ui-scale));
+      gap: calc(3px * var(--ui-scale));
+    }
+    .widget-card.sc-slim-mode .sc-tile-sub {
+      display: none !important;
     }
 
     .stage.mode-phone .matrix-grid {
@@ -7122,6 +7159,46 @@
         }
       }
 
+      let carHostLightOverride = null;
+
+      function buildAaDaylightVariant(basePal) {
+        const accent = (basePal && basePal.accent) || '#0284c7';
+        const accent2 = (basePal && basePal.accent2) || '#2563eb';
+        return {
+          id: (basePal && basePal.id) || 'permata_app',
+          name: ((basePal && basePal.name) || 'Permata Auto') + ' (Day)',
+          short: ((basePal && basePal.short) || 'AA Day') + ' ☀',
+          isLight: true,
+          bg: '#eef2f7',
+          card: 'rgba(255,255,255,0.90)',
+          cardHover: 'rgba(241,245,249,0.96)',
+          elevated: 'rgba(255,255,255,0.96)',
+          textPrimary: '#0f172a',
+          textSecondary: '#334155',
+          textMuted: '#64748b',
+          accent,
+          accent2,
+          g1: 'rgba(56,189,248,0.16)',
+          g2: 'rgba(99,102,241,0.12)',
+          g3: 'rgba(14,165,233,0.08)',
+          soft: 'rgba(14,165,233,0.14)',
+          border: 'rgba(15,23,42,0.18)',
+          glow: 'rgba(14,165,233,0.22)'
+        };
+      }
+
+      function applyEffectiveAppPalette(pal) {
+        if (!pal) return;
+        const effective = (carHostLightOverride === true && !pal.isLight)
+          ? buildAaDaylightVariant(pal)
+          : pal;
+        applyThemePalette(effective);
+        try {
+          const cs = document.querySelector('meta[name="color-scheme"]');
+          if (cs) cs.setAttribute('content', effective.isLight ? 'light' : 'dark');
+        } catch (e) {}
+      }
+
       window.PermataTheme = {
         applyPalette(paletteOrId) {
           const pal = typeof paletteOrId === 'string' ? PERMATA_THEMES[paletteOrId] : paletteOrId;
@@ -7130,8 +7207,29 @@
         applyAppTheme(pal) {
           if (!pal) return;
           latestAppThemePalette = pal;
+          if (typeof pal.carHostIsLight === 'boolean') {
+            carHostLightOverride = pal.carHostIsLight;
+          }
           if (typeof S === 'undefined' || S.themeId === 'permata_app') {
-            applyThemePalette(pal);
+            applyEffectiveAppPalette(pal);
+          }
+        },
+        applyCarHostUiMode(isLight) {
+          const next = !!isLight;
+          if (carHostLightOverride === next) return;
+          carHostLightOverride = next;
+          if (typeof S === 'undefined' || S.themeId === 'permata_app') {
+            const base = latestAppThemePalette || PERMATA_THEMES.solar_snow;
+            applyEffectiveAppPalette(base);
+          } else {
+            document.body.classList.toggle('theme-light', next);
+          }
+          try {
+            const cs = document.querySelector('meta[name="color-scheme"]');
+            if (cs) cs.setAttribute('content', next ? 'light' : 'dark');
+          } catch (e) {}
+          if (typeof showToast === 'function') {
+            showToast(next ? '☀️ Android Auto Light Mode Synced' : '🌙 Android Auto Dark Mode Synced');
           }
         }
       };
@@ -9806,17 +9904,50 @@
         showToast(`${th.icon} ${modTitle} (${th.id + 1}/24): ${th.name}`);
       }
 
-      function renderMatrix() {
+      function computeEffectiveGridRects() {
+        const rects = {};
         const order = ['clock', 'weather', 'ethnic', 'drive', 'shortcuts', 'vehicle'];
-        const parts = [];
         order.forEach(id => {
           const cfg = S.layout[id];
-          if (!cfg || !cfg.on) return;
+          if (cfg && cfg.on) rects[id] = { c: cfg.c, r: cfg.r, w: cfg.w, h: cfg.h };
+        });
+        const narrowActive = !!(cockpitShellEl && cockpitShellEl.classList.contains('ih-coolwalk-narrow'));
+        const wantSlim = (S.scSlimRail === true) || (S.scSlimRail !== false && narrowActive);
+        RT.scEffectiveSlim = wantSlim;
+        const sc = rects.shortcuts;
+        // Dynamically narrow right-edge Quick Launch rail to 3 cols and expand adjacent center cards cleanly
+        if (wantSlim && !RT.editMode && sc && sc.c >= 17 && sc.w >= 4 && (sc.c + sc.w) >= 24) {
+          const oldStart = sc.c;
+          const freed = sc.w - 3;
+          sc.c = oldStart + freed;
+          sc.w = 3;
+          order.forEach(id => {
+            if (id === 'shortcuts') return;
+            const r = rects[id];
+            if (!r) return;
+            const touchesLeftEdge = (r.c + r.w) === oldStart;
+            const overlapsVertically = (r.r < sc.r + sc.h) && (r.r + r.h > sc.r);
+            if (touchesLeftEdge && overlapsVertically) {
+              r.w += freed;
+            }
+          });
+        }
+        return rects;
+      }
+
+      function renderMatrix() {
+        const order = ['clock', 'weather', 'ethnic', 'drive', 'shortcuts', 'vehicle'];
+        const effRects = computeEffectiveGridRects();
+        const parts = [];
+        order.forEach(id => {
+          const cfg = effRects[id];
+          if (!cfg) return;
           if (id === 'ethnic' && S.ethnic === 'none') return;
           const th = getCardTheme(id);
+          const slimCls = (id === 'shortcuts' && RT.scEffectiveSlim && !RT.editMode) ? 'sc-slim-mode' : '';
           const style = `grid-column:${cfg.c} / span ${cfg.w};grid-row:${cfg.r} / span ${cfg.h};${buildCardThemeInlineStyle(id)}`;
           parts.push(`
-            <section class="widget-card ${RT.editMode ? 'edit-mode' : ''} ${th.isLight ? 'card-theme-light' : ''}" data-mod="${id}" draggable="${RT.editMode}" style="${style}" title="Double-click card to cycle 24 standalone design themes">
+            <section class="widget-card ${RT.editMode ? 'edit-mode' : ''} ${th.isLight ? 'card-theme-light' : ''} ${slimCls}" data-mod="${id}" draggable="${RT.editMode}" style="${style}" title="Double-click card to cycle 24 standalone design themes">
               <div class="card-scene-art" aria-hidden="true">${buildCardThemeArtSvg(th.art, th.accent, th.accent2)}</div>
               ${buildModuleInnerHtml(id)}
               <div class="edit-overlay">
@@ -12510,7 +12641,8 @@
             <div class="widget-head">
               <div class="widget-kicker"><span>⚡</span><span>Quick Launch Hub</span><span class="card-theme-pill" id="cardThemePill_shortcuts" style="display:${getCardTheme('shortcuts').isDefault?'none':'inline-flex'};">${getCardTheme('shortcuts').icon} ${getCardTheme('shortcuts').short}</span></div>
               <div class="widget-head-right">
-                <span class="mini-chip">${list.length} Apps</span>
+                <span class="mini-chip sc-count-chip">${list.length} Apps</span>
+                <button type="button" class="mini-chip ${RT.scEffectiveSlim ? 'live-ok' : ''}" data-sc-slim="1" title="Slim / Expand Quick Launch Rail for Narrow Coolwalk Split-Screen">${RT.scEffectiveSlim ? '⇥' : '⇤ Slim'}</button>
                 <button type="button" class="mini-chip ${managing ? 'live-ok' : ''}" data-sc-manage="1" title="Rearrange, move, edit or delete shortcuts">${managing ? '✓ Done' : '⚙ Manage'}</button>
                 <button type="button" class="mini-chip accent" data-add-shortcut="1">+ Add</button>
               </div>
@@ -18238,6 +18370,15 @@
         }
 
         // Shortcut category, Manage mode, reorder, edit, delete & launch
+        if (t.closest('[data-sc-slim]')) {
+          e.stopPropagation();
+          const nextSlim = !RT.scEffectiveSlim;
+          S.scSlimRail = nextSlim;
+          saveState();
+          renderMatrix();
+          showToast(nextSlim ? '⇤ Slim Quick-Launch Rail: More width for Speedo & G-Meter' : '⇥ Full Quick-Launch Rail Restored');
+          return;
+        }
         if (t.closest('[data-sc-manage]')) {
           e.stopPropagation();
           RT.scManageMode = !RT.scManageMode;
@@ -19318,15 +19459,24 @@
         const w = cockpitShellEl.clientWidth || window.innerWidth || 1152;
         const h = cockpitShellEl.clientHeight || window.innerHeight || 864;
         let sc;
+        const wasNarrow = cockpitShellEl.classList.contains('ih-coolwalk-narrow');
+        let isNarrowCoolwalk = false;
         if (w >= 640 || RT.phoneMirrorActive) {
           // Auto-scale smoothly across 800x480, 1152x864 (4:3), 1153x886, 1280x720, 1920x720 ultrawide, and 2K IHUs
+          const aspect = w / Math.max(1, h);
+          isNarrowCoolwalk = (w <= 1260 && aspect < 1.38);
           sc = Math.min(w / 1060, h / 740);
           sc = Math.max(0.76, Math.min(1.55, sc));
           cockpitShellEl.classList.toggle('ih-compact', w < 940 || h < 560);
-          cockpitShellEl.classList.toggle('ih-ultrawide', (w / Math.max(1, h)) > 2.05);
+          cockpitShellEl.classList.toggle('ih-ultrawide', aspect > 2.05);
+          cockpitShellEl.classList.toggle('ih-coolwalk-narrow', isNarrowCoolwalk);
+          cockpitShellEl.classList.toggle('aa-rounded-safe', isRunningOnCarScreen());
         } else {
           sc = Math.max(0.88, Math.min(1.18, w / 390));
-          cockpitShellEl.classList.remove('ih-compact', 'ih-ultrawide');
+          cockpitShellEl.classList.remove('ih-compact', 'ih-ultrawide', 'ih-coolwalk-narrow', 'aa-rounded-safe');
+        }
+        if (wasNarrow !== isNarrowCoolwalk && typeof S !== 'undefined' && (S.scSlimRail == null || S.scSlimRail === 'auto') && typeof renderMatrix === 'function') {
+          renderMatrix();
         }
         RT.uiScale = sc;
         document.documentElement.style.setProperty('--ui-scale', sc.toFixed(3));
@@ -19847,10 +19997,16 @@
             return;
           }
           try {
+            const hostMode = window.PermataStandbyBridge.getCarHostUiMode && window.PermataStandbyBridge.getCarHostUiMode();
+            if (hostMode === 'light') carHostLightOverride = true;
+            else if (hostMode === 'dark') carHostLightOverride = false;
             const rawPal = window.PermataStandbyBridge.getThemePaletteJson && window.PermataStandbyBridge.getThemePaletteJson();
             if (rawPal) {
               latestAppThemePalette = JSON.parse(rawPal);
-              applyThemePalette(latestAppThemePalette);
+              if (typeof latestAppThemePalette.carHostIsLight === 'boolean') {
+                carHostLightOverride = latestAppThemePalette.carHostIsLight;
+              }
+              applyEffectiveAppPalette(latestAppThemePalette);
               return;
             }
           } catch (e) {}
