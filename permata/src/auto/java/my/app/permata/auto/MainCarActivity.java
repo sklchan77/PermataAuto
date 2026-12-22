@@ -61,8 +61,6 @@ import java.util.Locale;
 
 import my.app.permata.PermataApplication;
 import my.app.permata.R;
-import my.app.permata.addon.web.StandbyBridge;
-import my.app.permata.addon.web.WebBrowserFragment;
 import my.app.permata.media.service.PermataMediaServiceConnection;
 import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivity;
@@ -110,7 +108,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		Log.i("[CAR][THEME][" + MODULE_VER + "] AA Host UI Mode Synced | mode="
 				+ (isDark ? "DARK" : "LIGHT") + " (debounced " + AA_NIGHT_MODE_DEBOUNCE_MS + "ms)");
 		applyCarThemeAndWindowBg();
-		WebBrowserFragment.notifyCarNightModeChanged(isDark);
+		notifyCarNightModeChangedReflective(isDark);
 	};
 
 	@NonNull
@@ -302,6 +300,20 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		}
 	}
 
+	private static void setCarHostNightModeReflective(boolean isDark) {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.StandbyBridge");
+			cls.getMethod("setCarHostNightMode", boolean.class).invoke(null, isDark);
+		} catch (Throwable ignored) {}
+	}
+
+	private static void notifyCarNightModeChangedReflective(boolean isDark) {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			cls.getMethod("notifyCarNightModeChanged", boolean.class).invoke(null, isDark);
+		} catch (Throwable ignored) {}
+	}
+
 	private void seedInitialCarNightMode(@Nullable Configuration cfg) {
 		if (cfg == null) return;
 		int nightMask = cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK;
@@ -309,7 +321,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		boolean isDark = (nightMask != Configuration.UI_MODE_NIGHT_NO);
 		lastAppliedCarNightMode = isDark ? 1 : 0;
 		pendingCarNightMode = lastAppliedCarNightMode;
-		StandbyBridge.setCarHostNightMode(isDark);
+		setCarHostNightModeReflective(isDark);
 		Log.i("[CAR][THEME][" + MODULE_VER + "] Initial AA Host UI Mode | mode=" + (isDark ? "DARK" : "LIGHT"));
 	}
 
