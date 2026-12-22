@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.43","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.44","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -2509,8 +2509,10 @@
       border-bottom-color: rgba(15, 23, 42, 0.10);
     }
     body.theme-light .topbar-reveal-handle {
-      background: rgba(255, 255, 255, 0.84);
-      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+      background: rgba(255, 255, 255, 0.96);
+      border-color: rgba(15, 23, 42, 0.28);
+      color: var(--accent);
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.24);
     }
     body.theme-light .widget-card {
       border-color: rgba(15, 23, 42, 0.12);
@@ -4104,7 +4106,7 @@
                   padding-bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1),
                   opacity 0.22s ease;
     }
-    .cockpit-shell.card-heads-hidden .widget-card:not(.edit-mode):not(.panzoom-mode) > .widget-head {
+    .cockpit-shell.card-heads-hidden .widget-card:not(.edit-mode):not(.panzoom-mode):not(.mini-edit-mode) > .widget-head {
       max-height: 0 !important;
       padding-top: 0 !important;
       padding-bottom: 0 !important;
@@ -10248,12 +10250,14 @@
           const cfg = S.layout[id];
           if (cfg && cfg.on) rects[id] = { c: cfg.c, r: cfg.r, w: cfg.w, h: cfg.h };
         });
-        const narrowActive = !!(cockpitShellEl && cockpitShellEl.classList.contains('ih-coolwalk-narrow'));
+        const _shellForSlim = document.getElementById('cockpitShell');
+        const narrowActive = !!(_shellForSlim && _shellForSlim.classList.contains('ih-coolwalk-narrow'));
         const wantSlim = (S.scSlimRail === true) || (S.scSlimRail !== false && narrowActive);
-        RT.scEffectiveSlim = wantSlim;
+        const anyEditActive = !!(RT.editMode || RT.miniEditMode || RT.cardAdjustMode);
+        RT.scEffectiveSlim = wantSlim && !anyEditActive;
         const sc = rects.shortcuts;
         // Dynamically narrow right-edge Quick Launch rail to 3 cols and expand adjacent center cards cleanly
-        if (wantSlim && !RT.editMode && sc && sc.c >= 17 && sc.w >= 4 && (sc.c + sc.w) >= 24) {
+        if (wantSlim && !anyEditActive && sc && sc.c >= 17 && sc.w >= 4 && (sc.c + sc.w) >= 24) {
           const oldStart = sc.c;
           const freed = sc.w - 3;
           sc.c = oldStart + freed;
@@ -10281,7 +10285,7 @@
           if (!cfg) return;
           if (id === 'ethnic' && S.ethnic === 'none') return;
           const th = getCardTheme(id);
-          const slimCls = (id === 'shortcuts' && RT.scEffectiveSlim && !RT.editMode) ? 'sc-slim-mode' : '';
+          const slimCls = (id === 'shortcuts' && RT.scEffectiveSlim && !RT.editMode && !RT.miniEditMode && !RT.cardAdjustMode) ? 'sc-slim-mode' : '';
           const style = `grid-column:${cfg.c} / span ${cfg.w};grid-row:${cfg.r} / span ${cfg.h};${buildCardThemeInlineStyle(id)}`;
           parts.push(`
             <section class="widget-card ${RT.editMode ? 'edit-mode' : ''} ${th.isLight ? 'card-theme-light' : ''} ${slimCls}" data-mod="${id}" draggable="${RT.editMode}" style="${style}" title="Double-click card to cycle 24 standalone design themes">
@@ -20143,18 +20147,15 @@
       });
 
       // Wake the minimal drop-down arrow whenever the user touches the cockpit while topbar is hidden
+      // Bound on document capture so Phone Mirror Pan Mode (pm-pan-active) never blocks waking the title menu.
       const onCockpitUserTouch = e => {
         if (!isTopbarCurrentlyHidden()) return;
-        if (e.target && e.target.closest && e.target.closest('#topbarRevealHandle')) {
-          wakeTopbarHandle();
-          return;
-        }
+        const tgt = e.target;
+        if (tgt && tgt.closest && tgt.closest('.modal-backdrop.open, #phoneMirrorDock')) return;
         wakeTopbarHandle();
       };
-      if (cockpitShellEl) {
-        cockpitShellEl.addEventListener('pointerdown', onCockpitUserTouch, { passive: true, capture: true });
-        cockpitShellEl.addEventListener('touchstart', onCockpitUserTouch, { passive: true, capture: true });
-      }
+      document.addEventListener('pointerdown', onCockpitUserTouch, { passive: true, capture: true });
+      document.addEventListener('touchstart', onCockpitUserTouch, { passive: true, capture: true });
 
       document.getElementById('topSettingsBtn').addEventListener('click', () => openModal('settingsModal'));
       document.getElementById('topResumeWebBtn')?.addEventListener('click', () => {
@@ -21228,6 +21229,8 @@
       (function initPermataV374() {
         const GRID_COLS = 24;
         const GRID_ROWS = 16;
+        const matrixModalEl = document.getElementById('matrixModal');
+        const matrixModalBody = document.getElementById('matrixModalBody');
         const MOD_COLORS = {
           clock:     { hex: '#38bdf8', fill: 'rgba(56,189,248,0.34)',  short: 'Clock',    label: 'Clock & Calendar' },
           weather:   { hex: '#f59e0b', fill: 'rgba(245,158,11,0.34)',  short: 'Weather',  label: 'Weather & Climate' },
@@ -21275,14 +21278,16 @@
         document.body.classList.toggle('cabin-dimmer', !!S.vehicleCare.cabinDim);
 
         // Wake all Element Card title bars on any user touch, click, or keypress on the cockpit page
-        const shellEl = document.getElementById('cockpitShell');
-        if (shellEl) {
-          const onAnyCockpitActivity = () => resetCardHeadAutoHideTimer();
-          shellEl.addEventListener('pointerdown', onAnyCockpitActivity, { passive: true, capture: true });
-          shellEl.addEventListener('touchstart', onAnyCockpitActivity, { passive: true, capture: true });
-          shellEl.addEventListener('click', onAnyCockpitActivity, { passive: true, capture: true });
-          window.addEventListener('keydown', onAnyCockpitActivity, { passive: true });
-        }
+        // Bound on document capture so Phone Mirror Pan Mode (pm-pan-active) never blocks waking card headers.
+        const onAnyCockpitActivity = e => {
+          const tgt = e && e.target;
+          if (tgt && tgt.closest && tgt.closest('.modal-backdrop.open')) return;
+          resetCardHeadAutoHideTimer();
+        };
+        document.addEventListener('pointerdown', onAnyCockpitActivity, { passive: true, capture: true });
+        document.addEventListener('touchstart', onAnyCockpitActivity, { passive: true, capture: true });
+        document.addEventListener('click', onAnyCockpitActivity, { passive: true, capture: true });
+        window.addEventListener('keydown', onAnyCockpitActivity, { passive: true });
 
         function getDaysUntilIso(iso) {
           if (!iso) return null;
@@ -25667,7 +25672,7 @@
                     <div class="set-row-lbl">Cockpit Inner Header Bar</div>
                     <div class="set-row-desc">Hide the Cockpit top bar (tap top-center handle to restore anytime)</div>
                   </div>
-                  <button type="button" class="${!S.topbarHidden?'btn-primary':'btn-ghost'}" id="setTopbarToggle" style="height:34px;">${!S.topbarHidden?'SHOWN':'HIDDEN'}</button>
+                  <button type="button" class="${!isTopbarCurrentlyHidden()?'btn-primary':'btn-ghost'}" id="setTopbarToggle" style="height:34px;">${!isTopbarCurrentlyHidden()?'SHOWN':'HIDDEN'}</button>
                 </div>
                 <div class="set-row">
                   <div>
@@ -26288,8 +26293,13 @@
           }
           if (e.target.closest('#setTopbarToggle')) {
             e.preventDefault(); e.stopPropagation();
-            applyTopbarVisibility(!S.topbarHidden);
+            const nextHidden = !isTopbarCurrentlyHidden();
+            RT.carAutoStartTopbarHidden = false;
+            S.topbarHidden = nextHidden;
+            saveState();
+            applyTopbarVisibility(nextHidden);
             renderSettingsModal();
+            showToast(nextHidden ? '⬆ Cockpit Header Bar Hidden (tap screen to reveal handle)' : '⬇ Cockpit Header Bar Shown');
             return;
           }
           if (e.target.closest('#setDemoDriveToggle')) {
@@ -26362,11 +26372,15 @@
               RT.miniEditMode = true;
               RT.miniEditTarget = 'ALL';
             }
+            if (RT.phoneMirrorPanMode) {
+              RT.phoneMirrorPanMode = false;
+              if (typeof updatePhoneMirrorDockUi === 'function') updatePhoneMirrorDockUi();
+            }
             if (matrixModalEl) matrixModalEl.classList.remove('open');
             const sm = document.getElementById('settingsModal');
             if (sm) sm.classList.remove('open');
             renderMatrix();
-            showToast(RT.miniEditMode ? '🧩 Mini-Card Mode ON — Drag to Move/Swap, ⤡ Resize, or 2× Click any mini-card to key in size' : '⊞ Returned to 12×8 Grid Drag & Resize');
+            showToast(RT.miniEditMode ? '🧩 Mini-Card Mode ON — Drag to Move/Swap, ⤡ Resize, or 2× Click any mini-card to key in size' : '⊞ Returned to 24×16 Grid Drag & Resize');
             return;
           }
           const miniOne = e.target.closest('[data-v375-mini-card]')?.getAttribute('data-v375-mini-card');
@@ -26481,11 +26495,15 @@
               RT.cardAdjustMode = true;
               RT.cardAdjustTarget = 'ALL';
             }
+            if (RT.phoneMirrorPanMode) {
+              RT.phoneMirrorPanMode = false;
+              if (typeof updatePhoneMirrorDockUi === 'function') updatePhoneMirrorDockUi();
+            }
             if (matrixModalEl) matrixModalEl.classList.remove('open');
             const sm = document.getElementById('settingsModal');
             if (sm) sm.classList.remove('open');
             renderMatrix();
-            showToast(RT.cardAdjustMode ? '🔍 Pan & Zoom Mode ON — drag to pan, pinch/scroll or ± to zoom' : '⊞ Returned to 12×8 Grid Drag & Resize');
+            showToast(RT.cardAdjustMode ? '🔍 Pan & Zoom Mode ON — drag to pan, pinch/scroll or ± to zoom' : '⊞ Returned to 24×16 Grid Drag & Resize');
             return;
           }
           const adjOne = e.target.closest('[data-v374-adjust-card]')?.getAttribute('data-v374-adjust-card');
@@ -26769,11 +26787,15 @@
             RT.editMode = !RT.editMode;
             const topEd = document.getElementById('topEditToggleBtn');
             if (topEd) topEd.classList.toggle('active', RT.editMode);
+            if (RT.editMode && RT.phoneMirrorPanMode) {
+              RT.phoneMirrorPanMode = false;
+              if (typeof updatePhoneMirrorDockUi === 'function') updatePhoneMirrorDockUi();
+            }
             if (matrixModalEl) matrixModalEl.classList.remove('open');
             const sm = document.getElementById('settingsModal');
             if (sm) sm.classList.remove('open');
             renderMatrix();
-            showToast(RT.editMode ? '⊞ 12×8 Free Drag & Resize Mode ON' : '⊞ Free Drag & Resize Mode OFF');
+            showToast(RT.editMode ? '⊞ 24×16 Free Drag & Resize Mode ON' : '⊞ Free Drag & Resize Mode OFF');
             return;
           }
 
