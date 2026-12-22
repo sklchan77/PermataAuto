@@ -677,6 +677,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		else new Handler(Looper.getMainLooper()).post(task);
 	}
 
+	@Keep
 	public static void notifyCarNightModeChanged(boolean isDark) {
 		StandbyBridge.setCarHostNightMode(isDark);
 		Runnable task = () -> {

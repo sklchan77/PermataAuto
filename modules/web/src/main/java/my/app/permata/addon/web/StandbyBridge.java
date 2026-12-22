@@ -26,6 +26,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 
 import androidx.annotation.ColorInt;
+import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
@@ -1169,14 +1170,17 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	// CustomThemeManager -> Cockpit CSS Palette Synchronization
 	// =========================================================================
 
+	@Keep
 	public static void setCarHostNightMode(boolean isDark) {
 		carHostNightMode = isDark ? 1 : 0;
 	}
 
+	@Keep
 	public static int getCarHostNightMode() {
 		return carHostNightMode;
 	}
 
+	@Keep
 	public static void applyCarNightMode(@Nullable PermataWebView webView, boolean isDark) {
 		carHostNightMode = isDark ? 1 : 0;
 		if (webView == null || !webView.isAttachedToWindow()) return;
