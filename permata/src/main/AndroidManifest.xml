@@ -885,6 +885,19 @@
             </intent-filter>
         </receiver>
 
+<!-- Add this <receiver> block inside <application> in AndroidManifest.xml -->
+<receiver
+    android:name="my.app.permata.auto.PermataCarWidgetProvider"
+    android:exported="true"
+    android:label="Permata Auto Cockpit">
+    <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+    </intent-filter>
+    <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/permata_car_widget_info" />
+</receiver>
+
         <receiver android:name=".media.lib.AtvUpdateReceiver" />
 
         <provider
