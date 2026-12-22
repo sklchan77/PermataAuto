@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.31 | 2026-12-20 | Wake browserWebView renderer during Coolwalk Split-Screen background PREV/NEXT even when !showingCockpit (matching Cockpit Homepage behavior) and track activeYoutubeWebViewRef/getActiveYoutubeUrl() so PermataMediaService extracts the actual YouTube video banner for the Coolwalk left panel
+// [PERMATA_VER] WBF-v5.32 | 2026-12-22 | Add AA Beta Media Card CustomAction entrypoints (1-tap Deep Audio Pipeline Flush + Cinema Mode toggle), live media-card action refresh, and AA Quick Settings Light/Dark mode push to Cockpit
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.31";
+	public static final String MODULE_VER = "WBF-v5.32";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -553,6 +553,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			return false;
 		}
 		frag.webCinemaBarsHidden = enable;
+		PermataMediaService.refreshMediaCardActions();
 		if (!enable) {
 			frag.lastWebCinemaExitMs = SystemClock.uptimeMillis();
 			try {
@@ -609,6 +610,88 @@ public class WebBrowserFragment extends MainActivityFragment
 	 * - phase="pre_resume" (t=4850ms): Ensures transient focus is abandoned and sweeps any stray
 	 *   PermataMediaService Silent AudioTrack right before JS paused MediaCodec seek flush & resume.
 	 */
+	@Keep
+	public static boolean isWebCinemaModeActive() {
+		WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+		return frag != null && !(frag instanceof YoutubeFragment) && !frag.showingCockpit
+				&& frag.isAdded() && !frag.isHidden() && frag.webCinemaBarsHidden;
+	}
+
+	@Keep
+	public static void triggerManualDeepAudioFlushFromMediaCard() {
+		Runnable task = () -> {
+			WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+			WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+			PermataWebView bWv = (frag != null && !(frag instanceof YoutubeFragment)) ? frag.getBrowserWebView() : getActiveBrowserWebView();
+			if (bWv == null || !bWv.isAttachedToWindow()) {
+				Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Audio Sync Flush skipped (no active WebBrowser media)");
+				return;
+			}
+			Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Triggering 5000ms Deep Audio Pipeline Flush from AA Media Card");
+			try {
+				bWv.evaluateJavascript(
+						"(function(){var e=window.__permataMediaEngineV65;" +
+								"if(e&&typeof e.triggerDeepAudioPipelineFlush==='function'){" +
+								"return e.triggerDeepAudioPipelineFlush('aa_media_card',true);}return 'NO_ENGINE';})();",
+						res -> Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Audio Sync Flush -> " + res));
+			} catch (Throwable ex) {
+				Log.w(ex, "[" + MODULE_VER + "] [AA_MEDIA_CARD] Audio Sync Flush eval failed");
+			}
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) task.run();
+		else new Handler(Looper.getMainLooper()).post(task);
+	}
+
+	@Keep
+	public static void toggleWebCinemaModeFromMediaCard() {
+		Runnable task = () -> {
+			WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+			WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+			if (frag == null || (frag instanceof YoutubeFragment) || frag.showingCockpit
+					|| frag.isHidden() || !frag.isAdded()) {
+				Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Cinema Mode toggle skipped (WebBrowser not foreground)");
+				PermataMediaService.refreshMediaCardActions();
+				return;
+			}
+			PermataWebView bWv = frag.getBrowserWebView();
+			if (bWv == null || !bWv.isAttachedToWindow()) {
+				PermataMediaService.refreshMediaCardActions();
+				return;
+			}
+			boolean nextEnable = !frag.webCinemaBarsHidden;
+			boolean changed = setWebCinemaMode(bWv, nextEnable);
+			if (changed && nextEnable) {
+				try {
+					bWv.evaluateJavascript(
+							"(function(){var e=window.__permataMediaEngineV65;" +
+									"if(e&&typeof e.armCinemaFullScreen==='function')e.armCinemaFullScreen(false);})();",
+							null);
+				} catch (Throwable ignored) {}
+			}
+			Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Web Cinema Mode -> " + (nextEnable ? "ARMED" : "EXITED")
+					+ " (changed=" + changed + ")");
+			PermataMediaService.refreshMediaCardActions();
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) task.run();
+		else new Handler(Looper.getMainLooper()).post(task);
+	}
+
+	public static void notifyCarNightModeChanged(boolean isDark) {
+		StandbyBridge.setCarHostNightMode(isDark);
+		Runnable task = () -> {
+			WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+			WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+			if (frag == null || !frag.isAdded()) return;
+			PermataWebView cWv = frag.cockpitWebView;
+			if (cWv != null && cWv.isAttachedToWindow()) {
+				StandbyBridge.applyCarNightMode(cWv, isDark);
+			}
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) task.run();
+		else new Handler(Looper.getMainLooper()).post(task);
+	}
+
 	@Keep
 	public static boolean prepareDeepAudioPipelineFlush(@Nullable WebView targetWv, long holdMs,
 														@Nullable String phase, @Nullable String reason) {

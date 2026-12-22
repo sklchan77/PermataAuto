@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.10 | 2026-12-17 | Add WebView JS stutter/jank telemetry hooks (logCockpitHealthV2 with jank/stalls/maxFrameMs/driveFps and rate-limited [COCKPIT_STUTTER] spike alerts)
+// [PERMATA_VER] SB-v2.11 | 2026-12-22 | Add Android Auto Beta Quick Settings Light/Dark host UI mode synchronization (applyCarNightMode + getCarHostUiMode JS bridge)
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -68,7 +68,9 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.10";
+	public static final String MODULE_VER = "SB-v2.11";
+	// -1 = unset, 0 = AA Host Light Mode, 1 = AA Host Dark Mode
+	private static volatile int carHostNightMode = -1;
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -1167,6 +1169,25 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	// CustomThemeManager -> Cockpit CSS Palette Synchronization
 	// =========================================================================
 
+	public static void setCarHostNightMode(boolean isDark) {
+		carHostNightMode = isDark ? 1 : 0;
+	}
+
+	public static int getCarHostNightMode() {
+		return carHostNightMode;
+	}
+
+	public static void applyCarNightMode(@Nullable PermataWebView webView, boolean isDark) {
+		carHostNightMode = isDark ? 1 : 0;
+		if (webView == null || !webView.isAttachedToWindow()) return;
+		if (!isStandbyUrl(webView.getUrl())) return;
+		boolean isLight = !isDark;
+		webView.evaluateJavascript(
+				"if(window.PermataTheme&&window.PermataTheme.applyCarHostUiMode){window.PermataTheme.applyCarHostUiMode("
+						+ isLight + ");}",
+				null);
+	}
+
 	public static void applyCurrentPermataTheme(@NonNull PermataWebView webView,
 												@Nullable MainActivityDelegate delegate) {
 		if (!isStandbyUrl(webView.getUrl())) return;
@@ -1214,6 +1235,9 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 			o.put("soft", toRgba(p.accent, isLight ? 0.16f : 0.20f));
 			o.put("border", toRgba(p.accent, 0.46f));
 			o.put("glow", toRgba(p.accent, 0.28f));
+			if (auto && carHostNightMode != -1) {
+				o.put("carHostIsLight", carHostNightMode == 0);
+			}
 			return o.toString();
 		} catch (Exception ex) {
 			Log.w(ex, "StandbyBridge: failed building theme palette JSON");
@@ -1327,6 +1351,16 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		boolean auto = (wv != null) && wv.isCar();
 		String json = buildPaletteJson(appCtx, auto);
 		return (json != null) ? json : "";
+	}
+
+	@JavascriptInterface
+	@NonNull
+	public String getCarHostUiMode() {
+		if (!isTrustedOrigin()) return "unset";
+		int mode = carHostNightMode;
+		if (mode == 0) return "light";
+		if (mode == 1) return "dark";
+		return "unset";
 	}
 
 	@JavascriptInterface

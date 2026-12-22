@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] CTE-v4.4 | 2026-12-17 | Align Car warm-resume trip stitching threshold with configured tripDwellMin (up to 5m driving / 90s low-speed) so brief AA/Headunit Revived reconnects never split an active drive
+// [PERMATA_VER] CTE-v4.5 | 2026-12-22 | Push zero-idle-cost throttled telemetry (speed, trip km/min, status, location) to PermataCarWidgetProvider for Android Auto 18.3+ Car Widgets when placed
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -43,6 +43,7 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import my.app.permata.auto.PermataCarWidgetProvider;
 import my.app.utils.log.Log;
 
 /**
@@ -56,7 +57,7 @@ import my.app.utils.log.Log;
  */
 @Keep
 public final class CockpitTelemetryEngine {
-	public static final String MODULE_VER = "CTE-v4.4";
+	public static final String MODULE_VER = "CTE-v4.5";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
 	private static final String KEY_STATE_JSON = "state_json";
 	private static final String KEY_NATIVE_ACTIVE_TRIP = "native_active_trip_json";
@@ -1850,7 +1851,25 @@ public final class CockpitTelemetryEngine {
 		}
 		if (changed) {
 			notifyListenerIfVisible();
+			pushCarWidgetTelemetryIfActive(true);
 		}
+	}
+
+	private void pushCarWidgetTelemetryIfActive(boolean force) {
+		if (!PermataCarWidgetProvider.hasActiveWidgets(appCtx)) return;
+		double spd;
+		double km;
+		double sec;
+		String state;
+		String place;
+		synchronized (lock) {
+			spd = liveSpeedKmh;
+			km = tripKm;
+			sec = tripSec;
+			state = tripState;
+			place = cachedPlaceName;
+		}
+		PermataCarWidgetProvider.pushTelemetry(appCtx, spd, km, sec, state, place, force);
 	}
 
 	private static double bearingBetweenDeg(double lat1, double lon1, double lat2, double lon2) {
@@ -2349,6 +2368,7 @@ public final class CockpitTelemetryEngine {
 		}
 		maybeReverseGeocode(loc);
 		notifyListenerIfVisible();
+		pushCarWidgetTelemetryIfActive(false);
 		if (cockpitVisible) {
 			synchronized (lock) {
 				fastPushDirty = false;
