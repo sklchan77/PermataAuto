@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MSFS-v2.2 | 2026-12-21 | Auto-dismiss unsolicited Android Auto MEDIA_SHOW_PLAYBACK_VIEW / media-playback CarAppService intents immediately via finishCarApp() so MirrorServiceFS never pops up on startup or Coolwalk Media Card tap
+// [PERMATA_VER] MSFS-v2.3 | 2026-12-22 | Fix full-screen ActionStrip/MapActionStrip auto-hide on Android Auto Beta: track onVisibleAreaChanged/onStableAreaChanged, post-settle invalidate() on surface/resume, and throttled tap-to-wake ActionStrip refresh
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -8,6 +8,7 @@ import static android.view.MotionEvent.ACTION_UP;
 import static androidx.core.graphics.drawable.IconCompat.createWithResource;
 
 import android.content.Intent;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Looper;
 
@@ -43,7 +44,7 @@ import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	public static final String MODULE_VER = "MSFS-v2.2";
+	public static final String MODULE_VER = "MSFS-v2.3";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
@@ -219,6 +220,10 @@ public class MirrorServiceFS extends CarAppService {
 
 		private static final long SCROLL_LIFT_CENTER_MS = 340L;
 		private static final long SCROLL_LIFT_ANCHORED_MS = 480L;
+		private static final long SURFACE_TOOLBAR_REFRESH_DELAY_MS = 350L;
+		private static final long RESUME_TOOLBAR_REFRESH_DELAY_MS = 250L;
+		private static final long TOOLBAR_WAKE_COOLDOWN_MS = 1200L;
+		private static final long TOOLBAR_TAP_REFRESH_INTERVAL_MS = 3000L;
 
 		private final HandlerExecutor handler = PermataApplication.get().getHandler();
 		private float scrollStartX;
@@ -229,6 +234,10 @@ public class MirrorServiceFS extends CarAppService {
 		private long scrollMoveTime;
 		private Cancellable scrollUp;
 		private Cancellable pendingResumeRebind;
+		private Cancellable pendingToolbarRefresh;
+		@Nullable private Rect lastVisibleArea;
+		@Nullable private Rect lastStableArea;
+		private long lastToolbarInvalidateUptime = 0L;
 
 		// Persistent post-tap / Double-Tap / QuickScale / chained-drag anchor state
 		private float anchorX = -1f;
@@ -299,6 +308,7 @@ public class MirrorServiceFS extends CarAppService {
 				public void onPause(@NonNull LifecycleOwner owner) {
 					isScreenResumed = false;
 					cancelPendingResumeRebind();
+					cancelPendingToolbarRefresh();
 					PermataApplication app = PermataApplication.get();
 					if (app == null || !app.isMirroringMode()) {
 						userConfirmedStart = false;
@@ -316,6 +326,8 @@ public class MirrorServiceFS extends CarAppService {
 					isScreenResumed = false;
 					userConfirmedStart = false;
 					awaitingExplicitTapToStart = false;
+					lastVisibleArea = null;
+					lastStableArea = null;
 					cancelPendingInteractionsOnClose();
 					if (activeScreen == MirrorScreen.this) activeScreen = null;
 				}
@@ -407,14 +419,16 @@ public class MirrorServiceFS extends CarAppService {
 			userConfirmedStart = true;
 			isScreenResumed = true;
 			Log.i("[MIRROR_FS][DECISION][" + MODULE_VER + "] Starting FS Mirror on Explicit User Confirmation | source=" + source);
-			invalidate();
+			triggerToolbarInvalidate("explicit_confirm_now", true);
 			md();
 			PermataMediaService.requestFocusAndAnchor(MirrorServiceFS.this);
+			scheduleToolbarRefresh("explicit_confirm_settle", SURFACE_TOOLBAR_REFRESH_DELAY_MS);
 		}
 
 		void cancelPendingInteractionsOnClose() {
 			Runnable task = () -> {
 				cancelPendingResumeRebind();
+				cancelPendingToolbarRefresh();
 				cancelPendingScale();
 				clearAnchor();
 				if (scrollUp != null) {
@@ -433,6 +447,7 @@ public class MirrorServiceFS extends CarAppService {
 		void handleManualShutdown() {
 			Runnable task = () -> {
 				cancelPendingResumeRebind();
+				cancelPendingToolbarRefresh();
 				cancelPendingScale();
 				clearAnchor();
 				if (scrollUp != null) {
@@ -468,6 +483,7 @@ public class MirrorServiceFS extends CarAppService {
 						+ "ms rebind) | action=REATTACH_AND_ANCHOR");
 				md();
 				PermataMediaService.requestFocusAndAnchor(MirrorServiceFS.this);
+				scheduleToolbarRefresh("resume_rebind", RESUME_TOOLBAR_REFRESH_DELAY_MS);
 			}, RESUME_REBIND_DELAY_MS);
 		}
 
@@ -476,6 +492,42 @@ public class MirrorServiceFS extends CarAppService {
 				pendingResumeRebind.cancel();
 				pendingResumeRebind = null;
 			}
+		}
+
+		private void cancelPendingToolbarRefresh() {
+			if (pendingToolbarRefresh != null) {
+				pendingToolbarRefresh.cancel();
+				pendingToolbarRefresh = null;
+			}
+		}
+
+		private void scheduleToolbarRefresh(@NonNull String reason, long delayMs) {
+			cancelPendingToolbarRefresh();
+			pendingToolbarRefresh = handler.schedule(() -> {
+				pendingToolbarRefresh = null;
+				if (!isScreenResumed || manualShutdownActive || MirrorServiceFS.sc == null) return;
+				triggerToolbarInvalidate(reason, true);
+			}, delayMs);
+		}
+
+		private void triggerToolbarInvalidate(@NonNull String reason, boolean force) {
+			if (!isScreenResumed || manualShutdownActive) return;
+			long now = uptimeMillis();
+			if (!force && (now - lastToolbarInvalidateUptime) < TOOLBAR_WAKE_COOLDOWN_MS) {
+				return;
+			}
+			lastToolbarInvalidateUptime = now;
+			try {
+				invalidate();
+				Log.i("[MIRROR_FS][UI][" + MODULE_VER + "] Toolbar Refresh Invalidate | reason=" + reason);
+			} catch (Throwable ignored) {}
+		}
+
+		private boolean isToolbarLikelyHidden() {
+			SurfaceContainer curSc = MirrorServiceFS.sc;
+			Rect vis = lastVisibleArea;
+			if (curSc == null || vis == null || vis.isEmpty()) return false;
+			return vis.width() >= (curSc.getWidth() - 8) && vis.height() >= (curSc.getHeight() - 8);
 		}
 
 		@Override
@@ -506,6 +558,24 @@ public class MirrorServiceFS extends CarAppService {
 			}
 
 			if (md != null) md.setSurface(localSc);
+			scheduleToolbarRefresh("surface_available", SURFACE_TOOLBAR_REFRESH_DELAY_MS);
+		}
+
+		@Override
+		public void onVisibleAreaChanged(@NonNull Rect visibleArea) {
+			if (visibleArea.equals(lastVisibleArea)) return;
+			lastVisibleArea = new Rect(visibleArea);
+			SurfaceContainer curSc = MirrorServiceFS.sc;
+			String surfaceDesc = (curSc != null) ? (curSc.getWidth() + "x" + curSc.getHeight()) : "null";
+			Log.i("[MIRROR_FS][SURFACE][" + MODULE_VER + "] onVisibleAreaChanged | rect=" + visibleArea
+					+ ", surface=" + surfaceDesc + ", likelyHidden=" + isToolbarLikelyHidden());
+		}
+
+		@Override
+		public void onStableAreaChanged(@NonNull Rect stableArea) {
+			if (stableArea.equals(lastStableArea)) return;
+			lastStableArea = new Rect(stableArea);
+			Log.i("[MIRROR_FS][SURFACE][" + MODULE_VER + "] onStableAreaChanged | rect=" + stableArea);
 		}
 
 		@Override
@@ -513,6 +583,8 @@ public class MirrorServiceFS extends CarAppService {
 			Log.i("[MIRROR_FS][SURFACE] onSurfaceDestroyed | size=" + localSc.getWidth() + "x" + localSc.getHeight());
 			cancelPendingInteractionsOnClose();
 			AccessibilityEventDispatcherService.abortActiveGesture();
+			lastVisibleArea = null;
+			lastStableArea = null;
 			if (md != null) {
 				md.releaseSurface(localSc);
 			}
@@ -547,6 +619,15 @@ public class MirrorServiceFS extends CarAppService {
 					+ " (anchor armed " + RECENT_ANCHOR_TTL_MS + "ms)");
 			var mDisp = md();
 			if (mDisp != null) mDisp.tapFS(x, y);
+
+			// Wake auto-hidden NavigationTemplate ActionStrip/MapActionStrip on Android Auto Beta
+			// without requiring the user to switch to split-screen.
+			SurfaceContainer curSc = MirrorServiceFS.sc;
+			boolean edgeTap = (curSc != null) && (y <= 160f || x <= 140f || x >= (curSc.getWidth() - 160f));
+			boolean staleToolbar = (uptimeMillis() - lastToolbarInvalidateUptime) >= TOOLBAR_TAP_REFRESH_INTERVAL_MS;
+			if (isToolbarLikelyHidden() || edgeTap || staleToolbar) {
+				triggerToolbarInvalidate(edgeTap ? "edge_tap_wake" : "screen_tap_wake", false);
+			}
 		}
 
 		@Override
