@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MCA-v3.4 | 2026-12-20 | Maintain liveInstance across onPause() (cleared only in onDestroy) so PermataMediaService resolves YoutubeWebView and updates YouTube HD banners in Coolwalk split-screen while keeping activeInstance strictly foreground-only
+// [PERMATA_VER] MCA-v3.5 | 2026-12-22 | Sync Android Auto Beta Quick Settings Light/Dark UI mode into Permata Cockpit via 1200ms tunnel-debounced onConfigurationChanged bridge
 
 import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -28,7 +28,9 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.LocaleList;
+import android.os.Looper;
 import android.os.OperationCanceledException;
 import android.os.SystemClock;
 import android.text.TextWatcher;
@@ -59,6 +61,8 @@ import java.util.Locale;
 
 import my.app.permata.PermataApplication;
 import my.app.permata.R;
+import my.app.permata.addon.web.StandbyBridge;
+import my.app.permata.addon.web.WebBrowserFragment;
 import my.app.permata.media.service.PermataMediaServiceConnection;
 import my.app.permata.ui.activity.CarSmartRenderEngine;
 import my.app.permata.ui.activity.MainActivity;
@@ -81,7 +85,8 @@ import my.app.utils.ui.menu.OverlayMenu;
  * @author sklchan77
  */
 public class MainCarActivity extends CarActivity implements PermataActivity {
-	public static final String MODULE_VER = "MCA-v3.4";
+	public static final String MODULE_VER = "MCA-v3.5";
+	private static final long AA_NIGHT_MODE_DEBOUNCE_MS = 1200L;
 	public static MainCarActivity activeInstance;
 	public static volatile MainCarActivity liveInstance;
 
@@ -94,6 +99,19 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	private TextWatcher textWatcher;
 
 	private final CarSmartRenderEngine renderEngine = CarSmartRenderEngine.get();
+	private final Handler uiModeHandler = new Handler(Looper.getMainLooper());
+	private int lastAppliedCarNightMode = -1;
+	private int pendingCarNightMode = -1;
+	private final Runnable applyDebouncedCarNightModeRunnable = () -> {
+		int target = pendingCarNightMode;
+		if (target == -1 || target == lastAppliedCarNightMode) return;
+		lastAppliedCarNightMode = target;
+		boolean isDark = (target == 1);
+		Log.i("[CAR][THEME][" + MODULE_VER + "] AA Host UI Mode Synced | mode="
+				+ (isDark ? "DARK" : "LIGHT") + " (debounced " + AA_NIGHT_MODE_DEBOUNCE_MS + "ms)");
+		applyCarThemeAndWindowBg();
+		WebBrowserFragment.notifyCarNightModeChanged(isDark);
+	};
 
 	@NonNull
 	@Override
@@ -163,6 +181,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 				+ ", serviceReused=" + serviceReused);
 
 		applySavedLocaleToResources(this);
+		seedInitialCarNightMode(getResources().getConfiguration());
 		MainActivityDelegate.setTheme(this, true);
 		super.onCreate(savedInstanceState);
 		liveInstance = this;
@@ -260,6 +279,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	@SuppressWarnings("unchecked")
 	public void onDestroy() {
 		Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] MainCarActivity.onDestroy");
+		uiModeHandler.removeCallbacks(applyDebouncedCarNightModeRunnable);
 		renderEngine.detach();
 		super.onDestroy();
 		if (activeInstance == this) activeInstance = null;
@@ -282,9 +302,31 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		}
 	}
 
+	private void seedInitialCarNightMode(@Nullable Configuration cfg) {
+		if (cfg == null) return;
+		int nightMask = cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+		if (nightMask == Configuration.UI_MODE_NIGHT_UNDEFINED) return;
+		boolean isDark = (nightMask != Configuration.UI_MODE_NIGHT_NO);
+		lastAppliedCarNightMode = isDark ? 1 : 0;
+		pendingCarNightMode = lastAppliedCarNightMode;
+		StandbyBridge.setCarHostNightMode(isDark);
+		Log.i("[CAR][THEME][" + MODULE_VER + "] Initial AA Host UI Mode | mode=" + (isDark ? "DARK" : "LIGHT"));
+	}
+
 	@Override
 	public void onConfigurationChanged(Configuration configuration) {
 		super.onConfigurationChanged(configuration);
+		int nightMask = (configuration != null) ? (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) : Configuration.UI_MODE_NIGHT_UNDEFINED;
+		if (nightMask != Configuration.UI_MODE_NIGHT_UNDEFINED) {
+			int nextMode = (nightMask != Configuration.UI_MODE_NIGHT_NO) ? 1 : 0;
+			if (nextMode != lastAppliedCarNightMode) {
+				pendingCarNightMode = nextMode;
+				uiModeHandler.removeCallbacks(applyDebouncedCarNightModeRunnable);
+				uiModeHandler.postDelayed(applyDebouncedCarNightModeRunnable, AA_NIGHT_MODE_DEBOUNCE_MS);
+				renderEngine.notifyUserInteraction("config_change");
+				return;
+			}
+		}
 		applyCarThemeAndWindowBg();
 		renderEngine.notifyUserInteraction("config_change");
 	}
