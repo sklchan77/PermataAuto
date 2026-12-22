@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MA_MIRROR-v2.2 | 2026-12-20 | Eliminate unsolicited Split-Screen Permata Mirror auto-starts: guard onCreate/onResume/surfaceCreated against recent Coolwalk media keys & active Car Media with zero-EGL-conflict Safe Standby tap-to-start overlay
+// [PERMATA_VER] MA_MIRROR-v2.3 | 2026-12-22 | Fix floating ToolBar disappearing in full-screen on Android Auto Beta: track WindowInsets (systemBars+displayCutout), re-clamp safe bounds on Split<->FS resize, elevate ToolBar Z-order, and auto-show on resume/surfaceChanged
 
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP;
@@ -35,6 +35,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.AppCompatImageView;
 import androidx.car.app.SurfaceContainer;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.apps.auto.sdk.CarActivity;
 
@@ -48,7 +50,7 @@ import my.app.utils.concurrent.ReschedulableTask;
 import my.app.utils.log.Log;
 
 public class MirrorActivity extends CarActivity implements SurfaceHolder.Callback {
-	public static final String MODULE_VER = "MA_MIRROR-v2.2";
+	public static final String MODULE_VER = "MA_MIRROR-v2.3";
 	private static final long FS_HANDOFF_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
@@ -64,7 +66,12 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 	private MirrorDisplay md;
 	private SurfaceContainer sc;
 	private ToolBar tb;
+	@Nullable private FrameLayout rootContainer;
 	@Nullable private TextView standbyBanner;
+	private int safeInsetLeft = 0;
+	private int safeInsetTop = 0;
+	private int safeInsetRight = 0;
+	private int safeInsetBottom = 0;
 	private volatile boolean userConfirmedStart = false;
 	private volatile boolean awaitingExplicitTapToStart = false;
 
@@ -205,7 +212,48 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		v.addView(standbyBanner);
 		v.addView(tb);
 		v.setLayoutParams(new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+		rootContainer = v;
+
+		ViewCompat.setOnApplyWindowInsetsListener(v, (view, insets) -> {
+			var bars = insets.getInsets(
+					WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+			boolean changed = (bars.left != safeInsetLeft || bars.top != safeInsetTop
+					|| bars.right != safeInsetRight || bars.bottom != safeInsetBottom);
+			safeInsetLeft = bars.left;
+			safeInsetTop = bars.top;
+			safeInsetRight = bars.right;
+			safeInsetBottom = bars.bottom;
+			if (changed) {
+				Log.i("[MIRROR][SURFACE][" + MODULE_VER + "] WindowInsets updated | L=" + safeInsetLeft
+						+ ", T=" + safeInsetTop + ", R=" + safeInsetRight + ", B=" + safeInsetBottom);
+				if (tb != null) {
+					tb.reclampToSafeBounds();
+				}
+			}
+			return insets;
+		});
+
+		v.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+			int newW = right - left;
+			int newH = bottom - top;
+			int oldW = oldRight - oldLeft;
+			int oldH = oldBottom - oldTop;
+			if ((newW != oldW || newH != oldH) && newW > 0 && newH > 0 && tb != null) {
+				tb.post(() -> {
+					if (tb != null) {
+						tb.reclampToSafeBounds();
+						if (!awaitingExplicitTapToStart && !manualShutdownActive && isForeground) {
+							tb.show();
+						}
+					}
+				});
+			}
+		});
+
 		setContentView(v);
+		try {
+			ViewCompat.requestApplyInsets(v);
+		} catch (Throwable ignored) {}
 	}
 
 	@Override
@@ -214,6 +262,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		isForeground = false;
 		if (activeInstance == this) activeInstance = null;
 		mainHandler.removeCallbacks(handoffToFsRunnable);
+		if (tb != null) tb.cancelAutoHide();
 		SurfaceContainer oldSc = sc;
 		sc = null;
 		if (md != null) {
@@ -269,7 +318,11 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 			PermataMediaService.requestFocusAndAnchor(this);
 		}
 
-		if (tb != null) tb.updateFitFillIcon();
+		if (tb != null) {
+			tb.updateFitFillIcon();
+			tb.reclampToSafeBounds();
+			tb.show();
+		}
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 		if (sc != null && md != null) md.setSurface(sc);
 	}
@@ -327,6 +380,18 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 		if (md == null || md.isDestroyed()) md = MirrorDisplay.get();
 		if (md != null) md.setSurface(sc);
+		FrameLayout root = rootContainer;
+		if (root != null) {
+			try { ViewCompat.requestApplyInsets(root); } catch (Throwable ignored) {}
+		}
+		if (tb != null && !awaitingExplicitTapToStart) {
+			tb.post(() -> {
+				if (tb != null && !awaitingExplicitTapToStart) {
+					tb.reclampToSafeBounds();
+					tb.show();
+				}
+			});
+		}
 	}
 
 	@Override
@@ -416,6 +481,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		private View downButton;
 		private boolean moving;
 		private boolean isPositioned = false;
+		private boolean userDragged = false;
 
 		public ToolBar(Context ctx) {
 			super(ctx);
@@ -427,6 +493,8 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 			setOrientation(HORIZONTAL);
 			setLayoutParams(new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT));
+			setElevation(toPx(ctx, 16));
+			setTranslationZ(toPx(ctx, 16));
 
 			var iconPad = iconSize / 4;
 
@@ -461,18 +529,37 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 				addView(v);
 			}
 
-			addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-				if (!isPositioned) {
-					int pw = ((View) getParent()).getWidth();
-					if (pw > 0) {
-						setX(pw - getWidth() - pad);
-						setY(pad);
-						isPositioned = true;
-					}
-				}
-			});
+			addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+					reclampToSafeBounds());
 
 			delayedHide.schedule(5000);
+		}
+
+		void cancelAutoHide() {
+			delayedHide.cancel();
+		}
+
+		void reclampToSafeBounds() {
+			if (!(getParent() instanceof View parent)) return;
+			int pw = parent.getWidth();
+			int ph = parent.getHeight();
+			int w = getWidth() > 0 ? getWidth() : getMeasuredWidth();
+			int h = getHeight() > 0 ? getHeight() : getMeasuredHeight();
+			if (pw <= 0 || ph <= 0 || w <= 0 || h <= 0) return;
+
+			float minX = safeInsetLeft + pad;
+			float maxX = Math.max(minX, pw - safeInsetRight - pad - w);
+			float minY = safeInsetTop + pad;
+			float maxY = Math.max(minY, ph - safeInsetBottom - pad - h);
+
+			if (!isPositioned || !userDragged) {
+				setX(maxX);
+				setY(minY);
+				isPositioned = true;
+			} else {
+				setX(Math.max(minX, Math.min(maxX, getX())));
+				setY(Math.max(minY, Math.min(maxY, getY())));
+			}
 		}
 
 		void updateFitFillIcon() {
@@ -484,7 +571,10 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 		}
 
 		void show() {
+			setAlpha(1f);
 			setVisibility(VISIBLE);
+			reclampToSafeBounds();
+			invalidate();
 			delayedHide.schedule(5000);
 		}
 
@@ -516,6 +606,7 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 
 					if (!moving && (Math.abs(deltaX) >= moveTolerance || Math.abs(deltaY) >= moveTolerance)) {
 						moving = true;
+						userDragged = true;
 						Log.i("[MIRROR][INPUT] Toolbar Drag Started | startX=" + (int) initialX + ", startY=" + (int) initialY);
 						if (downButton != null) {
 							downButton.clearAnimation();
@@ -523,14 +614,18 @@ public class MirrorActivity extends CarActivity implements SurfaceHolder.Callbac
 						}
 					}
 
-					if (moving) {
+					if (moving && getParent() instanceof View parent) {
 						int w = getWidth();
 						int h = getHeight();
-						int pw = ((View) getParent()).getWidth();
-						int ph = ((View) getParent()).getHeight();
+						int pw = parent.getWidth();
+						int ph = parent.getHeight();
 
-						var newX = Math.max(pad, Math.min(pw - pad - w, initialX + deltaX));
-						var newY = Math.max(pad, Math.min(ph - pad - h, initialY + deltaY));
+						float minX = safeInsetLeft + pad;
+						float maxX = Math.max(minX, pw - safeInsetRight - pad - w);
+						float minY = safeInsetTop + pad;
+						float maxY = Math.max(minY, ph - safeInsetBottom - pad - h);
+						var newX = Math.max(minX, Math.min(maxX, initialX + deltaX));
+						var newY = Math.max(minY, Math.min(maxY, initialY + deltaY));
 						setX(newX);
 						setY(newY);
 					}
