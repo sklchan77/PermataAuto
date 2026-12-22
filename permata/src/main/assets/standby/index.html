@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.42","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.43","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -43,6 +43,15 @@
       --radius-sm: 8px;
       --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans SC", "Noto Sans Tamil", sans-serif;
       --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      /* Theme-adaptive Analogue Clock & Ethnic semantic tokens (Night defaults) */
+      --clock-face-0: #1b2b48;
+      --clock-face-1: #070c17;
+      --clock-ring-inner: rgba(255, 255, 255, 0.10);
+      --clock-tick-maj: #f4f7fc;
+      --clock-tick-min: rgba(148, 163, 184, 0.38);
+      --clock-hand-h: #f4f7fc;
+      --clock-hand-m: #cbd5e1;
+      --clock-hub-center: #060911;
 
       /* Dynamic IHU Auto-Scale + 17 Standalone Cockpit & Modal Page Font Multipliers */
       --ui-scale: 1;
@@ -2553,6 +2562,251 @@
       border-color: rgba(15, 23, 42, 0.18);
     }
     body.theme-light .toast { background: rgba(255, 255, 255, 0.96); }
+
+    /* =========================================================================
+       v3.9.43: SEMANTIC ETHNIC TYPOGRAPHY & FULL AA DAY/NIGHT THEME ADAPTATION
+       - Automatic dark-ink high-contrast typography in Day Mode (WCAG AA/AAA)
+       - Luminous pastel accents preserved in Night Mode
+       - Full Day Mode support for Analogue Clock, Speedo/Compass/Altitude/Map,
+         and Vehicle Telemetry G-Force Dial + Eco Ring + HUD Metrics
+       ========================================================================= */
+    .eth-kicker-malay   { color: #6ee7b7; text-transform: uppercase; }
+    .eth-badge-malay    { color: #a7f3d0; background: rgba(6, 78, 59, 0.65); }
+    .eth-val-malay      { color: #a7f3d0; }
+    .eth-kicker-chinese { color: #fda4af; }
+    .eth-badge-chinese  { color: #fde68a; background: rgba(159, 18, 57, 0.58); }
+    .eth-val-chinese    { color: #fde68a; }
+    .eth-chip-yi        { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+    .eth-chip-ji        { background: rgba(244, 63, 94, 0.18); color: #fda4af; }
+    .eth-kicker-tamil   { color: #fdba74; }
+    .eth-badge-tamil    { color: #ffedd5; background: rgba(154, 52, 18, 0.58); }
+    .eth-val-tamil      { color: #fdba74; }
+    .eth-val-good       { color: #6ee7b7; }
+    .eth-val-rahu       { color: #fda4af; }
+    .eth-chip-yama      { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .eth-chip-soolam    { background: rgba(255, 255, 255, 0.07); color: var(--text-secondary); }
+    .xyz-lbl-x          { color: #38bdf8; font-weight: 900; }
+    .xyz-lbl-y          { color: #34d399; font-weight: 900; }
+    .xyz-lbl-z          { color: #fbbf24; font-weight: 900; }
+    .veh-my-tag         { font-size: 9px; font-weight: 800; color: #7dd3fc; }
+
+    /* Day Mode: Theme-reactive Analogue Clock face (Porcelain White + Dark Slate Hands) */
+    body.theme-light,
+    .widget-card.card-theme-light {
+      --clock-face-0: #ffffff;
+      --clock-face-1: #dbe4f0;
+      --clock-ring-inner: rgba(15, 23, 42, 0.14);
+      --clock-tick-maj: #0f172a;
+      --clock-tick-min: rgba(51, 65, 85, 0.45);
+      --clock-hand-h: #0f172a;
+      --clock-hand-m: #334155;
+      --clock-hub-center: #ffffff;
+    }
+    body.theme-light .analog-svg-box,
+    .widget-card.card-theme-light .analog-svg-box {
+      filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.16));
+    }
+
+    /* Day Mode: Global Element & Mini-Card High-Contrast Typography & Tracks */
+    body.theme-light .widget-kicker,
+    .widget-card.card-theme-light .widget-kicker {
+      color: #0f172a;
+    }
+    body.theme-light .clock-meta-pill.hol,
+    .widget-card.card-theme-light .clock-meta-pill.hol {
+      background: rgba(225, 29, 72, 0.12);
+      border-color: rgba(225, 29, 72, 0.34);
+      color: #9f1239;
+    }
+    body.theme-light .mini-chip.live-ok,
+    .widget-card.card-theme-light .mini-chip.live-ok {
+      background: rgba(5, 150, 105, 0.14);
+      border-color: rgba(5, 150, 105, 0.36);
+      color: #065f46;
+    }
+    body.theme-light .daylight-track,
+    body.theme-light .ethnic-progress-bar,
+    body.theme-light .w-hr-rainbar,
+    body.theme-light .veh-bar-track,
+    .widget-card.card-theme-light .daylight-track,
+    .widget-card.card-theme-light .ethnic-progress-bar,
+    .widget-card.card-theme-light .w-hr-rainbar,
+    .widget-card.card-theme-light .veh-bar-track {
+      background: rgba(15, 23, 42, 0.14);
+    }
+    body.theme-light .w-hilo-pill,
+    .widget-card.card-theme-light .w-hilo-pill {
+      background: rgba(15, 23, 42, 0.07);
+      border-color: rgba(15, 23, 42, 0.15);
+      color: #0f172a;
+    }
+    body.theme-light .w-hr-rainlbl,
+    .widget-card.card-theme-light .w-hr-rainlbl {
+      color: #0369a1;
+    }
+
+    /* Day Mode: Ethnic Card High-Contrast Inks (Chinese / Malay / Tamil) */
+    body.theme-light .ethnic-banner.chinese,
+    .widget-card.card-theme-light .ethnic-banner.chinese {
+      background: linear-gradient(135deg, rgba(225, 29, 72, 0.14), rgba(217, 119, 6, 0.10));
+      border-color: rgba(190, 18, 60, 0.28);
+    }
+    body.theme-light .ethnic-banner.malay,
+    .widget-card.card-theme-light .ethnic-banner.malay {
+      background: linear-gradient(135deg, rgba(5, 150, 105, 0.15), rgba(13, 148, 136, 0.09));
+      border-color: rgba(5, 150, 105, 0.30);
+    }
+    body.theme-light .ethnic-banner.tamil,
+    .widget-card.card-theme-light .ethnic-banner.tamil {
+      background: linear-gradient(135deg, rgba(234, 88, 12, 0.15), rgba(202, 138, 4, 0.10));
+      border-color: rgba(194, 65, 12, 0.30);
+    }
+    body.theme-light .ethnic-banner-main,
+    .widget-card.card-theme-light .ethnic-banner-main {
+      color: #0f172a;
+    }
+    body.theme-light .eth-kicker-malay,
+    .widget-card.card-theme-light .eth-kicker-malay   { color: #065f46; }
+    body.theme-light .eth-badge-malay,
+    .widget-card.card-theme-light .eth-badge-malay    { color: #ffffff; background: #047857; }
+    body.theme-light .eth-val-malay,
+    .widget-card.card-theme-light .eth-val-malay      { color: #065f46; }
+    body.theme-light .eth-kicker-chinese,
+    .widget-card.card-theme-light .eth-kicker-chinese { color: #9f1239; }
+    body.theme-light .eth-badge-chinese,
+    .widget-card.card-theme-light .eth-badge-chinese  { color: #ffffff; background: #be123c; }
+    body.theme-light .eth-val-chinese,
+    .widget-card.card-theme-light .eth-val-chinese    { color: #92400e; }
+    body.theme-light .e-fact-box.highlight,
+    .widget-card.card-theme-light .e-fact-box.highlight {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(217, 119, 6, 0.36);
+    }
+    body.theme-light .eth-chip-yi,
+    .widget-card.card-theme-light .eth-chip-yi        { background: rgba(5, 150, 105, 0.16); color: #065f46; border: 1px solid rgba(5, 150, 105, 0.28); }
+    body.theme-light .eth-chip-ji,
+    .widget-card.card-theme-light .eth-chip-ji        { background: rgba(225, 29, 72, 0.14); color: #9f1239; border: 1px solid rgba(225, 29, 72, 0.28); }
+    body.theme-light .eth-kicker-tamil,
+    .widget-card.card-theme-light .eth-kicker-tamil   { color: #9a3412; }
+    body.theme-light .eth-badge-tamil,
+    .widget-card.card-theme-light .eth-badge-tamil    { color: #ffffff; background: #c2410c; }
+    body.theme-light .eth-val-tamil,
+    .widget-card.card-theme-light .eth-val-tamil      { color: #9a3412; }
+    body.theme-light .eth-val-good,
+    .widget-card.card-theme-light .eth-val-good       { color: #065f46; }
+    body.theme-light .eth-val-rahu,
+    .widget-card.card-theme-light .eth-val-rahu       { color: #9f1239; }
+    body.theme-light .eth-chip-yama,
+    .widget-card.card-theme-light .eth-chip-yama      { background: rgba(217, 119, 6, 0.16); color: #92400e; border: 1px solid rgba(217, 119, 6, 0.30); }
+    body.theme-light .eth-chip-soolam,
+    .widget-card.card-theme-light .eth-chip-soolam    { background: rgba(15, 23, 42, 0.08); color: #1e293b; border: 1px solid rgba(15, 23, 42, 0.16); }
+
+    /* Day Mode: Drive Mini-Cards (Speedometer, Compass, Altitude, Map) */
+    body.theme-light .inst-scene-badge,
+    body.theme-light .alt-scene-pill,
+    body.theme-light .globe-mode-badge,
+    .widget-card.card-theme-light .inst-scene-badge,
+    .widget-card.card-theme-light .alt-scene-pill,
+    .widget-card.card-theme-light .globe-mode-badge {
+      background: rgba(255, 255, 255, 0.88);
+      border-color: rgba(15, 23, 42, 0.18);
+      color: #0f172a;
+    }
+    body.theme-light .drive-road-pill,
+    body.theme-light .globe-micro-lbl,
+    body.theme-light .alt-vis-head,
+    body.theme-light .alt-vis-zone,
+    body.theme-light .vc-comp-turn-lbl {
+      color: #1e293b;
+    }
+    body.theme-light .vc-bar-zero {
+      background: rgba(15, 23, 42, 0.45);
+    }
+
+    /* Day Mode: Vehicle Telemetry G-Force Deck, Eco Ring, HUD Cells & Tiles */
+    body.theme-light .veh-deck {
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.92),
+        0 6px 18px rgba(15, 23, 42, 0.10);
+    }
+    body.theme-light .veh-deck::after {
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.36) 0%, transparent 45%, rgba(15, 23, 42, 0.03) 100%);
+    }
+    body.theme-light .veh-radar-box svg {
+      filter: drop-shadow(0 4px 12px rgba(15, 23, 42, 0.18));
+    }
+    body.theme-light .gforce-scene-pill {
+      background: rgba(255, 255, 255, 0.92);
+      border-color: rgba(15, 23, 42, 0.18);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+      color: #0f172a;
+    }
+    body.theme-light .veh-grade-line,
+    body.theme-light .vc-bar-val {
+      color: #0f172a;
+    }
+    body.theme-light .vc-bar-lbl,
+    body.theme-light .vc-bar-edges {
+      color: #334155;
+      opacity: 1;
+    }
+    body.theme-light .veh-peak-pill {
+      background: rgba(2, 132, 199, 0.12);
+      border-color: rgba(2, 132, 199, 0.34);
+      color: #0369a1;
+    }
+    body.theme-light .veh-eco-num {
+      color: #047857;
+    }
+    body.theme-light .veh-eco-tag {
+      color: #334155;
+    }
+    body.theme-light .veh-deck .vc-xyz-bars {
+      background: rgba(255, 255, 255, 0.78);
+      border-color: rgba(15, 23, 42, 0.15);
+      box-shadow: none;
+    }
+    body.theme-light .veh-deck .vc-bar-fill {
+      box-shadow: none;
+    }
+    body.theme-light .xyz-lbl-x { color: #0369a1; }
+    body.theme-light .xyz-lbl-y { color: #047857; }
+    body.theme-light .xyz-lbl-z { color: #b45309; }
+    body.theme-light .imu-src-badge,
+    body.theme-light .imu-src-badge.src-gps {
+      background: rgba(2, 132, 199, 0.13);
+      border-color: rgba(2, 132, 199, 0.36);
+      color: #0369a1;
+    }
+    body.theme-light .imu-src-badge.src-imu {
+      background: rgba(5, 150, 105, 0.14);
+      border-color: rgba(5, 150, 105, 0.38);
+      color: #047857;
+    }
+    body.theme-light .imu-src-badge.src-align {
+      background: rgba(217, 119, 6, 0.15);
+      border-color: rgba(217, 119, 6, 0.38);
+      color: #92400e;
+    }
+    body.theme-light .veh-tile {
+      background: rgba(15, 23, 42, 0.055);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
+    body.theme-light .veh-act-btn {
+      background: rgba(15, 23, 42, 0.06);
+      border-color: rgba(15, 23, 42, 0.16);
+      color: #0f172a;
+    }
+    body.theme-light .veh-act-btn.b-petrol { background: rgba(245, 158, 11, 0.15); border-color: rgba(217, 119, 6, 0.36); color: #78350f; }
+    body.theme-light .veh-act-btn.b-rr     { background: rgba(16, 185, 129, 0.15); border-color: rgba(5, 150, 105, 0.36); color: #065f46; }
+    body.theme-light .veh-act-btn.b-save   { background: rgba(14, 165, 233, 0.15); border-color: rgba(2, 132, 199, 0.36); color: #075985; }
+    body.theme-light .veh-act-btn.b-dim    { background: rgba(99, 102, 241, 0.15); border-color: rgba(79, 70, 229, 0.36); color: #3730a3; }
+    body.theme-light .veh-act-btn.dim-on   { background: rgba(217, 119, 6, 0.24); border-color: rgba(180, 83, 9, 0.55); color: #78350f; }
+    body.theme-light .veh-my-tag           { color: #0369a1; }
+    body.theme-light .ihu-sensor-card {
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.88), rgba(226, 232, 240, 0.86));
+      border-color: rgba(15, 23, 42, 0.16);
+    }
 
     /* =========================================================================
        12. IN-APP LOCAL INDEX.HTML UPDATER & INTERNAL FILE BROWSER
@@ -7151,39 +7405,121 @@
         r.setProperty('--accent-soft', pal.soft || 'rgba(56,189,248,0.18)');
         r.setProperty('--accent-border', pal.border || 'rgba(56,189,248,0.44)');
         r.setProperty('--accent-glow', pal.glow || 'rgba(56,189,248,0.28)');
-        document.body.classList.toggle('theme-light', !!pal.isLight);
+        const prevLight = document.body.classList.contains('theme-light');
+        const nextLight = !!pal.isLight;
+        document.body.classList.toggle('theme-light', nextLight);
         const lbl = document.getElementById('topThemeLabel');
         if (lbl) lbl.textContent = pal.short || pal.name || 'Custom Theme';
         if (typeof applyBackdropVisuals === 'function' && typeof S !== 'undefined') {
           applyBackdropVisuals();
         }
+        if (prevLight !== nextLight && typeof refreshThemeAwareInstruments === 'function') {
+          refreshThemeAwareInstruments();
+        }
       }
 
       let carHostLightOverride = null;
 
+      function isCockpitLightTheme() {
+        if (typeof document !== 'undefined' && document.body && document.body.classList.contains('theme-light')) {
+          return true;
+        }
+        return !!(typeof activePaletteRef !== 'undefined' && activePaletteRef && activePaletteRef.isLight);
+      }
+      window.isCockpitLightTheme = isCockpitLightTheme;
+
+      function parseCssColorToRgb(colorStr) {
+        if (!colorStr || typeof colorStr !== 'string') return null;
+        const s = colorStr.trim();
+        const hm6 = s.match(/^#([0-9a-f]{6})$/i);
+        if (hm6) {
+          const n = parseInt(hm6[1], 16);
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+        const hm3 = s.match(/^#([0-9a-f]{3})$/i);
+        if (hm3) {
+          const h = hm3[1];
+          return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
+        }
+        const rm = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)[^)]*\)/i);
+        if (rm) return [Number(rm[1]), Number(rm[2]), Number(rm[3])];
+        return null;
+      }
+
+      function calcRelativeLuminance(rgb) {
+        const lin = rgb.map(v => {
+          const c = Math.max(0, Math.min(255, v)) / 255;
+          return c <= 0.03928 ? (c / 12.92) : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+
+      function ensureDaylightContrastColor(colorStr, minRatio, fallbackHex) {
+        const targetRatio = minRatio || 5.2;
+        const rgb = parseCssColorToRgb(colorStr);
+        if (!rgb) return fallbackHex || '#0369a1';
+        const bgLum = calcRelativeLuminance([246, 249, 253]);
+        let [r, g, b] = rgb;
+        const darkTarget = [15, 23, 42];
+        for (let step = 0; step < 18; step++) {
+          const lum = calcRelativeLuminance([r, g, b]);
+          const ratio = (Math.max(bgLum, lum) + 0.05) / (Math.min(bgLum, lum) + 0.05);
+          if (ratio >= targetRatio) break;
+          r = Math.round(r * 0.80 + darkTarget[0] * 0.20);
+          g = Math.round(g * 0.80 + darkTarget[1] * 0.20);
+          b = Math.round(b * 0.80 + darkTarget[2] * 0.20);
+        }
+        const toHex = v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
+        return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+      }
+      window.ensureDaylightContrastColor = ensureDaylightContrastColor;
+
+      function refreshThemeAwareInstruments() {
+        if (typeof S === 'undefined') return;
+        try { if (typeof applySpeedoSceneToDom === 'function') applySpeedoSceneToDom(); } catch (e) {}
+        try { if (typeof applyCompassSceneToDom === 'function') applyCompassSceneToDom(); } catch (e) {}
+        try { if (typeof applyAltitudeSceneToDom === 'function') applyAltitudeSceneToDom(); } catch (e) {}
+        try { if (typeof applyGlobeSceneToDom === 'function') applyGlobeSceneToDom(); } catch (e) {}
+        try { if (typeof window.applyGForceSceneToDom === 'function') window.applyGForceSceneToDom(); } catch (e) {}
+        try {
+          const stPill = document.getElementById('vehDriveStatePill');
+          if (stPill && typeof window.getDriveStateBadge === 'function') {
+            const st = window.getDriveStateBadge();
+            stPill.style.background = st.bg;
+            stPill.style.borderColor = st.bd;
+            stPill.style.color = st.col;
+          }
+        } catch (e) {}
+      }
+      window.refreshThemeAwareInstruments = refreshThemeAwareInstruments;
+
       function buildAaDaylightVariant(basePal) {
-        const accent = (basePal && basePal.accent) || '#0284c7';
-        const accent2 = (basePal && basePal.accent2) || '#2563eb';
+        const rawAccent = (basePal && basePal.accent) || '#0284c7';
+        const rawAccent2 = (basePal && basePal.accent2) || '#2563eb';
+        const accent = ensureDaylightContrastColor(rawAccent, 5.4, '#0369a1');
+        const accent2 = ensureDaylightContrastColor(rawAccent2, 5.4, '#1d4ed8');
+        const accRgb = parseCssColorToRgb(accent) || [3, 105, 161];
+        const accRgbStr = `${accRgb[0]},${accRgb[1]},${accRgb[2]}`;
         return {
           id: (basePal && basePal.id) || 'permata_app',
           name: ((basePal && basePal.name) || 'Permata Auto') + ' (Day)',
           short: ((basePal && basePal.short) || 'AA Day') + ' ☀',
           isLight: true,
-          bg: '#eef2f7',
-          card: 'rgba(255,255,255,0.90)',
-          cardHover: 'rgba(241,245,249,0.96)',
-          elevated: 'rgba(255,255,255,0.96)',
+          bg: '#e8eef5',
+          card: 'rgba(255,255,255,0.92)',
+          cardHover: 'rgba(241,245,249,0.98)',
+          elevated: 'rgba(255,255,255,0.98)',
           textPrimary: '#0f172a',
-          textSecondary: '#334155',
-          textMuted: '#64748b',
+          textSecondary: '#1e293b',
+          textMuted: '#475569',
           accent,
           accent2,
-          g1: 'rgba(56,189,248,0.16)',
-          g2: 'rgba(99,102,241,0.12)',
-          g3: 'rgba(14,165,233,0.08)',
-          soft: 'rgba(14,165,233,0.14)',
-          border: 'rgba(15,23,42,0.18)',
-          glow: 'rgba(14,165,233,0.22)'
+          g1: `rgba(${accRgbStr},0.12)`,
+          g2: 'rgba(99,102,241,0.10)',
+          g3: 'rgba(14,165,233,0.07)',
+          soft: `rgba(${accRgbStr},0.13)`,
+          border: `rgba(${accRgbStr},0.34)`,
+          glow: `rgba(${accRgbStr},0.20)`
         };
       }
 
@@ -7223,6 +7559,7 @@
             applyEffectiveAppPalette(base);
           } else {
             document.body.classList.toggle('theme-light', next);
+            refreshThemeAwareInstruments();
           }
           try {
             const cs = document.querySelector('meta[name="color-scheme"]');
@@ -10092,7 +10429,29 @@
 
       function getSpeedoScene() {
         const idx = ((Number(S.speedoScene) || 0) % SPEEDO_SCENES.length + SPEEDO_SCENES.length) % SPEEDO_SCENES.length;
-        return SPEEDO_SCENES[idx];
+        const base = SPEEDO_SCENES[idx];
+        if (!isCockpitLightTheme()) return base;
+        const dayBezel = ensureDaylightContrastColor(base.bezel, 4.6, '#0284c7');
+        const dayUnit  = ensureDaylightContrastColor(base.unitColor, 5.2, '#0369a1');
+        const dayHub   = ensureDaylightContrastColor(base.hubDot, 4.6, '#0284c7');
+        return Object.assign({}, base, {
+          _isLight: true,
+          cardBg: 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
+          cardBorder: 'rgba(15, 23, 42, 0.16)',
+          valColor: '#0f172a',
+          unitColor: dayUnit,
+          face0: '#ffffff',
+          face1: '#f1f5f9',
+          face2: '#d5dfec',
+          bezel: dayBezel,
+          redTick: '#dc2626',
+          majTick: '#0f172a',
+          numCol: '#0f172a',
+          needle: '#e11d48',
+          needleHi: '#fb7185',
+          hubDot: dayHub,
+          decor: `<circle cx="110" cy="110" r="49" fill="none" stroke="${dayBezel}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="2 4"/>`
+        });
       }
 
       function buildLuxurySpeedoSvg(prefix) {
@@ -10113,7 +10472,7 @@
           const rIn = isMaj ? 79 : (isMid ? 83 : 86);
           const x1 = cx + rIn * Math.cos(rad), y1 = cy + rIn * Math.sin(rad);
           const x2 = cx + rOut * Math.cos(rad), y2 = cy + rOut * Math.sin(rad);
-          const stroke = isRed ? (isMaj ? sc.redTick : 'rgba(244,63,94,0.65)') : (isMaj ? sc.majTick : 'rgba(148,163,184,0.42)');
+          const stroke = isRed ? (isMaj ? sc.redTick : 'rgba(220,38,38,0.68)') : (isMaj ? sc.majTick : (sc._isLight ? 'rgba(51,65,85,0.46)' : 'rgba(148,163,184,0.42)'));
           ticks.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="${isMaj ? 2.4 : (isMid ? 1.5 : 1)}" stroke-linecap="round"/>`);
           if (isMaj) {
             const rLbl = 65.5;
@@ -10144,9 +10503,9 @@
               <stop offset="100%" stop-color="${sc.face2}" stop-opacity="1"/>
             </radialGradient>
             <linearGradient id="${ringId}" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="rgba(255,255,255,0.36)"/>
-              <stop offset="45%" stop-color="${sc.bezel}" stop-opacity="0.72"/>
-              <stop offset="100%" stop-color="rgba(255,255,255,0.10)"/>
+              <stop offset="0%" stop-color="${sc._isLight ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.36)'}"/>
+              <stop offset="45%" stop-color="${sc.bezel}" stop-opacity="0.78"/>
+              <stop offset="100%" stop-color="${sc._isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.10)'}"/>
             </linearGradient>
             <linearGradient id="${gId}" x1="0%" y1="100%" x2="100%" y2="0%">
               <stop offset="0%" stop-color="${sc.arc0}"/>
@@ -10156,9 +10515,9 @@
             </linearGradient>
           </defs>
           <circle cx="${cx}" cy="${cy}" r="100" fill="url(#${bgId})" stroke="url(#${ringId})" stroke-width="2.6"/>
-          <circle cx="${cx}" cy="${cy}" r="94" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
+          <circle cx="${cx}" cy="${cy}" r="94" fill="none" stroke="${sc._isLight ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.07)'}" stroke-width="1"/>
           ${sc.decor}
-          <path d="M ${sx} ${sy} A ${rTrack} ${rTrack} 0 1 1 ${ex} ${ey}" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="10" stroke-linecap="round"/>
+          <path d="M ${sx} ${sy} A ${rTrack} ${rTrack} 0 1 1 ${ex} ${ey}" fill="none" stroke="${sc._isLight ? 'rgba(15,23,42,0.11)' : 'rgba(255,255,255,0.09)'}" stroke-width="10" stroke-linecap="round"/>
           <path d="M ${rx} ${ry} A ${rTrack} ${rTrack} 0 0 1 ${ex} ${ey}" fill="none" stroke="${sc.arc3}" stroke-opacity="0.28" stroke-width="10" stroke-linecap="round"/>
           <path id="${arcId}" class="speed-arc-active" d="M ${sx} ${sy} A ${rTrack} ${rTrack} 0 1 1 ${ex} ${ey}" fill="none" stroke="url(#${gId})" stroke-width="10" stroke-linecap="round" stroke-dasharray="${SPEEDO_ARC_LEN}" stroke-dashoffset="${SPEEDO_ARC_LEN}"/>
           ${ticks.join('')}
@@ -10305,7 +10664,26 @@
 
       function getCompassScene() {
         const idx = ((Number(S.compassScene) || 0) % COMPASS_SCENES.length + COMPASS_SCENES.length) % COMPASS_SCENES.length;
-        return COMPASS_SCENES[idx];
+        const base = COMPASS_SCENES[idx];
+        if (!isCockpitLightTheme()) return base;
+        const dayAccent = ensureDaylightContrastColor(base.pillText, 5.2, '#0369a1');
+        return Object.assign({}, base, {
+          _isLight: true,
+          cardBg: 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
+          cardBorder: 'rgba(15, 23, 42, 0.16)',
+          dome0: '#ffffff',
+          dome1: '#d8e2ef',
+          domeBorder: 'rgba(15, 23, 42, 0.24)',
+          horizonCol: dayAccent,
+          lubber: '#e11d48',
+          northCol: '#dc2626',
+          cardCol: '#0f172a',
+          subCol: '#334155',
+          pillBg: 'rgba(15, 23, 42, 0.08)',
+          pillBorder: 'rgba(15, 23, 42, 0.20)',
+          pillText: dayAccent,
+          ringDecor: `<circle cx="60" cy="60" r="28" fill="none" stroke="${dayAccent}" stroke-opacity="0.30" stroke-width="1" stroke-dasharray="3 4"/>`
+        });
       }
 
       function buildHalfCutCompassHtml(ringId, extraStyle) {
@@ -10335,7 +10713,7 @@
           <div class="half-compass-dome" style="background:radial-gradient(circle at 50% 35%, ${sc.dome0}, ${sc.dome1});border-color:${sc.domeBorder};">
             <div class="half-compass-ring" id="${ringId}" style="transform:rotate(${-RT.heading}deg);">
               <svg viewBox="0 0 120 120" preserveAspectRatio="xMidYMid meet">
-                <circle cx="60" cy="60" r="57" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+                <circle cx="60" cy="60" r="57" fill="none" stroke="${sc._isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.12)'}" stroke-width="1"/>
                 ${sc.ringDecor}
                 ${tickEls}
                 ${lblEls}
@@ -10515,7 +10893,18 @@
 
       function getGlobeScene() {
         const idx = ((Number(S.globeScene) || 0) % GLOBE_SCENES.length + GLOBE_SCENES.length) % GLOBE_SCENES.length;
-        return GLOBE_SCENES[idx];
+        const base = GLOBE_SCENES[idx];
+        if (!isCockpitLightTheme()) return base;
+        return Object.assign({}, base, {
+          _isLight: true,
+          cardBg: 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
+          cardBorder: 'rgba(15, 23, 42, 0.16)',
+          badgeCol: ensureDaylightContrastColor(base.badgeCol, 5.2, '#0369a1'),
+          mapBg0: '#e2e8f0',
+          mapBg1: '#cbd5e1',
+          mapBg2: '#cbd5e1',
+          mapTint: 'rgba(255, 255, 255, 0.04)'
+        });
       }
 
       function applyGlobeSceneToDom() {
@@ -10679,7 +11068,25 @@
 
       function getAltitudeScene() {
         const idx = ((Number(S.altitudeScene) || 0) % ALTITUDE_SCENES.length + ALTITUDE_SCENES.length) % ALTITUDE_SCENES.length;
-        return ALTITUDE_SCENES[idx];
+        const base = ALTITUDE_SCENES[idx];
+        if (!isCockpitLightTheme()) return base;
+        const dayVal = ensureDaylightContrastColor(base.valColor, 5.2, '#0369a1');
+        return Object.assign({}, base, {
+          _isLight: true,
+          cardBg: 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
+          cardBorder: 'rgba(15, 23, 42, 0.16)',
+          valColor: dayVal,
+          skyTop: '#bae6fd',
+          skyMid: '#e0f2fe',
+          skyBot: '#f8fafc',
+          fillTop: '#0284c7',
+          fillMid: '#38bdf8',
+          fillBot: '#7dd3fc',
+          stroke: '#0369a1',
+          lineCol: '#0369a1',
+          dotCol: '#e11d48',
+          extraSvg: '<circle cx="74" cy="14" r="5.5" fill="#f59e0b" opacity="0.90"/><circle cx="74" cy="14" r="9.5" fill="#fbbf24" opacity="0.22"/><polygon points="48,18 42,29 47,27 51,30 54,28" fill="#ffffff" opacity="0.88"/><polygon points="76,25 71,33 75,31 79,34" fill="#ffffff" opacity="0.76"/>'
+        });
       }
 
       function buildAltitudeVisualSvg(prefix) {
@@ -10706,13 +11113,13 @@
               <path d="${sc.ridgePath}"/>
             </clipPath>
           </defs>
-          <rect x="2" y="2" width="88" height="74" rx="9" fill="url(#${skyId})" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
+          <rect x="2" y="2" width="88" height="74" rx="9" fill="url(#${skyId})" stroke="${sc._isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.10)'}" stroke-width="1"/>
           ${sc.extraSvg}
-          <line x1="6" y1="20" x2="86" y2="20" stroke="rgba(255,255,255,0.09)" stroke-width="0.9" stroke-dasharray="2 3"/>
-          <line x1="6" y1="39" x2="86" y2="39" stroke="rgba(255,255,255,0.09)" stroke-width="0.9" stroke-dasharray="2 3"/>
-          <line x1="6" y1="58" x2="86" y2="58" stroke="rgba(255,255,255,0.09)" stroke-width="0.9" stroke-dasharray="2 3"/>
-          <path d="${sc.backRidge}" fill="rgba(255,255,255,0.08)" opacity="0.65"/>
-          <path d="${sc.ridgePath}" fill="rgba(0,0,0,0.28)" stroke="${sc.stroke}" stroke-opacity="0.48" stroke-width="1.2" stroke-linejoin="round"/>
+          <line x1="6" y1="20" x2="86" y2="20" stroke="${sc._isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.09)'}" stroke-width="0.9" stroke-dasharray="2 3"/>
+          <line x1="6" y1="39" x2="86" y2="39" stroke="${sc._isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.09)'}" stroke-width="0.9" stroke-dasharray="2 3"/>
+          <line x1="6" y1="58" x2="86" y2="58" stroke="${sc._isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.09)'}" stroke-width="0.9" stroke-dasharray="2 3"/>
+          <path d="${sc.backRidge}" fill="${sc._isLight ? 'rgba(14,116,144,0.16)' : 'rgba(255,255,255,0.08)'}" opacity="0.75"/>
+          <path d="${sc.ridgePath}" fill="${sc._isLight ? 'rgba(15,23,42,0.14)' : 'rgba(0,0,0,0.28)'}" stroke="${sc.stroke}" stroke-opacity="${sc._isLight ? '0.62' : '0.48'}" stroke-width="1.2" stroke-linejoin="round"/>
           <rect id="${fillId}" x="0" y="54" width="92" height="24" fill="url(#${gId})" clip-path="url(#${clipId})"/>
           <line id="${lineId}" x1="5" y1="54" x2="87" y2="54" stroke="${sc.lineCol}" stroke-width="1.5" stroke-dasharray="3 2"/>
           <circle id="${dotId}" cx="48" cy="54" r="3.8" fill="${sc.dotCol}" stroke="#fff" stroke-width="1.4"/>
@@ -12539,24 +12946,24 @@
                     <svg viewBox="0 0 200 200" preserveAspectRatio="xMidYMid meet">
                       <defs>
                         <radialGradient id="dialBg" cx="50%" cy="42%" r="58%">
-                          <stop offset="0%" stop-color="#1b2b48"/>
-                          <stop offset="100%" stop-color="#070c17"/>
+                          <stop offset="0%" style="stop-color:var(--clock-face-0)"/>
+                          <stop offset="100%" style="stop-color:var(--clock-face-1)"/>
                         </radialGradient>
                       </defs>
                       <circle cx="100" cy="100" r="94" fill="url(#dialBg)" stroke="var(--accent-border)" stroke-width="3.5"/>
-                      <circle cx="100" cy="100" r="86" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="1.2"/>
+                      <circle cx="100" cy="100" r="86" fill="none" stroke="var(--clock-ring-inner)" stroke-width="1.2"/>
                       ${Array.from({length:60}, (_,i) => {
                         const a = i * 6 * Math.PI / 180;
                         const isMaj = i % 5 === 0;
                         const isQ = i % 15 === 0;
                         const r1 = isQ ? 71 : (isMaj ? 75 : 81), r2 = 86;
-                        return `<line x1="${100+r1*Math.sin(a)}" y1="${100-r1*Math.cos(a)}" x2="${100+r2*Math.sin(a)}" y2="${100-r2*Math.cos(a)}" stroke="${isQ?'var(--accent)':(isMaj?'#f4f7fc':'rgba(148,163,184,0.35)')}" stroke-width="${isQ?3.6:(isMaj?2.8:1.2)}" stroke-linecap="round"/>`;
+                        return `<line x1="${100+r1*Math.sin(a)}" y1="${100-r1*Math.cos(a)}" x2="${100+r2*Math.sin(a)}" y2="${100-r2*Math.cos(a)}" stroke="${isQ?'var(--accent)':(isMaj?'var(--clock-tick-maj)':'var(--clock-tick-min)')}" stroke-width="${isQ?3.6:(isMaj?2.8:1.2)}" stroke-linecap="round"/>`;
                       }).join('')}
-                      <line id="anaHour" x1="100" y1="100" x2="100" y2="52" stroke="#f4f7fc" stroke-width="6" stroke-linecap="round"/>
-                      <line id="anaMin" x1="100" y1="100" x2="100" y2="30" stroke="#cbd5e1" stroke-width="4" stroke-linecap="round"/>
+                      <line id="anaHour" x1="100" y1="100" x2="100" y2="52" stroke="var(--clock-hand-h)" stroke-width="6" stroke-linecap="round"/>
+                      <line id="anaMin" x1="100" y1="100" x2="100" y2="30" stroke="var(--clock-hand-m)" stroke-width="4" stroke-linecap="round"/>
                       <line id="anaSec" x1="100" y1="116" x2="100" y2="22" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
                       <circle cx="100" cy="100" r="6" fill="var(--accent)"/>
-                      <circle cx="100" cy="100" r="2.4" fill="#060911"/>
+                      <circle cx="100" cy="100" r="2.4" fill="var(--clock-hub-center)"/>
                     </svg>
                   </div>
                   <div class="analog-side-info">
@@ -13123,10 +13530,10 @@
           body.innerHTML = `
             <div class="ethnic-banner malay">
               <div style="min-width:0;">
-                <div class="ethnic-banner-kicker" style="color:#6ee7b7;text-transform:uppercase;">${sol.zone.code} • ${sol.zone.name}</div>
+                <div class="ethnic-banner-kicker eth-kicker-malay">${sol.zone.code} • ${sol.zone.name}</div>
                 <div class="ethnic-banner-main">${nextName} • ${nextT}</div>
               </div>
-              <div class="ethnic-banner-badge tabular" id="ethMalayBadge" style="color:#a7f3d0;background:rgba(6,78,59,0.65);">
+              <div class="ethnic-banner-badge eth-badge-malay tabular" id="ethMalayBadge">
                 in ${Math.floor(diffM/60)}h ${pad2(diffM%60)}m
               </div>
             </div>
@@ -13134,7 +13541,7 @@
             <div class="ethnic-facts-grid">
               <div class="e-fact-box">
                 <span class="e-fact-k">Tarikh Hijrah</span>
-                <span class="e-fact-v" style="color:#a7f3d0;">${esc(hijri.full)}</span>
+                <span class="e-fact-v eth-val-malay">${esc(hijri.full)}</span>
               </div>
               <div class="e-fact-box">
                 <span class="e-fact-k">Arah Kiblat • Imsak</span>
@@ -13165,15 +13572,15 @@
           body.innerHTML = `
             <div class="ethnic-banner chinese">
               <div style="min-width:0;">
-                <div class="ethnic-banner-kicker" style="color:#fda4af;">二十四节气 • ${al.solarTerm.en}</div>
+                <div class="ethnic-banner-kicker eth-kicker-chinese">二十四节气 • ${al.solarTerm.en}</div>
                 <div class="ethnic-banner-main">${al.yearName}年 ${al.lunarMonth}${al.lunarDay}</div>
               </div>
-              <div class="ethnic-banner-badge" style="color:#fde68a;background:rgba(159,18,57,0.58);">${al.solarTerm.zh}</div>
+              <div class="ethnic-banner-badge eth-badge-chinese">${al.solarTerm.zh}</div>
             </div>
             <div class="ethnic-facts-grid">
               <div class="e-fact-box highlight">
                 <span class="e-fact-k">当前时辰 Shichen</span>
-                <span class="e-fact-v" style="color:#fde68a;">${curShichen.text}</span>
+                <span class="e-fact-v eth-val-chinese">${curShichen.text}</span>
               </div>
               <div class="e-fact-box">
                 <span class="e-fact-k">下节气 Next Term</span>
@@ -13189,8 +13596,8 @@
               </div>
             </div>
             <div class="ethnic-chips-row">
-              <span class="ethnic-chip" style="background:rgba(16,185,129,0.18);color:#6ee7b7;">宜: ${al.yi}</span>
-              <span class="ethnic-chip" style="background:rgba(244,63,94,0.18);color:#fda4af;">忌: ${al.ji}</span>
+              <span class="ethnic-chip eth-chip-yi">宜: ${al.yi}</span>
+              <span class="ethnic-chip eth-chip-ji">忌: ${al.ji}</span>
             </div>
           `;
         } else if (S.ethnic === 'tamil') {
@@ -13209,15 +13616,15 @@
           body.innerHTML = `
             <div class="ethnic-banner tamil">
               <div style="min-width:0;">
-                <div class="ethnic-banner-kicker" style="color:#fdba74;">${tm.yearEn} • ${tm.yearTa} (${tm.weekdayTa})</div>
+                <div class="ethnic-banner-kicker eth-kicker-tamil">${tm.yearEn} • ${tm.yearTa} (${tm.weekdayTa})</div>
                 <div class="ethnic-banner-main">${tm.monthEn} ${tm.day} (${tm.monthTa})</div>
               </div>
-              <div class="ethnic-banner-badge" style="color:#ffedd5;background:rgba(154,52,18,0.58);">${tm.tithi}</div>
+              <div class="ethnic-banner-badge eth-badge-tamil">${tm.tithi}</div>
             </div>
             <div class="ethnic-facts-grid">
               <div class="e-fact-box highlight">
                 <span class="e-fact-k">நட்சத்திரம் Star</span>
-                <span class="e-fact-v" style="color:#fdba74;">★ ${tm.nakshatra}</span>
+                <span class="e-fact-v eth-val-tamil">★ ${tm.nakshatra}</span>
               </div>
               <div class="e-fact-box">
                 <span class="e-fact-k">பக்ஷம் Paksha</span>
@@ -13225,16 +13632,16 @@
               </div>
               <div class="e-fact-box">
                 <span class="e-fact-k">நல்ல நேரம் Good</span>
-                <span class="e-fact-v tabular" style="color:#6ee7b7;">07:45–08:45</span>
+                <span class="e-fact-v eth-val-good tabular">07:45–08:45</span>
               </div>
               <div class="e-fact-box">
                 <span class="e-fact-k">ராகு காலம் Rahu</span>
-                <span class="e-fact-v tabular" style="color:#fda4af;">${rahuByDay[dow]}</span>
+                <span class="e-fact-v eth-val-rahu tabular">${rahuByDay[dow]}</span>
               </div>
             </div>
             <div class="ethnic-chips-row">
-              <span class="ethnic-chip" style="background:rgba(245,158,11,0.18);color:#fcd34d;">எமகண்டம்: ${yamaByDay[dow]}</span>
-              <span class="ethnic-chip" style="background:rgba(255,255,255,0.07);color:var(--text-secondary);">சூலம்: வடக்கு</span>
+              <span class="ethnic-chip eth-chip-yama">எமகண்டம்: ${yamaByDay[dow]}</span>
+              <span class="ethnic-chip eth-chip-soolam">சூலம்: வடக்கு</span>
             </div>
           `;
         }
@@ -20888,10 +21295,22 @@
         }
 
         function getDriveStateBadge() {
-          if (RT.tripState === 'driving') return { txt: '● RECORDING', bg: 'rgba(16,185,129,0.22)', bd: 'rgba(52,211,153,0.56)', col: '#6ee7b7' };
-          if (RT.tripState === 'arming')  return { txt: '◉ VERIFYING', bg: 'rgba(245,158,11,0.22)', bd: 'rgba(251,191,36,0.56)', col: '#fde68a' };
-          return { txt: '● STANDBY', bg: 'rgba(226,232,240,0.12)', bd: 'rgba(226,232,240,0.34)', col: '#e2e8f0' };
+          const isL = isCockpitLightTheme();
+          if (RT.tripState === 'driving') {
+            return isL
+              ? { txt: '● RECORDING', bg: 'rgba(5,150,105,0.14)', bd: 'rgba(5,150,105,0.38)', col: '#065f46' }
+              : { txt: '● RECORDING', bg: 'rgba(16,185,129,0.22)', bd: 'rgba(52,211,153,0.56)', col: '#6ee7b7' };
+          }
+          if (RT.tripState === 'arming') {
+            return isL
+              ? { txt: '◉ VERIFYING', bg: 'rgba(217,119,6,0.15)', bd: 'rgba(217,119,6,0.38)', col: '#92400e' }
+              : { txt: '◉ VERIFYING', bg: 'rgba(245,158,11,0.22)', bd: 'rgba(251,191,36,0.56)', col: '#fde68a' };
+          }
+          return isL
+            ? { txt: '● STANDBY', bg: 'rgba(15,23,42,0.08)', bd: 'rgba(15,23,42,0.20)', col: '#334155' }
+            : { txt: '● STANDBY', bg: 'rgba(226,232,240,0.12)', bd: 'rgba(226,232,240,0.34)', col: '#e2e8f0' };
         }
+        window.getDriveStateBadge = getDriveStateBadge;
 
         function getEcoGradeLabel(score) {
           if (score >= 90) return 'Silky Smooth Drive';
@@ -21087,7 +21506,47 @@
 
         function getGForceScene() {
           const idx = ((Number(S.gforceScene) || 0) % GFORCE_SCENES.length + GFORCE_SCENES.length) % GFORCE_SCENES.length;
-          return GFORCE_SCENES[idx];
+          const base = GFORCE_SCENES[idx];
+          if (!isCockpitLightTheme()) return base;
+          const dayBezel = ensureDaylightContrastColor(base.bezel, 4.4, '#0284c7');
+          const dayBall  = ensureDaylightContrastColor(base.ballBase, 4.6, '#0284c7');
+          const bRgb = parseCssColorToRgb(dayBezel) || [2, 132, 199];
+          const bRgbStr = `${bRgb[0]},${bRgb[1]},${bRgb[2]}`;
+          return Object.assign({}, base, {
+            _isLight: true,
+            cardBg: `radial-gradient(circle at 24% 48%, rgba(${bRgbStr},0.12), transparent 56%), radial-gradient(circle at 86% 52%, rgba(16,185,129,0.09), transparent 54%), linear-gradient(155deg, rgba(255,255,255,0.95), rgba(226,232,240,0.93))`,
+            cardBorder: 'rgba(15,23,42,0.16)',
+            shell0: '#ffffff',
+            shell1: '#e6edf6',
+            shell2: '#cbd5e1',
+            bezel: dayBezel,
+            innerRim: 'rgba(15,23,42,0.28)',
+            sky0: '#38bdf8',
+            sky1: '#bae6fd',
+            grd0: '#cbd5e1',
+            grd1: '#94a3b8',
+            horLine: '#0369a1',
+            ringCol: 'rgba(15,23,42,0.24)',
+            northCol: '#dc2626',
+            cardCol: '#0f172a',
+            subCol: '#334155',
+            lubber: '#e11d48',
+            acc0: '#059669',
+            acc1: '#0284c7',
+            brk0: '#d97706',
+            brk1: '#dc2626',
+            clb0: '#0d9488',
+            clb1: '#059669',
+            dsc0: '#ea580c',
+            dsc1: '#dc2626',
+            rollPtr: '#b45309',
+            hdgCol: '#0f172a',
+            attCol: '#0369a1',
+            baroCol: '#047857',
+            wingCol: '#0f172a',
+            ballBase: dayBall,
+            decor: `<circle cx="130" cy="130" r="74" fill="none" stroke="${dayBezel}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="2 5"/>`
+          });
         }
         window.getGForceScene = getGForceScene;
 
@@ -21101,6 +21560,11 @@
             }
             const cardSvgBox = document.getElementById(p + 'DialSvgBox');
             if (cardSvgBox) cardSvgBox.innerHTML = buildIntegratedVehicleDialSvg(p);
+            const ecoBg = document.getElementById(p + 'EcoRingBg');
+            if (ecoBg) {
+              ecoBg.setAttribute('fill', sc._isLight ? 'rgba(255,255,255,0.92)' : 'rgba(4,8,16,0.68)');
+              ecoBg.setAttribute('stroke', sc._isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.12)');
+            }
             const cPill = document.getElementById(p + 'GForceScenePill');
             if (cPill) cPill.textContent = sc.icon + ' ' + sc.short;
           });
@@ -21173,6 +21637,8 @@
             [270, 'W',  sc.cardCol,  10.4, true],
             [315, 'NW', sc.subCol,    7.1, false]
           ];
+          const isL = !!sc._isLight;
+          const haloStroke = isL ? 'rgba(255,255,255,0.92)' : 'rgba(3,7,16,0.92)';
           const cLblEls = cLabels.map(([deg, txt, col, sz, isCard]) => {
             const rad = (deg - 90) * Math.PI / 180;
             const rLbl = isCard ? 113.4 : 114.0;
@@ -21181,16 +21647,16 @@
             const x = cxL.toFixed(1);
             const y = cyL.toFixed(1);
             const badge = deg === 0
-              ? `<rect x="${(cxL - 7.5).toFixed(1)}" y="${(cyL - 6.6).toFixed(1)}" width="15" height="13.2" rx="4.2" fill="rgba(244,63,94,0.22)" stroke="${sc.northCol}" stroke-width="0.95" transform="rotate(${deg} ${x} ${y})"/>`
+              ? `<rect x="${(cxL - 7.5).toFixed(1)}" y="${(cyL - 6.6).toFixed(1)}" width="15" height="13.2" rx="4.2" fill="${isL ? 'rgba(220,38,38,0.14)' : 'rgba(244,63,94,0.22)'}" stroke="${sc.northCol}" stroke-width="0.95" transform="rotate(${deg} ${x} ${y})"/>`
               : '';
-            const textEl = `<text x="${x}" y="${(cyL + sz * 0.35).toFixed(1)}" text-anchor="middle" fill="${col}" fill-opacity="${isCard ? 1 : 0.88}" font-size="${sz}" font-weight="${isCard ? 900 : 800}" letter-spacing="${isCard ? '0.02em' : '0.04em'}" paint-order="stroke" stroke="rgba(3,7,16,0.92)" stroke-width="${isCard ? 2.4 : 1.6}" stroke-linejoin="round" transform="rotate(${deg} ${x} ${y})">${txt}</text>`;
+            const textEl = `<text x="${x}" y="${(cyL + sz * 0.35).toFixed(1)}" text-anchor="middle" fill="${col}" fill-opacity="${isCard ? 1 : 0.88}" font-size="${sz}" font-weight="${isCard ? 900 : 800}" letter-spacing="${isCard ? '0.02em' : '0.04em'}" paint-order="stroke" stroke="${haloStroke}" stroke-width="${isCard ? 2.4 : 1.6}" stroke-linejoin="round" transform="rotate(${deg} ${x} ${y})">${txt}</text>`;
             return badge + textEl;
           }).join('');
 
           const rollTicks = [-30, -20, -10, 0, 10, 20, 30].map(a => {
             const rad = (a - 90) * Math.PI / 180;
             const r1 = a === 0 ? 73.5 : 75.5, r2 = 82.0;
-            return `<line x1="${(130 + r1 * Math.cos(rad)).toFixed(1)}" y1="${(130 + r1 * Math.sin(rad)).toFixed(1)}" x2="${(130 + r2 * Math.cos(rad)).toFixed(1)}" y2="${(130 + r2 * Math.sin(rad)).toFixed(1)}" stroke="${a === 0 ? sc.rollPtr : 'rgba(226,232,240,0.48)'}" stroke-width="${a === 0 ? 1.9 : 1.1}" stroke-linecap="round"/>`;
+            return `<line x1="${(130 + r1 * Math.cos(rad)).toFixed(1)}" y1="${(130 + r1 * Math.sin(rad)).toFixed(1)}" x2="${(130 + r2 * Math.cos(rad)).toFixed(1)}" y2="${(130 + r2 * Math.sin(rad)).toFixed(1)}" stroke="${a === 0 ? sc.rollPtr : (isL ? 'rgba(15,23,42,0.42)' : 'rgba(226,232,240,0.48)')}" stroke-width="${a === 0 ? 1.9 : 1.1}" stroke-linecap="round"/>`;
           }).join('');
 
           const pitchLines = [-30, -15, 15, 30].map(deg => {
@@ -21248,9 +21714,9 @@
             </defs>
 
             <circle cx="130" cy="130" r="127.5" fill="url(#${uid}Shell)" stroke="url(#${uid}BezelGrad)" stroke-width="2.6"/>
-            <circle cx="130" cy="130" r="125.5" fill="rgba(3,7,16,0.90)" stroke="rgba(255,255,255,0.10)" stroke-width="0.7"/>
-            <circle cx="130" cy="130" r="105.5" fill="url(#${uid}Shell)" stroke="${sc.bezel}" stroke-opacity="0.42" stroke-width="1.1"/>
-            <circle cx="130" cy="130" r="104.2" fill="rgba(3,7,16,0.72)"/>
+            <circle cx="130" cy="130" r="125.5" fill="${isL ? 'rgba(241,245,249,0.96)' : 'rgba(3,7,16,0.90)'}" stroke="${isL ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.10)'}" stroke-width="0.7"/>
+            <circle cx="130" cy="130" r="105.5" fill="url(#${uid}Shell)" stroke="${sc.bezel}" stroke-opacity="0.48" stroke-width="1.1"/>
+            <circle cx="130" cy="130" r="104.2" fill="${isL ? 'rgba(255,255,255,0.88)' : 'rgba(3,7,16,0.72)'}"/>
 
             <g id="${p}HudCompassRing" transform="rotate(0 130 130)">
               ${cTicks.join('')}
@@ -21259,28 +21725,28 @@
             <polygon points="130,8.2 125.4,1.2 134.6,1.2" fill="${sc.lubber}" stroke="#ffffff" stroke-width="0.75" stroke-linejoin="round"/>
             <polygon points="130,22.4 127.4,26.6 132.6,26.6" fill="${sc.lubber}" fill-opacity="0.92"/>
 
-            <path d="M 35.00 130.00 A 95 95 0 0 1 61.66 64.01" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="7.0" stroke-linecap="round"/>
+            <path d="M 35.00 130.00 A 95 95 0 0 1 61.66 64.01" fill="none" stroke="${isL ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.10)'}" stroke-width="7.0" stroke-linecap="round"/>
             <path id="${p}HudAccelArc" d="M 35.00 130.00 A 95 95 0 0 1 61.66 64.01" fill="none" stroke="url(#${uid}Acc)" stroke-width="7.0" stroke-linecap="round" stroke-dasharray="72.95" stroke-dashoffset="72.95" stroke-opacity="0"/>
-            <path d="M 35.00 130.00 A 95 95 0 0 0 61.66 195.99" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="7.0" stroke-linecap="round"/>
+            <path d="M 35.00 130.00 A 95 95 0 0 0 61.66 195.99" fill="none" stroke="${isL ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.10)'}" stroke-width="7.0" stroke-linecap="round"/>
             <path id="${p}HudBrakeArc" d="M 35.00 130.00 A 95 95 0 0 0 61.66 195.99" fill="none" stroke="url(#${uid}Brk)" stroke-width="7.0" stroke-linecap="round" stroke-dasharray="72.95" stroke-dashoffset="72.95" stroke-opacity="0"/>
-            <line x1="29.5" y1="130" x2="40.5" y2="130" stroke="rgba(255,255,255,0.72)" stroke-width="1.6" stroke-linecap="round"/>
+            <line x1="29.5" y1="130" x2="40.5" y2="130" stroke="${isL ? 'rgba(15,23,42,0.65)' : 'rgba(255,255,255,0.72)'}" stroke-width="1.6" stroke-linecap="round"/>
             <text x="72.6" y="54.8" text-anchor="middle" fill="${sc.acc1}" font-size="7.1" font-weight="900" letter-spacing="0.04em">ACC</text>
             <text x="72.6" y="210.0" text-anchor="middle" fill="${sc.brk1}" font-size="7.1" font-weight="900" letter-spacing="0.04em">BRK</text>
 
-            <path d="M 225.00 130.00 A 95 95 0 0 0 198.34 64.01" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="7.0" stroke-linecap="round"/>
+            <path d="M 225.00 130.00 A 95 95 0 0 0 198.34 64.01" fill="none" stroke="${isL ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.10)'}" stroke-width="7.0" stroke-linecap="round"/>
             <path id="${p}HudClimbArc" d="M 225.00 130.00 A 95 95 0 0 0 198.34 64.01" fill="none" stroke="url(#${uid}Clb)" stroke-width="7.0" stroke-linecap="round" stroke-dasharray="72.95" stroke-dashoffset="72.95" stroke-opacity="0"/>
-            <path d="M 225.00 130.00 A 95 95 0 0 1 198.34 195.99" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="7.0" stroke-linecap="round"/>
+            <path d="M 225.00 130.00 A 95 95 0 0 1 198.34 195.99" fill="none" stroke="${isL ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.10)'}" stroke-width="7.0" stroke-linecap="round"/>
             <path id="${p}HudDescArc" d="M 225.00 130.00 A 95 95 0 0 1 198.34 195.99" fill="none" stroke="url(#${uid}Dsc)" stroke-width="7.0" stroke-linecap="round" stroke-dasharray="72.95" stroke-dashoffset="72.95" stroke-opacity="0"/>
-            <line x1="219.5" y1="130" x2="230.5" y2="130" stroke="rgba(255,255,255,0.72)" stroke-width="1.6" stroke-linecap="round"/>
+            <line x1="219.5" y1="130" x2="230.5" y2="130" stroke="${isL ? 'rgba(15,23,42,0.65)' : 'rgba(255,255,255,0.72)'}" stroke-width="1.6" stroke-linecap="round"/>
             <text x="187.4" y="54.8" text-anchor="middle" fill="${sc.clb1}" font-size="6.9" font-weight="900" letter-spacing="0.03em">▲CLB</text>
             <text x="187.4" y="210.0" text-anchor="middle" fill="${sc.dsc0}" font-size="6.9" font-weight="900" letter-spacing="0.03em">▼DSC</text>
-            <line x1="46.1" y1="96.1" x2="37.7" y2="92.7" stroke="rgba(255,255,255,0.34)" stroke-width="0.9" stroke-linecap="round"/><line x1="46.1" y1="163.9" x2="37.7" y2="167.3" stroke="rgba(255,255,255,0.34)" stroke-width="0.9" stroke-linecap="round"/><line x1="213.9" y1="96.1" x2="222.3" y2="92.7" stroke="rgba(255,255,255,0.34)" stroke-width="0.9" stroke-linecap="round"/><line x1="213.9" y1="163.9" x2="222.3" y2="167.3" stroke="rgba(255,255,255,0.34)" stroke-width="0.9" stroke-linecap="round"/>
+            <line x1="46.1" y1="96.1" x2="37.7" y2="92.7" stroke="${isL ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.34)'}" stroke-width="0.9" stroke-linecap="round"/><line x1="46.1" y1="163.9" x2="37.7" y2="167.3" stroke="${isL ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.34)'}" stroke-width="0.9" stroke-linecap="round"/><line x1="213.9" y1="96.1" x2="222.3" y2="92.7" stroke="${isL ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.34)'}" stroke-width="0.9" stroke-linecap="round"/><line x1="213.9" y1="163.9" x2="222.3" y2="167.3" stroke="${isL ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.34)'}" stroke-width="0.9" stroke-linecap="round"/>
 
-            <path d="M 112.69 223.41 A 95 95 0 0 1 87.61 215.02" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="6.2" stroke-linecap="round"/>
-            <path d="M 147.31 223.41 A 95 95 0 0 0 172.39 215.02" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="6.2" stroke-linecap="round"/>
+            <path d="M 112.69 223.41 A 95 95 0 0 1 87.61 215.02" fill="none" stroke="${isL ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.12)'}" stroke-width="6.2" stroke-linecap="round"/>
+            <path d="M 147.31 223.41 A 95 95 0 0 0 172.39 215.02" fill="none" stroke="${isL ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.12)'}" stroke-width="6.2" stroke-linecap="round"/>
             <path id="${p}HudZArcL" d="M 112.69 223.41 A 95 95 0 0 1 87.61 215.02" fill="none" stroke="#10b981" stroke-width="6.2" stroke-linecap="round" stroke-dasharray="26.53" stroke-dashoffset="26.53" stroke-opacity="0"/>
             <path id="${p}HudZArcR" d="M 147.31 223.41 A 95 95 0 0 0 172.39 215.02" fill="none" stroke="#10b981" stroke-width="6.2" stroke-linecap="round" stroke-dasharray="26.53" stroke-dashoffset="26.53" stroke-opacity="0"/>
-            <rect x="114" y="218.2" width="32" height="13.2" rx="6.6" fill="rgba(3,7,16,0.94)" stroke="${sc.bezel}" stroke-width="0.95"/>
+            <rect x="114" y="218.2" width="32" height="13.2" rx="6.6" fill="${isL ? 'rgba(255,255,255,0.95)' : 'rgba(3,7,16,0.94)'}" stroke="${sc.bezel}" stroke-width="0.95"/>
             <text id="${p}HudZTag" x="130" y="227.5" text-anchor="middle" fill="${sc.rollPtr}" font-size="7.6" font-weight="900">Z 0.00</text>
 
             <g clip-path="url(#${uid}Clip)">
@@ -21314,10 +21780,10 @@
 
               <ellipse cx="130" cy="78" rx="68" ry="34" fill="url(#${uid}GlassSheen)" pointer-events="none"/>
 
-              <rect x="93" y="62" width="74" height="16.5" rx="8.2" fill="rgba(3,7,16,0.84)" stroke="${sc.bezel}" stroke-width="1.0"/>
+              <rect x="93" y="62" width="74" height="16.5" rx="8.2" fill="${isL ? 'rgba(255,255,255,0.94)' : 'rgba(3,7,16,0.84)'}" stroke="${sc.bezel}" stroke-width="1.0"/>
               <text id="${p}HudHdgTxt" x="130" y="73.5" text-anchor="middle" fill="${sc.hdgCol}" font-size="8.9" font-weight="900" letter-spacing="0.03em">292° WNW</text>
 
-              <rect x="94" y="177" width="72" height="21.5" rx="10.75" fill="rgba(3,7,16,0.90)" stroke="${sc.bezel}" stroke-width="1.2"/>
+              <rect x="94" y="177" width="72" height="21.5" rx="10.75" fill="${isL ? 'rgba(255,255,255,0.95)' : 'rgba(3,7,16,0.90)'}" stroke="${sc.bezel}" stroke-width="1.2"/>
               <text id="${p}HudTotalG" x="130" y="192.2" text-anchor="middle" fill="${sc.cardCol}" font-size="13.8" font-weight="900">0.00 G</text>
             </g>
 
@@ -21355,7 +21821,7 @@
                             <stop offset="100%" stop-color="#38bdf8"/>
                           </linearGradient>
                         </defs>
-                        <circle cx="27" cy="27" r="22" fill="rgba(4,8,16,0.68)" stroke="rgba(255,255,255,0.12)" stroke-width="4.5"/>
+                        <circle id="${p}EcoRingBg" cx="27" cy="27" r="22" fill="${sc._isLight ? 'rgba(255,255,255,0.92)' : 'rgba(4,8,16,0.68)'}" stroke="${sc._isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.12)'}" stroke-width="4.5"/>
                         <circle id="${p}EcoArc" cx="27" cy="27" r="22" fill="none" stroke="url(#${p}EcoGrad)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${ecoCirc}" stroke-dashoffset="${ecoOff}"/>
                       </svg>
                       <div class="veh-eco-ring-text">
@@ -21412,7 +21878,7 @@
                   </div>
                   <div class="vc-xyz-bars tabular">
                     <div class="vc-bar-wrap">
-                      <div class="vc-bar-edges"><span style="color:#38bdf8;font-weight:900;">X</span><span id="${p}ValXMini">0.00</span></div>
+                      <div class="vc-bar-edges"><span class="xyz-lbl-x">X</span><span id="${p}ValXMini">0.00</span></div>
                       <div class="vc-bar-track thin">
                         <div class="vc-bar-fill neg" id="${p}BarXNeg" style="background:#38bdf8;"></div>
                         <div class="vc-bar-fill pos" id="${p}BarXPos" style="background:#38bdf8;"></div>
@@ -21420,7 +21886,7 @@
                       </div>
                     </div>
                     <div class="vc-bar-wrap">
-                      <div class="vc-bar-edges"><span style="color:#34d399;font-weight:900;">Y</span><span id="${p}ValYMini">0.00</span></div>
+                      <div class="vc-bar-edges"><span class="xyz-lbl-y">Y</span><span id="${p}ValYMini">0.00</span></div>
                       <div class="vc-bar-track thin">
                         <div class="vc-bar-fill neg" id="${p}BarYNeg" style="background:#f43f5e;"></div>
                         <div class="vc-bar-fill pos" id="${p}BarYPos" style="background:#34d399;"></div>
@@ -21428,7 +21894,7 @@
                       </div>
                     </div>
                     <div class="vc-bar-wrap">
-                      <div class="vc-bar-edges"><span style="color:#fbbf24;font-weight:900;">Z</span><span id="${p}ValZMini">0.00</span></div>
+                      <div class="vc-bar-edges"><span class="xyz-lbl-z">Z</span><span id="${p}ValZMini">0.00</span></div>
                       <div class="vc-bar-track thin">
                         <div class="vc-bar-fill" id="${p}BarZFill" style="background:linear-gradient(90deg,#10b981,#fbbf24,#f43f5e);"></div>
                       </div>
@@ -21484,7 +21950,7 @@
                   <span class="veh-v">${esc(vc.tyreNote || 'Checked OK')}</span>
                 </div>
                 <div class="veh-tile">
-                  <div class="veh-tile-top"><span class="veh-k">💳 TnG / RFID</span><span style="font-size:9px;font-weight:800;color:#7dd3fc;">MY</span></div>
+                  <div class="veh-tile-top"><span class="veh-k">💳 TnG / RFID</span><span class="veh-my-tag">MY</span></div>
                   <span class="veh-v">${esc(vc.tngNote || 'Active')}</span>
                 </div>
               </div>
