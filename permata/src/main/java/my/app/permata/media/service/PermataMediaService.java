@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.20 | 2026-12-21 | Defer external MediaSessionCallback metadata when new YouTube videoId arrives paired with previous video's stale title or generic \"YouTube\" during LOAD_BY_ID history PREV/NEXT skips
+// [PERMATA_VER] PMS-v6.21 | 2026-12-22 | AA Beta Material 3 Expressive Media Card: lighter bottom-edge thumbnail scrim, promoted CustomActions (Audio Sync Flush & Cinema Mode toggle) via delegating MediaSessionCallback wrapper
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -57,10 +57,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.support.v4.media.MediaBrowserCompat.MediaItem;
 import android.support.v4.media.MediaDescriptionCompat;
 import android.support.v4.media.MediaMetadataCompat;
+import android.support.v4.media.RatingCompat;
 import android.support.v4.media.session.MediaControllerCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
@@ -103,6 +105,7 @@ import my.app.permata.R;
 import my.app.permata.addon.AddonManager;
 import my.app.permata.addon.PermataAddon;
 import my.app.permata.addon.PermataMediaServiceAddon;
+import my.app.permata.addon.web.WebBrowserFragment;
 import my.app.permata.auto.AccessibilityEventDispatcherService;
 import my.app.permata.auto.MainCarActivity;
 import my.app.permata.auto.MirrorDisplay;
@@ -118,7 +121,9 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.20";
+    public static final String MODULE_VER = "PMS-v6.21";
+	public static final String ACTION_AA_AUDIO_FLUSH = "my.app.permata.action.AA_AUDIO_FLUSH";
+	public static final String ACTION_AA_CINEMA_TOGGLE = "my.app.permata.action.AA_CINEMA_TOGGLE";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
 	public static final String ACTION_HIJACK_FOCUS = "my.app.permata.action.HIJACK_FOCUS";
 	public static final String ACTION_FORCE_SHUTDOWN = "my.app.permata.action.FORCE_SHUTDOWN";
@@ -487,7 +492,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS |
 						MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
 		);
-		session.setCallback(callback);
+		session.setCallback(new AaBetaSessionCallbackWrapper(callback));
 		session.setActive(false);
 		registerCoolwalkMetadataObserver();
 
@@ -1273,7 +1278,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 
 		// Protect active WebBrowser playback (Douyin/TikTok/Reels) from MainCarActivity.onResume HIJACK_FOCUS
-		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout ��� ONLY while web audio
+		// even when user navigated to Cockpit/YouTube/IPTV or switched Coolwalk layout — ONLY while web audio
 		// is actively primed/playing AND a real web page is still alive (so onWebMediaPaused() can re-engage
 		// Silent Anchor on genuine pause while preventing stale state from blocking cold-boot anchor).
 		if (!mirroring && webAudioPipelinePrimed) {
@@ -1597,14 +1602,204 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 	private void updatePlaybackState(int state, long positionMs) {
 		if (session == null) return;
+		boolean cinemaActive = WebBrowserFragment.isWebCinemaModeActive();
+		PlaybackStateCompat.CustomAction audioFlushAction = new PlaybackStateCompat.CustomAction.Builder(
+				ACTION_AA_AUDIO_FLUSH, "Audio Sync", R.drawable.refresh).build();
+		PlaybackStateCompat.CustomAction cinemaAction = new PlaybackStateCompat.CustomAction.Builder(
+				ACTION_AA_CINEMA_TOGGLE,
+				cinemaActive ? "Exit Cinema" : "Cinema Mode",
+				cinemaActive ? R.drawable.fullscreen_exit : R.drawable.fullscreen).build();
+
 		PlaybackStateCompat.Builder stateBuilder = new PlaybackStateCompat.Builder()
 				.setActions(PlaybackStateCompat.ACTION_PLAY |
 						PlaybackStateCompat.ACTION_PAUSE |
 						PlaybackStateCompat.ACTION_SKIP_TO_NEXT |
 						PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS |
 						PlaybackStateCompat.ACTION_STOP)
+				.addCustomAction(audioFlushAction)
+				.addCustomAction(cinemaAction)
 				.setState(state, positionMs, (state == STATE_PLAYING) ? 1.0f : 0.0f);
 		session.setPlaybackState(stateBuilder.build());
+	}
+
+	public static void refreshMediaCardActions() {
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if (svc == null) return;
+		svc.lifecycleHandler.post(() -> {
+			if (svc.session == null) return;
+			try {
+				MediaControllerCompat ctrl = svc.session.getController();
+				PlaybackStateCompat cur = (ctrl != null) ? ctrl.getPlaybackState() : null;
+				int curState = (cur != null) ? cur.getState() : STATE_NONE;
+				if (curState == STATE_PLAYING || curState == STATE_PAUSED) {
+					svc.updatePlaybackState(curState);
+				}
+			} catch (Throwable ignored) {}
+		});
+	}
+
+	private boolean handleAaBetaCustomAction(@Nullable String action) {
+		if (ACTION_AA_AUDIO_FLUSH.equals(action)) {
+			Log.i(sessionTag() + "[AA_MEDIA_CARD][" + MODULE_VER + "] CustomAction -> Audio Sync Flush");
+			WebBrowserFragment.triggerManualDeepAudioFlushFromMediaCard();
+			return true;
+		}
+		if (ACTION_AA_CINEMA_TOGGLE.equals(action)) {
+			Log.i(sessionTag() + "[AA_MEDIA_CARD][" + MODULE_VER + "] CustomAction -> Cinema Mode Toggle");
+			WebBrowserFragment.toggleWebCinemaModeFromMediaCard();
+			return true;
+		}
+		return false;
+	}
+
+	private final class AaBetaSessionCallbackWrapper extends MediaSessionCompat.Callback {
+		private final MediaSessionCallback delegate;
+
+		AaBetaSessionCallbackWrapper(@NonNull MediaSessionCallback delegate) {
+			this.delegate = delegate;
+		}
+
+		@Override
+		public void onCommand(String command, Bundle extras, ResultReceiver cb) {
+			delegate.onCommand(command, extras, cb);
+		}
+
+		@Override
+		public boolean onMediaButtonEvent(Intent mediaButtonEvent) {
+			return delegate.onMediaButtonEvent(mediaButtonEvent);
+		}
+
+		@Override
+		public void onPrepare() {
+			delegate.onPrepare();
+		}
+
+		@Override
+		public void onPrepareFromMediaId(String mediaId, Bundle extras) {
+			delegate.onPrepareFromMediaId(mediaId, extras);
+		}
+
+		@Override
+		public void onPrepareFromSearch(String query, Bundle extras) {
+			delegate.onPrepareFromSearch(query, extras);
+		}
+
+		@Override
+		public void onPrepareFromUri(Uri uri, Bundle extras) {
+			delegate.onPrepareFromUri(uri, extras);
+		}
+
+		@Override
+		public void onPlay() {
+			delegate.onPlay();
+		}
+
+		@Override
+		public void onPlayFromMediaId(String mediaId, Bundle extras) {
+			delegate.onPlayFromMediaId(mediaId, extras);
+		}
+
+		@Override
+		public void onPlayFromSearch(String query, Bundle extras) {
+			delegate.onPlayFromSearch(query, extras);
+		}
+
+		@Override
+		public void onPlayFromUri(Uri uri, Bundle extras) {
+			delegate.onPlayFromUri(uri, extras);
+		}
+
+		@Override
+		public void onSkipToQueueItem(long id) {
+			delegate.onSkipToQueueItem(id);
+		}
+
+		@Override
+		public void onPause() {
+			delegate.onPause();
+		}
+
+		@Override
+		public void onSkipToNext() {
+			delegate.onSkipToNext();
+		}
+
+		@Override
+		public void onSkipToPrevious() {
+			delegate.onSkipToPrevious();
+		}
+
+		@Override
+		public void onFastForward() {
+			delegate.onFastForward();
+		}
+
+		@Override
+		public void onRewind() {
+			delegate.onRewind();
+		}
+
+		@Override
+		public void onStop() {
+			delegate.onStop();
+		}
+
+		@Override
+		public void onSeekTo(long pos) {
+			delegate.onSeekTo(pos);
+		}
+
+		@Override
+		public void onSetRating(RatingCompat rating) {
+			delegate.onSetRating(rating);
+		}
+
+		@Override
+		public void onSetRating(RatingCompat rating, Bundle extras) {
+			delegate.onSetRating(rating, extras);
+		}
+
+		@Override
+		public void onSetPlaybackSpeed(float speed) {
+			delegate.onSetPlaybackSpeed(speed);
+		}
+
+		@Override
+		public void onSetCaptioningEnabled(boolean enabled) {
+			delegate.onSetCaptioningEnabled(enabled);
+		}
+
+		@Override
+		public void onSetRepeatMode(int repeatMode) {
+			delegate.onSetRepeatMode(repeatMode);
+		}
+
+		@Override
+		public void onSetShuffleMode(int shuffleMode) {
+			delegate.onSetShuffleMode(shuffleMode);
+		}
+
+		@Override
+		public void onCustomAction(String action, Bundle extras) {
+			if (handleAaBetaCustomAction(action)) return;
+			delegate.onCustomAction(action, extras);
+		}
+
+		@Override
+		public void onAddQueueItem(MediaDescriptionCompat description) {
+			delegate.onAddQueueItem(description);
+		}
+
+		@Override
+		public void onAddQueueItem(MediaDescriptionCompat description, int index) {
+			delegate.onAddQueueItem(description, index);
+		}
+
+		@Override
+		public void onRemoveQueueItem(MediaDescriptionCompat description) {
+			delegate.onRemoveQueueItem(description);
+		}
 	}
 
 
@@ -2859,22 +3054,23 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			imgPaint.setColorFilter(new ColorMatrixColorFilter(cm));
 			canvas.drawBitmap(sourceArt, srcRect, dstRect, imgPaint);
 
+			// [PMS-v6.21] Material 3 Expressive AA Beta renders artwork inside a dedicated square thumbnail
+			// while generating its own blurred host backdrop. Keep the thumbnail bright and unobstructed
+			// in both Light & Dark Mode with only a subtle bottom-edge vignette.
 			Paint topAura = new Paint(Paint.ANTI_ALIAS_FLAG);
-			topAura.setShader(new LinearGradient(0, 0, S, S * 0.30f,
-					withAlpha(primary, 96), withAlpha(secondary, 0), Shader.TileMode.CLAMP));
-			canvas.drawRect(0, 0, S, S * 0.34f, topAura);
+			topAura.setShader(new LinearGradient(0, 0, S, S * 0.22f,
+					withAlpha(primary, 36), withAlpha(secondary, 0), Shader.TileMode.CLAMP));
+			canvas.drawRect(0, 0, S, S * 0.24f, topAura);
 
 			Paint bottomScrim = new Paint(Paint.ANTI_ALIAS_FLAG);
-			bottomScrim.setShader(new LinearGradient(0, S * 0.50f, 0, S,
-					new int[] { 0x00000000, withAlpha(deepBase, 165), withAlpha(darkenColor(primary, 0.14f), 232) },
-					new float[] { 0.0f, 0.56f, 1.0f },
+			bottomScrim.setShader(new LinearGradient(0, S * 0.72f, 0, S,
+					new int[] { 0x00000000, withAlpha(deepBase, 42), withAlpha(darkenColor(primary, 0.18f), 92) },
+					new float[] { 0.0f, 0.55f, 1.0f },
 					Shader.TileMode.CLAMP));
-			canvas.drawRect(0, S * 0.50f, S, S, bottomScrim);
+			canvas.drawRect(0, S * 0.72f, S, S, bottomScrim);
 
 			if (cornerLogoBadge != null && !cornerLogoBadge.isRecycled()) {
 				drawTopRightLogoBadge(canvas, cornerLogoBadge, S, primary);
-			} else if (platform != null && !platform.isEmpty()) {
-				drawTopLeftAccentPill(canvas, S, primary, secondary);
 			}
 		} else {
 			Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3314,6 +3510,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					case INTENT_FF -> callback.onFastForward();
 					case INTENT_FAVORITE_ADD -> callback.favoriteAddRemove(true);
 					case INTENT_FAVORITE_REMOVE -> callback.favoriteAddRemove(false);
+					case ACTION_AA_AUDIO_FLUSH, ACTION_AA_CINEMA_TOGGLE -> handleAaBetaCustomAction(action);
 					default -> callback.onCustomAction(action, intent.getExtras());
 				}
 			}
