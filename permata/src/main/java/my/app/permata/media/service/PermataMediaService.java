@@ -105,7 +105,6 @@ import my.app.permata.R;
 import my.app.permata.addon.AddonManager;
 import my.app.permata.addon.PermataAddon;
 import my.app.permata.addon.PermataMediaServiceAddon;
-import my.app.permata.addon.web.WebBrowserFragment;
 import my.app.permata.auto.AccessibilityEventDispatcherService;
 import my.app.permata.auto.MainCarActivity;
 import my.app.permata.auto.MirrorDisplay;
@@ -1602,7 +1601,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 	private void updatePlaybackState(int state, long positionMs) {
 		if (session == null) return;
-		boolean cinemaActive = WebBrowserFragment.isWebCinemaModeActive();
+		boolean cinemaActive = isWebCinemaModeActiveReflective();
 		PlaybackStateCompat.CustomAction audioFlushAction = new PlaybackStateCompat.CustomAction.Builder(
 				ACTION_AA_AUDIO_FLUSH, "Audio Sync", R.drawable.refresh).build();
 		PlaybackStateCompat.CustomAction cinemaAction = new PlaybackStateCompat.CustomAction.Builder(
@@ -1639,15 +1638,34 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		});
 	}
 
+	private static boolean isWebCinemaModeActiveReflective() {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			Object res = cls.getMethod("isWebCinemaModeActive").invoke(null);
+			return Boolean.TRUE.equals(res);
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	private static void invokeWebBrowserStaticNoArg(@NonNull String methodName) {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			cls.getMethod(methodName).invoke(null);
+		} catch (Throwable ex) {
+			Log.w(ex, "[AA_MEDIA_CARD][" + MODULE_VER + "] Failed invoking WebBrowserFragment." + methodName);
+		}
+	}
+
 	private boolean handleAaBetaCustomAction(@Nullable String action) {
 		if (ACTION_AA_AUDIO_FLUSH.equals(action)) {
 			Log.i(sessionTag() + "[AA_MEDIA_CARD][" + MODULE_VER + "] CustomAction -> Audio Sync Flush");
-			WebBrowserFragment.triggerManualDeepAudioFlushFromMediaCard();
+			invokeWebBrowserStaticNoArg("triggerManualDeepAudioFlushFromMediaCard");
 			return true;
 		}
 		if (ACTION_AA_CINEMA_TOGGLE.equals(action)) {
 			Log.i(sessionTag() + "[AA_MEDIA_CARD][" + MODULE_VER + "] CustomAction -> Cinema Mode Toggle");
-			WebBrowserFragment.toggleWebCinemaModeFromMediaCard();
+			invokeWebBrowserStaticNoArg("toggleWebCinemaModeFromMediaCard");
 			return true;
 		}
 		return false;
