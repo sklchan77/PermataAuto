@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.36 | 2026-12-23 | Re-apply Cinema CSS +220ms after native WebCinemaFullScreen layout resize (fixes CSS full-screen not re-engaging after Back-button exit) and sync disarmCinemaFullScreen() when returning to Cockpit
+// [PERMATA_VER] WBF-v5.37 | 2026-12-24 | Fix silent/queued audio after Deep Audio Flush (use permanent AUDIOFOCUS_GAIN kick at t=0 abandoned at 350ms so Chromium requests fresh AUDIOFOCUS_GAIN & opens AA MEDIA_AUDIO_START at t=5000ms), call bWv.onResume() on INVISIBLE wake with tight 550ms sleep floor, and sync disarmCinemaFullScreen() on tab switch/hide
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.36";
+	public static final String MODULE_VER = "WBF-v5.37";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -525,14 +525,13 @@ public class WebBrowserFragment extends MainActivityFragment
 			cWv.bringToFront();
 		}
 		int prevVis = bWv.getVisibility();
-		boolean wasGone = (prevVis == View.GONE);
 		boolean wasNotVisible = (prevVis != View.VISIBLE);
 		bWv.setAlpha(0.01f);
 		if (wasNotVisible) {
 			bWv.setVisibility(View.VISIBLE);
 		}
 		bWv.setWebRendererPriority(true);
-		if (wasGone) {
+		if (wasNotVisible) {
 			bWv.onResume();
 		}
 		bWv.invalidate();
@@ -563,9 +562,9 @@ public class WebBrowserFragment extends MainActivityFragment
 			frag.scheduleBgBrowserIdleDemote(cur, expectedGen);
 		};
 		frag.bgWakeSleepRunnable = sleepTask;
-		// Fallback touch-swipe wake only: return hidden browserWebView to View.INVISIBLE promptly
-		// (>=450ms) so two full-screen WebViews never composite concurrently behind Cockpit.
-		frag.mainHandler.postDelayed(sleepTask, Math.max(450L, delayMs));
+		// Return hidden browserWebView to View.INVISIBLE promptly (>=550ms after verify) so audio starts
+		// cleanly on Step-1 without leaving two full-screen WebViews compositing for 3.5s.
+		frag.mainHandler.postDelayed(sleepTask, Math.max(550L, delayMs));
 	}
 
 	/**
@@ -889,7 +888,10 @@ public class WebBrowserFragment extends MainActivityFragment
 							.setUsage(AudioAttributes.USAGE_MEDIA)
 							.setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
 							.build();
-					AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+					// Use permanent AUDIOFOCUS_GAIN (abandoned at 350ms) instead of GAIN_TRANSIENT so
+					// Chromium's AudioFocusDelegateAndroid receives permanent AUDIOFOCUS_LOSS, destroys its
+					// stalled AudioTrack, and requests fresh AUDIOFOCUS_GAIN + AA MEDIA_AUDIO_START at t=5000ms.
+					AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
 							.setAudioAttributes(attrs)
 							.setAcceptsDelayedFocusGain(false)
 							.setWillPauseWhenDucked(false)
@@ -900,7 +902,7 @@ public class WebBrowserFragment extends MainActivityFragment
 				} else {
 					gestureLegacyFlushListener = noopListener;
 					grantResult = am.requestAudioFocus(noopListener, AudioManager.STREAM_MUSIC,
-							AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+							AudioManager.AUDIOFOCUS_GAIN);
 				}
 			} catch (Throwable t) {
 				Log.w(t, "[" + MODULE_VER + "] [AUDIO_FLUSH] Transient focus kick failed");
@@ -1685,6 +1687,14 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		if (webCinemaBarsHidden) {
 			webCinemaBarsHidden = false;
+			PermataWebView cinemaWv = getBrowserWebView();
+			if (cinemaWv != null && cinemaWv.isAttachedToWindow()) {
+				try {
+					cinemaWv.evaluateJavascript(
+							"(function(){var e=window.__permataMediaEngineV65;if(e&&e.disarmCinemaFullScreen)e.disarmCinemaFullScreen();})();",
+							null);
+				} catch (Throwable ignored) {}
+			}
 			Context ctx = getContext();
 			if (ctx != null) {
 				MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
@@ -1851,6 +1861,13 @@ public class WebBrowserFragment extends MainActivityFragment
 			CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
 			if (webCinemaBarsHidden) {
 				webCinemaBarsHidden = false;
+				if (bWv != null && bWv.isAttachedToWindow()) {
+					try {
+						bWv.evaluateJavascript(
+								"(function(){var e=window.__permataMediaEngineV65;if(e&&e.disarmCinemaFullScreen)e.disarmCinemaFullScreen();})();",
+								null);
+					} catch (Throwable ignored) {}
+				}
 				Context ctx = getContext();
 				if (ctx != null) {
 					MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> a.post(() -> {
