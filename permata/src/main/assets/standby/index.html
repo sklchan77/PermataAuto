@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.44","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.45","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -2808,6 +2808,72 @@
     body.theme-light .ihu-sensor-card {
       background: linear-gradient(155deg, rgba(255, 255, 255, 0.88), rgba(226, 232, 240, 0.86));
       border-color: rgba(15, 23, 42, 0.16);
+    }
+
+    /* =========================================================================
+       v3.9.45: TRANSPARENT MINI-CARDS MODE (FOLLOW ELEMENT CARD THEME)
+       Makes all inner mini-cards transparent so the parent Element Card's
+       theme gradient, backdrop artwork, and accent border flow seamlessly.
+       ========================================================================= */
+    body.mini-follow-card-theme #matrixGrid .widget-card .drive-speed-col,
+    body.mini-follow-card-theme #matrixGrid .widget-card .half-compass-wrap,
+    body.mini-follow-card-theme #matrixGrid .widget-card .alt-visual-box,
+    body.mini-follow-card-theme #matrixGrid .widget-card .globe-box,
+    body.mini-follow-card-theme #matrixGrid .widget-card .d-stat,
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-deck,
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-hud-cell,
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-deck .vc-xyz-bars,
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-tile,
+    body.mini-follow-card-theme #matrixGrid .widget-card .ihu-sensor-card,
+    body.mini-follow-card-theme #matrixGrid .widget-card .bat-gauge-shell,
+    body.mini-follow-card-theme #matrixGrid .widget-card .w-hr-item,
+    body.mini-follow-card-theme #matrixGrid .widget-card .w-metric,
+    body.mini-follow-card-theme #matrixGrid .widget-card .w-hilo-pill,
+    body.mini-follow-card-theme #matrixGrid .widget-card .ethnic-banner,
+    body.mini-follow-card-theme #matrixGrid .widget-card .e-fact-box,
+    body.mini-follow-card-theme #matrixGrid .widget-card .e-cell,
+    body.mini-follow-card-theme #matrixGrid .widget-card .sc-tile,
+    body.mini-follow-card-theme #matrixGrid .widget-card .sc-cat-btn,
+    body.mini-follow-card-theme #matrixGrid .widget-card .dual-tz-pill,
+    body.mini-follow-card-theme #matrixGrid .widget-card .clock-meta-pill {
+      background: transparent !important;
+      border-color: var(--accent-border) !important;
+      box-shadow: none !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-deck::after,
+    body.mini-follow-card-theme #matrixGrid .widget-card .ethnic-banner::after,
+    body.mini-follow-card-theme #matrixGrid .widget-card .bat-gauge-shell::before {
+      display: none !important;
+    }
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-act-btn {
+      background: var(--accent-soft) !important;
+      border-color: var(--accent-border) !important;
+      color: var(--text-primary) !important;
+      box-shadow: none !important;
+    }
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-act-btn.dim-on,
+    body.mini-follow-card-theme #matrixGrid .widget-card .e-cell.active,
+    body.mini-follow-card-theme #matrixGrid .widget-card .e-fact-box.highlight,
+    body.mini-follow-card-theme #matrixGrid .widget-card .sc-cat-btn.active {
+      background: var(--accent-soft) !important;
+      border-color: var(--accent) !important;
+    }
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-tile.warn {
+      border-color: rgba(245, 158, 11, 0.62) !important;
+    }
+    body.mini-follow-card-theme #matrixGrid .widget-card .veh-tile.danger {
+      border-color: rgba(244, 63, 94, 0.68) !important;
+    }
+    body.mini-follow-card-theme #matrixGrid .widget-card .inst-scene-badge,
+    body.mini-follow-card-theme #matrixGrid .widget-card .alt-scene-pill,
+    body.mini-follow-card-theme #matrixGrid .widget-card .globe-mode-badge,
+    body.mini-follow-card-theme #matrixGrid .widget-card .gforce-scene-pill {
+      background: var(--accent-soft) !important;
+      border-color: var(--accent-border) !important;
+      color: var(--text-primary) !important;
+      box-shadow: none !important;
     }
 
     /* =========================================================================
@@ -7430,6 +7496,50 @@
       }
       window.isCockpitLightTheme = isCockpitLightTheme;
 
+      function isMiniFollowCardThemeOn() {
+        return !!(typeof S !== 'undefined' && S && S.miniFollowCardTheme);
+      }
+      window.isMiniFollowCardThemeOn = isMiniFollowCardThemeOn;
+
+      function getEffectiveCardStyleForMod(modId) {
+        const th = (typeof getCardTheme === 'function') ? getCardTheme(modId) : null;
+        if (th && !th.isDefault) {
+          const isL = !!th.isLight;
+          const acc = isL ? ensureDaylightContrastColor(th.accent, 4.8, '#0369a1') : (th.accent || '#38bdf8');
+          const acc2 = isL ? ensureDaylightContrastColor(th.accent2 || th.accent, 4.8, '#1d4ed8') : (th.accent2 || acc);
+          return {
+            isLight: isL,
+            accent: acc,
+            accent2: acc2,
+            border: th.border || (isL ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.16)')
+          };
+        }
+        const isL = isCockpitLightTheme();
+        const pal = (typeof activePaletteRef !== 'undefined' && activePaletteRef) ? activePaletteRef : null;
+        const rawAcc = (pal && pal.accent) || '#38bdf8';
+        const rawAcc2 = (pal && pal.accent2) || rawAcc;
+        const acc = isL ? ensureDaylightContrastColor(rawAcc, 4.8, '#0369a1') : rawAcc;
+        const acc2 = isL ? ensureDaylightContrastColor(rawAcc2, 4.8, '#1d4ed8') : rawAcc2;
+        return {
+          isLight: isL,
+          accent: acc,
+          accent2: acc2,
+          border: (pal && pal.border) || (isL ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.16)')
+        };
+      }
+      window.getEffectiveCardStyleForMod = getEffectiveCardStyleForMod;
+
+      function applyMiniFollowThemeMode() {
+        const on = isMiniFollowCardThemeOn();
+        if (typeof document !== 'undefined' && document.body) {
+          document.body.classList.toggle('mini-follow-card-theme', on);
+        }
+        if (typeof refreshThemeAwareInstruments === 'function') {
+          refreshThemeAwareInstruments();
+        }
+      }
+      window.applyMiniFollowThemeMode = applyMiniFollowThemeMode;
+
       function parseCssColorToRgb(colorStr) {
         if (!colorStr || typeof colorStr !== 'string') return null;
         const s = colorStr.trim();
@@ -8689,6 +8799,7 @@
         cardTitleHideSec: 10,
         cardGapPx: 6,
         miniGapPx: 3,
+        miniFollowCardTheme: false,
         cardViews: {
           clock:     { z: 1, x: 0, y: 0 },
           weather:   { z: 1, x: 0, y: 0 },
@@ -9131,6 +9242,7 @@
         carAutoStartSession: false,
         carAutoStartFsActive: false,
         carAutoStartTopbarHidden: false,
+        bgMediaYieldUntil: 0,
         phoneMirrorActive: false,
         phoneMirrorFitScale: 1,
         phoneMirrorUserZoom: 1,
@@ -10231,6 +10343,16 @@
           pill.textContent = `${th.icon} ${th.short}`;
           pill.style.display = th.isDefault ? 'none' : 'inline-flex';
         }
+        if (isMiniFollowCardThemeOn()) {
+          if (modId === 'drive') {
+            try { if (typeof applySpeedoSceneToDom === 'function') applySpeedoSceneToDom(); } catch (e) {}
+            try { if (typeof applyCompassSceneToDom === 'function') applyCompassSceneToDom(); } catch (e) {}
+            try { if (typeof applyAltitudeSceneToDom === 'function') applyAltitudeSceneToDom(); } catch (e) {}
+            try { if (typeof applyGlobeSceneToDom === 'function') applyGlobeSceneToDom(); } catch (e) {}
+          } else if (modId === 'vehicle') {
+            try { if (typeof window.applyGForceSceneToDom === 'function') window.applyGForceSceneToDom(); } catch (e) {}
+          }
+        }
       }
 
       function cycleCardTheme(modId) {
@@ -10434,14 +10556,31 @@
       function getSpeedoScene() {
         const idx = ((Number(S.speedoScene) || 0) % SPEEDO_SCENES.length + SPEEDO_SCENES.length) % SPEEDO_SCENES.length;
         const base = SPEEDO_SCENES[idx];
-        if (!isCockpitLightTheme()) return base;
-        const dayBezel = ensureDaylightContrastColor(base.bezel, 4.6, '#0284c7');
-        const dayUnit  = ensureDaylightContrastColor(base.unitColor, 5.2, '#0369a1');
-        const dayHub   = ensureDaylightContrastColor(base.hubDot, 4.6, '#0284c7');
+        const follow = isMiniFollowCardThemeOn();
+        const cardStyle = follow ? getEffectiveCardStyleForMod('drive') : null;
+        const useLight = follow ? cardStyle.isLight : isCockpitLightTheme();
+        if (!useLight) {
+          if (!follow) return base;
+          const acc = cardStyle.accent;
+          const acc2 = cardStyle.accent2;
+          return Object.assign({}, base, {
+            _isLight: false,
+            cardBg: 'transparent',
+            cardBorder: cardStyle.border,
+            bezel: acc,
+            unitColor: acc,
+            hubDot: acc,
+            needle: acc2,
+            decor: `<circle cx="110" cy="110" r="49" fill="none" stroke="${acc}" stroke-opacity="0.24" stroke-width="1" stroke-dasharray="2 4"/>`
+          });
+        }
+        const dayBezel = follow ? cardStyle.accent : ensureDaylightContrastColor(base.bezel, 4.6, '#0284c7');
+        const dayUnit  = follow ? cardStyle.accent : ensureDaylightContrastColor(base.unitColor, 5.2, '#0369a1');
+        const dayHub   = follow ? cardStyle.accent : ensureDaylightContrastColor(base.hubDot, 4.6, '#0284c7');
         return Object.assign({}, base, {
           _isLight: true,
-          cardBg: 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
-          cardBorder: 'rgba(15, 23, 42, 0.16)',
+          cardBg: follow ? 'transparent' : 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
+          cardBorder: follow ? cardStyle.border : 'rgba(15, 23, 42, 0.16)',
           valColor: '#0f172a',
           unitColor: dayUnit,
           face0: '#ffffff',
@@ -10669,12 +10808,27 @@
       function getCompassScene() {
         const idx = ((Number(S.compassScene) || 0) % COMPASS_SCENES.length + COMPASS_SCENES.length) % COMPASS_SCENES.length;
         const base = COMPASS_SCENES[idx];
-        if (!isCockpitLightTheme()) return base;
-        const dayAccent = ensureDaylightContrastColor(base.pillText, 5.2, '#0369a1');
+        const follow = isMiniFollowCardThemeOn();
+        const cardStyle = follow ? getEffectiveCardStyleForMod('drive') : null;
+        const useLight = follow ? cardStyle.isLight : isCockpitLightTheme();
+        if (!useLight) {
+          if (!follow) return base;
+          const acc = cardStyle.accent;
+          return Object.assign({}, base, {
+            _isLight: false,
+            cardBg: 'transparent',
+            cardBorder: cardStyle.border,
+            horizonCol: acc,
+            pillText: acc,
+            pillBorder: cardStyle.border,
+            ringDecor: `<circle cx="60" cy="60" r="28" fill="none" stroke="${acc}" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="3 4"/>`
+          });
+        }
+        const dayAccent = follow ? cardStyle.accent : ensureDaylightContrastColor(base.pillText, 5.2, '#0369a1');
         return Object.assign({}, base, {
           _isLight: true,
-          cardBg: 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
-          cardBorder: 'rgba(15, 23, 42, 0.16)',
+          cardBg: follow ? 'transparent' : 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
+          cardBorder: follow ? cardStyle.border : 'rgba(15, 23, 42, 0.16)',
           dome0: '#ffffff',
           dome1: '#d8e2ef',
           domeBorder: 'rgba(15, 23, 42, 0.24)',
@@ -10898,12 +11052,23 @@
       function getGlobeScene() {
         const idx = ((Number(S.globeScene) || 0) % GLOBE_SCENES.length + GLOBE_SCENES.length) % GLOBE_SCENES.length;
         const base = GLOBE_SCENES[idx];
-        if (!isCockpitLightTheme()) return base;
+        const follow = isMiniFollowCardThemeOn();
+        const cardStyle = follow ? getEffectiveCardStyleForMod('drive') : null;
+        const useLight = follow ? cardStyle.isLight : isCockpitLightTheme();
+        if (!useLight) {
+          if (!follow) return base;
+          return Object.assign({}, base, {
+            _isLight: false,
+            cardBg: 'transparent',
+            cardBorder: cardStyle.border,
+            badgeCol: cardStyle.accent
+          });
+        }
         return Object.assign({}, base, {
           _isLight: true,
-          cardBg: 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
-          cardBorder: 'rgba(15, 23, 42, 0.16)',
-          badgeCol: ensureDaylightContrastColor(base.badgeCol, 5.2, '#0369a1'),
+          cardBg: follow ? 'transparent' : 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
+          cardBorder: follow ? cardStyle.border : 'rgba(15, 23, 42, 0.16)',
+          badgeCol: follow ? cardStyle.accent : ensureDaylightContrastColor(base.badgeCol, 5.2, '#0369a1'),
           mapBg0: '#e2e8f0',
           mapBg1: '#cbd5e1',
           mapBg2: '#cbd5e1',
@@ -11073,21 +11238,38 @@
       function getAltitudeScene() {
         const idx = ((Number(S.altitudeScene) || 0) % ALTITUDE_SCENES.length + ALTITUDE_SCENES.length) % ALTITUDE_SCENES.length;
         const base = ALTITUDE_SCENES[idx];
-        if (!isCockpitLightTheme()) return base;
-        const dayVal = ensureDaylightContrastColor(base.valColor, 5.2, '#0369a1');
+        const follow = isMiniFollowCardThemeOn();
+        const cardStyle = follow ? getEffectiveCardStyleForMod('drive') : null;
+        const useLight = follow ? cardStyle.isLight : isCockpitLightTheme();
+        if (!useLight) {
+          if (!follow) return base;
+          const acc = cardStyle.accent;
+          const acc2 = cardStyle.accent2;
+          return Object.assign({}, base, {
+            _isLight: false,
+            cardBg: 'transparent',
+            cardBorder: cardStyle.border,
+            valColor: acc,
+            stroke: acc,
+            lineCol: acc,
+            fillTop: acc,
+            fillMid: acc2
+          });
+        }
+        const dayVal = follow ? cardStyle.accent : ensureDaylightContrastColor(base.valColor, 5.2, '#0369a1');
         return Object.assign({}, base, {
           _isLight: true,
-          cardBg: 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
-          cardBorder: 'rgba(15, 23, 42, 0.16)',
+          cardBg: follow ? 'transparent' : 'linear-gradient(165deg, rgba(255, 255, 255, 0.94), rgba(226, 232, 240, 0.90))',
+          cardBorder: follow ? cardStyle.border : 'rgba(15, 23, 42, 0.16)',
           valColor: dayVal,
           skyTop: '#bae6fd',
           skyMid: '#e0f2fe',
           skyBot: '#f8fafc',
-          fillTop: '#0284c7',
+          fillTop: dayVal,
           fillMid: '#38bdf8',
           fillBot: '#7dd3fc',
-          stroke: '#0369a1',
-          lineCol: '#0369a1',
+          stroke: dayVal,
+          lineCol: dayVal,
           dotCol: '#e11d48',
           extraSvg: '<circle cx="74" cy="14" r="5.5" fill="#f59e0b" opacity="0.90"/><circle cx="74" cy="14" r="9.5" fill="#fbbf24" opacity="0.22"/><polygon points="48,18 42,29 47,27 51,30 54,28" fill="#ffffff" opacity="0.88"/><polygon points="76,25 71,33 75,31 79,34" fill="#ffffff" opacity="0.76"/>'
         });
@@ -18331,11 +18513,12 @@
 
         const onCarScreen = isRunningOnCarScreen();
         const carDriving = RT.demoDrive || (Number(RT.speedKmh || 0) >= 1.5);
+        const bgMediaYielding = onCarScreen && ((RT.bgMediaYieldUntil || 0) > frameNow);
 
         // 2) Ambient cockpit backdrop particles:
         //    - Car GPU-Lite: pause live particle redraws while moving (render once statically) & cap to 10fps parked
         //    - Phone Mirror: static once; Desktop preview: 18fps
-        if (bgOn && !isSaver && !modalCovering) {
+        if (bgOn && !isSaver && !modalCovering && !bgMediaYielding) {
           if (inPhoneMirror || (onCarScreen && carDriving)) {
             if (!RT.phoneMirrorBgDrawn) {
               RT.phoneMirrorBgDrawn = true;
@@ -18370,7 +18553,7 @@
           const globeCadenceMs = inPhoneMirror
             ? (RT.globeDragging ? 33 : 250)
             : (onCarScreen
-                ? (globeTouching ? 33 : (carDriving ? 66 : 200))
+                ? (globeTouching ? 33 : (bgMediaYielding ? 250 : (carDriving ? 66 : 200)))
                 : (isSaver ? (globeMoving ? 50 : 140) : (globeMoving ? 0 : 100)));
           if (!lastGlobeDrawMs || globeCadenceMs === 0 || (frameNow - lastGlobeDrawMs >= globeCadenceMs)) {
             const gDt = lastGlobeDrawMs > 0 ? Math.min(2.5, Math.max(0.15, (frameNow - lastGlobeDrawMs) / 42.0)) : 1.0;
@@ -20859,6 +21042,11 @@
       };
 
       window.PermataCockpit = {
+        onBgMediaLoadYield(durationMs) {
+          const ms = Math.max(600, Math.min(4000, Number(durationMs) || 2000));
+          const until = performance.now() + ms;
+          RT.bgMediaYieldUntil = Math.max(RT.bgMediaYieldUntil || 0, until);
+        },
         onVisibility(visible) {
           RT.cockpitHiddenNative = !visible;
           if (!visible) {
@@ -21075,6 +21263,7 @@
       pvSel.innerHTML = Object.values(PERMATA_THEMES).map(t => `<option value="${t.id}" ${t.id===S.themeId?'selected':''}>${t.name}</option>`).join('');
       applyFontScales();
       applyActiveTheme();
+      applyMiniFollowThemeMode();
       applyBackdropVisuals();
       hydrateWeatherCache();
       if (!RT.nativeEngineActive) recoverActiveTripOnBoot();
@@ -21512,15 +21701,30 @@
         function getGForceScene() {
           const idx = ((Number(S.gforceScene) || 0) % GFORCE_SCENES.length + GFORCE_SCENES.length) % GFORCE_SCENES.length;
           const base = GFORCE_SCENES[idx];
-          if (!isCockpitLightTheme()) return base;
-          const dayBezel = ensureDaylightContrastColor(base.bezel, 4.4, '#0284c7');
-          const dayBall  = ensureDaylightContrastColor(base.ballBase, 4.6, '#0284c7');
+          const follow = isMiniFollowCardThemeOn();
+          const cardStyle = follow ? getEffectiveCardStyleForMod('vehicle') : null;
+          const useLight = follow ? cardStyle.isLight : isCockpitLightTheme();
+          if (!useLight) {
+            if (!follow) return base;
+            const acc = cardStyle.accent;
+            return Object.assign({}, base, {
+              _isLight: false,
+              cardBg: 'transparent',
+              cardBorder: cardStyle.border,
+              bezel: acc,
+              horLine: acc,
+              ballBase: acc,
+              decor: `<circle cx="130" cy="130" r="74" fill="none" stroke="${acc}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="2 5"/>`
+            });
+          }
+          const dayBezel = follow ? cardStyle.accent : ensureDaylightContrastColor(base.bezel, 4.4, '#0284c7');
+          const dayBall  = follow ? cardStyle.accent : ensureDaylightContrastColor(base.ballBase, 4.6, '#0284c7');
           const bRgb = parseCssColorToRgb(dayBezel) || [2, 132, 199];
           const bRgbStr = `${bRgb[0]},${bRgb[1]},${bRgb[2]}`;
           return Object.assign({}, base, {
             _isLight: true,
-            cardBg: `radial-gradient(circle at 24% 48%, rgba(${bRgbStr},0.12), transparent 56%), radial-gradient(circle at 86% 52%, rgba(16,185,129,0.09), transparent 54%), linear-gradient(155deg, rgba(255,255,255,0.95), rgba(226,232,240,0.93))`,
-            cardBorder: 'rgba(15,23,42,0.16)',
+            cardBg: follow ? 'transparent' : `radial-gradient(circle at 24% 48%, rgba(${bRgbStr},0.12), transparent 56%), radial-gradient(circle at 86% 52%, rgba(16,185,129,0.09), transparent 54%), linear-gradient(155deg, rgba(255,255,255,0.95), rgba(226,232,240,0.93))`,
+            cardBorder: follow ? cardStyle.border : 'rgba(15,23,42,0.16)',
             shell0: '#ffffff',
             shell1: '#e6edf6',
             shell2: '#cbd5e1',
@@ -24459,6 +24663,7 @@
             cardTitleHideSec: Math.max(1, Math.min(60, Math.round(Number(S.cardTitleHideSec ?? 10)))),
             cardGapPx: Math.max(0, Math.min(24, Math.round(Number(S.cardGapPx ?? 6)))),
             miniGapPx: Math.max(0, Math.min(16, Math.round(Number(S.miniGapPx ?? 3)))),
+            miniFollowCardTheme: !!S.miniFollowCardTheme,
             clockMode: S.clockMode || 'digital',
             use24h: S.use24h !== false,
             autoTzOn: S.autoTzOn !== false,
@@ -24493,7 +24698,7 @@
               'backdropId', 'backdropMotionStyle', 'backdropParticleShape',
               'backdropOpacity', 'cardGlassAlpha', 'backdropMotion',
               'topbarHidden', 'cockpitFullScreen', 'cabinDim', 'cardTitleAutoHide', 'cardTitleHideSec',
-              'cardGapPx', 'miniGapPx',
+              'cardGapPx', 'miniGapPx', 'miniFollowCardTheme',
               'clockMode', 'use24h', 'autoTzOn', 'dualTzOn', 'dualTz',
               'ethnic', 'jakimZone', 'holidayCountry',
               'weatherUnit', 'weatherDualOn', 'weatherZones',
@@ -24666,6 +24871,7 @@
           if (typeof sn.cardTitleHideSec === 'number') S.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(sn.cardTitleHideSec)));
           if (typeof sn.cardGapPx === 'number') S.cardGapPx = Math.max(0, Math.min(24, Math.round(sn.cardGapPx)));
           if (typeof sn.miniGapPx === 'number') S.miniGapPx = Math.max(0, Math.min(16, Math.round(sn.miniGapPx)));
+          if (typeof sn.miniFollowCardTheme === 'boolean') S.miniFollowCardTheme = sn.miniFollowCardTheme;
 
           // 6) Clock, Heritage, Regional, Units, Weather Zones, IMU & Shortcuts
           if (sn.clockMode) S.clockMode = sn.clockMode;
@@ -24722,6 +24928,7 @@
           }
           saveState();
           renderMatrix();
+          if (typeof applyMiniFollowThemeMode === 'function') applyMiniFollowThemeMode();
           if (typeof applySpeedoSceneToDom === 'function') applySpeedoSceneToDom();
           if (typeof applyCompassSceneToDom === 'function') applyCompassSceneToDom();
           if (typeof applyAltitudeSceneToDom === 'function') applyAltitudeSceneToDom();
@@ -25299,8 +25506,10 @@
           S.topbarHidden = false;
           S.cockpitFullScreen = false;
           saveState();
+          S.miniFollowCardTheme = false;
           applyFontScales();
           applySpacingVars();
+          applyMiniFollowThemeMode();
           applyTopbarVisibility(false);
           if (typeof applyCockpitFullScreen === 'function') applyCockpitFullScreen(false, false);
           resetCardHeadAutoHideTimer();
@@ -25680,6 +25889,13 @@
                     <div class="set-row-desc">Reduces cockpit screen glare for night highway driving</div>
                   </div>
                   <button type="button" class="${S.vehicleCare && S.vehicleCare.cabinDim?'btn-primary':'btn-ghost'}" data-veh-act="dimmer" style="height:34px;">${S.vehicleCare && S.vehicleCare.cabinDim?'ON':'OFF'}</button>
+                </div>
+                <div class="set-row">
+                  <div>
+                    <div class="set-row-lbl">✨ Transparent Mini-Cards (Follow Element Card Theme)</div>
+                    <div class="set-row-desc">Makes all inner mini-cards transparent and synced to their parent Element Card&#39;s theme &amp; colors</div>
+                  </div>
+                  <button type="button" class="${S.miniFollowCardTheme?'btn-primary':'btn-ghost'}" id="setMiniFollowThemeToggle" style="height:34px;">${S.miniFollowCardTheme?'ON (Transparent)':'OFF (Standalone)'}</button>
                 </div>
                 <div class="set-row">
                   <div>
@@ -26289,6 +26505,17 @@
             if (RT.phoneMirrorActive) { RT.phoneMirrorUserZoom = 1; RT.phoneMirrorPanX = 0; RT.phoneMirrorPanY = 0; applyPhoneMirrorTransform(true); updateResponsiveScale(); renderMatrix(); }
             renderSettingsModal();
             showToast(`🚗 Locked Mirror to ${pw}×${ph} CSS (${pPhysW}×${pPhysH} px @ ${formatDprLabel(pdpr)})`);
+            return;
+          }
+          if (e.target.closest('#setMiniFollowThemeToggle')) {
+            e.preventDefault(); e.stopPropagation();
+            S.miniFollowCardTheme = !S.miniFollowCardTheme;
+            saveState();
+            applyMiniFollowThemeMode();
+            renderSettingsModal();
+            showToast(S.miniFollowCardTheme
+              ? '✨ Transparent Mini-Cards ON — all mini-cards now follow their Element Card theme'
+              : '🎨 Standalone Mini-Card Themes restored');
             return;
           }
           if (e.target.closest('#setTopbarToggle')) {
@@ -27500,7 +27727,8 @@
           [PHYS.climb, PHYS.climbVel] = stepCriticallyDamped(PHYS.climb, PHYS.climbVel,tgtClimb,        5.2, dt);
 
           const carDynamic = Math.abs(PHYS.speedVel) > 3.5 || Math.abs(PHYS.hdgVel) > 10 || Math.abs(PHYS.latG) > 0.12 || Math.abs(PHYS.lonG) > 0.12;
-          const physDomMinGapMs = RT.phoneMirrorActive ? 66 : (isRunningOnCarScreen() ? (carDynamic ? 33 : 50) : 0);
+          const bgYieldNow = isRunningOnCarScreen() && ((RT.bgMediaYieldUntil || 0) > nowMs);
+          const physDomMinGapMs = RT.phoneMirrorActive ? 66 : (isRunningOnCarScreen() ? (bgYieldNow ? 100 : (carDynamic ? 33 : 50)) : 0);
           if (physDomMinGapMs === 0 || (nowMs - (RT.phoneMirrorLastPhysDomMs || 0)) >= physDomMinGapMs) {
             RT.phoneMirrorLastPhysDomMs = nowMs;
             applyPhysicsToCockpitDials();
