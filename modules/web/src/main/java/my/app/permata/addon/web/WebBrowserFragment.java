@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.35 | 2026-12-23 | Add zero-compositor-wake notifyBgBrowserSkipPrepare() (keeps hidden browserWebView strictly INVISIBLE during pure-JS BG skips to eliminate dual-WebView GPU/decoder contention and startup audio stutter) and tighten fallback wake sleep floor to 450ms
+// [PERMATA_VER] WBF-v5.36 | 2026-12-23 | Re-apply Cinema CSS +220ms after native WebCinemaFullScreen layout resize (fixes CSS full-screen not re-engaging after Back-button exit) and sync disarmCinemaFullScreen() when returning to Cockpit
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.35";
+	public static final String MODULE_VER = "WBF-v5.36";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -621,6 +621,21 @@ public class WebBrowserFragment extends MainActivityFragment
 								cur.requestLayout();
 							}
 						});
+						if (enable) {
+							// Re-assert Cinema CSS after native bars collapse & WebView finishes resizing to 100vh
+							// (fixes TikTok/Reels Cinema CSS failing to re-engage cleanly after Back-button exit).
+							frag.mainHandler.postDelayed(() -> {
+								PermataWebView live = frag.getBrowserWebView();
+								if (frag.webCinemaBarsHidden && !frag.showingCockpit && !frag.isHidden()
+										&& live != null && live.isAttachedToWindow()) {
+									try {
+										live.evaluateJavascript(
+												"(function(){var e=window.__permataMediaEngineV65;if(e&&e.armCinemaFullScreen)e.armCinemaFullScreen(false);})();",
+												null);
+									} catch (Throwable ignored) {}
+								}
+							}, 220L);
+						}
 					}
 				} catch (Throwable t) {
 					Log.e(t, "[" + MODULE_VER + "] WebBrowserFragment: setWebCinemaMode apply failed");
@@ -961,8 +976,16 @@ public class WebBrowserFragment extends MainActivityFragment
 
 		cancelBgWakeSleep();
 		releasePendingGestureAudioFlush();
+		boolean hadCinemaBarsHidden = webCinemaBarsHidden;
 		webCinemaBarsHidden = false;
 		showingCockpit = true;
+		if (hadCinemaBarsHidden && bWv != null && bWv.isAttachedToWindow()) {
+			try {
+				bWv.evaluateJavascript(
+						"(function(){var e=window.__permataMediaEngineV65;if(e&&e.disarmCinemaFullScreen)e.disarmCinemaFullScreen();})();",
+						null);
+			} catch (Throwable ignored) {}
+		}
 		CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
 		CarSmartRenderEngine.get().setCockpitVisible(!isHidden() && isResumed());
 

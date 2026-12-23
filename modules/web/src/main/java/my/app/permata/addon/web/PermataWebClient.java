@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.53 | 2026-12-23 | Fix TikTok foreground stuttering (early MediaSource.isTypeSupported/canPlayType hardware H.264 enforcement + lightweight targeted Car CSS), eliminate background GPU frame readback stalls when poster exists + whitespace-normalized metadata dedup, and prevent sponsored ad caption bleed
+// [PERMATA_VER] PWC-v6.54 | 2026-12-23 | Fix TikTok BG/Coolwalk-Split stuttering & bounce-back (instant-snap scroll hook, single-action card snap, bgSkipLockedTarget lock, <=200ms readyState>=3 audio start gate), defer FG cleanActiveCinemaCard to remove minor audio glitch, and guarantee Cinema CSS re-engagement after Back-button exit
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -27,7 +27,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.53";
+    public static final String MODULE_VER = "PWC-v6.54";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -365,6 +365,7 @@ public class PermataWebClient extends WebViewClientCompat {
                   // that trigger full-tree Blink style recalcs on TikTok's virtualized React feed)
                   st.textContent =
                     'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
+                    'html, body, #column-list-container, [data-e2e="recommend-list-container"] { scroll-behavior: auto !important; }' +
                     '.xgplayer-poster, .poster-bg, [data-e2e="video-poster"] {' +
                     '  filter: none !important; -webkit-filter: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;' +
                     '}' +
@@ -585,9 +586,42 @@ public class PermataWebClient extends WebViewClientCompat {
                 setTimeout(function() { if (isBgSkipWindow()) flushSyntheticIntersections(); }, 500);
               }
 
+              // Force smooth scrolling to instant during background / Coolwalk Split skips so hidden
+              // or paused Chromium WebViews never stall mid-card and snap back to the previous clip.
+              if (isAutoUnmuteHost && !window.__permataInstantScrollHooked) {
+                window.__permataInstantScrollHooked = true;
+                try {
+                  var patchScrollBehavior = function(proto, fnName) {
+                    if (!proto || typeof proto[fnName] !== 'function') return;
+                    var origFn = proto[fnName];
+                    proto[fnName] = function(arg0) {
+                      try {
+                        if ((isPageHidden() || isBgSkipWindow()) && arg0 && typeof arg0 === 'object' && arg0.behavior === 'smooth') {
+                          var copy = {};
+                          for (var k in arg0) { if (Object.prototype.hasOwnProperty.call(arg0, k)) copy[k] = arg0[k]; }
+                          copy.behavior = 'instant';
+                          return origFn.call(this, copy);
+                        }
+                      } catch(eSc) {}
+                      return origFn.apply(this, arguments);
+                    };
+                  };
+                  patchScrollBehavior(Element.prototype, 'scrollTo');
+                  patchScrollBehavior(Element.prototype, 'scrollBy');
+                  patchScrollBehavior(Element.prototype, 'scrollIntoView');
+                  patchScrollBehavior(window, 'scrollTo');
+                  patchScrollBehavior(window, 'scrollBy');
+                } catch(eSh) {}
+              }
+
               var lastBgSkipMs = 0;
+              var bgSkipSeqJs = 0;
               var bgSkipBeforeVideo = null;
               var bgSkipTargetVideo = null;
+              var bgSkipLockedTarget = null;
+              var bgSkipAdoptTimer1 = null;
+              var bgSkipAdoptTimer2 = null;
+              var bgSkipPlayWaitTimer = null;
               var bgSkipBeforeSrc = '';
               var bgSkipBeforeHref = '';
               var bgSkipBeforeScroll = 0;
@@ -1684,6 +1718,9 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (reconcileTimer3) { clearTimeout(reconcileTimer3); reconcileTimer3 = null; }
                   if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
                   if (bgSkipPauseResumeTimer) { clearTimeout(bgSkipPauseResumeTimer); bgSkipPauseResumeTimer = null; }
+                  if (bgSkipAdoptTimer1) { clearTimeout(bgSkipAdoptTimer1); bgSkipAdoptTimer1 = null; }
+                  if (bgSkipAdoptTimer2) { clearTimeout(bgSkipAdoptTimer2); bgSkipAdoptTimer2 = null; }
+                  if (bgSkipPlayWaitTimer) { clearTimeout(bgSkipPlayWaitTimer); bgSkipPlayWaitTimer = null; }
                   stopFrameClockMonitor(targetV);
                   stopQualityMonitor();
 
@@ -2279,7 +2316,15 @@ public class PermataWebClient extends WebViewClientCompat {
                     } else if (!isDouyinHost) {
                       untrapVideoAncestors(target);
                     }
-                    cleanActiveCinemaCard(target);
+                    if (!target.__permataCinemaCleaned) {
+                      target.__permataCinemaCleaned = true;
+                      var cleanTarget = target;
+                      setTimeout(function() {
+                        if (cinemaFsArmed && !isPageHidden() && cleanTarget === activeVideo && cleanTarget.isConnected) {
+                          cleanActiveCinemaCard(cleanTarget);
+                        }
+                      }, 260);
+                    }
                   }
                   if (isPlayingEvent) {
                     if (isAutoUnmuteHost && !target.__permataUserMuted) {
@@ -2288,9 +2333,8 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                     if (!isPageHidden()) {
                       if (isCar) {
-                        stripVideoBackdropClutter(target);
+                        if (!switched) stripVideoBackdropClutter(target);
                         enforceDefault1080pOr720pQuality(target);
-                        if (cinemaFsArmed) cleanActiveCinemaCard(target);
                       }
                       armFrameClockMonitor(target);
                       startQualityMonitor();
@@ -3129,8 +3173,52 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }
 
-              function adoptAfterBgSkip() {
+              function startBgMediaSmoothly(mediaEl, seqSnapshot) {
+                if (!mediaEl || !mediaEl.isConnected) return;
+                if (bgSkipPlayWaitTimer) { clearTimeout(bgSkipPlayWaitTimer); bgSkipPlayWaitTimer = null; }
+                var doUnmuteAndPlay = function() {
+                  if (seqSnapshot !== bgSkipSeqJs || isUserPausedRecently() || isPipelineFlushLocked()) return;
+                  if (!mediaEl || !mediaEl.isConnected) return;
+                  if (!mediaEl.__permataUserMuted) {
+                    if (mediaEl.tagName === 'VIDEO') {
+                      forceUnmuteVideo(mediaEl);
+                      syncSiteUnmuteUi(mediaEl);
+                    } else {
+                      setNativeMuted(mediaEl, false);
+                      setNativeVolume(mediaEl, 1.0);
+                    }
+                  }
+                  if (mediaEl.paused) {
+                    try {
+                      var pr = mediaEl.play();
+                      if (pr && pr.catch) pr.catch(function(){});
+                    } catch(eP) {}
+                  }
+                };
+                // If MSE audio buffer is still empty (readyState < 3) on a hidden clip switch,
+                // wait briefly (<=200ms max) for canplay/loadeddata so Chromium's AudioTrack does not
+                // underrun on frame 0 and stutter at clip startup.
+                if (isPageHidden() && mediaEl.paused && (mediaEl.readyState || 0) < 3) {
+                  var started = false;
+                  var finishStart = function() {
+                    if (started) return;
+                    started = true;
+                    if (bgSkipPlayWaitTimer) { clearTimeout(bgSkipPlayWaitTimer); bgSkipPlayWaitTimer = null; }
+                    try { mediaEl.removeEventListener('canplay', finishStart, true); } catch(e1) {}
+                    try { mediaEl.removeEventListener('loadeddata', finishStart, true); } catch(e2) {}
+                    doUnmuteAndPlay();
+                  };
+                  try { mediaEl.addEventListener('canplay', finishStart, true); } catch(e1) {}
+                  try { mediaEl.addEventListener('loadeddata', finishStart, true); } catch(e2) {}
+                  bgSkipPlayWaitTimer = setTimeout(finishStart, 200);
+                } else {
+                  doUnmuteAndPlay();
+                }
+              }
+
+              function adoptAfterBgSkip(expectedSeq) {
                 try {
+                  if (typeof expectedSeq === 'number' && expectedSeq !== bgSkipSeqJs) return 'STALE_SEQ';
                   if (isUserPausedRecently()) return 'USER_PAUSED';
                   if (isPageHidden()) flushSyntheticIntersections();
                   var dyContainer = getDouyinActiveContainer();
@@ -3139,8 +3227,13 @@ public class PermataWebClient extends WebViewClientCompat {
                   var ttMedia = ttCard ? (ttCard.querySelector('video') || ttCard.querySelector('audio')) : null;
                   var vids = Array.prototype.slice.call(document.querySelectorAll('video'));
                   var best = null;
+                  // If we already locked onto a newly landed clip for this skip, keep it locked so
+                  // follow-up ticks never bounce backward to bgSkipBeforeVideo.
+                  if (bgSkipLockedTarget && bgSkipLockedTarget.isConnected && bgSkipLockedTarget !== bgSkipBeforeVideo) {
+                    best = bgSkipLockedTarget;
+                  }
                   // Honor explicit target video from deterministic IG/FB/TikTok card snap when connected & distinct
-                  if (bgSkipTargetVideo && bgSkipTargetVideo.isConnected && bgSkipTargetVideo !== bgSkipBeforeVideo) {
+                  if (!best && bgSkipTargetVideo && bgSkipTargetVideo.isConnected && bgSkipTargetVideo !== bgSkipBeforeVideo) {
                     var tm = (bgSkipTargetVideo.tagName === 'VIDEO') ? getVideoVisMetrics(bgSkipTargetVideo) : { ratio: 1 };
                     if (tm && tm.ratio >= 0.30) {
                       best = bgSkipTargetVideo;
@@ -3215,28 +3308,23 @@ public class PermataWebClient extends WebViewClientCompat {
                       try { if (!other.muted) muteVideoInternally(other); } catch(e) {}
                     }
                   } catch(e) {}
-                  if (!best.__permataUserMuted) {
-                    if (best.tagName === 'VIDEO') {
-                      forceUnmuteVideo(best);
-                      syncSiteUnmuteUi(best);
-                    } else {
-                      setNativeMuted(best, false);
-                      setNativeVolume(best, 1.0);
-                    }
-                  }
-                  if (best.paused) {
-                    try {
-                      var pr = best.play();
-                      if (pr && pr.catch) pr.catch(function(){});
-                    } catch(e) {}
+                  if (best !== bgSkipBeforeVideo) {
+                    bgSkipLockedTarget = best;
                   }
                   if (best === activeVideo && best !== bgSkipBeforeVideo && !best.paused) {
-                    pushWebMediaMetadataNow(best, true);
-                    scheduleWebMediaMetadataPush(best, 'bg_skip', true);
+                    if (!best.__permataUserMuted) {
+                      if (best.tagName === 'VIDEO') forceUnmuteVideo(best);
+                      else { setNativeMuted(best, false); setNativeVolume(best, 1.0); }
+                    }
+                    if (playDebounce) clearTimeout(playDebounce);
+                    playDebounce = setTimeout(function() {
+                      if (!isPipelineFlushLocked() && bridge && bridge.onMediaPlay) bridge.onMediaPlay();
+                    }, 120);
+                    pushWebMediaMetadataNow(best, false);
                     return 'ALREADY_PLAYING';
                   }
+                  startBgMediaSmoothly(best, bgSkipSeqJs);
                   activateMedia(best, true, true);
-                  pushWebMediaMetadataNow(best, true);
                   scheduleWebMediaMetadataPush(best, 'bg_skip', true);
                   return 'ADOPTED';
                 } catch(e) {
@@ -3247,13 +3335,18 @@ public class PermataWebClient extends WebViewClientCompat {
               function skipBackground(isNext) {
                 try {
                   window.__permataUserPausedMs = 0;
+                  bgSkipSeqJs++;
                   lastBgSkipMs = Date.now();
                   lastSwipeOrScrollMs = lastBgSkipMs;
                   bgSkipWheelRetried = false;
                   bgSkipPauseResumes = 0;
                   bgSkipStep1Mode = '';
                   if (bgSkipPauseResumeTimer) { clearTimeout(bgSkipPauseResumeTimer); bgSkipPauseResumeTimer = null; }
+                  if (bgSkipAdoptTimer1) { clearTimeout(bgSkipAdoptTimer1); bgSkipAdoptTimer1 = null; }
+                  if (bgSkipAdoptTimer2) { clearTimeout(bgSkipAdoptTimer2); bgSkipAdoptTimer2 = null; }
+                  if (bgSkipPlayWaitTimer) { clearTimeout(bgSkipPlayWaitTimer); bgSkipPlayWaitTimer = null; }
                   bgSkipTargetVideo = null;
+                  bgSkipLockedTarget = null;
                   bgSkipBeforeContainer = isDouyinHost ? getDouyinActiveContainer() : (isTikTokHost ? getTikTokActiveCard() : null);
                   bgSkipBeforeCardKey = isTikTokHost ? getTikTokCardKey(bgSkipBeforeContainer) : '';
                   var cardInitMedia = bgSkipBeforeContainer ? (bgSkipBeforeContainer.querySelector('video') || bgSkipBeforeContainer.querySelector('audio')) : null;
@@ -3351,13 +3444,8 @@ public class PermataWebClient extends WebViewClientCompat {
                   var scrollEl = findBgScrollContainer(curCard || bgSkipBeforeVideo);
                   bgSkipScrollEl = scrollEl;
 
-                  // Dispatch ArrowDown/ArrowUp + WheelEvent so TikTok's React feed controller updates its active index
-                  dispatchFeedArrowKey(!!isNext, document.body || document.documentElement);
-                  try {
-                    var ttWh = new WheelEvent('wheel', { deltaY: isNext ? 520 : -520, deltaMode: 0, bubbles: true, cancelable: true });
-                    (scrollEl || curCard || document.body || document.documentElement).dispatchEvent(ttWh);
-                  } catch(eWh) {}
-
+                  // Single deterministic action only: when the adjacent card is already mounted, snap directly
+                  // to targetCard without stacking ArrowDown + WheelEvent (which caused 2-clip jumps & bounces).
                   if (targetCard && targetCard.isConnected) {
                     bgSkipTargetVideo = targetCard.querySelector('video') || targetCard.querySelector('audio') || null;
                     try {
@@ -3383,7 +3471,8 @@ public class PermataWebClient extends WebViewClientCompat {
                     return 'TT_CARD_SNAP';
                   }
 
-                  // Fallback when virtualized list has not mounted the adjacent card yet
+                  // Fallback when virtualized list has not mounted the adjacent card yet: single ArrowKey + instant scroll
+                  dispatchFeedArrowKey(!!isNext, document.body || document.documentElement);
                   var stepPx = Math.round(((scrollEl && scrollEl.clientHeight) || window.innerHeight || 800) * 0.96);
                   if (scrollEl && scrollEl !== document.body && scrollEl !== document.documentElement) {
                     var nextTop = Math.max(0, (scrollEl.scrollTop || 0) + (isNext ? stepPx : -stepPx));
@@ -3449,9 +3538,14 @@ public class PermataWebClient extends WebViewClientCompat {
                       && (!curVid || curVid === bgSkipBeforeVideo));
                   var acceptScrollOnly = isFacebookHost ? false : (scrollMoved && !staleOldStillPlaying);
                   if (acceptScrollOnly || hrefChanged || videoChanged) {
-                    adoptAfterBgSkip();
-                    setTimeout(adoptAfterBgSkip, 420);
-                    setTimeout(adoptAfterBgSkip, 950);
+                    var snapSeq = bgSkipSeqJs;
+                    adoptAfterBgSkip(snapSeq);
+                    if (bgSkipAdoptTimer1) clearTimeout(bgSkipAdoptTimer1);
+                    if (bgSkipAdoptTimer2) clearTimeout(bgSkipAdoptTimer2);
+                    bgSkipAdoptTimer1 = setTimeout(function() {
+                      bgSkipAdoptTimer1 = null;
+                      adoptAfterBgSkip(snapSeq);
+                    }, 480);
                     return 'CHANGED';
                   }
 
@@ -4214,6 +4308,7 @@ public class PermataWebClient extends WebViewClientCompat {
                   var vids = document.getElementsByTagName('video');
                   for (var j = 0; j < vids.length; j++) {
                     vids[j].__permataFsUntrapped = false;
+                    vids[j].__permataCinemaCleaned = false;
                   }
                   logSync('cinema_fs_disarmed', 0, 0);
                 } catch(e) {}
@@ -4233,13 +4328,18 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                 }
                 if (onlyIfVideo && !curV) return 'NO_VIDEO';
+                if (cinemaFsArmed && !document.getElementById('permata-cinema-fs-css')) {
+                  // Recover cleanly if style tag was stripped or page navigated without disarming flag
+                  cinemaFsArmed = false;
+                }
                 if (cinemaFsArmed) {
                   if (isFacebookHost) {
                     reclaimFacebookHeaderGap();
                   } else if (isInstagramHost) {
                     reclaimInstagramReelsStageAndCenter();
-                  } else if (!isDouyinHost && curV) {
-                    untrapVideoAncestors(curV);
+                  } else if (!isDouyinHost) {
+                    hideDesktopSidebarsOnce();
+                    if (curV) untrapVideoAncestors(curV);
                   }
                   if (curV) cleanActiveCinemaCard(curV);
                   return 'ALREADY_ARMED';
