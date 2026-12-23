@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.32 | 2026-12-22 | Add AA Beta Media Card CustomAction entrypoints (1-tap Deep Audio Pipeline Flush + Cinema Mode toggle), live media-card action refresh, and AA Quick Settings Light/Dark mode push to Cockpit
+// [PERMATA_VER] WBF-v5.33 | 2026-12-23 | Smooth TikTok/web background clip-start audio (3500ms compositor wake floor + Cockpit renderer yield) and preserve user Cockpit Full-Screen preference on warm resume
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.32";
+	public static final String MODULE_VER = "WBF-v5.33";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -477,6 +477,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 		frag.cancelBgBrowserIdleDemote();
 		frag.cancelBgWakeSleep();
+		if (frag.cockpitBridge != null) {
+			frag.cockpitBridge.notifyBgMediaLoadYield(2400L);
+		}
 		// Guarantee opaque Cockpit stays strictly on top BEFORE waking hidden browserWebView
 		// (skip redundant bringToFront() when already topmost to avoid parent ViewGroup relayout stutter)
 		if (cWv.getParent() instanceof ViewGroup parent
@@ -517,16 +520,15 @@ public class WebBrowserFragment extends MainActivityFragment
 			if (cur.getVisibility() != View.INVISIBLE) {
 				cur.setVisibility(View.INVISIBLE);
 			}
-			if (cur.getAlpha() < 1.0f) {
-				cur.setAlpha(1.0f);
-			}
 			boolean webAudioActive = (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB);
 			cur.setWebRendererPriority(webAudioActive);
 			CarSmartRenderEngine.get().setVideoPlaybackActive(false, "web_video");
 			frag.scheduleBgBrowserIdleDemote(cur, expectedGen);
 		};
 		frag.bgWakeSleepRunnable = sleepTask;
-		frag.mainHandler.postDelayed(sleepTask, Math.max(250L, delayMs));
+		// Keep hidden browserWebView awake >= 3500ms after a background skip so TikTok/web MSE demuxer
+		// & AudioTrack finish initial buffering before Chromium's WasHidden() transition fires.
+		frag.mainHandler.postDelayed(sleepTask, Math.max(3500L, delayMs));
 	}
 
 	/**
@@ -956,7 +958,12 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 		}
 		if (!isHidden()) {
-			forceCockpitFullScreen(true);
+			boolean wantFs = (sb != null) ? sb.isEffectiveCockpitFullScreen() : cWv.isCar();
+			if (wantFs) {
+				forceCockpitFullScreen(true);
+			} else if (sb != null) {
+				sb.syncCockpitFullScreenToActivity(true);
+			}
 		}
 
 		updateUrlBarHomeButton(false);
@@ -1688,7 +1695,14 @@ public class WebBrowserFragment extends MainActivityFragment
 				}
 				cockpitBridge.onCockpitVisibilityChanged(true);
 			}
-			forceCockpitFullScreen(true);
+			boolean wantFs = (cockpitBridge != null)
+					? cockpitBridge.isEffectiveCockpitFullScreen()
+					: cockpitWebView.isCar();
+			if (wantFs) {
+				forceCockpitFullScreen(true);
+			} else if (cockpitBridge != null) {
+				cockpitBridge.syncCockpitFullScreenToActivity(true);
+			}
 			updateUrlBarHomeButton(false);
 			return;
 		}

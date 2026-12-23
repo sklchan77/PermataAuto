@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] SB-v2.11 | 2026-12-22 | Add Android Auto Beta Quick Settings Light/Dark host UI mode synchronization (applyCarNightMode + getCarHostUiMode JS bridge)
+// [PERMATA_VER] SB-v2.12 | 2026-12-23 | Add shared-WebView background media load yield hook (notifyBgMediaLoadYieldIfCockpitVisible) to eliminate TikTok/web clip-start audio stutter while Cockpit is foreground
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
@@ -69,9 +69,12 @@ import my.app.utils.log.Log;
  * Cockpit Standby Homepage (https://permata.local/index.html).
  */
 public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryListener {
-	public static final String MODULE_VER = "SB-v2.11";
+	public static final String MODULE_VER = "SB-v2.12";
 	// -1 = unset, 0 = AA Host Light Mode, 1 = AA Host Dark Mode
 	private static volatile int carHostNightMode = -1;
+	@Nullable private static volatile WeakReference<StandbyBridge> activeCarBridgeRef;
+	@Nullable private static volatile WeakReference<StandbyBridge> activeAnyBridgeRef;
+	private static final long BG_MEDIA_YIELD_MIN_INTERVAL_MS = 250L;
 	public static final String JS_NAME = "PermataStandbyBridge";
 	public static final String STANDBY_HOST = "permata.local";
 	public static final String STANDBY_ORIGIN = "https://" + STANDBY_HOST;
@@ -170,6 +173,7 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	private int jsErrorLogCount;
 	private int stutterLogCount;
 	private long lastStutterLogMs;
+	private long lastBgMediaYieldDispatchMs;
 	private boolean bootTelemetryLogged;
 	private static final long FAST_SENSOR_CAR_MIN_INTERVAL_MS = 100L; // 10 Hz max on Car VirtualDisplay
 	private static final long FAST_SENSOR_PHONE_MIN_INTERVAL_MS = 66L; // 15 Hz max on Phone Mirror
@@ -209,6 +213,11 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 		this.carWebView = webView.isCar();
 		this.telemetryEngine = CockpitTelemetryEngine.getInstance(appCtx);
 		this.telemetryEngine.attachListener(this, this.carWebView);
+		WeakReference<StandbyBridge> selfRef = new WeakReference<>(this);
+		activeAnyBridgeRef = selfRef;
+		if (this.carWebView) {
+			activeCarBridgeRef = selfRef;
+		}
 	}
 
 	public static boolean isStandbyUri(@Nullable Uri uri) {
@@ -389,6 +398,10 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 
 	public void detachFromEngine() {
 		this.cockpitVisible = false;
+		WeakReference<StandbyBridge> cRef = activeCarBridgeRef;
+		if (cRef != null && cRef.get() == this) activeCarBridgeRef = null;
+		WeakReference<StandbyBridge> aRef = activeAnyBridgeRef;
+		if (aRef != null && aRef.get() == this) activeAnyBridgeRef = null;
 		unregisterBatteryReceiver();
 		telemetryEngine.flushActiveTripNow();
 		telemetryEngine.detachListener(this);
@@ -1169,6 +1182,46 @@ public final class StandbyBridge implements CockpitTelemetryEngine.TelemetryList
 	// =========================================================================
 	// CustomThemeManager -> Cockpit CSS Palette Synchronization
 	// =========================================================================
+
+	@Keep
+	public static void notifyBgMediaLoadYieldIfCockpitVisible(long durationMs) {
+		WeakReference<StandbyBridge> cRef = activeCarBridgeRef;
+		StandbyBridge bridge = (cRef != null) ? cRef.get() : null;
+		if (bridge == null || !bridge.cockpitVisible || !bridge.standbyOriginActive) {
+			WeakReference<StandbyBridge> aRef = activeAnyBridgeRef;
+			bridge = (aRef != null) ? aRef.get() : null;
+		}
+		if (bridge != null && bridge.cockpitVisible && bridge.standbyOriginActive) {
+			bridge.notifyBgMediaLoadYield(durationMs);
+		}
+	}
+
+	@Keep
+	public void notifyBgMediaLoadYield(long durationMs) {
+		if (!standbyOriginActive || !cockpitVisible) return;
+		final long clampedMs = Math.max(800L, Math.min(4000L, durationMs));
+		final long nowUp = SystemClock.uptimeMillis();
+		if (nowUp - lastBgMediaYieldDispatchMs < BG_MEDIA_YIELD_MIN_INTERVAL_MS) {
+			return;
+		}
+		lastBgMediaYieldDispatchMs = nowUp;
+		Runnable dispatch = () -> {
+			if (!standbyOriginActive || !cockpitVisible) return;
+			PermataWebView view = webViewRef.get();
+			if (view == null || !view.isAttachedToWindow()) return;
+			try {
+				view.evaluateJavascript(
+						"if(window.PermataCockpit&&window.PermataCockpit.onBgMediaLoadYield){" +
+						"window.PermataCockpit.onBgMediaLoadYield(" + clampedMs + ");}",
+						null);
+			} catch (Exception ignored) {}
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			dispatch.run();
+		} else {
+			mainHandler.post(dispatch);
+		}
+	}
 
 	@Keep
 	public static void setCarHostNightMode(boolean isDark) {
