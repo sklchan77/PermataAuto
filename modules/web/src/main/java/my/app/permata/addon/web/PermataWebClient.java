@@ -150,9 +150,9 @@ public class PermataWebClient extends WebViewClientCompat {
                 "if(!b||!b.isCarSession||!b.isCarSession())return;" +
                 "if(window.__permataCarCodecGuardV653)return;" +
                 "var h=(location.hostname||'').toLowerCase();" +
-                "var isTT=/(^|\.)tiktok\.com$/.test(h);" +
-                "var isReels=/(^|\.)(instagram\.com|facebook\.com|fb\.watch|fb\.com)$/.test(h);" +
-                "var isDY=/(^|\.)(douyin\.com|iesdouyin\.com)$/.test(h);" +
+                "var isTT=/(^|\\.)tiktok\\.com$/.test(h);" +
+                "var isReels=/(^|\\.)(instagram\\.com|facebook\\.com|fb\\.watch|fb\\.com)$/.test(h);" +
+                "var isDY=/(^|\\.)(douyin\\.com|iesdouyin\\.com)$/.test(h);" +
                 "if(!isTT&&!isReels&&!isDY)return;" +
                 "window.__permataCarCodecGuardV653=true;" +
                 "var blockRe=(isTT||isReels)?/(av01|codecs=[^;]*av1|hev1|hvc1|hevc)/i:/(av01|codecs=[^;]*av1)/i;" +
@@ -4948,8 +4948,8 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (!forceSnapshot && (now - lastMetaPushMs) < 700) return false;
                 var info = extractActiveWebMediaInfo(target);
                 var clipKey = (target.currentSrc || target.src || '') + '|' + Math.round(target.duration || 0);
-                var normTitle = (info.title || '').replace(/\s+/g, '').toLowerCase();
-                var normSub = (info.subtitle || '').replace(/\s+/g, '').toLowerCase();
+                var normTitle = (info.title || '').replace(/\\s+/g, '').toLowerCase();
+                var normSub = (info.subtitle || '').replace(/\\s+/g, '').toLowerCase();
                 var hasPosterArt = !!(info.artworkUrl && info.artworkUrl.length > 8);
                 // In background playback (behind Cockpit/Coolwalk), prefer async poster URL over synchronous
                 // GPU->CPU video frame readback (drawImage/toDataURL) so Chromium's shared GPU/audio thread
