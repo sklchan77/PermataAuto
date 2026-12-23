@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.30 | 2026-12-23 | Keep hidden browserWebView strictly View.INVISIBLE during pure-JS background skips (TikTok BTN / Douyin KEY_ONLY) via notifyBgBrowserSkipPrepare() to eliminate dual-WebView GPU contention and clip-start audio stutter; reserve compositor wake strictly for NEED_TOUCH_SWIPE fallback
+// [PERMATA_VER] KEH-v4.31 | 2026-12-23 | Add post-swipe Cinema CSS re-assert when re-entering Cinema Full-Screen after Back-button exit and tune TikTok BG skip verify delay (620ms) to prevent premature NEED_JS_RETRY double-jumps in Coolwalk Split
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.30";
+    public static final String MODULE_VER = "KEH-v4.31";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1360,13 +1360,19 @@ public class KeyEventHandler {
 
             final boolean newlyEnteredCinema = isNativeCinemaBarHost && setWebCinemaMode(wv, true);
             if (isCinemaCssTarget) {
-                wv.evaluateJavascript(
-                        "(function(){var e=window.__permataMediaEngineV65;return (e&&e.armCinemaFullScreen)?e.armCinemaFullScreen(" + onlyIfVideoCinema + "):'NO_ENGINE';})();",
-                        val -> {
-                            if (val != null && val.contains("CINEMA_FS_ARMED")) {
-                                Log.i(hostTag + "[CINEMA_FS][" + MODULE_VER + "] Ultra-Clean Cinema Stage ARMED (native bars hidden + ads/comments/social chrome stripped).");
-                            }
-                        });
+                final String armJs = "(function(){var e=window.__permataMediaEngineV65;return (e&&e.armCinemaFullScreen)?e.armCinemaFullScreen(" + onlyIfVideoCinema + "):'NO_ENGINE';})();";
+                wv.evaluateJavascript(armJs, val -> {
+                    if (val != null && val.contains("CINEMA_FS_ARMED")) {
+                        Log.i(hostTag + "[CINEMA_FS][" + MODULE_VER + "] Ultra-Clean Cinema Stage ARMED (native bars hidden + ads/comments/social chrome stripped).");
+                    }
+                });
+                if (newlyEnteredCinema) {
+                    wv.postDelayed(() -> {
+                        if (wv.isAttachedToWindow()) {
+                            wv.evaluateJavascript(armJs, null);
+                        }
+                    }, 280L);
+                }
             }
 
             wv.postDelayed(() -> {
@@ -1588,7 +1594,7 @@ public class KeyEventHandler {
                 // Step 2: Verify whether platform button / ArrowKey / Direct Snap actually advanced the clip.
                 // Both Douyin and TikTok vertical feed transitions take ~350-420ms; wait long enough
                 // so we never fire a redundant fallback swipe mid-animation (which triggers tap-to-pause).
-                long verifyDelayMs = isDouyin ? 520L : ((isTikTok || isFacebook) ? 540L : 320L);
+                long verifyDelayMs = isDouyin ? 520L : (isTikTok ? 620L : (isFacebook ? 540L : 320L));
                 scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, verifyDelayMs, true, wokeCompositor);
             });
         };
