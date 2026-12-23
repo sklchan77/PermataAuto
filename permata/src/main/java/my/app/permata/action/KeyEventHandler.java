@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.31 | 2026-12-23 | Add post-swipe Cinema CSS re-assert when re-entering Cinema Full-Screen after Back-button exit and tune TikTok BG skip verify delay (620ms) to prevent premature NEED_JS_RETRY double-jumps in Coolwalk Split
+// [PERMATA_VER] KEH-v4.32 | 2026-12-24 | Restore tight short compositor wake on background skips (fixes TikTok/Douyin silent BG playback and Douyin NEED_TOUCH_SWIPE regression while returning to INVISIBLE 550ms after CHANGED)
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.31";
+    public static final String MODULE_VER = "KEH-v4.32";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1549,18 +1549,18 @@ public class KeyEventHandler {
         }
         scrollTimestamps.put(bgWv, now);
 
-        // Keep hidden browserWebView strictly View.INVISIBLE for pure-JS Step-1 skips (TikTok BTN,
-        // Douyin KEY_ONLY, IG/FB direct snap) so Chromium never composites two full-screen WebViews
-        // or thrashes MediaCodec decoders via WasShown/WasHidden during clip startup.
-        // Reserve beginBgBrowserCompositorWake() strictly for fallback NEED_TOUCH_SWIPE / No-JS swipes.
-        prepareHiddenBrowserForBgSkip(bgWv);
-        final boolean wokeCompositor = false;
+        // Briefly wake hidden browserWebView strictly behind opaque Cockpit during background skips
+        // so Chromium unthrottles timers/MSE and starts audio immediately on Step-1 (TikTok BTN &
+        // Douyin KEY_ONLY), then returns to View.INVISIBLE 550ms after CHANGED (~1.1s total wake).
+        final boolean wokeCompositor = wakeHiddenBrowserForBgSkip(bgWv);
+        if (wokeCompositor) {
+            endHiddenBrowserForBgSkip(bgWv, 1800L);
+        }
 
         if (!bgWv.getSettings().getJavaScriptEnabled()) {
             if (isMediaHost) {
-                boolean noJsWake = wakeHiddenBrowserForBgSkip(bgWv);
-                bgWv.postDelayed(() -> executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG No-JS Swipe", isTikTok), noJsWake ? 40L : 0L);
-                if (noJsWake) endHiddenBrowserForBgSkip(bgWv, 850L);
+                bgWv.postDelayed(() -> executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG No-JS Swipe", isTikTok), wokeCompositor ? 40L : 0L);
+                if (wokeCompositor) endHiddenBrowserForBgSkip(bgWv, 850L);
             }
             return;
         }
@@ -1581,8 +1581,9 @@ public class KeyEventHandler {
 
                 if ("NO_ENGINE".equals(res) || res.startsWith("ERR:")) {
                     if (isMediaHost) {
-                        boolean errWake = wakeHiddenBrowserForBgSkip(bgWv);
-                        bgWv.postDelayed(() -> executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Fallback Swipe", isTikTok), errWake ? 40L : 0L);
+                        boolean errWake = wokeCompositor || wakeHiddenBrowserForBgSkip(bgWv);
+                        long errDelayMs = (!wokeCompositor && errWake) ? 40L : 0L;
+                        bgWv.postDelayed(() -> executeBackgroundTouchSwipe(bgWv, !isNext, hostTag, "BG Fallback Swipe", isTikTok), errDelayMs);
                         if (errWake) endHiddenBrowserForBgSkip(bgWv, 850L);
                     } else {
                         String fallJs = "window.scrollBy({ top: " + (isNext ? 1 : -1) + " * (window.innerHeight * 0.85), behavior: 'smooth' });";
@@ -1594,7 +1595,7 @@ public class KeyEventHandler {
                 // Step 2: Verify whether platform button / ArrowKey / Direct Snap actually advanced the clip.
                 // Both Douyin and TikTok vertical feed transitions take ~350-420ms; wait long enough
                 // so we never fire a redundant fallback swipe mid-animation (which triggers tap-to-pause).
-                long verifyDelayMs = isDouyin ? 520L : (isTikTok ? 620L : (isFacebook ? 540L : 320L));
+                long verifyDelayMs = isDouyin ? 520L : ((isTikTok || isFacebook) ? 540L : 320L);
                 scheduleBackgroundSkipVerify(bgWv, seq, isNext, hostTag, isMediaHost, isTikTok, verifyDelayMs, true, wokeCompositor);
             });
         };
