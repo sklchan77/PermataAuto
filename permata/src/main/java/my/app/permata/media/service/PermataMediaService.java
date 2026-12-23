@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.22 | 2026-12-23 | Coalesce rapid TikTok/web Coolwalk metadata/art bursts (320ms trailing) and signal Cockpit shared-WebView yield on web clip start to prevent audio stutter
+// [PERMATA_VER] PMS-v6.23 | 2026-12-23 | Debounce TikTok auto-scroll false PAUSE (750ms) + live-frame PLAY auto-recovery, finalize active trip on NUCLEAR_TEARDOWN, and suppress stray post-unplug PAUSE keys
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -38,6 +38,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.net.Uri;
 import android.os.HandlerThread;
+import android.view.KeyEvent;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
 import android.view.TextureView;
@@ -120,7 +121,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.22";
+    public static final String MODULE_VER = "PMS-v6.23";
 	public static final String ACTION_AA_AUDIO_FLUSH = "my.app.permata.action.AA_AUDIO_FLUSH";
 	public static final String ACTION_AA_CINEMA_TOGGLE = "my.app.permata.action.AA_CINEMA_TOGGLE";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
@@ -200,8 +201,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	@Nullable private volatile String lastWebTrackIdentity = null;
 	@Nullable private volatile String currentWebMediaId = null;
 	private static final long WEB_META_COALESCE_MS = 320L;
+	private static final long WEB_PAUSE_DEBOUNCE_MS = 750L;
+	private static final long POST_CAR_DESTROY_PAUSE_GUARD_MS = 2500L;
+	private static volatile long lastCarActivityDestroyUptimeMs = 0L;
 	private final AtomicLong coolwalkArtSeq = new AtomicLong(0L);
 	@Nullable private WebMediaSnapshot pendingCoalescedWebSnap = null;
+	private volatile boolean webPausePending = false;
 	private volatile boolean isSelfMetadataUpdate = false;
 	@Nullable private volatile String lastEnhancedMetaSignature = null;
 	@Nullable private volatile String lastNativeMediaKey = null;
@@ -327,6 +332,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (snap == null || isTeardownActive || session == null) return;
 		if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying())) return;
 		applyWebMediaSnapshotAsync(snap);
+	};
+
+	private final Runnable webPauseDebounceRunnable = () -> {
+		webPausePending = false;
+		applyWebMediaPausedStateNow();
 	};
 
 	private final Runnable nativeVideoSnapshotRunnable = new Runnable() {
@@ -690,6 +700,10 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			try {
 				MirrorDisplay.close();
 			} catch (Exception ignored) {}
+
+			// 1b. Finalize any active Cockpit driving trip immediately on car disconnect
+			//     so trip history & Car Widget reflect the completed drive right away.
+			finalizeActiveTripOnDisconnectReflective(getApplicationContext());
 
 			// 2. Stop any active media engine non-blockingly & release Audio hardware hooks
 			if (callback != null) {
@@ -1192,6 +1206,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 
 		lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
+		lifecycleHandler.removeCallbacks(webPauseDebounceRunnable);
+		webPausePending = false;
 		webMediaPaused = false;
 
 		if (isCarOrBluetoothActive()) {
@@ -1241,6 +1257,24 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
 		lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
+		lifecycleHandler.removeCallbacks(webPauseDebounceRunnable);
+
+		// Debounce brief TikTok/Douyin/Reels auto-scroll transitions where the outgoing <video>
+		// fires pause 150-650ms before the incoming <video> starts playing.
+		if (isCarOrBluetoothActive() && !isActiveEnginePlayingForCar()
+				&& PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB
+				&& hasLiveBrowserWebPage()) {
+			webPausePending = true;
+			lifecycleHandler.postDelayed(webPauseDebounceRunnable, WEB_PAUSE_DEBOUNCE_MS);
+			return;
+		}
+
+		webPausePending = false;
+		applyWebMediaPausedStateNow();
+	}
+
+	private void applyWebMediaPausedStateNow() {
+		if (isTeardownActive || isCallOrRingtoneActive()) return;
 		webAudioPipelinePrimed = false;
 		webMediaPaused = true;
 		if (!isCarOrBluetoothActive() || isActiveEnginePlayingForCar()
@@ -1248,8 +1282,8 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			return;
 		}
 
-		// Immediately report genuine STATE_PAUSED (0.0f speed) on the active MediaSessionCompat
-		// so Android Auto stops retrying KEYCODE_MEDIA_PAUSE every 1s during pause / Google Maps prompts.
+		// Report genuine STATE_PAUSED (0.0f speed) on the active MediaSessionCompat so Android Auto
+		// stops retrying KEYCODE_MEDIA_PAUSE every 1s during genuine pauses or Google Maps prompts.
 		if (session != null) {
 			applyAnchorMetadataIfNeeded();
 			session.setActive(true);
@@ -1677,6 +1711,26 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		} catch (Throwable ignored) {}
 	}
 
+	private static void finalizeActiveTripOnDisconnectReflective(@Nullable Context ctx) {
+		if (ctx == null) return;
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.CockpitTelemetryEngine");
+			cls.getMethod("finalizeActiveTripOnCarDisconnect", Context.class).invoke(null, ctx);
+		} catch (Throwable ignored) {}
+	}
+
+	public static void markCarActivityDestroyed() {
+		lastCarActivityDestroyUptimeMs = SystemClock.uptimeMillis();
+	}
+
+	private boolean shouldSuppressPostCarDestroyPause() {
+		long elapsed = SystemClock.uptimeMillis() - lastCarActivityDestroyUptimeMs;
+		if (elapsed < 0L || elapsed >= POST_CAR_DESTROY_PAUSE_GUARD_MS) return false;
+		if (callback != null && callback.isPlaying()) return false;
+		if (hasLiveBrowserWebPage()) return false;
+		return true;
+	}
+
 	private boolean handleAaBetaCustomAction(@Nullable String action) {
 		if (ACTION_AA_AUDIO_FLUSH.equals(action)) {
 			Log.i(sessionTag() + "[AA_MEDIA_CARD][" + MODULE_VER + "] CustomAction -> Audio Sync Flush");
@@ -1705,6 +1759,18 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		@Override
 		public boolean onMediaButtonEvent(Intent mediaButtonEvent) {
+			if (mediaButtonEvent != null && shouldSuppressPostCarDestroyPause()) {
+				try {
+					KeyEvent ke = (Build.VERSION.SDK_INT >= 33)
+							? mediaButtonEvent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class)
+							: mediaButtonEvent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+					if (ke != null && (ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PAUSE
+							|| ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+						Log.i("[CAR][DECISION][" + MODULE_VER + "] Suppressed post-disconnect stray media key | keyCode=" + ke.getKeyCode());
+						return true;
+					}
+				} catch (Throwable ignored) {}
+			}
 			return delegate.onMediaButtonEvent(mediaButtonEvent);
 		}
 
@@ -1755,6 +1821,10 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		@Override
 		public void onPause() {
+			if (shouldSuppressPostCarDestroyPause()) {
+				Log.i("[CAR][DECISION][" + MODULE_VER + "] Suppressed post-disconnect stray onPause()");
+				return;
+			}
 			delegate.onPause();
 		}
 
@@ -1899,6 +1969,31 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				|| (isWebAnchorMetadataActive() && hasLiveBrowserWebPage())
 				|| (webAudioPipelinePrimed && hasLiveBrowserWebPage());
 		if (!allowWebUpdate) return;
+
+		// Auto-recover from TikTok/Douyin background auto-scroll false PAUSE:
+		// If a brand-new clip delivers a live video frame while paused (or during pause debounce),
+		// cancel the false pause and restore STATE_PLAYING immediately so AA never sticks in PAUSED.
+		String incomingIdentity = (snap.platform != null ? snap.platform : "") + "|" + snap.title;
+		boolean isNewClip = (lastWebTrackIdentity == null) || !incomingIdentity.equals(lastWebTrackIdentity);
+		if (snap.isLiveFrame && isNewClip && (webPausePending || webMediaPaused)
+				&& PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB) {
+			lifecycleHandler.removeCallbacks(webPauseDebounceRunnable);
+			lifecycleHandler.removeCallbacks(delayedPausedAnchorRunnable);
+			webPausePending = false;
+			if (webMediaPaused) {
+				webMediaPaused = false;
+				webAudioPipelinePrimed = true;
+				Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia AUTO-RECOVER PLAY (new clip live frame) | title="
+						+ snap.title);
+				if (isCarOrBluetoothActive()) {
+					notifyCockpitBgMediaYieldReflective(2000L);
+				}
+				ensureWebAnchorSessionPlaying();
+			} else {
+				Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia Auto-Scroll PAUSE Cancelled (new clip live frame)");
+			}
+		}
+
 		scheduleCoalescedWebMediaSnapshot(snap);
 	}
 
