@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.45","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.46","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -78,10 +78,16 @@
       --fs-modal-gforce: 1;
       --page-fs: 1;
 
-      /* Cockpit Backdrop Opacity & Adjustable Grid Gaps */
+      /* Cockpit Backdrop Opacity & Standardized 1px/0.5px Spacing & Radius Tokens */
       --backdrop-opacity: 0.62;
+      --outer-pad: 6px;
       --card-gap: 6px;
+      --card-pad: 8px;
       --mini-gap: 3px;
+      --mini-pad: 5px;
+      --card-radius: 22px;
+      --mini-radius: 14px;
+      --sub-radius: 11px;
     }
 
     *, *::before, *::after {
@@ -2874,6 +2880,164 @@
       border-color: var(--accent-border) !important;
       color: var(--text-primary) !important;
       box-shadow: none !important;
+    }
+
+    /* =========================================================================
+       v3.9.46: STANDARDIZED GRID, ALIGNMENT, GAP, PADDING, RADIUS & 0.5px SNAP
+       Unified rules across all 6 Element Cards & all Mini-Cards with zero hidden
+       minimum floors overriding user 1px / 0.5px settings.
+       ========================================================================= */
+    .cockpit-shell .matrix-grid,
+    .cockpit-shell.ih-compact .matrix-grid,
+    .cockpit-shell.aa-rounded-safe .matrix-grid,
+    .cockpit-shell.ih-coolwalk-narrow .matrix-grid {
+      padding: calc(var(--outer-pad) * var(--ui-scale)) !important;
+      gap: calc(var(--card-gap) * var(--ui-scale)) !important;
+    }
+    .cockpit-shell .matrix-grid .widget-card,
+    .cockpit-shell.ih-coolwalk-narrow .matrix-grid .widget-card {
+      border-radius: calc(var(--card-radius) * var(--ui-scale));
+      --px-x: 0px;
+      --px-y: 0px;
+      --px-w: 0px;
+      --px-h: 0px;
+    }
+    .matrix-grid .widget-card.has-px-tune:not(.free-dragging) {
+      transform: translate3d(var(--px-x), var(--px-y), 0);
+      width: calc(100% + var(--px-w));
+      height: calc(100% + var(--px-h));
+    }
+    .matrix-grid .widget-card.free-dragging.px-snap-dragging {
+      transform: translate3d(var(--px-x), var(--px-y), 0) !important;
+      width: calc(100% + var(--px-w)) !important;
+      height: calc(100% + var(--px-h)) !important;
+    }
+    /* Single unified inner padding & gap rule for all 6 Element Card bodies (including Slim Quick Launch) */
+    .cockpit-shell .widget-card > .card-panzoom-stage > .card-panzoom-inner > .mini-grid-host,
+    .cockpit-shell .widget-card.sc-slim-mode > .card-panzoom-stage > .card-panzoom-inner > .shortcuts-body.mini-grid-host {
+      padding: calc(max(2px, var(--card-pad) * 0.4) * var(--ui-scale)) calc(var(--card-pad) * var(--ui-scale)) calc(var(--card-pad) * var(--ui-scale)) !important;
+      gap: calc(var(--mini-gap) * var(--ui-scale)) !important;
+      box-sizing: border-box;
+    }
+    /* When card headers auto-hide, promote top inset to full symmetrical --card-pad so top mini-cards
+       (e.g. Drive Mini Map & Altitude) sit cleanly inside the Element Card's rounded border with zero clipping */
+    .cockpit-shell.card-heads-hidden .widget-card:not(.edit-mode):not(.panzoom-mode):not(.mini-edit-mode) > .card-panzoom-stage > .card-panzoom-inner > .mini-grid-host,
+    .cockpit-shell.card-heads-hidden .widget-card.sc-slim-mode:not(.edit-mode):not(.panzoom-mode):not(.mini-edit-mode) > .card-panzoom-stage > .card-panzoom-inner > .shortcuts-body.mini-grid-host {
+      padding-top: calc(var(--card-pad) * var(--ui-scale)) !important;
+    }
+    /* Standardized Mini-Card container alignment, radius & 0.5px sub-pixel offset support */
+    .mini-grid-host > .mini-card {
+      border-radius: calc(var(--mini-radius) * var(--ui-scale));
+      align-items: stretch;
+      justify-content: center;
+      box-sizing: border-box;
+      --px-x: 0px;
+      --px-y: 0px;
+      --px-w: 0px;
+      --px-h: 0px;
+    }
+    .mini-grid-host > .mini-card.has-px-tune:not(.mini-dragging):not(.mini-card-floating) {
+      transform: translate3d(var(--px-x), var(--px-y), 0);
+      width: calc(100% + var(--px-w));
+      height: calc(100% + var(--px-h));
+    }
+    .mini-grid-host > .mini-card.mini-dragging.px-snap-dragging:not(.mini-card-floating) {
+      transform: translate3d(var(--px-x), var(--px-y), 0) !important;
+      width: calc(100% + var(--px-w)) !important;
+      height: calc(100% + var(--px-h)) !important;
+    }
+    .mini-grid-host > .mini-card > * {
+      box-sizing: border-box;
+    }
+    /* Match all primary inner mini-card boxes to --mini-radius so .mini-card overflow:hidden never shaves corners */
+    #matrixGrid .mini-card > .globe-box,
+    #matrixGrid .mini-card > .alt-visual-box,
+    #matrixGrid .mini-card > .half-compass-wrap,
+    #matrixGrid .mini-card > .veh-deck,
+    #matrixGrid .mini-card > .ethnic-banner,
+    #matrixGrid .mini-card > .ihu-sensor-card,
+    #matrixGrid .mini-card > .bat-gauge-shell,
+    #matrixGrid .mini-card.mini-card-floating {
+      border-radius: calc(var(--mini-radius) * var(--ui-scale));
+    }
+    /* Match all nested sub-tiles/cells to --sub-radius */
+    #matrixGrid .mini-card .d-stat,
+    #matrixGrid .mini-card .w-hr-item,
+    #matrixGrid .mini-card .w-metric,
+    #matrixGrid .mini-card .e-fact-box,
+    #matrixGrid .mini-card .e-cell,
+    #matrixGrid .mini-card .veh-tile,
+    #matrixGrid .mini-card .sc-tile {
+      border-radius: calc(var(--sub-radius) * var(--ui-scale));
+    }
+    /* Standardize inner mini-card box padding via --mini-pad */
+    #matrixGrid .mini-card > .globe-box,
+    #matrixGrid .mini-card > .alt-visual-box,
+    #matrixGrid .mini-card > .half-compass-wrap,
+    #matrixGrid .mini-card > .veh-deck,
+    #matrixGrid .mini-card > .ihu-sensor-card {
+      padding: calc(var(--mini-pad) * var(--ui-scale));
+    }
+    /* Standardize nested sub-grid gaps across all 6 cards via --mini-gap */
+    #matrixGrid .mini-card > .weather-hourly-mini,
+    #matrixGrid .mini-card > .weather-metrics-grid,
+    #matrixGrid .mini-card > .ethnic-facts-grid,
+    #matrixGrid .mini-card > .ethnic-grid-mini,
+    #matrixGrid .mini-card > .drive-mini-stats,
+    #matrixGrid .mini-card > .veh-grid,
+    #matrixGrid .mini-card > .veh-actions,
+    #matrixGrid .mini-card > .sc-grid {
+      gap: calc(var(--mini-gap) * var(--ui-scale));
+    }
+    /* Snap Mode segmented pill inside Edit HUD */
+    .hud-snap-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    .hud-snap-btn {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 10.5px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.12s ease;
+    }
+    .hud-snap-btn.active {
+      background: var(--accent);
+      color: #06101d;
+      border-color: var(--accent);
+    }
+    /* Compact 0.5px nudge cluster inside Pan & Zoom bar */
+    .pz-nudge-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding-left: 3px;
+      border-left: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .msz-px-section {
+      margin-top: 6px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .msz-px-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
     }
 
     /* =========================================================================
@@ -7237,6 +7401,11 @@
           <!-- FLOATING LIVE LAYOUT EDIT HUD -->
           <div class="matrix-edit-hud" id="matrixEditHud" role="toolbar" aria-label="Live Layout Edit Controls">
             <span style="font-size:11.5px;font-weight:900;color:var(--accent);padding:0 4px;" id="matrixEditHudTitle">⊞ 24×16 Grid • Drag Cards or ⤡ Resize (1×1–24×16)</span>
+            <div class="hud-snap-group" id="hudSnapGroup" role="group" aria-label="Grid Snap Precision" title="Switch drag & resize snapping: Grid cells, 1px, or 0.5px sub-pixel">
+              <button type="button" class="hud-snap-btn active" data-snap-mode="grid">⊞ Grid</button>
+              <button type="button" class="hud-snap-btn" data-snap-mode="1px">1px</button>
+              <button type="button" class="hud-snap-btn" data-snap-mode="0.5px">0.5px</button>
+            </div>
             <button type="button" class="hud-chip-btn" data-v375-toggle-miniedit="1" id="hudMiniEditBtn">🧩 Mini-Cards</button>
             <button type="button" class="hud-chip-btn" data-v3910-inline-typo="auto" id="hudInlineTypoBtn">🔤 Fonts</button>
             <button type="button" class="hud-chip-btn" data-bp-act="toggleDock" id="hudBurdenStudioBtn">📊 Pill Studio</button>
@@ -8797,8 +8966,14 @@
         gridMigrated24x16: true,
         cardTitleAutoHide: true,
         cardTitleHideSec: 10,
+        outerPadPx: 6,
         cardGapPx: 6,
+        cardPadPx: 8,
         miniGapPx: 3,
+        miniPadPx: 5,
+        cardRadiusPx: 22,
+        miniRadiusPx: 14,
+        snapMode: 'grid',
         miniFollowCardTheme: false,
         cardViews: {
           clock:     { z: 1, x: 0, y: 0 },
@@ -10322,6 +10497,74 @@
         return `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice"><path d="M0,148 Q105,105 210,142 T400,124 L400,220 L0,220 Z" fill="${a1}" opacity="0.13"/><path d="M0,178 Q125,146 250,178 T400,162 L400,220 L0,220 Z" fill="${a2}" opacity="0.15"/><circle cx="330" cy="48" r="32" fill="${a1}" opacity="0.10"/></svg>`;
       }
 
+      function snapHalfPx(v) {
+        const n = Number(v);
+        return Number.isFinite(n) ? (Math.round(n * 2) / 2) : 0;
+      }
+      function fmtPxVal(v) {
+        const n = snapHalfPx(v);
+        return Number.isInteger(n) ? String(n) : n.toFixed(1);
+      }
+      function getActiveSnapMode() {
+        const m = S && S.snapMode;
+        return (m === '1px' || m === '0.5px') ? m : 'grid';
+      }
+      function snapByStepPx(v, step) {
+        const st = (step === 0.5) ? 0.5 : 1;
+        const n = Number(v);
+        if (!Number.isFinite(n)) return 0;
+        return st === 0.5 ? (Math.round(n * 2) / 2) : Math.round(n);
+      }
+      function normalizePxOffset(pxObj) {
+        if (!pxObj || typeof pxObj !== 'object') return { x: 0, y: 0, w: 0, h: 0 };
+        return {
+          x: Math.max(-240, Math.min(240, snapHalfPx(pxObj.x || 0))),
+          y: Math.max(-240, Math.min(240, snapHalfPx(pxObj.y || 0))),
+          w: Math.max(-240, Math.min(240, snapHalfPx(pxObj.w || 0))),
+          h: Math.max(-240, Math.min(240, snapHalfPx(pxObj.h || 0)))
+        };
+      }
+      function hasNonZeroPxOffset(pxObj) {
+        if (!pxObj || typeof pxObj !== 'object') return false;
+        return !!(snapHalfPx(pxObj.x) || snapHalfPx(pxObj.y) || snapHalfPx(pxObj.w) || snapHalfPx(pxObj.h));
+      }
+      function buildPxOffsetInlineStyle(pxObj) {
+        const p = normalizePxOffset(pxObj);
+        if (!p.x && !p.y && !p.w && !p.h) return '';
+        return `--px-x:${fmtPxVal(p.x)}px;--px-y:${fmtPxVal(p.y)}px;--px-w:${fmtPxVal(p.w)}px;--px-h:${fmtPxVal(p.h)}px;`;
+      }
+      function applyPxVarsToEl(el, pxObj) {
+        if (!el) return;
+        const p = normalizePxOffset(pxObj);
+        const on = !!(p.x || p.y || p.w || p.h);
+        el.classList.toggle('has-px-tune', on);
+        if (on) {
+          el.style.setProperty('--px-x', fmtPxVal(p.x) + 'px');
+          el.style.setProperty('--px-y', fmtPxVal(p.y) + 'px');
+          el.style.setProperty('--px-w', fmtPxVal(p.w) + 'px');
+          el.style.setProperty('--px-h', fmtPxVal(p.h) + 'px');
+        } else {
+          el.style.removeProperty('--px-x');
+          el.style.removeProperty('--px-y');
+          el.style.removeProperty('--px-w');
+          el.style.removeProperty('--px-h');
+        }
+      }
+      function magneticSnapEdge(val, targets, tol, step) {
+        let best = val;
+        let bestDist = tol + 0.001;
+        let snapped = false;
+        for (let i = 0; i < targets.length; i++) {
+          const d = Math.abs(val - targets[i]);
+          if (d < bestDist) {
+            bestDist = d;
+            best = targets[i];
+            snapped = true;
+          }
+        }
+        return { val: snapByStepPx(best, step), snapped };
+      }
+
       function buildCardThemeInlineStyle(modId) {
         const th = getCardTheme(modId);
         if (th.isDefault) return '';
@@ -10334,7 +10577,9 @@
         const th = getCardTheme(modId);
         const cfg = S.layout[modId];
         const gridPos = cfg ? `grid-column:${cfg.c} / span ${cfg.w};grid-row:${cfg.r} / span ${cfg.h};` : '';
-        card.setAttribute('style', gridPos + buildCardThemeInlineStyle(modId));
+        const pxStyle = cfg ? buildPxOffsetInlineStyle(cfg.px) : '';
+        card.setAttribute('style', gridPos + pxStyle + buildCardThemeInlineStyle(modId));
+        card.classList.toggle('has-px-tune', !!(cfg && hasNonZeroPxOffset(cfg.px)));
         card.classList.toggle('card-theme-light', !!th.isLight);
         const artEl = card.querySelector('.card-scene-art');
         if (artEl) artEl.innerHTML = buildCardThemeArtSvg(th.art, th.accent, th.accent2);
@@ -10408,9 +10653,11 @@
           if (id === 'ethnic' && S.ethnic === 'none') return;
           const th = getCardTheme(id);
           const slimCls = (id === 'shortcuts' && RT.scEffectiveSlim && !RT.editMode && !RT.miniEditMode && !RT.cardAdjustMode) ? 'sc-slim-mode' : '';
-          const style = `grid-column:${cfg.c} / span ${cfg.w};grid-row:${cfg.r} / span ${cfg.h};${buildCardThemeInlineStyle(id)}`;
+          const rawPx = (S.layout && S.layout[id]) ? S.layout[id].px : null;
+          const pxCls = hasNonZeroPxOffset(rawPx) ? 'has-px-tune' : '';
+          const style = `grid-column:${cfg.c} / span ${cfg.w};grid-row:${cfg.r} / span ${cfg.h};${buildPxOffsetInlineStyle(rawPx)}${buildCardThemeInlineStyle(id)}`;
           parts.push(`
-            <section class="widget-card ${RT.editMode ? 'edit-mode' : ''} ${th.isLight ? 'card-theme-light' : ''} ${slimCls}" data-mod="${id}" draggable="${RT.editMode}" style="${style}" title="Double-click card to cycle 24 standalone design themes">
+            <section class="widget-card ${RT.editMode ? 'edit-mode' : ''} ${th.isLight ? 'card-theme-light' : ''} ${slimCls} ${pxCls}" data-mod="${id}" draggable="${RT.editMode}" style="${style}" title="Double-click card to cycle 24 standalone design themes">
               <div class="card-scene-art" aria-hidden="true">${buildCardThemeArtSvg(th.art, th.accent, th.accent2)}</div>
               ${buildModuleInnerHtml(id)}
               <div class="edit-overlay">
@@ -19474,8 +19721,14 @@
         const gStep = t.closest('[data-gap-step]')?.dataset.gapStep;
         if (gStep) {
           const [which, dStr] = gStep.split(':');
-          if (which === 'card') S.cardGapPx = Math.max(0, Math.min(24, Math.round(Number(S.cardGapPx ?? 6) + Number(dStr))));
-          else S.miniGapPx = Math.max(0, Math.min(16, Math.round(Number(S.miniGapPx ?? 3) + Number(dStr))));
+          const sp = (typeof SPACING_SPEC !== 'undefined') ? SPACING_SPEC[which] : null;
+          if (sp) {
+            S[sp.key] = Math.max(sp.min, Math.min(sp.max, snapHalfPx(Number(S[sp.key] ?? sp.def) + Number(dStr))));
+          } else if (which === 'card') {
+            S.cardGapPx = Math.max(0, Math.min(24, snapHalfPx(Number(S.cardGapPx ?? 6) + Number(dStr))));
+          } else {
+            S.miniGapPx = Math.max(0, Math.min(16, snapHalfPx(Number(S.miniGapPx ?? 3) + Number(dStr))));
+          }
           saveState();
           if (typeof applySpacingVars === 'function') applySpacingVars();
           return;
@@ -19693,8 +19946,14 @@
         }
         if (t.dataset && t.dataset.gapRange) {
           const which = t.dataset.gapRange;
-          if (which === 'card') S.cardGapPx = Math.max(0, Math.min(24, Math.round(Number(t.value ?? 6))));
-          else S.miniGapPx = Math.max(0, Math.min(16, Math.round(Number(t.value ?? 3))));
+          const sp = (typeof SPACING_SPEC !== 'undefined') ? SPACING_SPEC[which] : null;
+          if (sp) {
+            S[sp.key] = Math.max(sp.min, Math.min(sp.max, snapHalfPx(Number(t.value ?? sp.def))));
+          } else if (which === 'card') {
+            S.cardGapPx = Math.max(0, Math.min(24, snapHalfPx(Number(t.value ?? 6))));
+          } else {
+            S.miniGapPx = Math.max(0, Math.min(16, snapHalfPx(Number(t.value ?? 3))));
+          }
           if (typeof applySpacingVars === 'function') applySpacingVars();
           saveStateDebounced(240);
           return;
@@ -21284,21 +21543,32 @@
          3) Per-Card Content Pan & Zoom (Fine-tune resized cards + 2-finger pinch + Reset)
          4) Beautified Vehicle & Journey Care Card + Exact Petrol/Highway R&R POI Links
          ======================================================================= */
+      const SPACING_SPEC = {
+        outer:   { key: 'outerPadPx',   css: '--outer-pad',   min: 0, max: 24, def: 6,  lblId: 'lblOuterPadPx' },
+        card:    { key: 'cardGapPx',    css: '--card-gap',    min: 0, max: 24, def: 6,  lblId: 'lblCardGapPx' },
+        cardpad: { key: 'cardPadPx',    css: '--card-pad',    min: 0, max: 24, def: 8,  lblId: 'lblCardPadPx' },
+        mini:    { key: 'miniGapPx',    css: '--mini-gap',    min: 0, max: 16, def: 3,  lblId: 'lblMiniGapPx' },
+        minipad: { key: 'miniPadPx',    css: '--mini-pad',    min: 0, max: 16, def: 5,  lblId: 'lblMiniPadPx' },
+        cardrad: { key: 'cardRadiusPx', css: '--card-radius', min: 0, max: 28, def: 22, lblId: 'lblCardRadPx' },
+        minirad: { key: 'miniRadiusPx', css: '--mini-radius', min: 0, max: 20, def: 14, lblId: 'lblMiniRadPx' }
+      };
+
       function applySpacingVars() {
-        const cg = Math.max(0, Math.min(24, Math.round(Number(S.cardGapPx ?? 6))));
-        const mg = Math.max(0, Math.min(16, Math.round(Number(S.miniGapPx ?? 3))));
-        S.cardGapPx = cg;
-        S.miniGapPx = mg;
-        document.documentElement.style.setProperty('--card-gap', cg + 'px');
-        document.documentElement.style.setProperty('--mini-gap', mg + 'px');
-        document.querySelectorAll('[data-gap-range="card"]').forEach(el => { el.value = String(cg); });
-        document.querySelectorAll('[data-gap-range="mini"]').forEach(el => { el.value = String(mg); });
-        const lblC = document.getElementById('lblCardGapPx');
-        if (lblC) lblC.textContent = cg + 'px';
-        const lblM = document.getElementById('lblMiniGapPx');
-        if (lblM) lblM.textContent = mg + 'px';
-        document.querySelectorAll('[data-gap-lbl="card"]').forEach(el => { el.textContent = cg + 'px'; });
-        document.querySelectorAll('[data-gap-lbl="mini"]').forEach(el => { el.textContent = mg + 'px'; });
+        const rootStyle = document.documentElement.style;
+        Object.keys(SPACING_SPEC).forEach(code => {
+          const sp = SPACING_SPEC[code];
+          const val = Math.max(sp.min, Math.min(sp.max, snapHalfPx(S[sp.key] ?? sp.def)));
+          S[sp.key] = val;
+          const strVal = fmtPxVal(val);
+          rootStyle.setProperty(sp.css, strVal + 'px');
+          document.querySelectorAll(`[data-gap-range="${code}"]`).forEach(el => { el.value = strVal; });
+          const lblById = document.getElementById(sp.lblId);
+          if (lblById) lblById.textContent = strVal + 'px';
+          document.querySelectorAll(`[data-gap-lbl="${code}"]`).forEach(el => { el.textContent = strVal + 'px'; });
+        });
+        const subRad = Math.max(0, snapHalfPx((S.miniRadiusPx ?? 14) - 3));
+        rootStyle.setProperty('--sub-radius', fmtPxVal(subRad) + 'px');
+        rootStyle.setProperty('--radius-xl', fmtPxVal(S.cardRadiusPx ?? 22) + 'px');
         requestAnimationFrame(() => {
           if (typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
         });
@@ -22191,17 +22461,17 @@
           const inner = cardEl ? cardEl.querySelector('.card-panzoom-inner') : null;
           if (!inner) return;
           const v = getCardView(modId);
-          const z = Math.max(0.5, Math.min(1.8, Number(v.z || 1)));
-          const x = Math.max(-260, Math.min(260, Math.round(Number(v.x || 0))));
-          const y = Math.max(-260, Math.min(260, Math.round(Number(v.y || 0))));
+          const z = Math.max(0.5, Math.min(1.8, Number((Number(v.z || 1)).toFixed(3))));
+          const x = Math.max(-260, Math.min(260, snapHalfPx(v.x || 0)));
+          const y = Math.max(-260, Math.min(260, snapHalfPx(v.y || 0)));
           v.z = z; v.x = x; v.y = y;
-          if (Math.abs(z - 1) < 0.005 && x === 0 && y === 0) {
+          if (Math.abs(z - 1) < 0.004 && x === 0 && y === 0) {
             inner.style.transform = '';
           } else {
-            inner.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${z.toFixed(3)})`;
+            inner.style.transform = `translate3d(${fmtPxVal(x)}px, ${fmtPxVal(y)}px, 0) scale(${z.toFixed(3)})`;
           }
           const lbl = cardEl.querySelector('.pz-lbl');
-          if (lbl) lbl.textContent = `${Math.round(z * 100)}% • ${x >= 0 ? '+' : ''}${x},${y >= 0 ? '+' : ''}${y}`;
+          if (lbl) lbl.textContent = `${Math.round(z * 100)}% • ${x >= 0 ? '+' : ''}${fmtPxVal(x)},${y >= 0 ? '+' : ''}${fmtPxVal(y)}px`;
         }
 
 
@@ -22553,6 +22823,7 @@
               r: (sv && typeof sv.r === 'number') ? Math.max(1, Math.min(12, sv.r)) : d.r,
               w: (sv && typeof sv.w === 'number') ? Math.max(lim.minW, Math.min(12, sv.w)) : Math.max(lim.minW, d.w),
               h: (sv && typeof sv.h === 'number') ? Math.max(lim.minH, Math.min(12, sv.h)) : Math.max(lim.minH, d.h),
+              px: normalizePxOffset(sv && sv.px),
               prio: d.prio, minW: d.minW, minH: d.minH, label: d.label
             };
             if (out[mid].c + out[mid].w - 1 > 12) out[mid].c = Math.max(1, 13 - out[mid].w);
@@ -22565,7 +22836,9 @@
           if (!S.miniLayouts || typeof S.miniLayouts !== 'object') S.miniLayouts = {};
           const clean = {};
           Object.keys(layObj).forEach(mid => {
-            clean[mid] = { c: layObj[mid].c, r: layObj[mid].r, w: layObj[mid].w, h: layObj[mid].h };
+            const entry = { c: layObj[mid].c, r: layObj[mid].r, w: layObj[mid].w, h: layObj[mid].h };
+            if (hasNonZeroPxOffset(layObj[mid].px)) entry.px = normalizePxOffset(layObj[mid].px);
+            clean[mid] = entry;
           });
           S.miniLayouts[modId] = clean;
           saveState();
@@ -22652,10 +22925,11 @@
           if (!S.floatBattery || typeof S.floatBattery !== 'object') {
             S.floatBattery = JSON.parse(JSON.stringify(defaultState.floatBattery));
           }
-          const w = Math.max(14, Math.min(96, Math.round(Number(cfg.w || 30))));
-          const h = Math.max(12, Math.min(96, Math.round(Number(cfg.h || 26))));
-          const x = Math.max(0, Math.min(100 - w, Math.round(Number(cfg.x || 0))));
-          const y = Math.max(0, Math.min(100 - h, Math.round(Number(cfg.y || 0))));
+          const r20 = v => Math.round(Number(v || 0) * 20) / 20;
+          const w = Math.max(14, Math.min(96, r20(cfg.w ?? 30)));
+          const h = Math.max(12, Math.min(96, r20(cfg.h ?? 26)));
+          const x = Math.max(0, Math.min(Number((100 - w).toFixed(2)), r20(cfg.x ?? 0)));
+          const y = Math.max(0, Math.min(Number((100 - h).toFixed(2)), r20(cfg.y ?? 0)));
           const style = ((Math.round(Number(cfg.style || 0)) % BATTERY_GAUGE_STYLES.length) + BATTERY_GAUGE_STYLES.length) % BATTERY_GAUGE_STYLES.length;
           S.floatBattery[modId] = { x, y, w, h, style };
           saveState();
@@ -22920,6 +23194,7 @@
           el.setAttribute('data-mini-id', miniId);
           el.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
           el.style.gridRow = `${cfg.r} / span ${cfg.h}`;
+          applyPxVarsToEl(el, cfg.px);
           childNodes.forEach(n => { if (n) el.appendChild(n); });
 
           const ov = document.createElement('div');
@@ -23514,6 +23789,7 @@
               if (cfg) {
                 mc.style.gridColumn = `${cfg.c} / span ${cfg.w}`;
                 mc.style.gridRow = `${cfg.r} / span ${cfg.h}`;
+                applyPxVarsToEl(mc, cfg.px);
               }
             });
           };
@@ -23570,35 +23846,35 @@
             body.innerHTML = `
               <div class="msz-grid">
                 <div class="msz-field">
-                  <span class="msz-lbl">Left X (0–86%)</span>
+                  <span class="msz-lbl">Left X (0–86%, ±1px step)</span>
                   <div class="msz-ctrl">
-                    <button type="button" class="msz-step-btn" data-fbat-step="x:-3">−</button>
-                    <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="fbatInpX" min="0" max="86" value="${fCfg.x}">
-                    <button type="button" class="msz-step-btn" data-fbat-step="x:3">+</button>
+                    <button type="button" class="msz-step-btn" data-fbat-step="x:-1px">−</button>
+                    <input type="number" inputmode="decimal" step="0.05" class="msz-num-inp tabular" id="fbatInpX" min="0" max="86" value="${fCfg.x}">
+                    <button type="button" class="msz-step-btn" data-fbat-step="x:1px">+</button>
                   </div>
                 </div>
                 <div class="msz-field">
-                  <span class="msz-lbl">Top Y (0–88%)</span>
+                  <span class="msz-lbl">Top Y (0–88%, ±1px step)</span>
                   <div class="msz-ctrl">
-                    <button type="button" class="msz-step-btn" data-fbat-step="y:-3">−</button>
-                    <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="fbatInpY" min="0" max="88" value="${fCfg.y}">
-                    <button type="button" class="msz-step-btn" data-fbat-step="y:3">+</button>
+                    <button type="button" class="msz-step-btn" data-fbat-step="y:-1px">−</button>
+                    <input type="number" inputmode="decimal" step="0.05" class="msz-num-inp tabular" id="fbatInpY" min="0" max="88" value="${fCfg.y}">
+                    <button type="button" class="msz-step-btn" data-fbat-step="y:1px">+</button>
                   </div>
                 </div>
                 <div class="msz-field">
-                  <span class="msz-lbl">Width (14–96%)</span>
+                  <span class="msz-lbl">Width (14–96%, ±1px step)</span>
                   <div class="msz-ctrl">
-                    <button type="button" class="msz-step-btn" data-fbat-step="w:-4">−</button>
-                    <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="fbatInpW" min="14" max="96" value="${fCfg.w}">
-                    <button type="button" class="msz-step-btn" data-fbat-step="w:4">+</button>
+                    <button type="button" class="msz-step-btn" data-fbat-step="w:-1px">−</button>
+                    <input type="number" inputmode="decimal" step="0.05" class="msz-num-inp tabular" id="fbatInpW" min="14" max="96" value="${fCfg.w}">
+                    <button type="button" class="msz-step-btn" data-fbat-step="w:1px">+</button>
                   </div>
                 </div>
                 <div class="msz-field">
-                  <span class="msz-lbl">Height (12–96%)</span>
+                  <span class="msz-lbl">Height (12–96%, ±1px step)</span>
                   <div class="msz-ctrl">
-                    <button type="button" class="msz-step-btn" data-fbat-step="h:-4">−</button>
-                    <input type="number" inputmode="numeric" class="msz-num-inp tabular" id="fbatInpH" min="12" max="96" value="${fCfg.h}">
-                    <button type="button" class="msz-step-btn" data-fbat-step="h:4">+</button>
+                    <button type="button" class="msz-step-btn" data-fbat-step="h:-1px">−</button>
+                    <input type="number" inputmode="decimal" step="0.05" class="msz-num-inp tabular" id="fbatInpH" min="12" max="96" value="${fCfg.h}">
+                    <button type="button" class="msz-step-btn" data-fbat-step="h:1px">+</button>
                   </div>
                 </div>
               </div>
@@ -23633,7 +23909,8 @@
           if (!cfg) return;
           const meta = (ALL_MINI_META[modId] || []).find(x => x.id === miniId);
           const lim = getMiniMinGridSize(modId, miniId);
-          _mszCtx = { modId, miniId, minW: lim.minW, minH: lim.minH, w: cfg.w, h: cfg.h, c: cfg.c, r: cfg.r };
+          const curPx = normalizePxOffset(cfg.px);
+          _mszCtx = { modId, miniId, minW: lim.minW, minH: lim.minH, w: cfg.w, h: cfg.h, c: cfg.c, r: cfg.r, px: curPx };
 
           if (titleEl) titleEl.textContent = `📐 ${meta ? meta.icon + ' ' + meta.label : cfg.label}`;
           if (subEl) subEl.textContent = `${MOD_COLORS[modId]?.label || modId} • 12×12 Grid (Min ${lim.minW}×${lim.minH})`;
@@ -23677,6 +23954,46 @@
                 </div>
               </div>
             </div>
+            <div class="msz-px-section">
+              <div class="msz-px-head">
+                <span class="msz-lbl">🎯 Pixel Fine-Tune (1px / 0.5px Precision)</span>
+                <button type="button" class="msz-chip" data-msz-px-reset="1" style="padding:2px 8px;font-size:10.5px;">↺ 0 px</button>
+              </div>
+              <div class="msz-grid">
+                <div class="msz-field">
+                  <span class="msz-lbl">Offset ΔX (px)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-msz-px-step="x:-0.5">−</button>
+                    <input type="number" inputmode="decimal" step="0.5" class="msz-num-inp tabular" id="mszPxX" min="-240" max="240" value="${fmtPxVal(curPx.x)}">
+                    <button type="button" class="msz-step-btn" data-msz-px-step="x:0.5">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Offset ΔY (px)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-msz-px-step="y:-0.5">−</button>
+                    <input type="number" inputmode="decimal" step="0.5" class="msz-num-inp tabular" id="mszPxY" min="-240" max="240" value="${fmtPxVal(curPx.y)}">
+                    <button type="button" class="msz-step-btn" data-msz-px-step="y:0.5">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Width ΔW (px)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-msz-px-step="w:-0.5">−</button>
+                    <input type="number" inputmode="decimal" step="0.5" class="msz-num-inp tabular" id="mszPxW" min="-240" max="240" value="${fmtPxVal(curPx.w)}">
+                    <button type="button" class="msz-step-btn" data-msz-px-step="w:0.5">+</button>
+                  </div>
+                </div>
+                <div class="msz-field">
+                  <span class="msz-lbl">Height ΔH (px)</span>
+                  <div class="msz-ctrl">
+                    <button type="button" class="msz-step-btn" data-msz-px-step="h:-0.5">−</button>
+                    <input type="number" inputmode="decimal" step="0.5" class="msz-num-inp tabular" id="mszPxH" min="-240" max="240" value="${fmtPxVal(curPx.h)}">
+                    <button type="button" class="msz-step-btn" data-msz-px-step="h:0.5">+</button>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div>
               <div class="msz-lbl" style="margin-bottom:6px;">Quick Sizes</div>
               <div class="msz-presets">
@@ -23717,8 +24034,14 @@
             if (cEl) cEl.value = String(c);
             if (rEl) rEl.value = String(r);
           }
-          _mszCtx.w = w; _mszCtx.h = h; _mszCtx.c = c; _mszCtx.r = r;
-          return { w, h, c, r };
+          const px = normalizePxOffset({
+            x: document.getElementById('mszPxX')?.value ?? (_mszCtx.px ? _mszCtx.px.x : 0),
+            y: document.getElementById('mszPxY')?.value ?? (_mszCtx.px ? _mszCtx.px.y : 0),
+            w: document.getElementById('mszPxW')?.value ?? (_mszCtx.px ? _mszCtx.px.w : 0),
+            h: document.getElementById('mszPxH')?.value ?? (_mszCtx.px ? _mszCtx.px.h : 0)
+          });
+          _mszCtx.w = w; _mszCtx.h = h; _mszCtx.c = c; _mszCtx.r = r; _mszCtx.px = px;
+          return { w, h, c, r, px };
         }
 
         function updateMiniSizeModalStatus() {
@@ -23764,6 +24087,7 @@
           cfg.r = vals.r;
           cfg.w = vals.w;
           cfg.h = vals.h;
+          cfg.px = vals.px;
           saveMiniLayoutForMod(_mszCtx.modId, lay);
           const modal = document.getElementById('miniSizeModal');
           if (modal) modal.classList.remove('open');
@@ -23818,11 +24142,30 @@
                   const dx = ev.clientX - sx, dy = ev.clientY - sy;
                   movedPx = Math.max(movedPx, Math.hypot(dx, dy));
                   if (movedPx < 4) return;
-                  nx = Math.max(0, Math.min(100 - fCfg.w, Math.round(fCfg.x + (dx / Math.max(10, hRect.width)) * 100)));
-                  ny = Math.max(0, Math.min(100 - fCfg.h, Math.round(fCfg.y + (dy / Math.max(10, hRect.height)) * 100)));
-                  mc.style.left = `${nx}%`;
-                  mc.style.top = `${ny}%`;
-                  if (pillEl) pillEl.textContent = `☁ Float (${nx}%, ${ny}%)`;
+                  const sMode = getActiveSnapMode();
+                  if (sMode === '1px' || sMode === '0.5px') {
+                    const step = sMode === '0.5px' ? 0.5 : 1;
+                    const sc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
+                    const hostW = Math.max(10, hRect.width / sc);
+                    const hostH = Math.max(10, hRect.height / sc);
+                    const basePxX = (fCfg.x / 100) * hostW;
+                    const basePxY = (fCfg.y / 100) * hostH;
+                    const maxPxX = ((100 - fCfg.w) / 100) * hostW;
+                    const maxPxY = ((100 - fCfg.h) / 100) * hostH;
+                    const pxX = Math.max(0, Math.min(maxPxX, snapByStepPx(basePxX + dx / sc, step)));
+                    const pxY = Math.max(0, Math.min(maxPxY, snapByStepPx(basePxY + dy / sc, step)));
+                    nx = Math.round((pxX / hostW) * 2000) / 20;
+                    ny = Math.round((pxY / hostH) * 2000) / 20;
+                    mc.style.left = `${nx}%`;
+                    mc.style.top = `${ny}%`;
+                    if (pillEl) pillEl.textContent = `☁ ${fmtPxVal(pxX)},${fmtPxVal(pxY)}px`;
+                  } else {
+                    nx = Math.max(0, Math.min(100 - fCfg.w, Math.round(fCfg.x + (dx / Math.max(10, hRect.width)) * 100)));
+                    ny = Math.max(0, Math.min(100 - fCfg.h, Math.round(fCfg.y + (dy / Math.max(10, hRect.height)) * 100)));
+                    mc.style.left = `${nx}%`;
+                    mc.style.top = `${ny}%`;
+                    if (pillEl) pillEl.textContent = `☁ Float (${nx}%, ${ny}%)`;
+                  }
                 };
                 const onUp = ev => {
                   try { ov.releasePointerCapture(ev.pointerId); } catch (_) {}
@@ -23864,11 +24207,28 @@
 
                   const onMove = ev => {
                     const dx = ev.clientX - sx, dy = ev.clientY - sy;
-                    nw = Math.max(14, Math.min(100 - fCfg.x, Math.round(fCfg.w + (dx / Math.max(10, hRect.width)) * 100)));
-                    nh = Math.max(12, Math.min(100 - fCfg.y, Math.round(fCfg.h + (dy / Math.max(10, hRect.height)) * 100)));
-                    mc.style.width = `${nw}%`;
-                    mc.style.height = `${nh}%`;
-                    if (pillEl) pillEl.textContent = `☁ Resize ${nw}%×${nh}%`;
+                    const sMode = getActiveSnapMode();
+                    if (sMode === '1px' || sMode === '0.5px') {
+                      const step = sMode === '0.5px' ? 0.5 : 1;
+                      const sc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
+                      const hostW = Math.max(10, hRect.width / sc);
+                      const hostH = Math.max(10, hRect.height / sc);
+                      const basePxW = (fCfg.w / 100) * hostW;
+                      const basePxH = (fCfg.h / 100) * hostH;
+                      const pxW = Math.max(hostW * 0.14, Math.min(hostW * ((100 - fCfg.x) / 100), snapByStepPx(basePxW + dx / sc, step)));
+                      const pxH = Math.max(hostH * 0.12, Math.min(hostH * ((100 - fCfg.y) / 100), snapByStepPx(basePxH + dy / sc, step)));
+                      nw = Math.round((pxW / hostW) * 2000) / 20;
+                      nh = Math.round((pxH / hostH) * 2000) / 20;
+                      mc.style.width = `${nw}%`;
+                      mc.style.height = `${nh}%`;
+                      if (pillEl) pillEl.textContent = `☁ ${fmtPxVal(pxW)}×${fmtPxVal(pxH)}px`;
+                    } else {
+                      nw = Math.max(14, Math.min(100 - fCfg.x, Math.round(fCfg.w + (dx / Math.max(10, hRect.width)) * 100)));
+                      nh = Math.max(12, Math.min(100 - fCfg.y, Math.round(fCfg.h + (dy / Math.max(10, hRect.height)) * 100)));
+                      mc.style.width = `${nw}%`;
+                      mc.style.height = `${nh}%`;
+                      if (pillEl) pillEl.textContent = `☁ Resize ${nw}%×${nh}%`;
+                    }
                     updateMiniCardContentFit(card);
                   };
                   const onUp = ev => {
@@ -23903,19 +24263,66 @@
               const dragSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
               const sx = e.clientX, sy = e.clientY;
               const sc = cfg.c, sr = cfg.r, w = cfg.w, h = cfg.h;
+              const sMode = getActiveSnapMode();
+              const isPxSnap = (sMode === '1px' || sMode === '0.5px');
+              const pxStep = sMode === '0.5px' ? 0.5 : 1;
+              const startPx = normalizePxOffset(cfg.px);
+              const pillEl = ov.querySelector('.mini-edit-pill');
               let nc = sc, nr = sr, swapId = null, movedPx = 0;
+              let curPxX = startPx.x, curPxY = startPx.y;
+
+              // Pre-collect sibling edges in local host coordinates for 3px magnetic edge snapping
+              const magTargetsX = [0], magTargetsY = [0];
+              if (isPxSnap) {
+                const mcR = mc.getBoundingClientRect();
+                const baseLeft = (mcR.left - hRect.left) / dragSc - startPx.x;
+                const baseTop  = (mcR.top  - hRect.top)  / dragSc - startPx.y;
+                const myW = mcR.width / dragSc;
+                const myH = mcR.height / dragSc;
+                const hostPadPx = Number(S.cardPadPx ?? 8);
+                const hostLocalW = hRect.width / dragSc;
+                const hostLocalH = hRect.height / dragSc;
+                magTargetsX.push(hostPadPx - baseLeft, (hostLocalW - hostPadPx - myW) - baseLeft);
+                magTargetsY.push(hostPadPx - baseTop,  (hostLocalH - hostPadPx - myH) - baseTop);
+                host.querySelectorAll(':scope > .mini-card:not(.mini-card-floating)').forEach(sib => {
+                  if (sib === mc || sib.classList.contains('mini-auto-hidden')) return;
+                  const sr2 = sib.getBoundingClientRect();
+                  const sL = (sr2.left - hRect.left) / dragSc;
+                  const sR = (sr2.right - hRect.left) / dragSc;
+                  const sT = (sr2.top - hRect.top) / dragSc;
+                  const sB = (sr2.bottom - hRect.top) / dragSc;
+                  const gPx = Number(S.miniGapPx ?? 3);
+                  magTargetsX.push(sL - baseLeft, (sR + gPx) - baseLeft, (sL - gPx - myW) - baseLeft, (sR - myW) - baseLeft);
+                  magTargetsY.push(sT - baseTop,  (sB + gPx) - baseTop,  (sT - gPx - myH) - baseTop,  (sB - myH) - baseTop);
+                });
+              }
 
               mc.classList.add('mini-dragging');
-              ghost.style.display = 'flex';
-              ghost.style.gridColumn = `${sc} / span ${w}`;
-              ghost.style.gridRow = `${sr} / span ${h}`;
-              ghost.textContent = cfg.label;
+              if (isPxSnap) {
+                mc.classList.add('px-snap-dragging');
+              } else {
+                ghost.style.display = 'flex';
+                ghost.style.gridColumn = `${sc} / span ${w}`;
+                ghost.style.gridRow = `${sr} / span ${h}`;
+                ghost.textContent = cfg.label;
+              }
               try { ov.setPointerCapture(e.pointerId); } catch (_) {}
 
               const onMove = ev => {
                 const dx = ev.clientX - sx, dy = ev.clientY - sy;
                 movedPx = Math.max(movedPx, Math.hypot(dx, dy));
-                if (movedPx < 6) return;
+                if (movedPx < (isPxSnap ? 2 : 6)) return;
+                if (isPxSnap) {
+                  const rawX = Math.max(-240, Math.min(240, snapByStepPx(startPx.x + dx / dragSc, pxStep)));
+                  const rawY = Math.max(-240, Math.min(240, snapByStepPx(startPx.y + dy / dragSc, pxStep)));
+                  const sxRes = magneticSnapEdge(rawX, magTargetsX, 3, pxStep);
+                  const syRes = magneticSnapEdge(rawY, magTargetsY, 3, pxStep);
+                  curPxX = Math.max(-240, Math.min(240, sxRes.val));
+                  curPxY = Math.max(-240, Math.min(240, syRes.val));
+                  applyPxVarsToEl(mc, { x: curPxX, y: curPxY, w: startPx.w, h: startPx.h });
+                  if (pillEl) pillEl.textContent = `${(sxRes.snapped || syRes.snapped) ? '🧲 ' : '🎯 '}Δ ${curPxX >= 0 ? '+' : ''}${fmtPxVal(curPxX)}, ${curPxY >= 0 ? '+' : ''}${fmtPxVal(curPxY)}px`;
+                  return;
+                }
                 mc.style.transform = `translate3d(${(dx / dragSc).toFixed(1)}px,${(dy / dragSc).toFixed(1)}px,0) scale(1.03)`;
                 nc = Math.max(1, Math.min(13 - w, Math.round(sc + dx / cw)));
                 nr = Math.max(1, Math.min(13 - h, Math.round(sr + dy / ch)));
@@ -23945,11 +24352,11 @@
                 ov.removeEventListener('pointermove', onMove);
                 ov.removeEventListener('pointerup', onUp);
                 ov.removeEventListener('pointercancel', onUp);
-                mc.classList.remove('mini-dragging');
+                mc.classList.remove('mini-dragging', 'px-snap-dragging');
                 mc.style.transform = '';
                 ghost.style.display = 'none';
 
-                if (movedPx < 8) {
+                if (movedPx < (isPxSnap ? 3 : 8)) {
                   const tapKey = modId + ':' + mid;
                   const nowMs = Date.now();
                   if (_lastMiniTapKey === tapKey && nowMs - _lastMiniTapMs < 420) {
@@ -23963,6 +24370,17 @@
                   return;
                 }
 
+                if (isPxSnap) {
+                  if (curPxX !== startPx.x || curPxY !== startPx.y) {
+                    cfg.px = { x: curPxX, y: curPxY, w: startPx.w, h: startPx.h };
+                    saveMiniLayoutForMod(modId, lay);
+                    applyPxVarsToEl(mc, cfg.px);
+                    updateMiniCardContentFit(card);
+                    if (pillEl) pillEl.textContent = `✥ ${cfg.label} (${cfg.w}×${cfg.h})`;
+                  }
+                  return;
+                }
+
                 const cand = { c: nc, r: nr, w, h };
                 const hits = Object.keys(lay).filter(k => k !== mid && !isFloatingMini(modId, k) && isMiniVisible(modId, k) && boxesOverlap(cand, lay[k]));
                 if (swapId && lay[swapId]) {
@@ -23970,6 +24388,8 @@
                   const tmp = { c: cfg.c, r: cfg.r, w: cfg.w, h: cfg.h };
                   cfg.c = o.c; cfg.r = o.r; cfg.w = o.w; cfg.h = o.h;
                   o.c = tmp.c; o.r = tmp.r; o.w = tmp.w; o.h = tmp.h;
+                  cfg.px = { x: 0, y: 0, w: 0, h: 0 };
+                  o.px = { x: 0, y: 0, w: 0, h: 0 };
                   saveMiniLayoutForMod(modId, lay);
                   renderMatrix();
                 } else if (hits.length === 0 && (nc !== sc || nr !== sr)) {
@@ -23998,16 +24418,56 @@
                 const ch = Math.max(2, hRect.height / 12);
                 const sx = e.clientX, sy = e.clientY;
                 const sw = cfg.w, sh = cfg.h;
+                const sMode = getActiveSnapMode();
+                const isPxSnap = (sMode === '1px' || sMode === '0.5px');
+                const pxStep = sMode === '0.5px' ? 0.5 : 1;
+                const dragSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
+                const startPx = normalizePxOffset(cfg.px);
+                const pillEl = ov.querySelector('.mini-edit-pill');
                 let nw = sw, nh = sh;
+                let curPxW = startPx.w, curPxH = startPx.h;
 
-                ghost.style.display = 'flex';
-                ghost.style.gridColumn = `${cfg.c} / span ${sw}`;
-                ghost.style.gridRow = `${cfg.r} / span ${sh}`;
-                ghost.textContent = `${sw}×${sh}`;
+                const magTargetsW = [0], magTargetsH = [0];
+                if (isPxSnap) {
+                  const mcR = mc.getBoundingClientRect();
+                  const baseRight = (mcR.right - hRect.left) / dragSc - startPx.w;
+                  const baseBot   = (mcR.bottom - hRect.top) / dragSc - startPx.h;
+                  const hostPadPx = Number(S.cardPadPx ?? 8);
+                  magTargetsW.push((hRect.width / dragSc - hostPadPx) - baseRight);
+                  magTargetsH.push((hRect.height / dragSc - hostPadPx) - baseBot);
+                  host.querySelectorAll(':scope > .mini-card:not(.mini-card-floating)').forEach(sib => {
+                    if (sib === mc || sib.classList.contains('mini-auto-hidden')) return;
+                    const sr2 = sib.getBoundingClientRect();
+                    const sL = (sr2.left - hRect.left) / dragSc;
+                    const sR = (sr2.right - hRect.left) / dragSc;
+                    const sT = (sr2.top - hRect.top) / dragSc;
+                    const sB = (sr2.bottom - hRect.top) / dragSc;
+                    const gPx = Number(S.miniGapPx ?? 3);
+                    magTargetsW.push(sR - baseRight, (sL - gPx) - baseRight);
+                    magTargetsH.push(sB - baseBot,   (sT - gPx) - baseBot);
+                  });
+                  mc.classList.add('mini-dragging', 'px-snap-dragging');
+                } else {
+                  ghost.style.display = 'flex';
+                  ghost.style.gridColumn = `${cfg.c} / span ${sw}`;
+                  ghost.style.gridRow = `${cfg.r} / span ${sh}`;
+                  ghost.textContent = `${sw}×${sh}`;
+                }
                 try { rh.setPointerCapture(e.pointerId); } catch (_) {}
 
                 const onMove = ev => {
                   const dx = ev.clientX - sx, dy = ev.clientY - sy;
+                  if (isPxSnap) {
+                    const rawW = Math.max(-240, Math.min(240, snapByStepPx(startPx.w + dx / dragSc, pxStep)));
+                    const rawH = Math.max(-240, Math.min(240, snapByStepPx(startPx.h + dy / dragSc, pxStep)));
+                    const swRes = magneticSnapEdge(rawW, magTargetsW, 3, pxStep);
+                    const shRes = magneticSnapEdge(rawH, magTargetsH, 3, pxStep);
+                    curPxW = Math.max(-240, Math.min(240, swRes.val));
+                    curPxH = Math.max(-240, Math.min(240, shRes.val));
+                    applyPxVarsToEl(mc, { x: startPx.x, y: startPx.y, w: curPxW, h: curPxH });
+                    if (pillEl) pillEl.textContent = `${(swRes.snapped || shRes.snapped) ? '🧲 ' : '🎯 '}ΔW ${curPxW >= 0 ? '+' : ''}${fmtPxVal(curPxW)} • ΔH ${curPxH >= 0 ? '+' : ''}${fmtPxVal(curPxH)}px`;
+                    return;
+                  }
                   const tryW = Math.max(lim.minW, Math.min(13 - cfg.c, Math.round(sw + dx / cw)));
                   const tryH = Math.max(lim.minH, Math.min(13 - cfg.r, Math.round(sh + dy / ch)));
                   const cand = { c: cfg.c, r: cfg.r, w: tryW, h: tryH };
@@ -24025,7 +24485,19 @@
                   rh.removeEventListener('pointermove', onMove);
                   rh.removeEventListener('pointerup', onUp);
                   rh.removeEventListener('pointercancel', onUp);
+                  mc.classList.remove('mini-dragging', 'px-snap-dragging');
                   ghost.style.display = 'none';
+                  if (isPxSnap) {
+                    if (curPxW !== startPx.w || curPxH !== startPx.h) {
+                      cfg.px = { x: startPx.x, y: startPx.y, w: curPxW, h: curPxH };
+                      saveMiniLayoutForMod(modId, lay);
+                      applyPxVarsToEl(mc, cfg.px);
+                      updateMiniCardContentFit(card);
+                      if (pillEl) pillEl.textContent = `✥ ${cfg.label} (${cfg.w}×${cfg.h})`;
+                      if (modId === 'drive' && typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
+                    }
+                    return;
+                  }
                   if (nw !== sw || nh !== sh) {
                     cfg.w = nw; cfg.h = nh;
                     saveMiniLayoutForMod(modId, lay);
@@ -24121,13 +24593,19 @@
               const v = getCardView(mod);
               pzOv.innerHTML = `
                 <div class="pz-bar">
-                  <button type="button" class="pz-btn" data-pz-zoom="${mod}:-0.08" title="Zoom out content">−</button>
-                  <span class="pz-lbl tabular">${Math.round((v.z || 1) * 100)}% • ${v.x || 0},${v.y || 0}</span>
-                  <button type="button" class="pz-btn" data-pz-zoom="${mod}:0.08" title="Zoom in content">+</button>
+                  <button type="button" class="pz-btn" data-pz-zoom="${mod}:-0.01" title="Zoom out 1%">−1%</button>
+                  <span class="pz-lbl tabular">${Math.round((v.z || 1) * 100)}% • ${fmtPxVal(v.x || 0)},${fmtPxVal(v.y || 0)}px</span>
+                  <button type="button" class="pz-btn" data-pz-zoom="${mod}:0.01" title="Zoom in 1%">+1%</button>
+                  <span class="pz-nudge-group">
+                    <button type="button" class="pz-btn" data-pz-nudge="${mod}:-1:0" title="Nudge Left">←</button>
+                    <button type="button" class="pz-btn" data-pz-nudge="${mod}:0:-1" title="Nudge Up">↑</button>
+                    <button type="button" class="pz-btn" data-pz-nudge="${mod}:0:1" title="Nudge Down">↓</button>
+                    <button type="button" class="pz-btn" data-pz-nudge="${mod}:1:0" title="Nudge Right">→</button>
+                  </span>
                   <button type="button" class="pz-btn" data-pz-reset="${mod}" title="Reset pan & zoom">↺</button>
                   <button type="button" class="pz-btn done" data-pz-done="1" title="Done adjusting">✓</button>
                 </div>
-                <span class="pz-hint-pill">✥ Drag to Pan • Pinch / Scroll to Zoom</span>
+                <span class="pz-hint-pill">✥ Drag to Pan (0.5px snap) • Pinch / ±1% Zoom • Arrows Nudge</span>
               `;
               card.appendChild(pzOv);
             }
@@ -24153,8 +24631,9 @@
                 e.preventDefault(); e.stopPropagation();
                 const v = getCardView(mod);
                 const pzSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
-                v.x = Math.max(-260, Math.min(260, Math.round(ox + (e.clientX - sx) / pzSc)));
-                v.y = Math.max(-260, Math.min(260, Math.round(oy + (e.clientY - sy) / pzSc)));
+                const pzStep = getActiveSnapMode() === '0.5px' ? 0.5 : 1;
+                v.x = Math.max(-260, Math.min(260, snapByStepPx(ox + (e.clientX - sx) / pzSc, pzStep)));
+                v.y = Math.max(-260, Math.min(260, snapByStepPx(oy + (e.clientY - sy) / pzSc, pzStep)));
                 applyCardPanZoomTransform(card, mod);
               });
               const endPzDrag = e => {
@@ -24284,10 +24763,26 @@
           showToast('↺ 24×16 Layout auto-packed with zero overlaps');
         }
 
+        function syncHudSnapButtons() {
+          const mode = getActiveSnapMode();
+          document.querySelectorAll('#hudSnapGroup [data-snap-mode]').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-snap-mode') === mode);
+          });
+          const hudTitle = document.getElementById('matrixEditHudTitle');
+          if (hudTitle) {
+            const snapTag = mode === 'grid' ? 'Grid Snap' : `${mode} Precision Snap`;
+            hudTitle.textContent = RT.miniEditMode
+              ? `🧩 Mini-Cards (${snapTag}) • Drag Move • ⤡ Resize • 2× Click Size`
+              : (RT.cardAdjustMode
+                ? `🔍 Pan & Zoom (${snapTag}) • Drag Pan • ±1% Zoom • Arrows Nudge`
+                : `⊞ 24×16 (${snapTag}) • Drag Cards • ⤡ Resize • 2× Click Size`);
+          }
+        }
+        window.syncHudSnapButtons = syncHudSnapButtons;
+
         function setupSmoothFreeDragAndResize() {
           const gridEl = document.getElementById('matrixGrid');
           const hudEl = document.getElementById('matrixEditHud');
-          const hudTitle = document.getElementById('matrixEditHudTitle');
           const hudPzBtn = document.getElementById('hudPanZoomBtn');
           if (!gridEl) return;
           gridEl.classList.toggle('matrix-edit-active', !!RT.editMode);
@@ -24295,13 +24790,7 @@
           const anyEdit = !!(RT.editMode || RT.cardAdjustMode || RT.miniEditMode);
           if (hudEl) hudEl.classList.toggle('open', anyEdit);
           document.body.classList.toggle('pm-editing', anyEdit);
-          if (hudTitle) {
-            hudTitle.textContent = RT.miniEditMode
-              ? '🧩 Mini-Card Mode • Drag to Move/Swap • ⤡ Resize • 2× Click to Key In Size'
-              : (RT.cardAdjustMode
-                ? '🔍 Card Pan & Zoom Mode • Drag to Pan, Pinch/Scroll to Zoom'
-                : '⊞ 24×16 Grid • Drag Cards • ⤡ Resize (1×1–24×16) • 2× Click to Key In Size');
-          }
+          syncHudSnapButtons();
           if (hudPzBtn) {
             hudPzBtn.textContent = RT.cardAdjustMode ? '⊞ Back to Grid' : '🔍 Pan & Zoom';
           }
@@ -24386,22 +24875,65 @@
               const dragSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
               const startX = e.clientX, startY = e.clientY;
               const startC = cfg.c, startR = cfg.r, w = cfg.w, h = cfg.h;
+              const sMode = getActiveSnapMode();
+              const isPxSnap = (sMode === '1px' || sMode === '0.5px');
+              const pxStep = sMode === '0.5px' ? 0.5 : 1;
+              const startPx = normalizePxOffset(cfg.px);
               let curC = startC, curR = startR;
+              let curPxX = startPx.x, curPxY = startPx.y;
               let swapTargetId = null;
 
+              const magX = [0], magY = [0];
+              if (isPxSnap) {
+                const cR = card.getBoundingClientRect();
+                const baseL = (cR.left - rect.left) / dragSc - startPx.x;
+                const baseT = (cR.top  - rect.top)  / dragSc - startPx.y;
+                const myW = cR.width / dragSc;
+                const myH = cR.height / dragSc;
+                const outPad = Number(S.outerPadPx ?? 6);
+                const cGap = Number(S.cardGapPx ?? 6);
+                magX.push(outPad - baseL, (rect.width / dragSc - outPad - myW) - baseL);
+                magY.push(outPad - baseT, (rect.height / dragSc - outPad - myH) - baseT);
+                gridEl.querySelectorAll('.widget-card[data-mod]').forEach(other => {
+                  if (other === card) return;
+                  const oR = other.getBoundingClientRect();
+                  const oL = (oR.left - rect.left) / dragSc;
+                  const oRi = (oR.right - rect.left) / dragSc;
+                  const oT = (oR.top - rect.top) / dragSc;
+                  const oB = (oR.bottom - rect.top) / dragSc;
+                  magX.push(oL - baseL, (oRi + cGap) - baseL, (oL - cGap - myW) - baseL, (oRi - myW) - baseL);
+                  magY.push(oT - baseT, (oB  + cGap) - baseT, (oT - cGap - myH) - baseT, (oB  - myH) - baseT);
+                });
+              }
+
               card.classList.add('free-dragging');
-              ghost.style.display = 'flex';
-              ghost.style.borderColor = col.hex;
-              ghost.style.background = col.fill;
-              ghost.style.gridColumn = startC + ' / span ' + w;
-              ghost.style.gridRow = startR + ' / span ' + h;
-              ghost.textContent = 'C' + startC + ' R' + startR;
+              if (isPxSnap) {
+                card.classList.add('px-snap-dragging');
+              } else {
+                ghost.style.display = 'flex';
+                ghost.style.borderColor = col.hex;
+                ghost.style.background = col.fill;
+                ghost.style.gridColumn = startC + ' / span ' + w;
+                ghost.style.gridRow = startR + ' / span ' + h;
+                ghost.textContent = 'C' + startC + ' R' + startR;
+              }
 
               try { overlay.setPointerCapture(e.pointerId); } catch (_) {}
 
               const onMove = function (ev) {
                 const dx = ev.clientX - startX;
                 const dy = ev.clientY - startY;
+                if (isPxSnap) {
+                  const rawX = Math.max(-240, Math.min(240, snapByStepPx(startPx.x + dx / dragSc, pxStep)));
+                  const rawY = Math.max(-240, Math.min(240, snapByStepPx(startPx.y + dy / dragSc, pxStep)));
+                  const sxRes = magneticSnapEdge(rawX, magX, 3, pxStep);
+                  const syRes = magneticSnapEdge(rawY, magY, 3, pxStep);
+                  curPxX = Math.max(-240, Math.min(240, sxRes.val));
+                  curPxY = Math.max(-240, Math.min(240, syRes.val));
+                  applyPxVarsToEl(card, { x: curPxX, y: curPxY, w: startPx.w, h: startPx.h });
+                  if (badge) badge.textContent = `${(sxRes.snapped || syRes.snapped) ? '🧲 ' : '🎯 '}${col.short} Δ ${curPxX >= 0 ? '+' : ''}${fmtPxVal(curPxX)}, ${curPxY >= 0 ? '+' : ''}${fmtPxVal(curPxY)}px`;
+                  return;
+                }
                 card.style.transform = 'translate3d(' + (dx / dragSc).toFixed(1) + 'px,' + (dy / dragSc).toFixed(1) + 'px,0) scale(1.02)';
                 curC = Math.max(1, Math.min(GRID_COLS + 1 - w, Math.round(startC + dx / cellW)));
                 curR = Math.max(1, Math.min(GRID_ROWS + 1 - h, Math.round(startR + dy / cellH)));
@@ -24433,15 +24965,28 @@
                 overlay.removeEventListener('pointermove', onMove);
                 overlay.removeEventListener('pointerup', onUp);
                 overlay.removeEventListener('pointercancel', onUp);
-                card.classList.remove('free-dragging');
+                card.classList.remove('free-dragging', 'px-snap-dragging');
                 card.style.transform = '';
                 ghost.style.display = 'none';
+
+                if (isPxSnap) {
+                  if (curPxX !== startPx.x || curPxY !== startPx.y) {
+                    const nextPx = { x: curPxX, y: curPxY, w: startPx.w, h: startPx.h };
+                    if (hasNonZeroPxOffset(nextPx)) S.layout[id].px = nextPx;
+                    else delete S.layout[id].px;
+                    saveState();
+                    applyPxVarsToEl(card, nextPx);
+                    if (badge) badge.innerHTML = `<span class="mod-id-dot" style="background:${col.hex};margin-right:5px;"></span>${esc(col.label)} • C${cfg.c} R${cfg.r} (${cfg.w}×${cfg.h})`;
+                  }
+                  return;
+                }
 
                 if (swapTargetId && S.layout[swapTargetId]) {
                   const a = S.layout[id], b = S.layout[swapTargetId];
                   const tmp = { c: a.c, r: a.r, w: a.w, h: a.h };
                   a.c = b.c; a.r = b.r; a.w = b.w; a.h = b.h;
                   b.c = tmp.c; b.r = tmp.r; b.w = tmp.w; b.h = tmp.h;
+                  delete a.px; delete b.px;
                   saveState();
                   renderMatrix();
                 } else if (curC !== startC || curR !== startR) {
@@ -24469,20 +25014,59 @@
                 const cellH = Math.max(2, rect.height / GRID_ROWS);
                 const startX = e.clientX, startY = e.clientY;
                 const startW = cfg.w, startH = cfg.h;
+                const sMode = getActiveSnapMode();
+                const isPxSnap = (sMode === '1px' || sMode === '0.5px');
+                const pxStep = sMode === '0.5px' ? 0.5 : 1;
+                const dragSc = Math.max(0.15, Number(RT.phoneMirrorScale || 1));
+                const startPx = normalizePxOffset(cfg.px);
                 let newW = startW, newH = startH;
+                let curPxW = startPx.w, curPxH = startPx.h;
 
-                ghost.style.display = 'flex';
-                ghost.style.borderColor = col.hex;
-                ghost.style.background = col.fill;
-                ghost.style.gridColumn = cfg.c + ' / span ' + startW;
-                ghost.style.gridRow = cfg.r + ' / span ' + startH;
-                ghost.textContent = startW + ' × ' + startH;
+                const magW = [0], magH = [0];
+                if (isPxSnap) {
+                  const cR = card.getBoundingClientRect();
+                  const baseRi = (cR.right - rect.left) / dragSc - startPx.w;
+                  const baseBt = (cR.bottom - rect.top) / dragSc - startPx.h;
+                  const outPad = Number(S.outerPadPx ?? 6);
+                  const cGap = Number(S.cardGapPx ?? 6);
+                  magW.push((rect.width / dragSc - outPad) - baseRi);
+                  magH.push((rect.height / dragSc - outPad) - baseBt);
+                  gridEl.querySelectorAll('.widget-card[data-mod]').forEach(other => {
+                    if (other === card) return;
+                    const oR = other.getBoundingClientRect();
+                    const oL = (oR.left - rect.left) / dragSc;
+                    const oRi = (oR.right - rect.left) / dragSc;
+                    const oT = (oR.top - rect.top) / dragSc;
+                    const oB = (oR.bottom - rect.top) / dragSc;
+                    magW.push(oRi - baseRi, (oL - cGap) - baseRi);
+                    magH.push(oB  - baseBt, (oT - cGap) - baseBt);
+                  });
+                  card.classList.add('free-dragging', 'px-snap-dragging');
+                } else {
+                  ghost.style.display = 'flex';
+                  ghost.style.borderColor = col.hex;
+                  ghost.style.background = col.fill;
+                  ghost.style.gridColumn = cfg.c + ' / span ' + startW;
+                  ghost.style.gridRow = cfg.r + ' / span ' + startH;
+                  ghost.textContent = startW + ' × ' + startH;
+                }
 
                 try { handle.setPointerCapture(e.pointerId); } catch (_) {}
 
                 const onMove = function (ev) {
                   const dx = ev.clientX - startX;
                   const dy = ev.clientY - startY;
+                  if (isPxSnap) {
+                    const rawW = Math.max(-240, Math.min(240, snapByStepPx(startPx.w + dx / dragSc, pxStep)));
+                    const rawH = Math.max(-240, Math.min(240, snapByStepPx(startPx.h + dy / dragSc, pxStep)));
+                    const swRes = magneticSnapEdge(rawW, magW, 3, pxStep);
+                    const shRes = magneticSnapEdge(rawH, magH, 3, pxStep);
+                    curPxW = Math.max(-240, Math.min(240, swRes.val));
+                    curPxH = Math.max(-240, Math.min(240, shRes.val));
+                    applyPxVarsToEl(card, { x: startPx.x, y: startPx.y, w: curPxW, h: curPxH });
+                    if (badge) badge.textContent = `${(swRes.snapped || shRes.snapped) ? '🧲 ' : '🎯 '}ΔW ${curPxW >= 0 ? '+' : ''}${fmtPxVal(curPxW)} • ΔH ${curPxH >= 0 ? '+' : ''}${fmtPxVal(curPxH)}px`;
+                    return;
+                  }
                   newW = Math.max(1, Math.min(GRID_COLS + 1 - cfg.c, Math.round(startW + dx / cellW)));
                   newH = Math.max(1, Math.min(GRID_ROWS + 1 - cfg.r, Math.round(startH + dy / cellH)));
                   ghost.style.gridColumn = cfg.c + ' / span ' + newW;
@@ -24495,7 +25079,21 @@
                   handle.removeEventListener('pointermove', onMove);
                   handle.removeEventListener('pointerup', onUp);
                   handle.removeEventListener('pointercancel', onUp);
+                  card.classList.remove('free-dragging', 'px-snap-dragging');
                   ghost.style.display = 'none';
+                  if (isPxSnap) {
+                    if (curPxW !== startPx.w || curPxH !== startPx.h) {
+                      const nextPx = { x: startPx.x, y: startPx.y, w: curPxW, h: curPxH };
+                      if (hasNonZeroPxOffset(nextPx)) S.layout[id].px = nextPx;
+                      else delete S.layout[id].px;
+                      saveState();
+                      applyPxVarsToEl(card, nextPx);
+                      enforceCardAutoFitNoOverlap(card);
+                      if (id === 'drive' && typeof drawAllVisibleGlobes === 'function') drawAllVisibleGlobes(performance.now());
+                      if (badge) badge.innerHTML = `<span class="mod-id-dot" style="background:${col.hex};margin-right:5px;"></span>${esc(col.label)} • C${cfg.c} R${cfg.r} (${cfg.w}×${cfg.h})`;
+                    }
+                    return;
+                  }
                   if (newW !== startW || newH !== startH) {
                     S.layout[id].w = newW;
                     S.layout[id].h = newH;
@@ -24661,8 +25259,14 @@
             cabinDim: !!(S.vehicleCare && S.vehicleCare.cabinDim),
             cardTitleAutoHide: S.cardTitleAutoHide !== false,
             cardTitleHideSec: Math.max(1, Math.min(60, Math.round(Number(S.cardTitleHideSec ?? 10)))),
-            cardGapPx: Math.max(0, Math.min(24, Math.round(Number(S.cardGapPx ?? 6)))),
-            miniGapPx: Math.max(0, Math.min(16, Math.round(Number(S.miniGapPx ?? 3)))),
+            outerPadPx: Math.max(0, Math.min(24, snapHalfPx(S.outerPadPx ?? 6))),
+            cardGapPx: Math.max(0, Math.min(24, snapHalfPx(S.cardGapPx ?? 6))),
+            cardPadPx: Math.max(0, Math.min(24, snapHalfPx(S.cardPadPx ?? 8))),
+            miniGapPx: Math.max(0, Math.min(16, snapHalfPx(S.miniGapPx ?? 3))),
+            miniPadPx: Math.max(0, Math.min(16, snapHalfPx(S.miniPadPx ?? 5))),
+            cardRadiusPx: Math.max(0, Math.min(28, snapHalfPx(S.cardRadiusPx ?? 22))),
+            miniRadiusPx: Math.max(0, Math.min(20, snapHalfPx(S.miniRadiusPx ?? 14))),
+            snapMode: getActiveSnapMode(),
             miniFollowCardTheme: !!S.miniFollowCardTheme,
             clockMode: S.clockMode || 'digital',
             use24h: S.use24h !== false,
@@ -24698,7 +25302,7 @@
               'backdropId', 'backdropMotionStyle', 'backdropParticleShape',
               'backdropOpacity', 'cardGlassAlpha', 'backdropMotion',
               'topbarHidden', 'cockpitFullScreen', 'cabinDim', 'cardTitleAutoHide', 'cardTitleHideSec',
-              'cardGapPx', 'miniGapPx', 'miniFollowCardTheme',
+              'outerPadPx', 'cardGapPx', 'cardPadPx', 'miniGapPx', 'miniPadPx', 'cardRadiusPx', 'miniRadiusPx', 'snapMode', 'miniFollowCardTheme',
               'clockMode', 'use24h', 'autoTzOn', 'dualTzOn', 'dualTz',
               'ethnic', 'jakimZone', 'holidayCountry',
               'weatherUnit', 'weatherDualOn', 'weatherZones',
@@ -24869,8 +25473,14 @@
           if (typeof sn.cabinDim === 'boolean' && S.vehicleCare) S.vehicleCare.cabinDim = sn.cabinDim;
           if (typeof sn.cardTitleAutoHide === 'boolean') S.cardTitleAutoHide = sn.cardTitleAutoHide;
           if (typeof sn.cardTitleHideSec === 'number') S.cardTitleHideSec = Math.max(1, Math.min(60, Math.round(sn.cardTitleHideSec)));
-          if (typeof sn.cardGapPx === 'number') S.cardGapPx = Math.max(0, Math.min(24, Math.round(sn.cardGapPx)));
-          if (typeof sn.miniGapPx === 'number') S.miniGapPx = Math.max(0, Math.min(16, Math.round(sn.miniGapPx)));
+          if (typeof sn.outerPadPx === 'number') S.outerPadPx = Math.max(0, Math.min(24, snapHalfPx(sn.outerPadPx)));
+          if (typeof sn.cardGapPx === 'number') S.cardGapPx = Math.max(0, Math.min(24, snapHalfPx(sn.cardGapPx)));
+          if (typeof sn.cardPadPx === 'number') S.cardPadPx = Math.max(0, Math.min(24, snapHalfPx(sn.cardPadPx)));
+          if (typeof sn.miniGapPx === 'number') S.miniGapPx = Math.max(0, Math.min(16, snapHalfPx(sn.miniGapPx)));
+          if (typeof sn.miniPadPx === 'number') S.miniPadPx = Math.max(0, Math.min(16, snapHalfPx(sn.miniPadPx)));
+          if (typeof sn.cardRadiusPx === 'number') S.cardRadiusPx = Math.max(0, Math.min(28, snapHalfPx(sn.cardRadiusPx)));
+          if (typeof sn.miniRadiusPx === 'number') S.miniRadiusPx = Math.max(0, Math.min(20, snapHalfPx(sn.miniRadiusPx)));
+          if (sn.snapMode === 'grid' || sn.snapMode === '1px' || sn.snapMode === '0.5px') S.snapMode = sn.snapMode;
           if (typeof sn.miniFollowCardTheme === 'boolean') S.miniFollowCardTheme = sn.miniFollowCardTheme;
 
           // 6) Clock, Heritage, Regional, Units, Weather Zones, IMU & Shortcuts
@@ -25314,23 +25924,41 @@
               <button type="button" class="btn-ghost" data-v374-toggle-panzoom="1" style="height:36px;">🔍 Pan &amp; Zoom</button>
               <button type="button" class="btn-ghost" data-v375-reset-all-mini="1" style="height:36px;" title="Reset all mini-card positions, sizes & pan/zoom">↺ Reset Mini</button>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">
+              <div class="font-row" style="grid-template-columns:1fr auto 1fr auto;padding:6px 9px;">
+                <div class="font-row-title" style="font-size:calc(11.5px * var(--page-fs));">Outer Pad</div>
+                <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="outer:-0.5">−</button>
+                <input type="range" class="cockpit-range" data-gap-range="outer" min="0" max="24" step="0.5" value="${fmtPxVal(S.outerPadPx ?? 6)}">
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="outer:0.5">+</button>
+                  <span class="font-pct-badge tabular" data-gap-lbl="outer" style="min-width:44px;padding:2px 5px;font-size:11px;">${fmtPxVal(S.outerPadPx ?? 6)}px</span>
+                </div>
+              </div>
               <div class="font-row" style="grid-template-columns:1fr auto 1fr auto;padding:6px 9px;">
                 <div class="font-row-title" style="font-size:calc(11.5px * var(--page-fs));">Card Gap</div>
-                <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="card:-1">−</button>
-                <input type="range" class="cockpit-range" data-gap-range="card" min="0" max="24" step="1" value="${Math.max(0, Math.min(24, Number(S.cardGapPx ?? 6)))}">
+                <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="card:-0.5">−</button>
+                <input type="range" class="cockpit-range" data-gap-range="card" min="0" max="24" step="0.5" value="${fmtPxVal(S.cardGapPx ?? 6)}">
                 <div style="display:flex;align-items:center;gap:4px;">
-                  <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="card:1">+</button>
-                  <span class="font-pct-badge tabular" data-gap-lbl="card" style="min-width:42px;padding:2px 5px;font-size:11px;">${Math.max(0, Math.min(24, Number(S.cardGapPx ?? 6)))}px</span>
+                  <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="card:0.5">+</button>
+                  <span class="font-pct-badge tabular" data-gap-lbl="card" style="min-width:44px;padding:2px 5px;font-size:11px;">${fmtPxVal(S.cardGapPx ?? 6)}px</span>
+                </div>
+              </div>
+              <div class="font-row" style="grid-template-columns:1fr auto 1fr auto;padding:6px 9px;">
+                <div class="font-row-title" style="font-size:calc(11.5px * var(--page-fs));">Card Pad</div>
+                <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="cardpad:-0.5">−</button>
+                <input type="range" class="cockpit-range" data-gap-range="cardpad" min="0" max="24" step="0.5" value="${fmtPxVal(S.cardPadPx ?? 8)}">
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="cardpad:0.5">+</button>
+                  <span class="font-pct-badge tabular" data-gap-lbl="cardpad" style="min-width:44px;padding:2px 5px;font-size:11px;">${fmtPxVal(S.cardPadPx ?? 8)}px</span>
                 </div>
               </div>
               <div class="font-row" style="grid-template-columns:1fr auto 1fr auto;padding:6px 9px;">
                 <div class="font-row-title" style="font-size:calc(11.5px * var(--page-fs));">Mini Gap</div>
-                <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="mini:-1">−</button>
-                <input type="range" class="cockpit-range" data-gap-range="mini" min="0" max="16" step="1" value="${Math.max(0, Math.min(16, Number(S.miniGapPx ?? 3)))}">
+                <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="mini:-0.5">−</button>
+                <input type="range" class="cockpit-range" data-gap-range="mini" min="0" max="16" step="0.5" value="${fmtPxVal(S.miniGapPx ?? 3)}">
                 <div style="display:flex;align-items:center;gap:4px;">
-                  <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="mini:1">+</button>
-                  <span class="font-pct-badge tabular" data-gap-lbl="mini" style="min-width:42px;padding:2px 5px;font-size:11px;">${Math.max(0, Math.min(16, Number(S.miniGapPx ?? 3)))}px</span>
+                  <button type="button" class="font-step-btn" style="width:26px;height:26px;" data-gap-step="mini:0.5">+</button>
+                  <span class="font-pct-badge tabular" data-gap-lbl="mini" style="min-width:44px;padding:2px 5px;font-size:11px;">${fmtPxVal(S.miniGapPx ?? 3)}px</span>
                 </div>
               </div>
             </div>
@@ -25500,7 +26128,14 @@
           MOD_ORDER.forEach(m => { S.cardViews[m] = { z: 1, x: 0, y: 0 }; });
           if (!S.fonts) S.fonts = Object.assign({}, defaultState.fonts);
           ['overall', 'titles', 'clock', 'weather', 'ethnic', 'drive', 'shortcuts', 'vehicle'].forEach(k => { S.fonts[k] = 100; });
+          S.outerPadPx = 6;
           S.cardGapPx = 6;
+          S.cardPadPx = 8;
+          S.miniGapPx = 3;
+          S.miniPadPx = 5;
+          S.cardRadiusPx = 22;
+          S.miniRadiusPx = 14;
+          S.snapMode = 'grid';
           S.cardTitleAutoHide = true;
           S.cardTitleHideSec = 10;
           S.topbarHidden = false;
@@ -25911,16 +26546,46 @@
                   <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-cardhead-step="1">+</button><span class="font-pct-badge tabular" id="lblCardHeadHideSec">${Math.max(1, Math.min(60, Number(S.cardTitleHideSec || 10)))}s</span></div>
                 </div>
                 <div class="font-row">
-                  <div><div class="font-row-title">Element Card Gap (0 – 24 px)</div><div class="font-row-sub">Spacing between homepage cards</div></div>
-                  <button type="button" class="font-step-btn" data-gap-step="card:-1">−</button>
-                  <input type="range" class="cockpit-range" id="setCardGapPx" data-gap-range="card" min="0" max="24" step="1" value="${Math.max(0, Math.min(24, Number(S.cardGapPx ?? 6)))}">
-                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="card:1">+</button><span class="font-pct-badge tabular" id="lblCardGapPx">${Math.max(0, Math.min(24, Number(S.cardGapPx ?? 6)))}px</span></div>
+                  <div><div class="font-row-title">Matrix Outer Margin (0 – 24 px)</div><div class="font-row-sub">Screen-edge padding around all 6 Element Cards (0.5 px slider / 1 px step)</div></div>
+                  <button type="button" class="font-step-btn" data-gap-step="outer:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setOuterPadPx" data-gap-range="outer" min="0" max="24" step="0.5" value="${fmtPxVal(S.outerPadPx ?? 6)}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="outer:1">+</button><span class="font-pct-badge tabular" id="lblOuterPadPx" data-gap-lbl="outer">${fmtPxVal(S.outerPadPx ?? 6)}px</span></div>
                 </div>
                 <div class="font-row">
-                  <div><div class="font-row-title">Mini-Card Gap (0 – 16 px)</div><div class="font-row-sub">Spacing between inner mini-cards</div></div>
+                  <div><div class="font-row-title">Element Card Gap (0 – 24 px)</div><div class="font-row-sub">Spacing between homepage cards (0.5 px slider / 1 px step)</div></div>
+                  <button type="button" class="font-step-btn" data-gap-step="card:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setCardGapPx" data-gap-range="card" min="0" max="24" step="0.5" value="${fmtPxVal(S.cardGapPx ?? 6)}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="card:1">+</button><span class="font-pct-badge tabular" id="lblCardGapPx" data-gap-lbl="card">${fmtPxVal(S.cardGapPx ?? 6)}px</span></div>
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Element Card Inner Padding (0 – 24 px)</div><div class="font-row-sub">Inset keeping mini-cards cleanly inside every Element Card border</div></div>
+                  <button type="button" class="font-step-btn" data-gap-step="cardpad:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setCardPadPx" data-gap-range="cardpad" min="0" max="24" step="0.5" value="${fmtPxVal(S.cardPadPx ?? 8)}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="cardpad:1">+</button><span class="font-pct-badge tabular" id="lblCardPadPx" data-gap-lbl="cardpad">${fmtPxVal(S.cardPadPx ?? 8)}px</span></div>
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Mini-Card Gap (0 – 16 px)</div><div class="font-row-sub">Unified spacing between inner mini-cards &amp; sub-tiles (0.5 px slider)</div></div>
                   <button type="button" class="font-step-btn" data-gap-step="mini:-1">−</button>
-                  <input type="range" class="cockpit-range" id="setMiniGapPx" data-gap-range="mini" min="0" max="16" step="1" value="${Math.max(0, Math.min(16, Number(S.miniGapPx ?? 3)))}">
-                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="mini:1">+</button><span class="font-pct-badge tabular" id="lblMiniGapPx">${Math.max(0, Math.min(16, Number(S.miniGapPx ?? 3)))}px</span></div>
+                  <input type="range" class="cockpit-range" id="setMiniGapPx" data-gap-range="mini" min="0" max="16" step="0.5" value="${fmtPxVal(S.miniGapPx ?? 3)}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="mini:1">+</button><span class="font-pct-badge tabular" id="lblMiniGapPx" data-gap-lbl="mini">${fmtPxVal(S.miniGapPx ?? 3)}px</span></div>
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Mini-Card Inner Padding (0 – 16 px)</div><div class="font-row-sub">Internal content inset inside mini-card boxes (0.5 px slider)</div></div>
+                  <button type="button" class="font-step-btn" data-gap-step="minipad:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setMiniPadPx" data-gap-range="minipad" min="0" max="16" step="0.5" value="${fmtPxVal(S.miniPadPx ?? 5)}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="minipad:1">+</button><span class="font-pct-badge tabular" id="lblMiniPadPx" data-gap-lbl="minipad">${fmtPxVal(S.miniPadPx ?? 5)}px</span></div>
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Element Card Corner Radius (0 – 28 px)</div><div class="font-row-sub">Outer corner curve across all 6 homepage cards (1 px step)</div></div>
+                  <button type="button" class="font-step-btn" data-gap-step="cardrad:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setCardRadPx" data-gap-range="cardrad" min="0" max="28" step="1" value="${fmtPxVal(S.cardRadiusPx ?? 22)}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="cardrad:1">+</button><span class="font-pct-badge tabular" id="lblCardRadPx" data-gap-lbl="cardrad">${fmtPxVal(S.cardRadiusPx ?? 22)}px</span></div>
+                </div>
+                <div class="font-row">
+                  <div><div class="font-row-title">Mini-Card Corner Radius (0 – 20 px)</div><div class="font-row-sub">Matched inner &amp; outer radius so mini-card borders never clip (1 px step)</div></div>
+                  <button type="button" class="font-step-btn" data-gap-step="minirad:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setMiniRadPx" data-gap-range="minirad" min="0" max="20" step="1" value="${fmtPxVal(S.miniRadiusPx ?? 14)}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-gap-step="minirad:1">+</button><span class="font-pct-badge tabular" id="lblMiniRadPx" data-gap-lbl="minirad">${fmtPxVal(S.miniRadiusPx ?? 14)}px</span></div>
                 </div>
               </div>
 
@@ -25970,16 +26635,16 @@
                     </button>`).join('')}
                 </div>
                 <div class="font-row">
-                  <div><div class="font-row-title">Backdrop Opacity</div><div class="font-row-sub">Visibility of scenic background artwork</div></div>
-                  <button type="button" class="font-step-btn" data-bd-step="backdropOpacity:-5">−</button>
-                  <input type="range" class="cockpit-range" id="setBdOpacity" min="0" max="100" step="5" value="${S.backdropOpacity}">
-                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-bd-step="backdropOpacity:5">+</button><span class="font-pct-badge tabular" id="lblBdOpacity">${S.backdropOpacity}%</span></div>
+                  <div><div class="font-row-title">Backdrop Opacity</div><div class="font-row-sub">Visibility of scenic background artwork (1% precision)</div></div>
+                  <button type="button" class="font-step-btn" data-bd-step="backdropOpacity:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setBdOpacity" min="0" max="100" step="1" value="${S.backdropOpacity}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-bd-step="backdropOpacity:1">+</button><span class="font-pct-badge tabular" id="lblBdOpacity">${S.backdropOpacity}%</span></div>
                 </div>
                 <div class="font-row">
-                  <div><div class="font-row-title">Card Glass Opacity</div><div class="font-row-sub">Lower = clearer cards over scenic backdrop</div></div>
-                  <button type="button" class="font-step-btn" data-bd-step="cardGlassAlpha:-5">−</button>
-                  <input type="range" class="cockpit-range" id="setCardGlass" min="0" max="100" step="5" value="${S.cardGlassAlpha}">
-                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-bd-step="cardGlassAlpha:5">+</button><span class="font-pct-badge tabular" id="lblCardGlass">${S.cardGlassAlpha}%</span></div>
+                  <div><div class="font-row-title">Card Glass Opacity</div><div class="font-row-sub">Lower = clearer cards over scenic backdrop (1% precision)</div></div>
+                  <button type="button" class="font-step-btn" data-bd-step="cardGlassAlpha:-1">−</button>
+                  <input type="range" class="cockpit-range" id="setCardGlass" min="0" max="100" step="1" value="${S.cardGlassAlpha}">
+                  <div style="display:flex;align-items:center;gap:6px;"><button type="button" class="font-step-btn" data-bd-step="cardGlassAlpha:1">+</button><span class="font-pct-badge tabular" id="lblCardGlass">${S.cardGlassAlpha}%</span></div>
                 </div>
               </div>`;
           } else if (RT.settingsTab === 'layout') {
@@ -26322,6 +26987,29 @@
             return;
           }
           // v3.9.4: Manual Mini-Card Size Popup Controls
+          const mszPxStep = e.target.closest('[data-msz-px-step]')?.getAttribute('data-msz-px-step');
+          if (mszPxStep && _mszCtx && !_mszCtx.isFloat) {
+            e.preventDefault(); e.stopPropagation();
+            const [field, dStr] = mszPxStep.split(':');
+            const idMap = { x: 'mszPxX', y: 'mszPxY', w: 'mszPxW', h: 'mszPxH' };
+            const el = document.getElementById(idMap[field]);
+            if (el) {
+              const stepMult = getActiveSnapMode() === '1px' ? 2 : 1;
+              const nv = Math.max(-240, Math.min(240, snapHalfPx(Number(el.value || 0) + Number(dStr) * stepMult)));
+              el.value = fmtPxVal(nv);
+              readMiniSizeModalValues(false);
+            }
+            return;
+          }
+          if (e.target.closest('[data-msz-px-reset]') && _mszCtx && !_mszCtx.isFloat) {
+            e.preventDefault(); e.stopPropagation();
+            ['mszPxX', 'mszPxY', 'mszPxW', 'mszPxH'].forEach(id => {
+              const el = document.getElementById(id);
+              if (el) el.value = '0';
+            });
+            readMiniSizeModalValues(false);
+            return;
+          }
           const mszStep = e.target.closest('[data-msz-step]')?.getAttribute('data-msz-step');
           if (mszStep && _mszCtx) {
             e.preventDefault(); e.stopPropagation();
@@ -26374,7 +27062,16 @@
             const el = document.getElementById(idMap[fld]);
             if (el) {
               const lims = { x: [0, 86], y: [0, 88], w: [14, 96], h: [12, 96] }[fld];
-              const nv = Math.max(lims[0], Math.min(lims[1], Math.round(Number(el.value || 0)) + Number(dStr)));
+              let deltaPct = Number(dStr);
+              if (String(dStr).endsWith('px')) {
+                const pxDelta = parseFloat(dStr) * (getActiveSnapMode() === '0.5px' ? 0.5 : 1);
+                const hostEl = document.querySelector(`.widget-card[data-mod="${_mszCtx.modId}"] .mini-grid-host`);
+                const dim = (fld === 'x' || fld === 'w')
+                  ? Math.max(60, hostEl ? hostEl.clientWidth : 360)
+                  : Math.max(60, hostEl ? hostEl.clientHeight : 240);
+                deltaPct = (pxDelta / dim) * 100;
+              }
+              const nv = Math.max(lims[0], Math.min(lims[1], Math.round((Number(el.value || 0) + deltaPct) * 20) / 20));
               el.value = String(nv);
               _mszCtx[fld] = nv;
             }
@@ -26558,6 +27255,33 @@
           }
 
           // Per-card Pan & Zoom controls
+          const snapBtn = e.target.closest('[data-snap-mode]');
+          if (snapBtn) {
+            e.preventDefault(); e.stopPropagation();
+            const nextMode = snapBtn.getAttribute('data-snap-mode');
+            if (nextMode === 'grid' || nextMode === '1px' || nextMode === '0.5px') {
+              S.snapMode = nextMode;
+              saveState();
+              if (typeof syncHudSnapButtons === 'function') syncHudSnapButtons();
+              showToast(nextMode === 'grid'
+                ? '⊞ Snap Mode: Grid Cells (24×16 / 12×12)'
+                : `🎯 Precision Snap Mode: ${nextMode} (with 3px magnetic edge alignment)`);
+            }
+            return;
+          }
+          const pzNudge = e.target.closest('[data-pz-nudge]')?.getAttribute('data-pz-nudge');
+          if (pzNudge) {
+            e.preventDefault(); e.stopPropagation();
+            const [mod, dxS, dyS] = pzNudge.split(':');
+            const mult = getActiveSnapMode() === '0.5px' ? 0.5 : 1;
+            const v = getCardView(mod);
+            v.x = Math.max(-260, Math.min(260, snapHalfPx((v.x || 0) + Number(dxS) * mult)));
+            v.y = Math.max(-260, Math.min(260, snapHalfPx((v.y || 0) + Number(dyS) * mult)));
+            saveState();
+            const card = document.querySelector(`.widget-card[data-mod="${mod}"]`);
+            applyCardPanZoomTransform(card, mod);
+            return;
+          }
           const pzZoom = e.target.closest('[data-pz-zoom]')?.getAttribute('data-pz-zoom');
           if (pzZoom) {
             e.preventDefault(); e.stopPropagation();
@@ -29111,11 +29835,12 @@
           if (titleEl) titleEl.textContent = `📐 Element Card Size — ${name}`;
           if (subEl) subEl.textContent = '24×16 Cockpit Grid • Full-range 1×1 to 24×16 resize';
 
-          const renderBody = (c, r, w, h) => {
+          const renderBody = (c, r, w, h, pxIn) => {
             const nc = Math.max(1, Math.min(24, Math.round(c)));
             const nr = Math.max(1, Math.min(16, Math.round(r)));
             const nw = Math.max(1, Math.min(25 - nc, Math.round(w)));
             const nh = Math.max(1, Math.min(17 - nr, Math.round(h)));
+            const px = normalizePxOffset(pxIn);
             body.innerHTML = `
               <div class="msz-grid">
                 <div class="msz-field">
@@ -29151,6 +29876,46 @@
                   </div>
                 </div>
               </div>
+              <div class="msz-px-section">
+                <div class="msz-px-head">
+                  <span class="msz-lbl">🎯 Pixel Fine-Tune (1px / 0.5px Precision)</span>
+                  <button type="button" class="msz-chip" id="eszPxResetBtn" style="padding:2px 8px;font-size:10.5px;">↺ 0 px</button>
+                </div>
+                <div class="msz-grid">
+                  <div class="msz-field">
+                    <span class="msz-lbl">Offset ΔX (px)</span>
+                    <div class="msz-ctrl">
+                      <button type="button" class="msz-step-btn" data-esz-px-step="x:-0.5">−</button>
+                      <input type="number" inputmode="decimal" step="0.5" class="msz-num-inp tabular" id="eszPxX" min="-240" max="240" value="${fmtPxVal(px.x)}">
+                      <button type="button" class="msz-step-btn" data-esz-px-step="x:0.5">+</button>
+                    </div>
+                  </div>
+                  <div class="msz-field">
+                    <span class="msz-lbl">Offset ΔY (px)</span>
+                    <div class="msz-ctrl">
+                      <button type="button" class="msz-step-btn" data-esz-px-step="y:-0.5">−</button>
+                      <input type="number" inputmode="decimal" step="0.5" class="msz-num-inp tabular" id="eszPxY" min="-240" max="240" value="${fmtPxVal(px.y)}">
+                      <button type="button" class="msz-step-btn" data-esz-px-step="y:0.5">+</button>
+                    </div>
+                  </div>
+                  <div class="msz-field">
+                    <span class="msz-lbl">Width ΔW (px)</span>
+                    <div class="msz-ctrl">
+                      <button type="button" class="msz-step-btn" data-esz-px-step="w:-0.5">−</button>
+                      <input type="number" inputmode="decimal" step="0.5" class="msz-num-inp tabular" id="eszPxW" min="-240" max="240" value="${fmtPxVal(px.w)}">
+                      <button type="button" class="msz-step-btn" data-esz-px-step="w:0.5">+</button>
+                    </div>
+                  </div>
+                  <div class="msz-field">
+                    <span class="msz-lbl">Height ΔH (px)</span>
+                    <div class="msz-ctrl">
+                      <button type="button" class="msz-step-btn" data-esz-px-step="h:-0.5">−</button>
+                      <input type="number" inputmode="decimal" step="0.5" class="msz-num-inp tabular" id="eszPxH" min="-240" max="240" value="${fmtPxVal(px.h)}">
+                      <button type="button" class="msz-step-btn" data-esz-px-step="h:0.5">+</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
               <div class="msz-presets">
                 <button type="button" class="msz-chip" data-esz-pre="1,1,24,16">24×16 Full</button>
                 <button type="button" class="msz-chip" data-esz-pre="1,1,12,16">12×16 Half-W</button>
@@ -29169,7 +29934,13 @@
               const rr = Math.max(1, Math.min(16, Math.round(Number(document.getElementById('eszR')?.value) || 1)));
               const ww = Math.max(1, Math.min(25 - cc, Math.round(Number(document.getElementById('eszW')?.value) || 1)));
               const hh = Math.max(1, Math.min(17 - rr, Math.round(Number(document.getElementById('eszH')?.value) || 1)));
-              return { c: cc, r: rr, w: ww, h: hh };
+              const pObj = normalizePxOffset({
+                x: document.getElementById('eszPxX')?.value ?? 0,
+                y: document.getElementById('eszPxY')?.value ?? 0,
+                w: document.getElementById('eszPxW')?.value ?? 0,
+                h: document.getElementById('eszPxH')?.value ?? 0
+              });
+              return { c: cc, r: rr, w: ww, h: hh, px: pObj };
             };
             body.querySelectorAll('[data-esz-step]').forEach(btn => {
               btn.onclick = () => {
@@ -29182,13 +29953,29 @@
                 if (k === 'r') cur.r = Math.max(1, Math.min(17 - cur.h, cur.r));
                 if (cur.c + cur.w - 1 > 24) cur.c = Math.max(1, 25 - cur.w);
                 if (cur.r + cur.h - 1 > 16) cur.r = Math.max(1, 17 - cur.h);
-                renderBody(cur.c, cur.r, cur.w, cur.h);
+                renderBody(cur.c, cur.r, cur.w, cur.h, cur.px);
               };
             });
+            body.querySelectorAll('[data-esz-px-step]').forEach(btn => {
+              btn.onclick = () => {
+                const [k, d] = btn.getAttribute('data-esz-px-step').split(':');
+                const cur = readVals();
+                const mult = getActiveSnapMode() === '1px' ? 2 : 1;
+                cur.px[k] = Math.max(-240, Math.min(240, snapHalfPx(cur.px[k] + Number(d) * mult)));
+                renderBody(cur.c, cur.r, cur.w, cur.h, cur.px);
+              };
+            });
+            const pxResetBtn = document.getElementById('eszPxResetBtn');
+            if (pxResetBtn) {
+              pxResetBtn.onclick = () => {
+                const cur = readVals();
+                renderBody(cur.c, cur.r, cur.w, cur.h, { x: 0, y: 0, w: 0, h: 0 });
+              };
+            }
             body.querySelectorAll('[data-esz-pre]').forEach(btn => {
               btn.onclick = () => {
                 const [pc, pr, pw, ph] = btn.getAttribute('data-esz-pre').split(',').map(Number);
-                renderBody(pc, pr, pw, ph);
+                renderBody(pc, pr, pw, ph, { x: 0, y: 0, w: 0, h: 0 });
               };
             });
             document.getElementById('eszApplyBtn').onclick = () => {
@@ -29197,14 +29984,18 @@
               S.layout[modId].r = v.r;
               S.layout[modId].w = v.w;
               S.layout[modId].h = v.h;
+              if (hasNonZeroPxOffset(v.px)) S.layout[modId].px = v.px;
+              else delete S.layout[modId].px;
               saveState();
               modal.classList.remove('open');
               renderMatrix();
-              showToast(`📐 ${name} set to C${v.c} R${v.r} (${v.w}×${v.h})`);
+              const pxTxt = hasNonZeroPxOffset(v.px)
+                ? ` • Δ(${fmtPxVal(v.px.x)},${fmtPxVal(v.px.y)},${fmtPxVal(v.px.w)},${fmtPxVal(v.px.h)}px)` : '';
+              showToast(`📐 ${name} set to C${v.c} R${v.r} (${v.w}×${v.h})${pxTxt}`);
             };
           };
 
-          renderBody(cfg.c, cfg.r, cfg.w, cfg.h);
+          renderBody(cfg.c, cfg.r, cfg.w, cfg.h, cfg.px);
           modal.classList.add('open');
         }
         window.openElementSizeModal = openElementSizeModal;
