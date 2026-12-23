@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.47","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
+  <meta name="permata-cockpit-manifest" content='{"app":"permata_cockpit","htmlVersion":"3.9.48","bridgeApi":8,"hotUpdatable":true,"requiresApkUpdate":false,"notes":"v3.9.39: Adds zero-overhead WebView JS stutter/jank telemetry (jankFrames >42ms, stalls >=100ms, maxFrameMs, driveFps, and rate-limited [COCKPIT_STUTTER] >=120ms spike attribution) to Permata.log."}'>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231E3A9A'/%3E%3Cstop offset='50%25' stop-color='%231365D6'/%3E%3Cstop offset='100%25' stop-color='%2300A6F4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='18' y='18' width='72' height='72' rx='18' fill='url(%23g)'/%3E%3Cpath d='M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z' fill='%23E0F6FF' fill-opacity='0.58' fill-rule='evenodd'/%3E%3Cpath d='M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z' fill='none' stroke='%23FFFFFF' stroke-opacity='0.62' stroke-width='4.4' stroke-linejoin='round'/%3E%3Cpath d='M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13' fill='none' stroke='%23FFFFFF' stroke-width='4.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <title>Permata Auto — Cockpit Standby Homepage</title>
   <style>
@@ -12072,6 +12072,13 @@
         const maxTy = Math.floor((cWy + halfH) / 256);
 
         const layerKey = dayMode ? 'street_day' : 'street_night';
+        // v3.9.48: Proactively warm the single coarse z-2 parent tile covering map center so
+        // cold-start night/day driving always has an instant backdrop behind loading high-zoom tiles.
+        if (z >= 4) {
+          const ptxC = Math.floor(cWx / (256 * 4));
+          const ptyC = Math.floor(cWy / (256 * 4));
+          getMapTileImage(layerKey, z - 2, ptxC, ptyC);
+        }
         let tilesDrawn = 0;
         ctx.save();
         for (let ty = minTy; ty <= maxTy; ty++) {
@@ -18768,7 +18775,8 @@
             const _jankCutMs = RT.parkedThrottled ? 175 : 42;
             if (rafGapMs > _jankCutMs) _healthJankFrames++;
             if (rafGapMs >= (RT.parkedThrottled ? 220 : 100)) _healthStalls++;
-            if (rafGapMs >= 120 && _healthStutterLogCount < 20) {
+            const _stutterLogCutMs = RT.parkedThrottled ? 240 : 120;
+            if (rafGapMs >= _stutterLogCutMs && _healthStutterLogCount < 20) {
               const _wallNow = Date.now();
               if ((_wallNow - _healthLastStutterLogMs) >= 15000) {
                 _healthLastStutterLogMs = _wallNow;
@@ -18972,14 +18980,15 @@
               : (physOn ? 'physics'
                 : (clkSweepOn ? 'clock' : 'idle'))));
         const _globeActiveTouch = !!(RT.globeDragging || Math.abs(RT.globeVelLon) > 0.04 || Math.abs(RT.globeVelLat) > 0.04);
-        const _throttleParkedCar = onCarScreen && !carDriving && !modalCovering && !_globeActiveTouch && !physOn;
-        // v3.9.47: During background media clip load (bgMediaYielding), yield Cockpit's entire rAF cadence
-        // to ~8fps (120ms) so Chromium's shared Renderer/GPU/Audio process prioritizes TikTok/Douyin audio;
-        // when parked idle on Car, pace at ~8fps (125ms) to eliminate parked stalls.
+        // v3.9.48: Pace Car parked idle cleanly at ~8fps (125ms) even with minor IMU vibration,
+        // yield Car rAF to 120ms during background clip load, and pace idle Phone Cockpit at ~12.5fps (80ms)
+        // when not driving/dragging/sweeping (instant 60Hz wake on interaction or motion).
+        const _throttleParkedCar = onCarScreen && !carDriving && !modalCovering && !_globeActiveTouch;
         const _throttleYieldCar = bgMediaYielding && !_globeActiveTouch && !modalCovering;
-        RT.parkedThrottled = _throttleParkedCar || _throttleYieldCar;
-        if (_throttleYieldCar || _throttleParkedCar) {
-          const paceMs = _throttleYieldCar ? 120 : 125;
+        const _throttleParkedPhone = !onCarScreen && !inPhoneMirror && !carDriving && !modalCovering && !_globeActiveTouch && !clkSweepOn && !physOn;
+        RT.parkedThrottled = _throttleParkedCar || _throttleYieldCar || _throttleParkedPhone;
+        if (_throttleYieldCar || _throttleParkedCar || _throttleParkedPhone) {
+          const paceMs = _throttleYieldCar ? 120 : (_throttleParkedCar ? 125 : 80);
           RT.parkedRafTimer = setTimeout(() => {
             RT.parkedRafTimer = null;
             if (!document.hidden && !RT.cockpitHiddenNative && !RT.rafId) {
@@ -28106,10 +28115,10 @@
           const spd = Number(RT.speedKmh || 0);
           const parked = spd < 1.5;
           const carIdle = isRunningOnCarScreen() && parked;
-          const gTol = carIdle ? 0.010 : 0.003;
-          const gVelTol = carIdle ? 0.016 : 0.006;
-          const angTol = carIdle ? 0.22 : 0.08;
-          const angVelTol = carIdle ? 0.30 : 0.12;
+          const gTol = carIdle ? 0.018 : 0.003;
+          const gVelTol = carIdle ? 0.025 : 0.006;
+          const angTol = carIdle ? 0.45 : 0.08;
+          const angVelTol = carIdle ? 0.55 : 0.12;
           if (Math.abs(spd - PHYS.speed) > (carIdle ? 0.25 : 0.10) || Math.abs(PHYS.speedVel) > (carIdle ? 0.35 : 0.18)) return true;
           const hErr = (((Number(RT.heading || 0) - PHYS.hdg) % 360) + 540) % 360 - 180;
           if (Math.abs(hErr) > angTol || Math.abs(PHYS.hdgVel) > angVelTol || Math.abs(PHYS.targetHdgRate) > (carIdle ? 0.40 : 0.20)) return true;
