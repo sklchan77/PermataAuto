@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.28 | 2026-12-21 | Route foreground Instagram Reels skips via Hardware Touch Swipe (eliminates Android Auto VirtualDisplay WebView freeze from JS-only IG_REEL_SNAP skips) while keeping IG_REEL_SNAP for Coolwalk background skips + postInvalidateOnAnimation on FG JS skips
+// [PERMATA_VER] KEH-v4.29 | 2026-12-23 | Add 3-attempt (350ms) NO_VIDEO/NO_ENGINE retry loop to steering PREV->NEXT Deep Audio Pipeline Flush and <audio> fallback for Play/Pause on TikTok photo posts
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.28";
+    public static final String MODULE_VER = "KEH-v4.29";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -815,6 +815,13 @@ public class KeyEventHandler {
     private static void scheduleWebDeepAudioFlush(final WebView wv, final int expectedSeq,
                                                   final long settleDelayMs, final String reason,
                                                   final boolean allowHidden, final String sTag) {
+        scheduleWebDeepAudioFlushAttempt(wv, expectedSeq, settleDelayMs, reason, allowHidden, sTag, 0);
+    }
+
+    private static void scheduleWebDeepAudioFlushAttempt(final WebView wv, final int expectedSeq,
+                                                         final long delayMs, final String reason,
+                                                         final boolean allowHidden, final String sTag,
+                                                         final int attempt) {
         if (wv == null) return;
         mainThreadHandler.postDelayed(() -> {
             if (expectedSeq != prevNextAudioFlushSeq.get() || !wv.isAttachedToWindow()) return;
@@ -828,13 +835,20 @@ public class KeyEventHandler {
                     "})();";
             try {
                 wv.evaluateJavascript(js, val -> {
+                    if (expectedSeq != prevNextAudioFlushSeq.get() || !wv.isAttachedToWindow()) return;
                     String r = (val != null) ? val.replace("\"", "") : "";
-                    Log.i(sTag + "[REACTION][" + MODULE_VER + "] Deep Audio Pipeline Flush Trigger -> " + r);
+                    if (("NO_VIDEO".equals(r) || "NO_ENGINE".equals(r)) && attempt < 2) {
+                        Log.i(sTag + "[REACTION][" + MODULE_VER + "] Deep Audio Pipeline Flush Trigger -> " + r
+                                + " (retrying " + (attempt + 2) + "/3 in 350ms)");
+                        scheduleWebDeepAudioFlushAttempt(wv, expectedSeq, 350L, reason, allowHidden, sTag, attempt + 1);
+                    } else {
+                        Log.i(sTag + "[REACTION][" + MODULE_VER + "] Deep Audio Pipeline Flush Trigger -> " + r);
+                    }
                 });
             } catch (Exception ex) {
                 Log.w(ex, "[KEH] Failed to trigger Deep Audio Pipeline Flush");
             }
-        }, Math.max(250L, settleDelayMs));
+        }, Math.max(250L, delayMs));
     }
 
     private static void dispatchWebVideoPlayPause(final WebView wv, final int keyCode) {
@@ -843,7 +857,7 @@ public class KeyEventHandler {
         mainThreadHandler.post(() -> {
             if (wv == null || !wv.isAttachedToWindow()) return;
             String js = "(function(){" +
-                    "const vids = Array.from(document.querySelectorAll('video'));" +
+                    "const vids = Array.from(document.querySelectorAll('video, audio'));" +
                     "if (!vids.length) return 'NO_VIDEO';" +
                     "const wh = window.innerHeight || 1000;" +
                     "let primary = null; let bestVis = -1;" +
