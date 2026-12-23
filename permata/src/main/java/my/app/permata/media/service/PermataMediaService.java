@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.21 | 2026-12-22 | AA Beta Material 3 Expressive Media Card: lighter bottom-edge thumbnail scrim, promoted CustomActions (Audio Sync Flush & Cinema Mode toggle) via delegating MediaSessionCallback wrapper
+// [PERMATA_VER] PMS-v6.22 | 2026-12-23 | Coalesce rapid TikTok/web Coolwalk metadata/art bursts (320ms trailing) and signal Cockpit shared-WebView yield on web clip start to prevent audio stutter
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -120,7 +120,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.21";
+    public static final String MODULE_VER = "PMS-v6.22";
 	public static final String ACTION_AA_AUDIO_FLUSH = "my.app.permata.action.AA_AUDIO_FLUSH";
 	public static final String ACTION_AA_CINEMA_TOGGLE = "my.app.permata.action.AA_CINEMA_TOGGLE";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
@@ -199,7 +199,16 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private final AtomicLong webTrackSeq = new AtomicLong(0L);
 	@Nullable private volatile String lastWebTrackIdentity = null;
 	@Nullable private volatile String currentWebMediaId = null;
+	private static final long WEB_META_COALESCE_MS = 320L;
 	private final AtomicLong coolwalkArtSeq = new AtomicLong(0L);
+	@Nullable private WebMediaSnapshot pendingCoalescedWebSnap = null;
+	private final Runnable webMetaCoalesceRunnable = () -> {
+		WebMediaSnapshot snap = pendingCoalescedWebSnap;
+		pendingCoalescedWebSnap = null;
+		if (snap == null || isTeardownActive || session == null) return;
+		if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying())) return;
+		applyWebMediaSnapshotAsync(snap);
+	};
 	private volatile boolean isSelfMetadataUpdate = false;
 	@Nullable private volatile String lastEnhancedMetaSignature = null;
 	@Nullable private volatile String lastNativeMediaKey = null;
@@ -1210,10 +1219,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			releaseAudioFocus();
 		}
 
+		if (isCarOrBluetoothActive()) {
+			notifyCockpitBgMediaYieldReflective(2000L);
+		}
 		ensureWebAnchorSessionPlaying();
 		WebMediaSnapshot pendingSnap = latestWebMediaSnapshotRef.get();
 		if (pendingSnap != null && pendingSnap != lastPublishedWebSnapRef.get()) {
-			applyWebMediaSnapshotAsync(pendingSnap);
+			scheduleCoalescedWebMediaSnapshot(pendingSnap);
 		}
 	}
 
@@ -1657,6 +1669,13 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 	}
 
+	private static void notifyCockpitBgMediaYieldReflective(long durationMs) {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.StandbyBridge");
+			cls.getMethod("notifyBgMediaLoadYieldIfCockpitVisible", long.class).invoke(null, durationMs);
+		} catch (Throwable ignored) {}
+	}
+
 	private boolean handleAaBetaCustomAction(@Nullable String action) {
 		if (ACTION_AA_AUDIO_FLUSH.equals(action)) {
 			Log.i(sessionTag() + "[AA_MEDIA_CARD][" + MODULE_VER + "] CustomAction -> Audio Sync Flush");
@@ -1860,6 +1879,18 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		}
 	}
 
+	private void scheduleCoalescedWebMediaSnapshot(@NonNull WebMediaSnapshot snap) {
+		if (lastPublishedWebSnapRef.get() == null) {
+			lifecycleHandler.removeCallbacks(webMetaCoalesceRunnable);
+			pendingCoalescedWebSnap = null;
+			applyWebMediaSnapshotAsync(snap);
+			return;
+		}
+		pendingCoalescedWebSnap = snap;
+		lifecycleHandler.removeCallbacks(webMetaCoalesceRunnable);
+		lifecycleHandler.postDelayed(webMetaCoalesceRunnable, WEB_META_COALESCE_MS);
+	}
+
 	private void onWebMediaSnapshotDelivered(@NonNull WebMediaSnapshot snap) {
 		if (isTeardownActive || session == null) return;
 		if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying())) return;
@@ -1867,7 +1898,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				|| (isWebAnchorMetadataActive() && hasLiveBrowserWebPage())
 				|| (webAudioPipelinePrimed && hasLiveBrowserWebPage());
 		if (!allowWebUpdate) return;
-		applyWebMediaSnapshotAsync(snap);
+		scheduleCoalescedWebMediaSnapshot(snap);
 	}
 
 	private void applyWebMediaSnapshotAsync(@NonNull WebMediaSnapshot snap) {
