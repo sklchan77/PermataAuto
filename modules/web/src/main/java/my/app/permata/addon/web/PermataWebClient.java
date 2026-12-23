@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.51 | 2026-12-21 | Fix Instagram AA VirtualDisplay freeze (eliminate per-skip resize storm, 16-level ig-stage layer explosion, and absolute video detachment; center-snap on FG return), fix Instagram Cinema Mode metadata scope, and add TikTok viewport/poster-alt metadata extraction
+// [PERMATA_VER] PWC-v6.52 | 2026-12-23 | Fix TikTok foreground frame drops (stop inflating MediaCapabilities smooth/powerEfficient for software AV1/HEVC/VP9), add <audio>/playing fallback to Deep Audio Flush (fix NO_VIDEO), and eliminate background auto-scroll false PAUSE via sibling adoption + BG timeupdate catch-up
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -27,7 +27,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.51";
+    public static final String MODULE_VER = "PWC-v6.52";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -221,8 +221,13 @@ public class PermataWebClient extends WebViewClientCompat {
                     navigator.mediaCapabilities.decodingInfo = function(cfg) {
                       var hasVideoDim = false;
                       var over1080 = false;
+                      var isAv1Codec = false;
+                      var isNonAvcCodec = false;
                       try {
                         if (cfg && cfg.video) {
+                          var ctLow = String(cfg.video.contentType || '').toLowerCase();
+                          isAv1Codec = /av01|codecs=[^;]*av1/i.test(ctLow);
+                          isNonAvcCodec = isAv1Codec || /vp0?9|hev1|hvc1|hevc|vp8/i.test(ctLow);
                           var vwC = Number(cfg.video.width) || 0;
                           var vhC = Number(cfg.video.height) || 0;
                           if (vwC > 0 && vhC > 0) {
@@ -234,14 +239,31 @@ public class PermataWebClient extends WebViewClientCompat {
                         }
                       } catch(eC) {}
                       var resP = origDecodingInfo(cfg);
-                      if (!hasVideoDim || !resP || typeof resP.then !== 'function') return resP;
+                      if ((!hasVideoDim && !isNonAvcCodec) || !resP || typeof resP.then !== 'function') return resP;
                       return resP.then(function(info) {
                         if (!info) return info;
                         var sup = !!info.supported;
+                        var nextSmooth;
+                        var nextEff;
+                        if (over1080) {
+                          nextSmooth = false;
+                          nextEff = false;
+                        } else if (isAv1Codec && isAutoUnmuteHost) {
+                          // Steer short-form ABR (TikTok/Douyin/Reels) away from CPU software AV1 onto hardware H.264
+                          nextSmooth = false;
+                          nextEff = false;
+                        } else if (isNonAvcCodec) {
+                          // Never lie that software HEVC/ByteVC1/VP9 is hardware-accelerated on AA VirtualDisplay
+                          nextSmooth = !!(sup && info.smooth);
+                          nextEff = !!(sup && info.powerEfficient);
+                        } else {
+                          nextSmooth = sup;
+                          nextEff = sup;
+                        }
                         return {
                           supported: sup,
-                          smooth: over1080 ? false : sup,
-                          powerEfficient: over1080 ? false : sup,
+                          smooth: nextSmooth,
+                          powerEfficient: nextEff,
                           keySystemAccess: info.keySystemAccess,
                           configuration: info.configuration
                         };
@@ -1536,8 +1558,8 @@ public class PermataWebClient extends WebViewClientCompat {
 
               function resolveFlushTargetVideo(preferred, allowHidden) {
                 if (!allowHidden) {
-                  if (preferred && preferred.isConnected && getVideoVisibilityScore(preferred) > 0) return preferred;
-                  if (activeVideo && activeVideo.isConnected && getVideoVisibilityScore(activeVideo) > 0) return activeVideo;
+                  if (preferred && preferred.isConnected && preferred.tagName === 'VIDEO' && getVideoVisibilityScore(preferred) > 0) return preferred;
+                  if (activeVideo && activeVideo.isConnected && activeVideo.tagName === 'VIDEO' && getVideoVisibilityScore(activeVideo) > 0) return activeVideo;
                   var vids = document.getElementsByTagName('video');
                   var best = null;
                   var bestSc = 0;
@@ -1547,10 +1569,19 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   if (best) return best;
                 }
+                var allV = document.getElementsByTagName('video');
+                for (var p = 0; p < allV.length; p++) {
+                  if (allV[p] && allV[p].isConnected && !allV[p].paused && !allV[p].ended) return allV[p];
+                }
                 if (preferred && preferred.isConnected) return preferred;
                 if (activeVideo && activeVideo.isConnected) return activeVideo;
-                var allV = document.getElementsByTagName('video');
-                return allV.length ? allV[0] : null;
+                if (allV.length) return allV[0];
+                // TikTok photo/slideshow posts use <audio> with zero <video> elements in DOM
+                var allA = document.getElementsByTagName('audio');
+                for (var a = 0; a < allA.length; a++) {
+                  if (allA[a] && allA[a].isConnected && !allA[a].paused && !allA[a].ended) return allA[a];
+                }
+                return allA.length ? allA[0] : null;
               }
 
               function triggerDeepAudioPipelineFlush(reason, allowHidden) {
@@ -1692,8 +1723,13 @@ public class PermataWebClient extends WebViewClientCompat {
 
                       try {
                         if (!v.__permataUserMuted) {
-                          forceUnmuteVideo(v);
-                          syncSiteUnmuteUi(v);
+                          if (v.tagName === 'VIDEO') {
+                            forceUnmuteVideo(v);
+                            syncSiteUnmuteUi(v);
+                          } else {
+                            setNativeMuted(v, false);
+                            setNativeVolume(v, 1.0);
+                          }
                         }
                         try {
                           if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing';
@@ -1708,7 +1744,7 @@ public class PermataWebClient extends WebViewClientCompat {
                         window.__permataInternalFlushResume = false;
                       }
 
-                      if (!isPageHidden()) {
+                      if (!isPageHidden() && v.tagName === 'VIDEO') {
                         armFrameClockMonitor(v);
                         startQualityMonitor();
                         notifySmoothState(true);
@@ -1740,8 +1776,13 @@ public class PermataWebClient extends WebViewClientCompat {
                         if (isPageHidden() && !bgOk) return;
                         if (v === activeVideo && v.isConnected && !v.ended && (Date.now() - lastUserTapMs) >= 900) {
                           if (!v.__permataUserMuted && (v.muted || v.volume < 0.05)) {
-                            forceUnmuteVideo(v);
-                            syncSiteUnmuteUi(v);
+                            if (v.tagName === 'VIDEO') {
+                              forceUnmuteVideo(v);
+                              syncSiteUnmuteUi(v);
+                            } else {
+                              setNativeMuted(v, false);
+                              setNativeVolume(v, 1.0);
+                            }
                           }
                           if (v.paused) {
                             try {
@@ -2380,15 +2421,31 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
 
                 if (pauseDebounce) clearTimeout(pauseDebounce);
+                var pauseWaitMs = (isPageHidden() && isAutoUnmuteHost && !isUserPausedRecently()) ? 700 : 380;
                 pauseDebounce = setTimeout(function() {
+                  pauseDebounce = null;
                   if (target === activeVideo && target.paused) {
+                    // Before reporting PAUSE to native MediaSession, check if a sibling <video>/<audio>
+                    // has already started playing (TikTok/Douyin/Reels auto-scroll transition).
+                    if (!isUserPausedRecently()) {
+                      try {
+                        var sibs = document.querySelectorAll('video, audio');
+                        for (var si = 0; si < sibs.length; si++) {
+                          var sm = sibs[si];
+                          if (sm && sm !== target && sm.isConnected && !sm.paused && !sm.ended) {
+                            activateMedia(sm, true, false);
+                            return;
+                          }
+                        }
+                      } catch(eSib) {}
+                    }
                     stopFrameClockMonitor(target);
                     stopQualityMonitor();
                     stopWebMediaMetadataTimers();
                     notifySmoothState(false);
                     if (bridge && bridge.onMediaPause) bridge.onMediaPause();
                   }
-                }, 380);
+                }, pauseWaitMs);
               }, true);
 
               document.addEventListener('ended', function(e) {
@@ -2411,7 +2468,21 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   return;
                 }
-                if (!t || t.tagName !== 'VIDEO' || t.paused || isPageHidden()) return;
+                if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO') || t.paused) return;
+                // Background auto-scroll catch-up: when Cockpit is foreground (isPageHidden()==true) and
+                // TikTok/Douyin chains into a new clip whose initial 'play' event was missed or coalesced,
+                // adopt the playing element immediately so MediaSession returns to PLAYING & metadata updates.
+                if (isPageHidden()) {
+                  if (t !== activeVideo && (!activeVideo || !activeVideo.isConnected || activeVideo.paused || activeVideo.ended)) {
+                    var nowBgTu = Date.now();
+                    if ((nowBgTu - lastTimeUpdateCheckMs) >= 450) {
+                      lastTimeUpdateCheckMs = nowBgTu;
+                      activateMedia(t, true, false);
+                    }
+                  }
+                  return;
+                }
+                if (t.tagName !== 'VIDEO') return;
                 var needAdopt = (t !== activeVideo);
                 var needUnmute = isAutoUnmuteHost && !t.__permataUserMuted && (t.muted || t.volume < 0.05);
                 if (!needAdopt && !needUnmute) return;

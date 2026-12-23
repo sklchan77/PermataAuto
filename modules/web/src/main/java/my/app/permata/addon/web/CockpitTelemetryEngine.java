@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] CTE-v4.5 | 2026-12-22 | Push zero-idle-cost throttled telemetry (speed, trip km/min, status, location) to PermataCarWidgetProvider for Android Auto 18.3+ Car Widgets when placed
+// [PERMATA_VER] CTE-v4.6 | 2026-12-23 | Finalize active driving trip immediately on car disconnect NUCLEAR_TEARDOWN (and push updated state to Car Widget) instead of waiting for next app open
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -57,7 +57,7 @@ import my.app.utils.log.Log;
  */
 @Keep
 public final class CockpitTelemetryEngine {
-	public static final String MODULE_VER = "CTE-v4.5";
+	public static final String MODULE_VER = "CTE-v4.6";
 	private static final String PREFS_NAME = "permata_standby_dashboard";
 	private static final String KEY_STATE_JSON = "state_json";
 	private static final String KEY_NATIVE_ACTIVE_TRIP = "native_active_trip_json";
@@ -575,6 +575,18 @@ public final class CockpitTelemetryEngine {
 	@Keep
 	public static void onAppActivityDestroyed(@NonNull Context ctx, int activityToken) {
 		getInstance(ctx).onActivityDestroyedInternal(activityToken);
+	}
+
+	/**
+	 * Called reflectively by PermataMediaService during NUCLEAR_TEARDOWN when the car disconnects
+	 * so an active driving trip is finalized and persisted immediately rather than waiting for the
+	 * next app launch. Does not lazily instantiate or spin up sensors if no engine instance exists.
+	 */
+	@Keep
+	public static void finalizeActiveTripOnCarDisconnect(@Nullable Context ctx) {
+		CockpitTelemetryEngine inst = INSTANCE;
+		if (inst == null) return;
+		inst.finalizeActiveTripOnCarDisconnectInternal();
 	}
 
 	private boolean shouldRunLocationLocked() {
@@ -2631,6 +2643,40 @@ public final class CockpitTelemetryEngine {
 		}
 		notifyListenerIfVisible();
 		return (rec != null) ? rec.toString() : "";
+	}
+
+	private void finalizeActiveTripOnCarDisconnectInternal() {
+		JSONObject rec = null;
+		synchronized (lock) {
+			if ("arming".equals(tripState)) {
+				double disp = hasArmStart ? haversineKm(armStartLat, armStartLon, lastLat, lastLon) : 0.0;
+				if (Math.max(armKm, disp) >= 0.15) {
+					tripState = "driving";
+					activeTripId = "tr_" + System.currentTimeMillis();
+					tripStartLat = hasArmStart ? armStartLat : lastLat;
+					tripStartLon = hasArmStart ? armStartLon : lastLon;
+					tripStartPlace = !armStartPlace.isEmpty() ? armStartPlace : (cachedPlaceName != null ? cachedPlaceName : "");
+					hasTripStart = true;
+					tripKm = Math.max(armKm, disp);
+					tripSec = Math.max(15.0, armSec);
+					tripPoints.clear();
+					if (armPoints.size() >= 2) tripPoints.addAll(armPoints);
+					else {
+						tripPoints.add(new double[]{tripStartLat, tripStartLon});
+						tripPoints.add(new double[]{lastLat, lastLon});
+					}
+				}
+			}
+			if ("driving".equals(tripState)) {
+				rec = finalizeActiveTripLocked(true);
+			}
+		}
+		if (rec != null) {
+			Log.i("[" + MODULE_VER + "] CockpitTelemetryEngine: [TRIP] finalized immediately on car disconnect -> "
+					+ rec.optString("id"));
+			notifyListenerIfVisible();
+			pushCarWidgetTelemetryIfActive(true);
+		}
 	}
 
 	public void resetActiveTripNow() {

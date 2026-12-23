@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.33 | 2026-12-23 | Smooth TikTok/web background clip-start audio (3500ms compositor wake floor + Cockpit renderer yield) and preserve user Cockpit Full-Screen preference on warm resume
+// [PERMATA_VER] WBF-v5.34 | 2026-12-23 | Add 3-attempt NO_VIDEO retry loop to AA Media Card Audio Sync Flush, plus 3500ms bg compositor wake floor & Cockpit renderer yield
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.33";
+	public static final String MODULE_VER = "WBF-v5.34";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -622,6 +622,10 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	@Keep
 	public static void triggerManualDeepAudioFlushFromMediaCard() {
+		triggerManualDeepAudioFlushAttempt(0);
+	}
+
+	private static void triggerManualDeepAudioFlushAttempt(int attempt) {
 		Runnable task = () -> {
 			WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
 			WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
@@ -630,13 +634,24 @@ public class WebBrowserFragment extends MainActivityFragment
 				Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Audio Sync Flush skipped (no active WebBrowser media)");
 				return;
 			}
-			Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Triggering 5000ms Deep Audio Pipeline Flush from AA Media Card");
+			if (attempt == 0) {
+				Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Triggering 5000ms Deep Audio Pipeline Flush from AA Media Card");
+			}
 			try {
 				bWv.evaluateJavascript(
 						"(function(){var e=window.__permataMediaEngineV65;" +
 								"if(e&&typeof e.triggerDeepAudioPipelineFlush==='function'){" +
 								"return e.triggerDeepAudioPipelineFlush('aa_media_card',true);}return 'NO_ENGINE';})();",
-						res -> Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Audio Sync Flush -> " + res));
+						res -> {
+							if (res != null && res.contains("NO_VIDEO") && attempt < 2) {
+								Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Audio Sync Flush -> NO_VIDEO (retrying "
+										+ (attempt + 2) + "/3 in 350ms)");
+								new Handler(Looper.getMainLooper()).postDelayed(
+										() -> triggerManualDeepAudioFlushAttempt(attempt + 1), 350L);
+							} else {
+								Log.i("[" + MODULE_VER + "] [AA_MEDIA_CARD] Audio Sync Flush -> " + res);
+							}
+						});
 			} catch (Throwable ex) {
 				Log.w(ex, "[" + MODULE_VER + "] [AA_MEDIA_CARD] Audio Sync Flush eval failed");
 			}
