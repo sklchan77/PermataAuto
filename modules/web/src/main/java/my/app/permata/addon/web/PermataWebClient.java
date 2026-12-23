@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.52 | 2026-12-23 | Fix TikTok foreground frame drops (stop inflating MediaCapabilities smooth/powerEfficient for software AV1/HEVC/VP9), add <audio>/playing fallback to Deep Audio Flush (fix NO_VIDEO), and eliminate background auto-scroll false PAUSE via sibling adoption + BG timeupdate catch-up
+// [PERMATA_VER] PWC-v6.53 | 2026-12-23 | Fix TikTok foreground stuttering (early MediaSource.isTypeSupported/canPlayType hardware H.264 enforcement + lightweight targeted Car CSS), eliminate background GPU frame readback stalls when poster exists + whitespace-normalized metadata dedup, and prevent sponsored ad caption bleed
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -27,7 +27,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.52";
+    public static final String MODULE_VER = "PWC-v6.53";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -132,6 +132,7 @@ public class PermataWebClient extends WebViewClientCompat {
         super.onPageStarted(view, url, favicon);
         if (view.getClass() == PermataWebView.class && isShortFormMediaUrl(url)) {
             final String startUrl = url;
+            injectEarlyCarCodecGuard(view, startUrl);
             mainHandler.postDelayed(() -> {
                 if (view.isAttachedToWindow()) injectWebMediaSyncAndSmoothness(view, startUrl);
             }, 300L);
@@ -139,6 +140,44 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (view.isAttachedToWindow()) injectWebMediaSyncAndSmoothness(view, startUrl);
             }, 950L);
         }
+    }
+
+    private void injectEarlyCarCodecGuard(@NonNull WebView view, @Nullable String url) {
+        if (url == null) return;
+        String earlyJs = "(function(){" +
+                "try{" +
+                "var b=window.AndroidMediaBridge;" +
+                "if(!b||!b.isCarSession||!b.isCarSession())return;" +
+                "if(window.__permataCarCodecGuardV653)return;" +
+                "var h=(location.hostname||'').toLowerCase();" +
+                "var isTT=/(^|\.)tiktok\.com$/.test(h);" +
+                "var isReels=/(^|\.)(instagram\.com|facebook\.com|fb\.watch|fb\.com)$/.test(h);" +
+                "var isDY=/(^|\.)(douyin\.com|iesdouyin\.com)$/.test(h);" +
+                "if(!isTT&&!isReels&&!isDY)return;" +
+                "window.__permataCarCodecGuardV653=true;" +
+                "var blockRe=(isTT||isReels)?/(av01|codecs=[^;]*av1|hev1|hvc1|hevc)/i:/(av01|codecs=[^;]*av1)/i;" +
+                "var wrapMse=function(Ctor){" +
+                "  if(!Ctor||typeof Ctor.isTypeSupported!=='function')return;" +
+                "  var orig=Ctor.isTypeSupported.bind(Ctor);" +
+                "  Ctor.isTypeSupported=function(t){" +
+                "    try{if(t&&blockRe.test(String(t)))return false;}catch(e){}" +
+                "    return orig(t);" +
+                "  };" +
+                "};" +
+                "wrapMse(window.MediaSource);" +
+                "wrapMse(window.ManagedMediaSource);" +
+                "if(window.HTMLMediaElement&&HTMLMediaElement.prototype&&typeof HTMLMediaElement.prototype.canPlayType==='function'){" +
+                "  var origCpt=HTMLMediaElement.prototype.canPlayType;" +
+                "  HTMLMediaElement.prototype.canPlayType=function(t){" +
+                "    try{if(t&&blockRe.test(String(t)))return '';}catch(e){}" +
+                "    return origCpt.call(this,t);" +
+                "  };" +
+                "}" +
+                "}catch(e){}" +
+                "})();";
+        try {
+            view.evaluateJavascript(earlyJs, null);
+        } catch (Throwable ignored) {}
     }
 
     private static boolean isShortFormMediaUrl(@Nullable String url) {
@@ -215,6 +254,31 @@ public class PermataWebClient extends WebViewClientCompat {
               //   so ultra-high streams do not overload Android Auto projection.
               if (isCar && !window.__permataCap1080Hooked) {
                 window.__permataCap1080Hooked = true;
+                if (isAutoUnmuteHost && !window.__permataCarCodecGuardV653) {
+                  window.__permataCarCodecGuardV653 = true;
+                  try {
+                    var blockCodecRe = (isTikTokHost || isInstagramHost || isFacebookHost)
+                        ? /(av01|codecs=[^;]*av1|hev1|hvc1|hevc)/i
+                        : /(av01|codecs=[^;]*av1)/i;
+                    var hookMseCtor = function(Ctor) {
+                      if (!Ctor || typeof Ctor.isTypeSupported !== 'function') return;
+                      var origIts = Ctor.isTypeSupported.bind(Ctor);
+                      Ctor.isTypeSupported = function(mime) {
+                        try { if (mime && blockCodecRe.test(String(mime))) return false; } catch(eM) {}
+                        return origIts(mime);
+                      };
+                    };
+                    hookMseCtor(window.MediaSource);
+                    hookMseCtor(window.ManagedMediaSource);
+                    if (window.HTMLMediaElement && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.canPlayType === 'function') {
+                      var origCanPlay = HTMLMediaElement.prototype.canPlayType;
+                      HTMLMediaElement.prototype.canPlayType = function(mime) {
+                        try { if (mime && blockCodecRe.test(String(mime))) return ''; } catch(eCpt) {}
+                        return origCanPlay.call(this, mime);
+                      };
+                    }
+                  } catch(eCg) {}
+                }
                 try {
                   if (navigator.mediaCapabilities && typeof navigator.mediaCapabilities.decodingInfo === 'function') {
                     var origDecodingInfo = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
@@ -248,8 +312,10 @@ public class PermataWebClient extends WebViewClientCompat {
                         if (over1080) {
                           nextSmooth = false;
                           nextEff = false;
-                        } else if (isAv1Codec && isAutoUnmuteHost) {
-                          // Steer short-form ABR (TikTok/Douyin/Reels) away from CPU software AV1 onto hardware H.264
+                        } else if ((isAv1Codec && isAutoUnmuteHost)
+                            || (isNonAvcCodec && (isTikTokHost || isInstagramHost || isFacebookHost))) {
+                          // Force TikTok/Reels ABR onto hardware H.264 (avc1) instead of CPU software AV1/HEVC/ByteVC1
+                          sup = false;
                           nextSmooth = false;
                           nextEff = false;
                         } else if (isNonAvcCodec) {
@@ -295,18 +361,16 @@ public class PermataWebClient extends WebViewClientCompat {
                 var st = document.createElement('style');
                 st.id = 'permata-video-smooth-css';
                 if (useStaticCarTikTokCss) {
+                  // Targeted zero-reflow Car GPU CSS (avoids universal * and case-insensitive substring selectors
+                  // that trigger full-tree Blink style recalcs on TikTok's virtualized React feed)
                   st.textContent =
-                    'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; isolation: isolate; }' +
-                    '*, *::before, *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
-                    '*:not(video):not(svg):not(path) { box-shadow: none !important; text-shadow: none !important; }' +
-                    '[class*="blur" i]:not(video), [class*="backdrop" i]:not(video), [class*="ambient" i]:not(video),' +
-                    '.xgplayer-poster, .poster-bg, [class*="DivBlurBackground"], [class*="ImgPoster"], [data-e2e="video-poster"] {' +
+                    'video.permata-active-gpu { transform: translate3d(0,0,0); -webkit-transform: translate3d(0,0,0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }' +
+                    '.xgplayer-poster, .poster-bg, [data-e2e="video-poster"] {' +
                     '  filter: none !important; -webkit-filter: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;' +
                     '}' +
                     '[data-permata-blur-bg="1"] { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }' +
                     '[data-permata-offscreen-card="1"] { content-visibility: hidden !important; contain-intrinsic-size: 100vw 100vh !important; }' +
-                    '[data-e2e="video-music"] *, [data-e2e="browse-music"] *, [class*="music-disc" i], [class*="MusicDisc" i],' +
-                    '[class*="marquee" i], [class*="danmaku" i], [class*="barrage" i], [class*="shimmer" i], [class*="skeleton" i], [role="progressbar"] {' +
+                    '[data-e2e="video-music"], [data-e2e="browse-music"], [role="progressbar"] {' +
                     '  animation-play-state: paused !important;' +
                     '}';
                 } else {
@@ -2197,9 +2261,13 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   enforceSingleProducer(target, !!strictSingle);
                   forceUnmuteVideo(target);
-                  if (isCar && !isPageHidden()) {
+                  if (isCar && !isPageHidden() && switched) {
                     stripVideoBackdropClutter(target);
-                    if (isTikTokHost) isolateOffscreenTikTokCards(target);
+                    if (isTikTokHost) {
+                      setTimeout(function() {
+                        if (target === activeVideo && !isPageHidden()) isolateOffscreenTikTokCards(target);
+                      }, 450);
+                    }
                   }
                   if (cinemaFsArmed && !isPageHidden()) {
                     if (isFacebookHost) {
@@ -4633,13 +4701,17 @@ public class PermataWebClient extends WebViewClientCompat {
                           var docDescs = document.querySelectorAll('[data-e2e="video-desc"], [data-e2e="browse-video-desc"], [data-e2e="new-desc-span"], [class*="DivDescription"]');
                           var bestTd = '';
                           var bestTdDist = 1e9;
+                          var activeArt = (v && v.closest) ? v.closest('article') : null;
                           for (var di = 0; di < Math.min(docDescs.length, 16); di++) {
                             var dn = docDescs[di];
+                            var dnArt = dn.closest ? dn.closest('article') : null;
+                            if (activeArt && dnArt && dnArt !== activeArt) continue;
+                            if (dnArt && dnArt.querySelector && dnArt.querySelector('[data-e2e="sponsored-label"]') && (!activeArt || dnArt !== activeArt)) continue;
                             var dtT = cleanMetaText(dn.textContent || '', 72);
                             if (!dtT || dtT.length < 3 || isGenericOrChromeMetaText(dtT)) continue;
                             var dr = dn.getBoundingClientRect();
                             var dist = (dr.height > 0) ? Math.abs((dr.top + dr.height * 0.5) - ttMid) : 400;
-                            if (dist < ttVh * 0.85 && dist < bestTdDist) { bestTdDist = dist; bestTd = dtT; }
+                            if (dist < ttVh * 0.65 && dist < bestTdDist) { bestTdDist = dist; bestTd = dtT; }
                           }
                           if (bestTd) title = bestTd;
                         }
@@ -4875,14 +4947,24 @@ public class PermataWebClient extends WebViewClientCompat {
                 var now = Date.now();
                 if (!forceSnapshot && (now - lastMetaPushMs) < 700) return false;
                 var info = extractActiveWebMediaInfo(target);
-                var snapB64 = captureVideoFrameBase64(target);
                 var clipKey = (target.currentSrc || target.src || '') + '|' + Math.round(target.duration || 0);
-                var sig = clipKey + '|' + (info.title || '') + '|' + (info.subtitle || '') + '|' + (snapB64 ? 'F' : (info.artworkUrl ? 'U' : 'N'));
-                if (!forceSnapshot && sig === lastPushedMetaSig && (now - lastMetaPushMs) < 8000) {
-                  return !!snapB64;
+                var normTitle = (info.title || '').replace(/\s+/g, '').toLowerCase();
+                var normSub = (info.subtitle || '').replace(/\s+/g, '').toLowerCase();
+                var hasPosterArt = !!(info.artworkUrl && info.artworkUrl.length > 8);
+                // In background playback (behind Cockpit/Coolwalk), prefer async poster URL over synchronous
+                // GPU->CPU video frame readback (drawImage/toDataURL) so Chromium's shared GPU/audio thread
+                // never stalls during clip startup. Also skip repeat GPU readbacks for the same clipKey.
+                var skipGpuReadback = (target.tagName !== 'VIDEO')
+                    || (isPageHidden() && hasPosterArt)
+                    || (clipKey && clipKey === metaCapturedClipKey && !forceSnapshot);
+                var snapB64 = skipGpuReadback ? '' : captureVideoFrameBase64(target);
+                var hasArt = !!(snapB64 || hasPosterArt);
+                var sig = clipKey + '|' + normTitle + '|' + normSub + '|' + (snapB64 ? 'F' : (hasPosterArt ? 'U' : 'N'));
+                if (!forceSnapshot && sig === lastPushedMetaSig && (now - lastMetaPushMs) < 12000) {
+                  return hasArt;
                 }
-                if (sig === lastPushedMetaSig && (now - lastMetaPushMs) < 1800) {
-                  return !!snapB64;
+                if (sig === lastPushedMetaSig && (now - lastMetaPushMs) < 4000) {
+                  return hasArt;
                 }
                 if (isAutoUnmuteHost && info.title && info.title.indexOf('Live Feed') !== -1
                     && lastBgSkipMs > 0 && (now - lastBgSkipMs) < 950) {
@@ -4891,7 +4973,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 lastMetaPushMs = now;
                 lastPushedMetaSig = sig;
                 lastMetaHref = location.href || '';
-                if (snapB64 && info.title && info.title.indexOf('Live Feed') === -1) {
+                if (hasArt && info.title && info.title.indexOf('Live Feed') === -1) {
                   metaCapturedClipKey = clipKey;
                 }
                 try {
@@ -4905,30 +4987,32 @@ public class PermataWebClient extends WebViewClientCompat {
                     info.positionMs
                   );
                 } catch(eB) {}
-                return !!snapB64;
+                return hasArt;
               }
 
               function scheduleWebMediaMetadataPush(v, reason, isNewClip) {
-                if (!bridge || !bridge.onWebMediaMetadata || !v || v.tagName !== 'VIDEO') return;
+                if (!bridge || !bridge.onWebMediaMetadata || !v || (v.tagName !== 'VIDEO' && v.tagName !== 'AUDIO')) return;
                 var clipKey = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
                 if (!isNewClip && reason !== 'url_change' && reason !== 'loadedmetadata' && reason !== 'durationchange'
-                    && clipKey && clipKey === metaCapturedClipKey && (Date.now() - lastMetaPushMs) < 3500) {
+                    && clipKey && clipKey === metaCapturedClipKey && (Date.now() - lastMetaPushMs) < 4500) {
                   return;
                 }
                 lastMetaClipKey = clipKey;
                 if (metaPushTimer1) { clearTimeout(metaPushTimer1); metaPushTimer1 = null; }
                 if (metaPushTimer2) { clearTimeout(metaPushTimer2); metaPushTimer2 = null; }
-                var delay1 = (reason === 'bg_skip' || reason === 'url_change') ? 320 : 480;
+                // Wait 550ms in background so MSE demuxer + AudioTrack stabilize before reading DOM/canvas
+                var delay1 = isPageHidden() ? 550 : ((reason === 'bg_skip' || reason === 'url_change') ? 400 : 520);
                 metaPushTimer1 = setTimeout(function() {
                   metaPushTimer1 = null;
                   if (v === activeVideo && !v.paused) {
-                    var gotFrame = pushWebMediaMetadataNow(v, true);
-                    // Always do one follow-up hydration check (+1350ms) so late-mounting SPA captions or
-                    // post-black-intro video frames replace any initial generic title/dark frame cleanly.
-                    metaPushTimer2 = setTimeout(function() {
-                      metaPushTimer2 = null;
-                      if (v === activeVideo && !v.paused) pushWebMediaMetadataNow(v, !gotFrame);
-                    }, 1350);
+                    var gotArt = pushWebMediaMetadataNow(v, true);
+                    // Only schedule a follow-up check if first pass lacked artwork or had a generic fallback title
+                    if (!gotArt || metaCapturedClipKey !== clipKey) {
+                      metaPushTimer2 = setTimeout(function() {
+                        metaPushTimer2 = null;
+                        if (v === activeVideo && !v.paused) pushWebMediaMetadataNow(v, !gotArt);
+                      }, 1500);
+                    }
                   }
                 }, delay1);
               }

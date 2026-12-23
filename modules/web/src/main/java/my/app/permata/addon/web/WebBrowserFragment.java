@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.34 | 2026-12-23 | Add 3-attempt NO_VIDEO retry loop to AA Media Card Audio Sync Flush, plus 3500ms bg compositor wake floor & Cockpit renderer yield
+// [PERMATA_VER] WBF-v5.35 | 2026-12-23 | Add zero-compositor-wake notifyBgBrowserSkipPrepare() (keeps hidden browserWebView strictly INVISIBLE during pure-JS BG skips to eliminate dual-WebView GPU/decoder contention and startup audio stutter) and tighten fallback wake sleep floor to 450ms
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.34";
+	public static final String MODULE_VER = "WBF-v5.35";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -447,6 +447,43 @@ public class WebBrowserFragment extends MainActivityFragment
 	 * IntersectionObserver, and touch-fling physics during a background steering Prev/Next skip.
 	 * Zero visual flicker and zero touch interception on the Cockpit Homepage.
 	 */
+	/**
+	 * Lightweight background skip preparation for pure-JS skips (TikTok BTN / Douyin KEY_ONLY):
+	 * keeps browserWebView strictly View.INVISIBLE (zero dual-WebView GPU compositing, zero
+	 * Chromium WasShown/WasHidden MediaCodec decoder thrash) while elevating renderer priority
+	 * and yielding Cockpit's shared Chromium renderer for 1400ms during MSE/AudioTrack startup.
+	 */
+	@Keep
+	public static void notifyBgBrowserSkipPrepare(@Nullable WebView bgWv) {
+		if (bgWv == null || !bgWv.isAttachedToWindow() || Looper.myLooper() != Looper.getMainLooper()) {
+			return;
+		}
+		WeakReference<WebBrowserFragment> fRef = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (fRef != null) ? fRef.get() : null;
+		if (frag == null || (frag instanceof YoutubeFragment)) {
+			return;
+		}
+		PermataWebView bWv = frag.getBrowserWebView();
+		if (bWv == null || bWv != bgWv) {
+			return;
+		}
+		frag.cancelBgBrowserIdleDemote();
+		bWv.setWebRendererPriority(true);
+		if (frag.showingCockpit && !frag.isHidden()) {
+			if (frag.cockpitBridge != null) {
+				frag.cockpitBridge.notifyBgMediaLoadYield(1400L);
+			}
+			// Never promote to View.VISIBLE; only recover from View.GONE -> View.INVISIBLE if previously idle-demoted.
+			if (bWv.getVisibility() == View.GONE) {
+				bWv.setVisibility(View.INVISIBLE);
+				bWv.onResume();
+			}
+			frag.scheduleBgBrowserIdleDemote(bWv, frag.browserResumeGen);
+		} else {
+			bWv.onResume();
+		}
+	}
+
 	@Keep
 	public static boolean beginBgBrowserCompositorWake(@Nullable WebView bgWv) {
 		if (bgWv == null || !bgWv.isAttachedToWindow() || Looper.myLooper() != Looper.getMainLooper()) {
@@ -478,7 +515,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		frag.cancelBgBrowserIdleDemote();
 		frag.cancelBgWakeSleep();
 		if (frag.cockpitBridge != null) {
-			frag.cockpitBridge.notifyBgMediaLoadYield(2400L);
+			frag.cockpitBridge.notifyBgMediaLoadYield(1400L);
 		}
 		// Guarantee opaque Cockpit stays strictly on top BEFORE waking hidden browserWebView
 		// (skip redundant bringToFront() when already topmost to avoid parent ViewGroup relayout stutter)
@@ -526,9 +563,9 @@ public class WebBrowserFragment extends MainActivityFragment
 			frag.scheduleBgBrowserIdleDemote(cur, expectedGen);
 		};
 		frag.bgWakeSleepRunnable = sleepTask;
-		// Keep hidden browserWebView awake >= 3500ms after a background skip so TikTok/web MSE demuxer
-		// & AudioTrack finish initial buffering before Chromium's WasHidden() transition fires.
-		frag.mainHandler.postDelayed(sleepTask, Math.max(3500L, delayMs));
+		// Fallback touch-swipe wake only: return hidden browserWebView to View.INVISIBLE promptly
+		// (>=450ms) so two full-screen WebViews never composite concurrently behind Cockpit.
+		frag.mainHandler.postDelayed(sleepTask, Math.max(450L, delayMs));
 	}
 
 	/**
