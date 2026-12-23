@@ -202,13 +202,6 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private static final long WEB_META_COALESCE_MS = 320L;
 	private final AtomicLong coolwalkArtSeq = new AtomicLong(0L);
 	@Nullable private WebMediaSnapshot pendingCoalescedWebSnap = null;
-	private final Runnable webMetaCoalesceRunnable = () -> {
-		WebMediaSnapshot snap = pendingCoalescedWebSnap;
-		pendingCoalescedWebSnap = null;
-		if (snap == null || isTeardownActive || session == null) return;
-		if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying())) return;
-		applyWebMediaSnapshotAsync(snap);
-	};
 	private volatile boolean isSelfMetadataUpdate = false;
 	@Nullable private volatile String lastEnhancedMetaSignature = null;
 	@Nullable private volatile String lastNativeMediaKey = null;
@@ -326,6 +319,14 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (!isCarOrBluetoothActive()) return;
 		Log.i(sessionTag() + "[AUDIO][" + MODULE_VER + "] WebMedia PAUSED (5s BT/Mirror hold) -> action=KEEP_SILENT_ANCHOR_PAUSED");
 		ensureSilentAudioAnchorRunning();
+	};
+
+	private final Runnable webMetaCoalesceRunnable = () -> {
+		WebMediaSnapshot snap = pendingCoalescedWebSnap;
+		pendingCoalescedWebSnap = null;
+		if (snap == null || isTeardownActive || session == null) return;
+		if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying())) return;
+		applyWebMediaSnapshotAsync(snap);
 	};
 
 	private final Runnable nativeVideoSnapshotRunnable = new Runnable() {
