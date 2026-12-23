@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MCA-v3.5 | 2026-12-22 | Sync Android Auto Beta Quick Settings Light/Dark UI mode into Permata Cockpit via 1200ms tunnel-debounced onConfigurationChanged bridge
+// [PERMATA_VER] MCA-v3.6 | 2026-12-23 | Signal PermataMediaService.markCarActivityDestroyed() on teardown to suppress stray post-unplug PAUSE media keys
 
 import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -83,7 +83,7 @@ import my.app.utils.ui.menu.OverlayMenu;
  * @author sklchan77
  */
 public class MainCarActivity extends CarActivity implements PermataActivity {
-	public static final String MODULE_VER = "MCA-v3.5";
+	public static final String MODULE_VER = "MCA-v3.6";
 	private static final long AA_NIGHT_MODE_DEBOUNCE_MS = 1200L;
 	public static MainCarActivity activeInstance;
 	public static volatile MainCarActivity liveInstance;
@@ -277,6 +277,7 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 	@SuppressWarnings("unchecked")
 	public void onDestroy() {
 		Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] MainCarActivity.onDestroy");
+		my.app.permata.media.service.PermataMediaService.markCarActivityDestroyed();
 		uiModeHandler.removeCallbacks(applyDebouncedCarNightModeRunnable);
 		renderEngine.detach();
 		super.onDestroy();
