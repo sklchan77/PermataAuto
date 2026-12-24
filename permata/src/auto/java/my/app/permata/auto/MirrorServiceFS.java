@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MSFS-v2.7 | 2026-12-24 | Redirect Coolwalk Split-Screen Media Left Panel tap (MEDIA_SHOW_PLAYBACK_VIEW) to Permata Auto (CarService/MainCarActivity) and arm deep-route into exact playing Web/YouTube/IPTV/Audio media instead of launching Full-Screen Mirroring
+// [PERMATA_VER] MSFS-v2.8 | 2026-12-24 | Fix Open Permata action strip button re-arming (mediaHandoffActive=true), deduplicate requestRouteToActiveMedia logs, and tighten fallback handoff delay to 60ms
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -45,7 +45,7 @@ import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	public static final String MODULE_VER = "MSFS-v2.7";
+	public static final String MODULE_VER = "MSFS-v2.8";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
@@ -539,11 +539,13 @@ public class MirrorServiceFS extends CarAppService {
 			userConfirmedStart = false;
 			awaitingExplicitTapToStart = false;
 			mediaHandoffActive = true;
-			MainCarActivity.requestRouteToActiveMedia("COOLWALK_MEDIA_PANEL_TAP");
+			if (!MainCarActivity.hasPendingRouteToActiveMedia()) {
+				MainCarActivity.requestRouteToActiveMedia("COOLWALK_MEDIA_PANEL_TAP");
+			}
 			Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] " + caller + " -> Routing Coolwalk Media Panel Tap to Permata Auto (never mirroring)");
-			if (initialTemplateServed) {
+			if (initialTemplateServed && !mediaHandoffScheduled) {
 				safeInvalidate("media_handoff_banner");
-				scheduleMediaPanelHandoff(100L);
+				scheduleMediaPanelHandoff(60L);
 			}
 		}
 
@@ -876,9 +878,10 @@ public class MirrorServiceFS extends CarAppService {
 		@Override
 		public void onClick(float x, float y) {
 			if (mediaHandoffActive) {
+				mediaHandoffActive = true;
 				mediaHandoffScheduled = false;
 				MainCarActivity.requestRouteToActiveMedia("COOLWALK_MEDIA_PANEL_TAP");
-				scheduleMediaPanelHandoff(60L);
+				scheduleMediaPanelHandoff(40L);
 				return;
 			}
 			if (manualShutdownActive) {
@@ -1101,14 +1104,15 @@ public class MirrorServiceFS extends CarAppService {
 			initialTemplateServed = true;
 			if (mediaHandoffActive) {
 				if (!mediaHandoffScheduled) {
-					scheduleMediaPanelHandoff(120L);
+					scheduleMediaPanelHandoff(60L);
 				}
 				var openPermataAction = new Action.Builder()
 						.setTitle("Open Permata")
 						.setOnClickListener(() -> {
+							mediaHandoffActive = true;
 							mediaHandoffScheduled = false;
 							MainCarActivity.requestRouteToActiveMedia("OPEN_PERMATA_BUTTON");
-							scheduleMediaPanelHandoff(60L);
+							scheduleMediaPanelHandoff(40L);
 						})
 						.build();
 				var dismissAction = new Action.Builder().setIcon(
