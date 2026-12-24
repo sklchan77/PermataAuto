@@ -6,6 +6,7 @@
     <!-- Permissions -->
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
+    <uses-permission android:name="androidx.car.app.MEDIA_TEMPLATES" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -45,7 +46,7 @@
             android:value="5"
             tools:ignore="MetadataTagInsideApplicationTag" />
 
-        <!-- MediaPanelRouterService: Non-Navigation Split-Screen Router for Coolwalk Media Panel Tap -->
+        <!-- MediaPanelRouterService: Non-Navigation MEDIA Split-Screen Router for Coolwalk Media Panel Tap -->
         <service
             android:name="my.app.permata.auto.MediaPanelRouterService"
             android:exported="true"
@@ -54,7 +55,12 @@
             tools:ignore="ExportedService">
             <intent-filter android:priority="100">
                 <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.IOT" />
+                <category android:name="androidx.car.app.category.MEDIA" />
+            </intent-filter>
+            <intent-filter android:priority="100">
+                <action android:name="MEDIA_SHOW_PLAYBACK_VIEW" />
+                <action android:name="androidx.car.app.media.action.SHOW_MEDIA_PLAYBACK" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </service>
 
