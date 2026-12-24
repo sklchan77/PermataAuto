@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.9 | 2026-12-18 | Fix FloatingButton BACK crash on CarActivity: remove re-entrant fb.bringToFront() child-array mutations in ConstraintLayout, skip phone WindowInsetsController on CarActivity in WebCinemaFullScreen, and guard bar transitions with try/catch
+// [PERMATA_VER] MAD-v4.10 | 2026-12-24 | Add routeToActiveMediaPlayback() deep-router for Coolwalk Media Panel Tap (jumps straight into live WebBrowser video, YouTube, IPTV/Video fullscreen, or Audio track without reloading or flashing Cockpit)
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -163,7 +163,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.9";
+    public static final String MODULE_VER = "MAD-v4.10";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -305,6 +305,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		boolean isNormalStart = (fragmentId == ID_NULL)
 				&& ((intent == null) || (intent.getAction() == null) || Intent.ACTION_MAIN.equals(intent.getAction()));
 		pendingCockpitAutoStart = isNormalStart
+				&& !hasPendingCarMediaRouteReflective()
 				&& shouldAutoStartCockpitFullScreen()
 				&& AddonManager.get().hasAddon(R.id.web_browser_fragment);
 		init();
@@ -394,6 +395,12 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	private void defaultIntent() {
 		if (getActiveFragment() != null) {
+			checkUpdates();
+			return;
+		}
+
+		String pendingMediaRoute = consumePendingCarMediaRouteReflective();
+		if (pendingMediaRoute != null && routeToActiveMediaPlayback(pendingMediaRoute)) {
 			checkUpdates();
 			return;
 		}
@@ -1430,6 +1437,142 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 
 		return null;
+	}
+
+	private static boolean hasPendingCarMediaRouteReflective() {
+		if (!AUTO) return false;
+		try {
+			Class<?> cls = Class.forName("my.app.permata.auto.MainCarActivity");
+			Object r = cls.getMethod("hasPendingRouteToActiveMedia").invoke(null);
+			return Boolean.TRUE.equals(r);
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	@Nullable
+	private static String consumePendingCarMediaRouteReflective() {
+		if (!AUTO) return null;
+		try {
+			Class<?> cls = Class.forName("my.app.permata.auto.MainCarActivity");
+			Object r = cls.getMethod("consumePendingRouteToActiveMedia").invoke(null);
+			return (r instanceof String s) ? s : null;
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	private static boolean hasLiveBrowserWebPageReflective() {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			Object r = cls.getMethod("hasLiveBrowserWebPage").invoke(null);
+			return Boolean.TRUE.equals(r);
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	private static boolean revealActiveBrowserLayerForMediaTapReflective() {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			Object r = cls.getMethod("revealActiveBrowserLayerForMediaTap").invoke(null);
+			return Boolean.TRUE.equals(r);
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	/**
+	 * Deep-routes Permata Auto directly into whichever media source is actively playing on
+	 * Android Auto's Coolwalk Media Left Panel:
+	 *  - Live WebBrowser video (TikTok / Douyin / IG / FB / Web) -> WebBrowserFragment (exiting Cockpit)
+	 *  - YouTube -> YoutubeFragment
+	 *  - IPTV / Local Video -> BodyLayout.Mode.VIDEO fullscreen player
+	 *  - Audio / Radio -> reveal playing item with ControlPanel visible
+	 */
+	public boolean routeToActiveMediaPlayback(@NonNull String reason) {
+		try {
+			MediaSessionCallback cb = getMediaSessionCallback();
+			MediaEngine eng = (cb != null) ? cb.getEngine() : null;
+			PlayableItem currentItem = (cb != null) ? cb.getCurrentItem() : null;
+			boolean nativePlaying = (cb != null && cb.isPlaying() && eng != null);
+			int crown = PermataApplication.getMediaCrown();
+			boolean hasLiveWeb = hasLiveBrowserWebPageReflective();
+
+			// 1. WebBrowser media active (TikTok / Douyin / IG / FB / Bilibili / Web)
+			if (!nativePlaying && (crown == PermataApplication.CROWN_WEB) && hasLiveWeb
+					&& AddonManager.get().hasAddon(R.id.web_browser_fragment)) {
+				Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Media Panel Deep-Route -> WEB_BROWSER | reason=" + reason);
+				if (getActiveFragmentId() != R.id.web_browser_fragment) {
+					showFragment(R.id.web_browser_fragment);
+				}
+				if (!revealActiveBrowserLayerForMediaTapReflective()) {
+					post(MainActivityDelegate::revealActiveBrowserLayerForMediaTapReflective);
+				}
+				return true;
+			}
+
+			// 2. Native / YouTube engine active (playing or attached with non-WEB crown)
+			if (eng != null && (nativePlaying || crown != PermataApplication.CROWN_WEB)) {
+				String engName = eng.getClass().getSimpleName().toLowerCase(Locale.US);
+				boolean isYoutube = engName.contains("youtube")
+						|| (currentItem != null && currentItem.getRoot() instanceof ExtRoot
+						&& "youtube".equals(currentItem.getRoot().getId()));
+				if (isYoutube && AddonManager.get().hasAddon(R.id.youtube_fragment)) {
+					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Media Panel Deep-Route -> YOUTUBE | reason=" + reason);
+					if (cockpitFullScreen) setCockpitFullScreen(false);
+					if (webCinemaFullScreen) setWebCinemaFullScreen(false);
+					if (getActiveFragmentId() != R.id.youtube_fragment) {
+						showFragment(R.id.youtube_fragment);
+					}
+					return true;
+				}
+				if (currentItem != null && currentItem.isVideo()) {
+					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Media Panel Deep-Route -> IPTV_VIDEO | item="
+							+ currentItem.getName() + ", reason=" + reason);
+					if (cockpitFullScreen) setCockpitFullScreen(false);
+					if (webCinemaFullScreen) setWebCinemaFullScreen(false);
+					if (!isMediaLibFragmentId(getActiveFragmentId())) {
+						goToItem(currentItem);
+					}
+					BodyLayout b = getBody();
+					if (b != null) {
+						b.setMode(BodyLayout.Mode.VIDEO);
+						setVideoMode(true, b.getVideoView());
+					}
+					return true;
+				}
+				if (currentItem != null) {
+					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Media Panel Deep-Route -> AUDIO_ITEM | item="
+							+ currentItem.getName() + ", reason=" + reason);
+					if (cockpitFullScreen) setCockpitFullScreen(false);
+					if (webCinemaFullScreen) setWebCinemaFullScreen(false);
+					return goToItem(currentItem);
+				}
+			}
+
+			// 3. Fallback: live WebBrowser page (even if paused) or last played native item
+			if (hasLiveWeb && AddonManager.get().hasAddon(R.id.web_browser_fragment)) {
+				Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Media Panel Deep-Route -> WEB_BROWSER(fallback) | reason=" + reason);
+				if (getActiveFragmentId() != R.id.web_browser_fragment) {
+					showFragment(R.id.web_browser_fragment);
+				}
+				if (!revealActiveBrowserLayerForMediaTapReflective()) {
+					post(MainActivityDelegate::revealActiveBrowserLayerForMediaTapReflective);
+				}
+				return true;
+			}
+			if (hasCurrent()) {
+				Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Media Panel Deep-Route -> GO_TO_CURRENT | reason=" + reason);
+				if (cockpitFullScreen) setCockpitFullScreen(false);
+				if (webCinemaFullScreen) setWebCinemaFullScreen(false);
+				goToCurrent();
+				return true;
+			}
+		} catch (Throwable t) {
+			Log.w(t, sessionTag() + "[NAV][" + MODULE_VER + "] routeToActiveMediaPlayback failed | reason=" + reason);
+		}
+		return false;
 	}
 
 	public boolean hasCurrent() {
