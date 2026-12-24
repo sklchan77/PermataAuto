@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.33 | 2026-12-24 | Use zero-WasHidden prepareHiddenBrowserForBgSkip() on TikTok Step-1 BTN background skips (eliminates ~1.1s WasShown->WasHidden mid-clip audio glitch) while preserving short compositor wake for Douyin/Reels & fallback touch swipes
+// [PERMATA_VER] KEH-v4.34 | 2026-12-24 | Add symmetrical 2000ms Deep Audio Pipeline Flush triggers (PREV->NEXT or NEXT->PREV within <=2000ms, foreground and background) with clean state reset to prevent false/double triggers
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.33";
+    public static final String MODULE_VER = "KEH-v4.34";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -69,9 +69,11 @@ public class KeyEventHandler {
         long last = lastNonMirrorMediaKeyUptimeMs.get();
         return last > 0L && (android.os.SystemClock.uptimeMillis() - last) <= windowMs;
     }
-    private static final java.util.concurrent.atomic.AtomicLong lastWebPrevKeyTimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final Object webFlushGestureLock = new Object();
+    private static long lastWebSkipKeyTimeMs = 0L;
+    private static boolean lastWebSkipKeyWasNext = false;
     private static final java.util.concurrent.atomic.AtomicInteger prevNextAudioFlushSeq = new java.util.concurrent.atomic.AtomicInteger(0);
-    private static final long PREV_NEXT_AUDIO_FLUSH_WINDOW_MS = 1300L;
+    private static final long AUDIO_FLUSH_GESTURE_WINDOW_MS = 2000L;
     private static final java.util.concurrent.atomic.AtomicLong lastWebPauseKeyTimeMs = new java.util.concurrent.atomic.AtomicLong(0L);
     private static final long REDUNDANT_WEB_PAUSE_SUPPRESS_MS = 3000L;
     
@@ -447,7 +449,9 @@ public class KeyEventHandler {
                             if (crown != PermataApplication.CROWN_WEB) {
                                 PermataApplication.setMediaCrown(PermataApplication.CROWN_WEB);
                             }
-                            lastWebPrevKeyTimeMs.set(0L);
+                            synchronized (webFlushGestureLock) {
+                                lastWebSkipKeyTimeMs = 0L;
+                            }
                             prevNextAudioFlushSeq.incrementAndGet();
                             cancelWebDeepAudioFlush(webView, "transport_key");
                             Log.i(sTag + "[DECISION][" + MODULE_VER + "] WebBrowser Transport Route | key=" + KeyEvent.keyCodeToString(code));
@@ -517,18 +521,31 @@ public class KeyEventHandler {
                     final boolean wasWebPaused = (lastWebPauseKeyTimeMs.getAndSet(0L) > 0L);
                     final boolean triggerPrevNextFlush;
                     final long prevNextGapMs;
-                    if (!isNext) {
-                        lastWebPrevKeyTimeMs.set(currentUptime);
-                        prevNextAudioFlushSeq.incrementAndGet();
-                        triggerPrevNextFlush = false;
-                        prevNextGapMs = -1L;
-                    } else {
-                        long prevMs = lastWebPrevKeyTimeMs.getAndSet(0L);
-                        prevNextGapMs = (prevMs > 0L) ? (currentUptime - prevMs) : -1L;
-                        triggerPrevNextFlush = (prevNextGapMs >= 0L && prevNextGapMs <= PREV_NEXT_AUDIO_FLUSH_WINDOW_MS);
-                        if (!triggerPrevNextFlush) {
-                            prevNextAudioFlushSeq.incrementAndGet();
+                    final String flushGestureLabel;
+                    final String flushReasonBase;
+                    synchronized (webFlushGestureLock) {
+                        long prevKeyMs = lastWebSkipKeyTimeMs;
+                        boolean prevWasNext = lastWebSkipKeyWasNext;
+                        long gapMs = (prevKeyMs > 0L) ? (currentUptime - prevKeyMs) : -1L;
+                        boolean isOppositeDirection = (prevKeyMs > 0L) && (prevWasNext != isNext);
+                        if (isOppositeDirection && gapMs >= 0L && gapMs <= AUDIO_FLUSH_GESTURE_WINDOW_MS) {
+                            triggerPrevNextFlush = true;
+                            prevNextGapMs = gapMs;
+                            flushGestureLabel = isNext ? "PREV->NEXT" : "NEXT->PREV";
+                            flushReasonBase = isNext ? "steering_prev_next" : "steering_next_prev";
+                            // Clear state so a 3rd key cannot chain a duplicate flush immediately
+                            lastWebSkipKeyTimeMs = 0L;
+                        } else {
+                            triggerPrevNextFlush = false;
+                            prevNextGapMs = -1L;
+                            flushGestureLabel = "";
+                            flushReasonBase = "";
+                            lastWebSkipKeyTimeMs = currentUptime;
+                            lastWebSkipKeyWasNext = isNext;
                         }
+                    }
+                    if (!triggerPrevNextFlush) {
+                        prevNextAudioFlushSeq.incrementAndGet();
                     }
                     final int myFlushSeq = triggerPrevNextFlush ? prevNextAudioFlushSeq.incrementAndGet() : prevNextAudioFlushSeq.get();
 
@@ -564,9 +581,9 @@ public class KeyEventHandler {
                                     View touchTargetView = isMediaHost ? resolvedWebView : findTopmostTouchTarget(finalTargetActivity, resolvedWebView);
                                     smartScrollWebView(resolvedWebView, touchTargetView, !isNext, "[Host: " + host + "] ", isMediaHost, isDouyin, isTikTok, triggerPrevNextFlush);
                                     if (triggerPrevNextFlush) {
-                                        Log.i(sTag + "[DECISION][" + MODULE_VER + "] Steering Gesture PREV->NEXT (" + prevNextGapMs
-                                                + "ms <= " + PREV_NEXT_AUDIO_FLUSH_WINDOW_MS + "ms) -> Scheduling Deep Audio Pipeline Flush | host=" + host);
-                                        scheduleWebDeepAudioFlush(resolvedWebView, myFlushSeq, 750L, "steering_prev_next", false, sTag);
+                                        Log.i(sTag + "[DECISION][" + MODULE_VER + "] Steering Gesture " + flushGestureLabel + " (" + prevNextGapMs
+                                                + "ms <= " + AUDIO_FLUSH_GESTURE_WINDOW_MS + "ms) -> Scheduling Deep Audio Pipeline Flush | host=" + host);
+                                        scheduleWebDeepAudioFlush(resolvedWebView, myFlushSeq, 750L, flushReasonBase, false, sTag);
                                     }
                                 }
                             }
@@ -604,9 +621,9 @@ public class KeyEventHandler {
                                             + ", host=" + bgHost + ", mediaHost=" + bgMediaHost);
                                     dispatchBackgroundWebSkip(bgWebView, isNext, "[BG-Host: " + bgHost + "] ", bgMediaHost, bgDouyin, bgTikTok, triggerPrevNextFlush);
                                     if (triggerPrevNextFlush) {
-                                        Log.i(sTag + "[DECISION][" + MODULE_VER + "] BG Steering Gesture PREV->NEXT (" + prevNextGapMs
-                                                + "ms <= " + PREV_NEXT_AUDIO_FLUSH_WINDOW_MS + "ms) -> Scheduling Deep Audio Pipeline Flush | host=" + bgHost);
-                                        scheduleWebDeepAudioFlush(bgWebView, myFlushSeq, 950L, "steering_prev_next_bg", true, sTag);
+                                        Log.i(sTag + "[DECISION][" + MODULE_VER + "] BG Steering Gesture " + flushGestureLabel + " (" + prevNextGapMs
+                                                + "ms <= " + AUDIO_FLUSH_GESTURE_WINDOW_MS + "ms) -> Scheduling Deep Audio Pipeline Flush | host=" + bgHost);
+                                        scheduleWebDeepAudioFlush(bgWebView, myFlushSeq, 950L, flushReasonBase + "_bg", true, sTag);
                                     }
                                 }
                             }
