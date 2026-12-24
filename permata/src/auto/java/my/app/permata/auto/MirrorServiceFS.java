@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MSFS-v2.4 | 2026-12-22 | Fix AA Beta toolbar-hidden detection via visibleArea-vs-stableArea inset delta (eliminates unnecessary tap invalidates) and re-arm standby confirmation guard after CAR_MEDIA_STARTED auto-shutdown
+// [PERMATA_VER] MSFS-v2.5 | 2026-12-24 | Fix fatal HostException (Remote getTemplate onSuccess call failed) when tapping Coolwalk Split-Screen Media Left Panel: never call finishCarApp() synchronously in onCreateScreen/onResume/onNewIntent/onSurfaceAvailable; defer finishCarApp() past first onGetTemplate() IPC handshake, add recreate-loop breaker to prevent AA MEDIA_SHOW_PLAYBACK_VIEW -> action=null crash loops, and gate onSurfaceAvailable() invalidate() behind block/finish checks
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -44,11 +44,15 @@ import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	public static final String MODULE_VER = "MSFS-v2.4";
+	public static final String MODULE_VER = "MSFS-v2.5";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
 	private static final long MEDIA_KEY_BLOCK_WINDOW_MS = 4500L;
+	private static final long DEFERRED_FINISH_AFTER_TEMPLATE_MS = 300L;
+	private static final long DEFERRED_FINISH_FALLBACK_MS = 500L;
+	private static final long MANUAL_FINISH_SETTLE_MS = 120L;
+	private static final long RECREATE_LOOP_BREAK_WINDOW_MS = 4500L;
 
 	private MirrorDisplay md;
 	static SurfaceContainer sc;
@@ -58,6 +62,7 @@ public class MirrorServiceFS extends CarAppService {
 	private static volatile boolean manualShutdownActive = false;
 	private static volatile boolean pausedAfterManualShutdown = false;
 	private static volatile long manualShutdownUptime = 0L;
+	private static volatile long lastAutoFinishUptime = 0L;
 
 	static void onMirrorClosed() {
 		MirrorScreen screen = activeScreen;
@@ -180,13 +185,11 @@ public class MirrorServiceFS extends CarAppService {
 			public Screen onCreateScreen(@NonNull Intent intent) {
 				Log.i("[MIRROR_FS][LIFECYCLE][" + MODULE_VER + "] onCreateScreen | displayType=" + displayType
 						+ ", " + describeIntent(intent));
-				screen = new MirrorScreen(getCarContext(), displayType, intent);
-				if (displayType != SessionInfo.DISPLAY_TYPE_MAIN || isUnsolicitedNavigationIntent(intent)) {
-					Log.w("[MIRROR_FS][DECISION][" + MODULE_VER + "] Auto-finishing unsolicited CarAppService launch | "
+				boolean unsolicited = (displayType != SessionInfo.DISPLAY_TYPE_MAIN || isUnsolicitedNavigationIntent(intent));
+				screen = new MirrorScreen(getCarContext(), displayType, intent, unsolicited);
+				if (unsolicited) {
+					Log.w("[MIRROR_FS][DECISION][" + MODULE_VER + "] Deferring auto-finish for unsolicited CarAppService launch until after initial getTemplate | "
 							+ describeIntent(intent));
-					try {
-						getCarContext().finishCarApp();
-					} catch (Exception ignored) {}
 				}
 				return screen;
 			}
@@ -236,6 +239,7 @@ public class MirrorServiceFS extends CarAppService {
 		private Cancellable scrollUp;
 		private Cancellable pendingResumeRebind;
 		private Cancellable pendingToolbarRefresh;
+		private Cancellable pendingFinishTask;
 		@Nullable private Rect lastVisibleArea;
 		@Nullable private Rect lastStableArea;
 		private long lastToolbarInvalidateUptime = 0L;
@@ -260,11 +264,21 @@ public class MirrorServiceFS extends CarAppService {
 		@Nullable private Intent launchIntent;
 		private volatile boolean userConfirmedStart = false;
 		private volatile boolean awaitingExplicitTapToStart = false;
+		private volatile boolean pendingAutoFinish = false;
+		private volatile boolean autoFinishScheduled = false;
+		private volatile boolean initialTemplateServed = false;
+		private volatile boolean screenDestroyed = false;
+		@NonNull private volatile String pendingAutoFinishReason = "";
 
-		MirrorScreen(@NonNull CarContext ctx, int displayType, @Nullable Intent initialIntent) {
+		MirrorScreen(@NonNull CarContext ctx, int displayType, @Nullable Intent initialIntent, boolean unsolicitedLaunch) {
 			super(ctx);
 			this.sessionDisplayType = displayType;
 			this.launchIntent = initialIntent;
+			if (unsolicitedLaunch) {
+				this.pendingAutoFinish = true;
+				this.pendingAutoFinishReason = (displayType != SessionInfo.DISPLAY_TYPE_MAIN)
+						? "NON_MAIN_DISPLAY" : "UNSOLICITED_NAV_INTENT";
+			}
 			activeScreen = this;
 			ctx.getCarService(AppManager.class).setSurfaceCallback(this);
 			getLifecycle().addObserver(new DefaultLifecycleObserver() {
@@ -272,6 +286,10 @@ public class MirrorServiceFS extends CarAppService {
 				public void onResume(@NonNull LifecycleOwner owner) {
 					activeScreen = MirrorScreen.this;
 					isScreenResumed = true;
+					if (pendingAutoFinish) {
+						handleBlockedStart("onResume", pendingAutoFinishReason.isEmpty() ? "UNSOLICITED_NAV_INTENT" : pendingAutoFinishReason);
+						return;
+					}
 					if (manualShutdownActive) {
 						long elapsed = uptimeMillis() - manualShutdownUptime;
 						boolean recentMediaKey = KeyEventHandler.isRecentNonMirrorMediaKey(MEDIA_KEY_BLOCK_WINDOW_MS);
@@ -324,9 +342,13 @@ public class MirrorServiceFS extends CarAppService {
 
 				@Override
 				public void onDestroy(@NonNull LifecycleOwner owner) {
+					screenDestroyed = true;
 					isScreenResumed = false;
 					userConfirmedStart = false;
 					awaitingExplicitTapToStart = false;
+					pendingAutoFinish = false;
+					autoFinishScheduled = false;
+					cancelPendingFinish();
 					lastVisibleArea = null;
 					lastStableArea = null;
 					cancelPendingInteractionsOnClose();
@@ -362,6 +384,11 @@ public class MirrorServiceFS extends CarAppService {
 			}
 		}
 
+		private boolean isRecentAutoFinishRecreate() {
+			long lastFin = lastAutoFinishUptime;
+			return lastFin > 0L && (uptimeMillis() - lastFin) < RECREATE_LOOP_BREAK_WINDOW_MS;
+		}
+
 		@Nullable
 		private String evaluateStartBlockReason() {
 			if (sessionDisplayType != SessionInfo.DISPLAY_TYPE_MAIN) {
@@ -379,6 +406,9 @@ public class MirrorServiceFS extends CarAppService {
 			PermataApplication app = PermataApplication.get();
 			boolean alreadyMirroring = (app != null && app.isMirroringMode());
 			if (!alreadyMirroring && !userConfirmedStart) {
+				if (isRecentAutoFinishRecreate()) {
+					return "POST_AUTO_FINISH_STANDBY";
+				}
 				if (KeyEventHandler.isRecentNonMirrorMediaKey(MEDIA_KEY_BLOCK_WINDOW_MS)) {
 					return "RECENT_COOLWALK_MEDIA_KEY";
 				}
@@ -391,24 +421,84 @@ public class MirrorServiceFS extends CarAppService {
 
 		private void handleBlockedStart(@NonNull String caller, @NonNull String reason) {
 			cancelPendingResumeRebind();
+			cancelPendingToolbarRefresh();
 			Log.w("[MIRROR_FS][DECISION][" + MODULE_VER + "] " + caller + " BLOCKED | reason=" + reason);
-			if ("RECENT_COOLWALK_MEDIA_KEY".equals(reason)
-					|| "UNSOLICITED_NAV_INTENT".equals(reason)
-					|| "NON_MAIN_DISPLAY".equals(reason)) {
+			if ("UNSOLICITED_NAV_INTENT".equals(reason) || "NON_MAIN_DISPLAY".equals(reason)) {
 				awaitingExplicitTapToStart = false;
 				userConfirmedStart = false;
-				if ("RECENT_COOLWALK_MEDIA_KEY".equals(reason) || "UNSOLICITED_NAV_INTENT".equals(reason)) {
-					try {
-						getCarContext().finishCarApp();
-					} catch (Exception ignored) {}
+				pendingAutoFinish = true;
+				pendingAutoFinishReason = reason;
+				if ("UNSOLICITED_NAV_INTENT".equals(reason)) {
+					// Never call finishCarApp() synchronously in onCreateScreen/onResume/onNewIntent:
+					// wait until after the initial onGetTemplate() Binder callback completes cleanly.
+					scheduleDeferredFinishCarApp(reason,
+							initialTemplateServed ? DEFERRED_FINISH_AFTER_TEMPLATE_MS : DEFERRED_FINISH_FALLBACK_MS, true);
 				}
 				return;
 			}
-			if ("ACTIVE_CAR_MEDIA_CONFIRM_REQUIRED".equals(reason)) {
+			if ("RECENT_COOLWALK_MEDIA_KEY".equals(reason)) {
+				userConfirmedStart = false;
+				if (isRecentAutoFinishRecreate()) {
+					// Android Auto immediately recreated MirrorServiceFS after an unsolicited auto-finish:
+					// hold quietly in standby confirmation instead of looping finishCarApp().
+					pendingAutoFinish = false;
+					if (!awaitingExplicitTapToStart) {
+						awaitingExplicitTapToStart = true;
+						if (initialTemplateServed) safeInvalidate("recreate_loop_standby");
+					}
+					return;
+				}
+				awaitingExplicitTapToStart = false;
+				pendingAutoFinish = true;
+				pendingAutoFinishReason = reason;
+				scheduleDeferredFinishCarApp(reason,
+						initialTemplateServed ? DEFERRED_FINISH_AFTER_TEMPLATE_MS : DEFERRED_FINISH_FALLBACK_MS, true);
+				return;
+			}
+			if ("ACTIVE_CAR_MEDIA_CONFIRM_REQUIRED".equals(reason) || "POST_AUTO_FINISH_STANDBY".equals(reason)) {
+				pendingAutoFinish = false;
 				if (!awaitingExplicitTapToStart) {
 					awaitingExplicitTapToStart = true;
-					invalidate();
+					if (initialTemplateServed) safeInvalidate("standby_confirm_banner");
 				}
+			}
+		}
+
+		private void cancelPendingFinish() {
+			if (pendingFinishTask != null) {
+				pendingFinishTask.cancel();
+				pendingFinishTask = null;
+			}
+		}
+
+		private void scheduleDeferredFinishCarApp(@NonNull String reason, long delayMs, boolean recordAutoFinish) {
+			if (screenDestroyed || autoFinishScheduled) return;
+			autoFinishScheduled = true;
+			cancelPendingResumeRebind();
+			cancelPendingToolbarRefresh();
+			cancelPendingFinish();
+			pendingFinishTask = handler.schedule(() -> {
+				pendingFinishTask = null;
+				if (screenDestroyed) return;
+				if (recordAutoFinish) {
+					lastAutoFinishUptime = uptimeMillis();
+				}
+				Log.i("[MIRROR_FS][LIFECYCLE][" + MODULE_VER + "] Executing deferred finishCarApp | reason=" + reason
+						+ ", initialTemplateServed=" + initialTemplateServed);
+				try {
+					getCarContext().finishCarApp();
+				} catch (Throwable t) {
+					Log.w(t, "[MIRROR_FS][LIFECYCLE][" + MODULE_VER + "] Deferred finishCarApp failed");
+				}
+			}, Math.max(80L, delayMs));
+		}
+
+		private void safeInvalidate(@NonNull String reason) {
+			if (screenDestroyed || pendingAutoFinish || autoFinishScheduled) return;
+			try {
+				invalidate();
+			} catch (Throwable t) {
+				Log.w(t, "[MIRROR_FS][UI][" + MODULE_VER + "] invalidate failed | reason=" + reason);
 			}
 		}
 
@@ -417,6 +507,9 @@ public class MirrorServiceFS extends CarAppService {
 			manualShutdownActive = false;
 			pausedAfterManualShutdown = false;
 			awaitingExplicitTapToStart = false;
+			pendingAutoFinish = false;
+			autoFinishScheduled = false;
+			cancelPendingFinish();
 			userConfirmedStart = true;
 			isScreenResumed = true;
 			Log.i("[MIRROR_FS][DECISION][" + MODULE_VER + "] Starting FS Mirror on Explicit User Confirmation | source=" + source);
@@ -488,11 +581,11 @@ public class MirrorServiceFS extends CarAppService {
 					scrollUp = null;
 				}
 				isAnchoredDrag = false;
+				pendingAutoFinish = true;
+				pendingAutoFinishReason = "MANUAL_SHUTDOWN";
 				AccessibilityEventDispatcherService.abortActiveGesture();
 				md = null;
-				try {
-					getCarContext().finishCarApp();
-				} catch (Exception ignored) {}
+				scheduleDeferredFinishCarApp("MANUAL_SHUTDOWN", MANUAL_FINISH_SETTLE_MS, false);
 			};
 			if (Looper.myLooper() == Looper.getMainLooper()) {
 				task.run();
@@ -544,7 +637,7 @@ public class MirrorServiceFS extends CarAppService {
 		}
 
 		private void triggerToolbarInvalidate(@NonNull String reason, boolean force) {
-			if (!isScreenResumed || manualShutdownActive) return;
+			if (!isScreenResumed || manualShutdownActive || screenDestroyed || pendingAutoFinish || autoFinishScheduled) return;
 			long now = uptimeMillis();
 			if (!force && (now - lastToolbarInvalidateUptime) < TOOLBAR_WAKE_COOLDOWN_MS) {
 				return;
@@ -586,8 +679,11 @@ public class MirrorServiceFS extends CarAppService {
 			scrollStartX = localSc.getWidth() / 2f;
 			scrollStartY = localSc.getHeight() / 2f;
 			clearAnchor();
-			invalidate();
 
+			if (pendingAutoFinish) {
+				handleBlockedStart("onSurfaceAvailable", pendingAutoFinishReason.isEmpty() ? "UNSOLICITED_NAV_INTENT" : pendingAutoFinishReason);
+				return;
+			}
 			String blockReason = evaluateStartBlockReason();
 			if (blockReason != null) {
 				handleBlockedStart("onSurfaceAvailable", blockReason);
@@ -595,8 +691,8 @@ public class MirrorServiceFS extends CarAppService {
 			}
 			if (awaitingExplicitTapToStart) {
 				awaitingExplicitTapToStart = false;
-				invalidate();
 			}
+			safeInvalidate("surface_available");
 
 			if (md == null || md.isDestroyed()) {
 				if (md != null) md.release();
@@ -866,6 +962,23 @@ public class MirrorServiceFS extends CarAppService {
 		@NonNull
 		@Override
 		public Template onGetTemplate() {
+			initialTemplateServed = true;
+			if (pendingAutoFinish) {
+				if ("UNSOLICITED_NAV_INTENT".equals(pendingAutoFinishReason)
+						|| "RECENT_COOLWALK_MEDIA_KEY".equals(pendingAutoFinishReason)) {
+					// Reschedule finish cleanly AFTER this initial template response is returned to Android Auto host
+					cancelPendingFinish();
+					autoFinishScheduled = false;
+					scheduleDeferredFinishCarApp(pendingAutoFinishReason, DEFERRED_FINISH_AFTER_TEMPLATE_MS, true);
+				}
+				var dismissAction = new Action.Builder().setIcon(
+								new CarIcon.Builder(createWithResource(getCarContext(), R.drawable.shutdown)).setTint(CarColor.DEFAULT).build())
+						.setOnClickListener(() -> scheduleDeferredFinishCarApp("AUTO_FINISH_TAP", MANUAL_FINISH_SETTLE_MS, false))
+						.build();
+				return new NavigationTemplate.Builder()
+						.setActionStrip(new ActionStrip.Builder().addAction(dismissAction).build())
+						.build();
+			}
 			if (awaitingExplicitTapToStart) {
 				var startButton = new Action.Builder()
 						.setTitle("Start Mirror")
@@ -880,7 +993,9 @@ public class MirrorServiceFS extends CarAppService {
 							manualShutdownActive = true;
 							pausedAfterManualShutdown = false;
 							manualShutdownUptime = uptimeMillis();
-							try { getCarContext().finishCarApp(); } catch (Exception ignored) {}
+							pendingAutoFinish = true;
+							pendingAutoFinishReason = "STANDBY_DISMISS";
+							scheduleDeferredFinishCarApp("STANDBY_DISMISS", MANUAL_FINISH_SETTLE_MS, false);
 						}).build();
 				return new NavigationTemplate.Builder()
 						.setActionStrip(new ActionStrip.Builder()
