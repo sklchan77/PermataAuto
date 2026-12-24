@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MPRS-v1.0 | 2026-12-24 | Non-navigation Split-Screen CarAppService router for Coolwalk Media Left Panel taps: launches Permata Auto (CarService/MainCarActivity) directly in split-screen without evicting or covering Google Maps / Waze
+// [PERMATA_VER] MPRS-v1.1 | 2026-12-24 | Non-navigation CATEGORY_MEDIA Split-Screen router for Coolwalk Media Left Panel taps (MEDIA_SHOW_PLAYBACK_VIEW / SHOW_MEDIA_PLAYBACK): opens Permata Auto directly in Right 2/3 pane while preserving Google Maps/Waze in Left 1/3 pane
 
 import android.content.ComponentName;
 import android.content.Intent;
@@ -31,12 +31,12 @@ import my.app.utils.log.Log;
  * ({@link MainCarActivity}) straight into the exact playing media.
  */
 public class MediaPanelRouterService extends CarAppService {
-	public static final String MODULE_VER = "MPRS-v1.0";
+	public static final String MODULE_VER = "MPRS-v1.1";
 
 	@Override
 	public void onCreate() {
 		super.onCreate();
-		Log.i("[MEDIA_ROUTER][LIFECYCLE][" + MODULE_VER + "] MediaPanelRouterService.onCreate (NON_NAV_SPLIT_SCREEN)");
+		Log.i("[MEDIA_ROUTER][LIFECYCLE][" + MODULE_VER + "] MediaPanelRouterService.onCreate (NON_NAV_MEDIA_SPLIT_SCREEN)");
 	}
 
 	@Override
@@ -56,7 +56,10 @@ public class MediaPanelRouterService extends CarAppService {
 			@NonNull
 			@Override
 			public Screen onCreateScreen(@NonNull Intent intent) {
+				int hostApi = -1;
+				try { hostApi = getCarContext().getCarAppApiLevel(); } catch (Throwable ignored) {}
 				Log.i("[MEDIA_ROUTER][HANDOFF][" + MODULE_VER + "] onCreateScreen | displayType=" + displayType
+						+ ", hostApi=" + hostApi
 						+ ", action=" + (intent != null ? intent.getAction() : "null"));
 				screen = new RouterScreen(getCarContext(), intent);
 				return screen;
@@ -96,7 +99,7 @@ public class MediaPanelRouterService extends CarAppService {
 				public void onResume(@NonNull LifecycleOwner owner) {
 					if (initialTemplateServed && !handoffInFlight) {
 						armDeepRoute("COOLWALK_MEDIA_PANEL_TAP");
-						scheduleHandoff(60L);
+						scheduleHandoff(40L);
 					}
 				}
 
@@ -112,8 +115,11 @@ public class MediaPanelRouterService extends CarAppService {
 		@NonNull
 		private static String resolveReason(@Nullable Intent intent) {
 			String action = (intent != null) ? intent.getAction() : null;
-			if (action != null && action.toUpperCase(java.util.Locale.US).contains("MEDIA")) {
-				return "COOLWALK_MEDIA_PANEL_TAP";
+			if (action != null) {
+				String upper = action.toUpperCase(java.util.Locale.US);
+				if (upper.contains("MEDIA") || upper.contains("PLAYBACK")) {
+					return "COOLWALK_MEDIA_PANEL_TAP";
+				}
 			}
 			return "MEDIA_ROUTER_LAUNCH";
 		}
@@ -128,7 +134,7 @@ public class MediaPanelRouterService extends CarAppService {
 			handoffInFlight = false;
 			armDeepRoute(resolveReason(intent));
 			if (initialTemplateServed) {
-				scheduleHandoff(60L);
+				scheduleHandoff(40L);
 			}
 		}
 
@@ -177,7 +183,7 @@ public class MediaPanelRouterService extends CarAppService {
 					Log.w("[MEDIA_ROUTER][HANDOFF][" + MODULE_VER + "] Tier-1 rejected | err="
 							+ t.getClass().getSimpleName() + ": " + t.getMessage());
 				}
-				pendingHandoffTask = handler.schedule(() -> executeHandoffTier(2), 200L);
+				pendingHandoffTask = handler.schedule(() -> executeHandoffTier(2), 450L);
 			} else if (tier == 2) {
 				try {
 					Intent bareIntent = new Intent();
@@ -226,7 +232,7 @@ public class MediaPanelRouterService extends CarAppService {
 		public Template onGetTemplate() {
 			initialTemplateServed = true;
 			if (!handoffInFlight && MainCarActivity.activeInstance == null) {
-				scheduleHandoff(60L);
+				scheduleHandoff(40L);
 			}
 			Action openAction = new Action.Builder()
 					.setTitle("Open Permata Auto")
