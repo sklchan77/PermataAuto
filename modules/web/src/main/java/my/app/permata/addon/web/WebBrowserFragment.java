@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.38 | 2026-12-24 | Eliminate TikTok Cockpit-BG & Coolwalk-Split clip-start audio micro-glitch (avoid redundant AwContents.onResume() when browserWebView is already live in INVISIBLE/VISIBLE; keep View.INVISIBLE steady for TikTok pure-JS BTN skips so WebMediaPlayerImpl::OnHidden never detaches decoder mid-clip)
+// [PERMATA_VER] WBF-v5.39 | 2026-12-24 | Add @Keep revealActiveBrowserLayerForMediaTap() so Coolwalk Media Panel Tap jumps straight from Cockpit/Split-Screen into the live playing TikTok/Douyin/IG/FB WebBrowser video without reloading
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.38";
+	public static final String MODULE_VER = "WBF-v5.39";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -1399,6 +1399,39 @@ public class WebBrowserFragment extends MainActivityFragment
 		WeakReference<PermataWebView> ref = activeBrowserWebViewRef;
 		PermataWebView wv = (ref != null) ? ref.get() : null;
 		return (wv != null && wv.isAttachedToWindow()) ? wv : null;
+	}
+
+	@Keep
+	public static boolean revealActiveBrowserLayerForMediaTap() {
+		WeakReference<WebBrowserFragment> ref = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (ref != null) ? ref.get() : null;
+		if (frag == null || (frag instanceof YoutubeFragment)) return false;
+		PermataWebView bWv = frag.getBrowserWebView();
+		if (bWv == null || !frag.browserHasLoadedUrl) return false;
+		Runnable revealTask = () -> {
+			PermataWebView wv = frag.getBrowserWebView();
+			if (wv == null || !frag.browserHasLoadedUrl) return;
+			boolean wasCockpit = frag.showingCockpit;
+			if (wasCockpit) {
+				frag.showBrowserLayer(null);
+			} else {
+				frag.cancelBgBrowserIdleDemote();
+				frag.cancelBgWakeSleep();
+				if (wv.getAlpha() < 1.0f) wv.setAlpha(1.0f);
+				if (wv.getVisibility() != View.VISIBLE) wv.setVisibility(View.VISIBLE);
+				wv.setWebRendererPriority(true);
+				frag.notifyBrowserMediaLayerHidden(wv, false);
+				wv.invalidate();
+			}
+			Log.i("[" + MODULE_VER + "] WebBrowserFragment: Media Panel Tap -> Revealed live WebBrowser layer | wasCockpit="
+					+ wasCockpit + ", url=" + wv.getUrl());
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			revealTask.run();
+		} else {
+			frag.mainHandler.post(revealTask);
+		}
+		return true;
 	}
 
 	@Keep
