@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.57 | 2026-12-24 | Eliminate remaining minor TikTok Cockpit-BG & Coolwalk-Split clip-start audio glitch (isolate PWC intObserver on native IntersectionObserver so synthetic flushes never self-trigger, guard TikTok BG play() on readyState>=2, skip hidden TikTok sync glReadPixels when crisp poster exists while keeping Douyin live art=frame, and stop ALREADY_PLAYING from clobbering pending meta timer)
+// [PERMATA_VER] PWC-v6.58 | 2026-12-24 | Fix Instagram Reels Coolwalk Split-Screen clip-start audio dropout/glitch (block spurious Instagram React background auto-pause on newly locked incoming Reel during hidden skip window while preserving user pause/tap/Deep Audio Flush, pre-silence outgoing Reel before IG snap, and tighten IG fallback pause recovery to 180ms)
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -27,7 +27,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.57";
+    public static final String MODULE_VER = "PWC-v6.58";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -1053,6 +1053,24 @@ public class PermataWebClient extends WebViewClientCompat {
                         }
                       } catch(e) {}
                       return nativePlayFn.apply(this, arguments);
+                    };
+                  }
+                  var nativePauseFn = HTMLMediaElement.prototype.pause;
+                  if (typeof nativePauseFn === 'function') {
+                    HTMLMediaElement.prototype.pause = function() {
+                      try {
+                        if (isInstagramHost && this && this.tagName === 'VIDEO'
+                            && !this.__permataAllowPause
+                            && isPageHidden() && isBgSkipWindow()
+                            && !isUserPausedRecently() && !isPipelineFlushLocked()
+                            && !this.ended
+                            && (Date.now() - lastUserTapMs) >= 1200
+                            && this !== bgSkipBeforeVideo
+                            && (this === bgSkipLockedTarget || this === bgSkipTargetVideo)) {
+                          return;
+                        }
+                      } catch(ePg) {}
+                      return nativePauseFn.apply(this, arguments);
                     };
                   }
                 } catch(e) {}
@@ -2569,7 +2587,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     bgSkipPauseResumes++;
                     logSync('bg_skip_pause_recover', Math.round((target.currentTime || 0) * 1000), bgSkipPauseResumes);
                     adoptAfterBgSkip();
-                  }, 680);
+                  }, (isInstagramHost && target !== bgSkipBeforeVideo && (target === bgSkipLockedTarget || target === bgSkipTargetVideo)) ? 180 : 680);
                   return;
                 }
 
@@ -3135,6 +3153,15 @@ public class PermataWebClient extends WebViewClientCompat {
                   var target = (nextIdx >= 0 && nextIdx < reels.length) ? reels[nextIdx] : null;
                   if (target && target.el && target.el.isConnected) {
                     bgSkipTargetVideo = (target.video && target.video.isConnected) ? target.video : null;
+                    // Silence outgoing Reel before snapping so audio never bleeds across Instagram transitions
+                    if (bgSkipBeforeVideo && bgSkipBeforeVideo !== bgSkipTargetVideo && bgSkipBeforeVideo.isConnected) {
+                      try {
+                        bgSkipBeforeVideo.__permataAllowPause = true;
+                        if (!bgSkipBeforeVideo.paused) bgSkipBeforeVideo.pause();
+                        if (!bgSkipBeforeVideo.muted) muteVideoInternally(bgSkipBeforeVideo);
+                      } catch(eIgOut) {}
+                      finally { try { bgSkipBeforeVideo.__permataAllowPause = false; } catch(eIgOut2) {} }
+                    }
                     try {
                       if (scrollEl && scrollEl !== document.body && scrollEl !== document.documentElement) {
                         var sr = scrollEl.getBoundingClientRect();
