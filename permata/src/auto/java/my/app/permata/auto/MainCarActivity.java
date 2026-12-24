@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MCA-v3.6 | 2026-12-23 | Signal PermataMediaService.markCarActivityDestroyed() on teardown to suppress stray post-unplug PAUSE media keys
+// [PERMATA_VER] MCA-v3.7 | 2026-12-24 | Support Coolwalk Media Panel Tap handoff: expose requestRouteToActiveMedia/consumePendingRouteToActiveMedia + tryBringLiveCarActivityToFront and deep-route MainCarActivity.onResume directly into active Web/YouTube/IPTV/Audio playback
 
 import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
@@ -18,6 +18,7 @@ import static my.app.utils.ui.UiUtils.showAlert;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -83,10 +84,73 @@ import my.app.utils.ui.menu.OverlayMenu;
  * @author sklchan77
  */
 public class MainCarActivity extends CarActivity implements PermataActivity {
-	public static final String MODULE_VER = "MCA-v3.6";
+	public static final String MODULE_VER = "MCA-v3.7";
 	private static final long AA_NIGHT_MODE_DEBOUNCE_MS = 1200L;
+	private static final long MEDIA_PANEL_ROUTE_TTL_MS = 12_000L;
 	public static MainCarActivity activeInstance;
 	public static volatile MainCarActivity liveInstance;
+	private static volatile long pendingRouteToActiveMediaUptimeMs = 0L;
+	@Nullable private static volatile String pendingRouteToActiveMediaReason = null;
+
+	public static void requestRouteToActiveMedia(@Nullable String reason) {
+		pendingRouteToActiveMediaReason = (reason != null && !reason.isEmpty()) ? reason : "MEDIA_PANEL_TAP";
+		pendingRouteToActiveMediaUptimeMs = SystemClock.uptimeMillis();
+		Log.i("[CAR][NAV][" + MODULE_VER + "] Armed deep-route to active media | reason=" + pendingRouteToActiveMediaReason);
+	}
+
+	public static boolean hasPendingRouteToActiveMedia() {
+		long ts = pendingRouteToActiveMediaUptimeMs;
+		return ts > 0L && (SystemClock.uptimeMillis() - ts) <= MEDIA_PANEL_ROUTE_TTL_MS;
+	}
+
+	@Nullable
+	public static String consumePendingRouteToActiveMedia() {
+		long ts = pendingRouteToActiveMediaUptimeMs;
+		String reason = pendingRouteToActiveMediaReason;
+		pendingRouteToActiveMediaUptimeMs = 0L;
+		pendingRouteToActiveMediaReason = null;
+		if (ts > 0L && (SystemClock.uptimeMillis() - ts) <= MEDIA_PANEL_ROUTE_TTL_MS) {
+			return (reason != null && !reason.isEmpty()) ? reason : "MEDIA_PANEL_TAP";
+		}
+		return null;
+	}
+
+	public static boolean tryBringLiveCarActivityToFront(@NonNull String reason) {
+		MainCarActivity inst = liveInstance;
+		if (inst == null) return false;
+		Intent carIntent = new Intent(Intent.ACTION_MAIN);
+		carIntent.addCategory("com.google.android.gms.car.category.CATEGORY_PROJECTION");
+		carIntent.setComponent(new ComponentName(inst.getPackageName(), CarService.class.getName()));
+		try {
+			java.lang.reflect.Method exact = inst.getClass().getMethod("startCarActivity", Intent.class);
+			exact.invoke(inst, carIntent);
+			Log.i("[CAR][NAV][" + MODULE_VER + "] Invoked CarActivity.startCarActivity(CarService) | reason=" + reason);
+			return true;
+		} catch (Throwable ignored) {}
+		try {
+			Class<?> superCls = inst.getClass().getSuperclass();
+			while (superCls != null && superCls != Object.class) {
+				for (java.lang.reflect.Method m : superCls.getDeclaredMethods()) {
+					Class<?>[] pts = m.getParameterTypes();
+					if (pts.length == 1 && pts[0] == Intent.class && m.getReturnType() == void.class) {
+						String mn = m.getName();
+						if ("startCarActivity".equals(mn) || "startActivity".equals(mn)) {
+							m.setAccessible(true);
+							m.invoke(inst, carIntent);
+							Log.i("[CAR][NAV][" + MODULE_VER + "] Invoked " + superCls.getSimpleName() + "." + mn
+									+ "(CarService) | reason=" + reason);
+							return true;
+						}
+					}
+				}
+				superCls = superCls.getSuperclass();
+			}
+		} catch (Throwable t) {
+			Log.w("[CAR][NAV][" + MODULE_VER + "] tryBringLiveCarActivityToFront failed | err="
+					+ t.getClass().getSimpleName() + ": " + t.getMessage());
+		}
+		return false;
+	}
 
 	static PermataMediaServiceConnection service;
 	@SuppressWarnings("unchecked")
@@ -238,7 +302,13 @@ public class MainCarActivity extends CarActivity implements PermataActivity {
 		liveInstance = this;
 		Log.i("[CAR][LIFECYCLE][" + MODULE_VER + "] MainCarActivity.onResume");
 		CarSmartRenderEngine.apply60FpsWindowPreference(getWindow());
-		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
+		getActivityDelegate().onSuccess(d -> {
+			d.onActivityResume();
+			String routeReason = consumePendingRouteToActiveMedia();
+			if (routeReason != null) {
+				d.routeToActiveMediaPlayback(routeReason);
+			}
+		});
 		renderEngine.onCarResume(this, getDecorViewSafe());
 
 		try {
