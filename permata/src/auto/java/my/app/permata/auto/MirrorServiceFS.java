@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MSFS-v2.5 | 2026-12-24 | Fix fatal HostException (Remote getTemplate onSuccess call failed) when tapping Coolwalk Split-Screen Media Left Panel: never call finishCarApp() synchronously in onCreateScreen/onResume/onNewIntent/onSurfaceAvailable; defer finishCarApp() past first onGetTemplate() IPC handshake, add recreate-loop breaker to prevent AA MEDIA_SHOW_PLAYBACK_VIEW -> action=null crash loops, and gate onSurfaceAvailable() invalidate() behind block/finish checks
+// [PERMATA_VER] MSFS-v2.6 | 2026-12-24 | Fix MirrorServiceFS standby UX after manual shutdown / auto-finish recreate (show Start Mirror / Dismiss standby strip instead of full active toolbar over blank surface for clean 1-tap launch, tighten MEDIA_KEY_BLOCK_WINDOW_MS to 2000ms)
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -44,11 +44,11 @@ import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	public static final String MODULE_VER = "MSFS-v2.5";
+	public static final String MODULE_VER = "MSFS-v2.6";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
-	private static final long MEDIA_KEY_BLOCK_WINDOW_MS = 4500L;
+	private static final long MEDIA_KEY_BLOCK_WINDOW_MS = 2000L;
 	private static final long DEFERRED_FINISH_AFTER_TEMPLATE_MS = 300L;
 	private static final long DEFERRED_FINISH_FALLBACK_MS = 500L;
 	private static final long MANUAL_FINISH_SETTLE_MS = 120L;
@@ -306,7 +306,9 @@ public class MirrorServiceFS extends CarAppService {
 							pausedAfterManualShutdown = false;
 							Log.i("[MIRROR_FS][LIFECYCLE][" + MODULE_VER + "] MirrorScreen.onResume | clearing manual shutdown after deliberate re-entry");
 						} else {
-							Log.i("[MIRROR_FS][DECISION][" + MODULE_VER + "] MirrorScreen.onResume skipped | reason=MANUAL_SHUTDOWN_ACTIVE");
+							awaitingExplicitTapToStart = true;
+							Log.i("[MIRROR_FS][DECISION][" + MODULE_VER + "] MirrorScreen.onResume held in standby | reason=MANUAL_SHUTDOWN_ACTIVE");
+							if (initialTemplateServed) safeInvalidate("manual_shutdown_standby");
 							return;
 						}
 					}
@@ -455,7 +457,9 @@ public class MirrorServiceFS extends CarAppService {
 						initialTemplateServed ? DEFERRED_FINISH_AFTER_TEMPLATE_MS : DEFERRED_FINISH_FALLBACK_MS, true);
 				return;
 			}
-			if ("ACTIVE_CAR_MEDIA_CONFIRM_REQUIRED".equals(reason) || "POST_AUTO_FINISH_STANDBY".equals(reason)) {
+			if ("ACTIVE_CAR_MEDIA_CONFIRM_REQUIRED".equals(reason)
+					|| "POST_AUTO_FINISH_STANDBY".equals(reason)
+					|| "MANUAL_SHUTDOWN_ACTIVE".equals(reason)) {
 				pendingAutoFinish = false;
 				if (!awaitingExplicitTapToStart) {
 					awaitingExplicitTapToStart = true;
@@ -745,16 +749,16 @@ public class MirrorServiceFS extends CarAppService {
 
 		@Override
 		public void onClick(float x, float y) {
-			if (awaitingExplicitTapToStart) {
-				startMirrorFromExplicitConfirmation("SCREEN_TAP");
-				return;
-			}
 			if (manualShutdownActive) {
 				if ((uptimeMillis() - manualShutdownUptime) >= SHUTDOWN_REARM_TOUCH_MS
 						&& !MirrorActivity.isForeground
 						&& MirrorServiceFS.sc != null) {
 					startMirrorFromExplicitConfirmation("POST_SHUTDOWN_TAP");
 				}
+				return;
+			}
+			if (awaitingExplicitTapToStart) {
+				startMirrorFromExplicitConfirmation("SCREEN_TAP");
 				return;
 			}
 
@@ -979,7 +983,7 @@ public class MirrorServiceFS extends CarAppService {
 						.setActionStrip(new ActionStrip.Builder().addAction(dismissAction).build())
 						.build();
 			}
-			if (awaitingExplicitTapToStart) {
+			if (awaitingExplicitTapToStart || manualShutdownActive) {
 				var startButton = new Action.Builder()
 						.setTitle("Start Mirror")
 						.setOnClickListener(() -> startMirrorFromExplicitConfirmation("ACTION_STRIP_BUTTON"))
