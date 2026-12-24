@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.10 | 2026-12-24 | Add routeToActiveMediaPlayback() deep-router for Coolwalk Media Panel Tap (jumps straight into live WebBrowser video, YouTube, IPTV/Video fullscreen, or Audio track without reloading or flashing Cockpit)
+// [PERMATA_VER] MAD-v4.11 | 2026-12-24 | Re-assert fullscreen BodyLayout.Mode.VIDEO via post() after cold-start IPTV Media Panel deep-route so async BodyLayout.onFragmentChanged never flips VIDEO back to BOTH
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -163,7 +163,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.10";
+    public static final String MODULE_VER = "MAD-v4.11";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -1539,6 +1539,14 @@ public class MainActivityDelegate extends ActivityDelegate
 					if (b != null) {
 						b.setMode(BodyLayout.Mode.VIDEO);
 						setVideoMode(true, b.getVideoView());
+						final PlayableItem targetVideo = currentItem;
+						post(() -> {
+							BodyLayout bodyNow = getBody();
+							if (bodyNow != null && getCurrentPlayable() == targetVideo && !bodyNow.isVideoMode()) {
+								bodyNow.setMode(BodyLayout.Mode.VIDEO);
+								setVideoMode(true, bodyNow.getVideoView());
+							}
+						});
 					}
 					return true;
 				}
