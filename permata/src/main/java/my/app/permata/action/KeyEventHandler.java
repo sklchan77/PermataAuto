@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.32 | 2026-12-24 | Restore tight short compositor wake on background skips (fixes TikTok/Douyin silent BG playback and Douyin NEED_TOUCH_SWIPE regression while returning to INVISIBLE 550ms after CHANGED)
+// [PERMATA_VER] KEH-v4.33 | 2026-12-24 | Use zero-WasHidden prepareHiddenBrowserForBgSkip() on TikTok Step-1 BTN background skips (eliminates ~1.1s WasShown->WasHidden mid-clip audio glitch) while preserving short compositor wake for Douyin/Reels & fallback touch swipes
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.32";
+    public static final String MODULE_VER = "KEH-v4.33";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -1549,12 +1549,20 @@ public class KeyEventHandler {
         }
         scrollTimestamps.put(bgWv, now);
 
-        // Briefly wake hidden browserWebView strictly behind opaque Cockpit during background skips
-        // so Chromium unthrottles timers/MSE and starts audio immediately on Step-1 (TikTok BTN &
-        // Douyin KEY_ONLY), then returns to View.INVISIBLE 550ms after CHANGED (~1.1s total wake).
-        final boolean wokeCompositor = wakeHiddenBrowserForBgSkip(bgWv);
-        if (wokeCompositor) {
-            endHiddenBrowserForBgSkip(bgWv, 1800L);
+        // TikTok Step-1 BTN skips succeed reliably while View.INVISIBLE; avoid toggling
+        // INVISIBLE -> VISIBLE -> INVISIBLE on TikTok so Chromium's WebMediaPlayerImpl::OnHidden()
+        // never detaches the video track & glitches audio ~1.1s into every clip.
+        // Keep short compositor wake for Douyin/Reels (where KEY_ONLY/swipe needs a live compositor)
+        // and reserve wakeHiddenBrowserForBgSkip() on TikTok strictly for NEED_TOUCH_SWIPE fallback.
+        final boolean wokeCompositor;
+        if (isTikTok) {
+            prepareHiddenBrowserForBgSkip(bgWv);
+            wokeCompositor = false;
+        } else {
+            wokeCompositor = wakeHiddenBrowserForBgSkip(bgWv);
+            if (wokeCompositor) {
+                endHiddenBrowserForBgSkip(bgWv, 1800L);
+            }
         }
 
         if (!bgWv.getSettings().getJavaScriptEnabled()) {
