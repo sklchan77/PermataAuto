@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.56 | 2026-12-24 | Fix TikTok Cockpit-BG & Coolwalk-Split clip-start audio ping-pong glitches (gate bg-skip unmute/takeover strictly on active card media so preloaded/outgoing videos never steal activeVideo, make synthetic IntersectionObserver threshold-aware + edge-triggered with 1 settled flush, stop frame-0 sync GPU readback + redundant 2nd adopt pass, and scope rAF timer fallback strictly to active hidden skip window)
+// [PERMATA_VER] PWC-v6.57 | 2026-12-24 | Eliminate remaining minor TikTok Cockpit-BG & Coolwalk-Split clip-start audio glitch (isolate PWC intObserver on native IntersectionObserver so synthetic flushes never self-trigger, guard TikTok BG play() on readyState>=2, skip hidden TikTok sync glReadPixels when crisp poster exists while keeping Douyin live art=frame, and stop ALREADY_PLAYING from clobbering pending meta timer)
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -27,7 +27,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.56";
+    public static final String MODULE_VER = "PWC-v6.57";
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
 
@@ -443,10 +443,12 @@ public class PermataWebClient extends WebViewClientCompat {
               //   IntersectionObserver entries so TikTok/IG/FB React controllers switch active clips AND
               //   trigger infinite-scroll hydration beyond the first 2 preloaded cards.
               var permataTrackedIos = [];
+              var permataNativeIO = window.__permataNativeIO || window.IntersectionObserver;
+              if (permataNativeIO && !window.__permataNativeIO) window.__permataNativeIO = permataNativeIO;
               if (isAutoUnmuteHost && !window.__permataBgIoRafHooked) {
                 window.__permataBgIoRafHooked = true;
                 try {
-                  var NativeIO = window.IntersectionObserver;
+                  var NativeIO = permataNativeIO;
                   if (typeof NativeIO === 'function') {
                     var WrappedIO = function(cb, opts) {
                       var inst = new NativeIO(cb, opts);
@@ -2744,8 +2746,11 @@ public class PermataWebClient extends WebViewClientCompat {
                 document.addEventListener('scrollend', function() { reconcileForegroundVideo('scrollend'); }, true);
               }
 
-              // Viewport IntersectionObserver: auto-play visible swipe clip & pause off-screen decoders
-              var intObserver = new IntersectionObserver(function(entries) {
+              // Viewport IntersectionObserver: auto-play visible swipe clip & pause off-screen decoders.
+              // Always use unhooked permataNativeIO so flushSyntheticIntersections() only notifies site React
+              // controllers and never self-triggers PWC's own observer mid-background-skip.
+              var IoCtor = (typeof permataNativeIO === 'function') ? permataNativeIO : window.IntersectionObserver;
+              var intObserver = new IoCtor(function(entries) {
                 if (isPipelineFlushLocked()) return;
                 var lostActive = false;
                 for (var i = 0; i < entries.length; i++) {
@@ -2756,6 +2761,10 @@ public class PermataWebClient extends WebViewClientCompat {
                   var isValid = (entry.isIntersecting && entry.intersectionRatio >= 0.5);
                   if (isValid) {
                     if (activeVideo !== v && canTakeOverActiveVideo(v)) {
+                      if (isTikTokHost && v.paused && (v.readyState || 0) < 2) {
+                        forceUnmuteVideo(v);
+                        continue;
+                      }
                       if (activeVideo) stopFrameClockMonitor(activeVideo);
                       activeVideo = v;
                       enforceSingleProducer(v);
@@ -3335,7 +3344,7 @@ public class PermataWebClient extends WebViewClientCompat {
                       else { setNativeMuted(best, false); setNativeVolume(best, 1.0); }
                     }
                     var alreadyClipKey = (best.currentSrc || best.src || '') + '|' + Math.round(best.duration || 0);
-                    if (!alreadyClipKey || alreadyClipKey !== metaCapturedClipKey) {
+                    if (!metaPushTimer1 && (!alreadyClipKey || alreadyClipKey !== metaCapturedClipKey)) {
                       scheduleWebMediaMetadataPush(best, 'bg_skip', false);
                     }
                     return 'ALREADY_PLAYING';
@@ -3349,15 +3358,25 @@ public class PermataWebClient extends WebViewClientCompat {
                       setNativeVolume(best, 1.0);
                     }
                   }
+                  // On TikTok first verify pass (skipIoFlush===true), avoid forcing play() onto an empty
+                  // MSE buffer (readyState < 2) so Chromium's AudioTrack does not underrun on frame 0;
+                  // TikTok's BTN handler starts cleanly once audio segments attach (fallback pass +480ms still catches stalls).
                   if (best.paused) {
-                    try {
-                      var pr = best.play();
-                      if (pr && pr.catch) pr.catch(function(){});
-                    } catch(eP) {}
+                    var deferEmptyTikTokMse = isTikTokHost && skipIoFlush && best.tagName === 'VIDEO' && (best.readyState || 0) < 2;
+                    if (!deferEmptyTikTokMse) {
+                      try {
+                        var pr = best.play();
+                        if (pr && pr.catch) pr.catch(function(){});
+                      } catch(eP) {}
+                    }
                   }
-                  activateMedia(best, true, true);
-                  try { if (!isPipelineFlushLocked() && bridge && bridge.onMediaPlay) bridge.onMediaPlay(); } catch(eBp2) {}
-                  scheduleWebMediaMetadataPush(best, 'bg_skip', true);
+                  activateMedia(best, !best.paused, true);
+                  if (!best.paused) {
+                    try { if (!isPipelineFlushLocked() && bridge && bridge.onMediaPlay) bridge.onMediaPlay(); } catch(eBp2) {}
+                  }
+                  if (!metaPushTimer1) {
+                    scheduleWebMediaMetadataPush(best, 'bg_skip', true);
+                  }
                   return 'ADOPTED';
                 } catch(e) {
                   return 'ERR:' + e.message;
@@ -5203,10 +5222,12 @@ public class PermataWebClient extends WebViewClientCompat {
                 var normTitle = (info.title || '').replace(/\\s+/g, '').toLowerCase();
                 var normSub = (info.subtitle || '').replace(/\\s+/g, '').toLowerCase();
                 var hasPosterArt = !!(info.artworkUrl && info.artworkUrl.length > 8);
-                // Capture a crisp 384x384 live video frame ONCE per clip (including Douyin Coolwalk Split
-                // so left media panel never degrades to blurred poster-bg), and skip repeat readbacks for
-                // the same clipKey once captured.
+                // Capture a crisp 384x384 live video frame ONCE per clip (always for Douyin Coolwalk Split
+                // so left media panel never degrades to blurred poster-bg). On hidden TikTok clips that
+                // already have a crisp non-blurred poster URL, prefer async poster to avoid sync glReadPixels
+                // GPU thread stalls during clip-start audio buffering.
                 var skipGpuReadback = (target.tagName !== 'VIDEO')
+                    || (isPageHidden() && isTikTokHost && hasPosterArt)
                     || (clipKey && clipKey === metaCapturedClipKey && !forceSnapshot);
                 var snapB64 = skipGpuReadback ? '' : captureVideoFrameBase64(target);
                 var hasArt = !!(snapB64 || hasPosterArt);

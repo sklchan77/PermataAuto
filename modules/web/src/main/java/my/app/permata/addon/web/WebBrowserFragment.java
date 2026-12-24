@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.37 | 2026-12-24 | Fix silent/queued audio after Deep Audio Flush (use permanent AUDIOFOCUS_GAIN kick at t=0 abandoned at 350ms so Chromium requests fresh AUDIOFOCUS_GAIN & opens AA MEDIA_AUDIO_START at t=5000ms), call bWv.onResume() on INVISIBLE wake with tight 550ms sleep floor, and sync disarmCinemaFullScreen() on tab switch/hide
+// [PERMATA_VER] WBF-v5.38 | 2026-12-24 | Eliminate TikTok Cockpit-BG & Coolwalk-Split clip-start audio micro-glitch (avoid redundant AwContents.onResume() when browserWebView is already live in INVISIBLE/VISIBLE; keep View.INVISIBLE steady for TikTok pure-JS BTN skips so WebMediaPlayerImpl::OnHidden never detaches decoder mid-clip)
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.37";
+	public static final String MODULE_VER = "WBF-v5.38";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -479,7 +479,8 @@ public class WebBrowserFragment extends MainActivityFragment
 				bWv.onResume();
 			}
 			frag.scheduleBgBrowserIdleDemote(bWv, frag.browserResumeGen);
-		} else {
+		} else if (bWv.getVisibility() == View.GONE) {
+			bWv.setVisibility(View.INVISIBLE);
 			bWv.onResume();
 		}
 	}
@@ -504,8 +505,10 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (!frag.showingCockpit || frag.isHidden()) {
 			frag.cancelBgBrowserIdleDemote();
 			bWv.setWebRendererPriority(true);
-			bWv.onResume();
-			bWv.invalidate();
+			if (bWv.getVisibility() == View.GONE) {
+				bWv.setVisibility(View.INVISIBLE);
+				bWv.onResume();
+			}
 			return false;
 		}
 		PermataWebView cWv = frag.cockpitWebView;
