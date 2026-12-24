@@ -43,7 +43,7 @@
             android:resource="@array/xposedscope" />
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
-            android:value="5"
+            android:value="8"
             tools:ignore="MetadataTagInsideApplicationTag" />
 
         <!-- MediaPanelRouterService: Non-Navigation MEDIA Split-Screen Router for Coolwalk Media Panel Tap -->
