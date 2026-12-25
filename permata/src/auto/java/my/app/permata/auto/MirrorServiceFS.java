@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MSFS-v2.8 | 2026-12-24 | Fix Open Permata action strip button re-arming (mediaHandoffActive=true), deduplicate requestRouteToActiveMedia logs, and tighten fallback handoff delay to 60ms
+// [PERMATA_VER] MSFS-v2.9 | 2026-12-25 | Fix Coolwalk 'For You' playing-card tap (MEDIA_SHOW_PLAYBACK_VIEW) leaving blank NavigationTemplate over Left-pane Maps: cleanly call deferred finishCarApp() once MainCarActivity reaches foreground (releasing Navigation slot back to Maps/Waze) and poll Tier-1 at 220ms before 450ms Tier-2 fallback to eliminate double-launch flicker
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -45,7 +45,7 @@ import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	public static final String MODULE_VER = "MSFS-v2.8";
+	public static final String MODULE_VER = "MSFS-v2.9";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
@@ -560,12 +560,24 @@ public class MirrorServiceFS extends CarAppService {
 			}, Math.max(60L, delayMs));
 		}
 
+		private void finishAfterMediaPanelHandoff(int succeededTier) {
+			Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Permata Auto MainCarActivity is now FOREGROUND (tier="
+					+ succeededTier + " succeeded) -> finishing MirrorServiceFS cleanly to restore Left-pane Maps/Waze");
+			mediaHandoffActive = false;
+			mediaHandoffScheduled = false;
+			awaitingExplicitTapToStart = false;
+			userConfirmedStart = false;
+			pendingAutoFinish = true;
+			pendingAutoFinishReason = "MEDIA_HANDOFF_COMPLETE";
+			scheduleDeferredFinishCarApp("MEDIA_HANDOFF_COMPLETE",
+					initialTemplateServed ? 180L : DEFERRED_FINISH_AFTER_TEMPLATE_MS, true);
+		}
+
 		private void executeMediaPanelHandoffStep(final int tier) {
 			if (screenDestroyed || !mediaHandoffActive) return;
 			if (MainCarActivity.activeInstance != null) {
-				Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Permata Auto MainCarActivity is now FOREGROUND (tier=" + (tier - 1) + " succeeded)");
-				mediaHandoffActive = false;
-				mediaHandoffScheduled = false;
+				int succeededTier = (tier == 11) ? 1 : Math.max(0, tier - 1);
+				finishAfterMediaPanelHandoff(succeededTier);
 				return;
 			}
 			String pkg = getCarContext().getPackageName();
@@ -580,7 +592,11 @@ public class MirrorServiceFS extends CarAppService {
 					Log.w("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Tier-1 startCarApp rejected | err="
 							+ t.getClass().getSimpleName() + ": " + t.getMessage());
 				}
-				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(2), 220L);
+				// Fast poll at 220ms to release Navigation slot immediately if Tier-1 already succeeded,
+				// while giving cold MainCarActivity.onCreate a full 450ms before attempting Tier-2.
+				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(11), 220L);
+			} else if (tier == 11) {
+				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(2), 230L);
 			} else if (tier == 2) {
 				try {
 					Intent bareIntent = new Intent();
@@ -591,15 +607,18 @@ public class MirrorServiceFS extends CarAppService {
 					Log.w("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Tier-2 startCarApp rejected | err="
 							+ t.getClass().getSimpleName() + ": " + t.getMessage());
 				}
-				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(3), 240L);
+				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(3), 260L);
 			} else if (tier == 3) {
 				boolean invoked = MainCarActivity.tryBringLiveCarActivityToFront("COOLWALK_MEDIA_PANEL_TAP");
 				Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Tier-3 live CarActivity relaunch | invoked=" + invoked);
 				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(4), 300L);
 			} else {
 				mediaHandoffScheduled = false;
-				Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Handoff settle complete | mainCarFg="
-						+ (MainCarActivity.activeInstance != null) + " (holding safe non-mirror standby strip)");
+				if (MainCarActivity.activeInstance != null) {
+					finishAfterMediaPanelHandoff(3);
+				} else {
+					Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Handoff settle complete | mainCarFg=false (holding safe non-mirror standby strip)");
+				}
 			}
 		}
 
