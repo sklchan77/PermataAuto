@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.23 | 2026-12-23 | Debounce TikTok auto-scroll false PAUSE (750ms) + live-frame PLAY auto-recovery, finalize active trip on NUCLEAR_TEARDOWN, and suppress stray post-unplug PAUSE keys
+// [PERMATA_VER] PMS-v6.24 | 2026-12-25 | Expose R8-safe static getActiveSessionToken() accessor for MediaPanelRouterService CAL API 8 MediaPlaybackManager token registration
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -121,7 +121,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.23";
+    public static final String MODULE_VER = "PMS-v6.24";
 	public static final String ACTION_AA_AUDIO_FLUSH = "my.app.permata.action.AA_AUDIO_FLUSH";
 	public static final String ACTION_AA_CINEMA_TOGGLE = "my.app.permata.action.AA_CINEMA_TOGGLE";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
@@ -1031,6 +1031,19 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	 * Returns true when Permata Auto has active Car playback (WebBrowser Douyin/TikTok/IG/FB,
 	 * YouTube, or ExoPlayer/IPTV) running in Coolwalk split-screen or background.
 	 */
+	/**
+	 * Returns the active {@link MediaSessionCompat.Token} for CAL API 8 {@code MediaPlaybackManager}
+	 * registration inside {@code MediaPanelRouterService}, or {@code null} when inactive/tearing down.
+	 */
+	@Nullable
+	public static MediaSessionCompat.Token getActiveSessionToken() {
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if (svc == null || svc.isTeardownActive) return null;
+		MediaSessionCompat s = svc.session;
+		return (s != null) ? s.getSessionToken() : null;
+	}
+
 	public static boolean isActiveCarMediaPlaying() {
 		WeakReference<PermataMediaService> ref = activeServiceRef;
 		PermataMediaService svc = (ref != null) ? ref.get() : null;
