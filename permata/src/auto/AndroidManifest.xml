@@ -46,7 +46,20 @@
             android:value="8"
             tools:ignore="MetadataTagInsideApplicationTag" />
 
-        <!-- MediaPanelRouterService: Non-Navigation MEDIA Split-Screen Router for Coolwalk Media Panel Tap -->
+        <!-- MirrorServiceFS: Full-Screen Navigation Service (listed BEFORE MediaPanelRouterService so last-entry-wins CarAppService lookup selects CATEGORY_MEDIA for Coolwalk media taps) -->
+        <service
+            android:name="my.app.permata.auto.MirrorServiceFS"
+            android:exported="true"
+            android:icon="@drawable/mirror_fs"
+            android:label="@string/mirror_fs_service_name"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+            </intent-filter>
+        </service>
+
+        <!-- MediaPanelRouterService: Non-Navigation MEDIA Split-Screen Router (listed AFTER MirrorServiceFS with priority=100 for Coolwalk Media Panel Taps) -->
         <service
             android:name="my.app.permata.auto.MediaPanelRouterService"
             android:exported="true"
@@ -61,19 +74,6 @@
                 <action android:name="MEDIA_SHOW_PLAYBACK_VIEW" />
                 <action android:name="androidx.car.app.media.action.SHOW_MEDIA_PLAYBACK" />
                 <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </service>
-
-        <!-- MirrorServiceFS: Sole Full-Screen Navigation Service -->
-        <service
-            android:name="my.app.permata.auto.MirrorServiceFS"
-            android:exported="true"
-            android:icon="@drawable/mirror_fs"
-            android:label="@string/mirror_fs_service_name"
-            tools:ignore="ExportedService">
-            <intent-filter>
-                <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.NAVIGATION" />
             </intent-filter>
         </service>
 
