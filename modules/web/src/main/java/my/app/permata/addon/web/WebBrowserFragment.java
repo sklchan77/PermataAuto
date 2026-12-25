@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.39 | 2026-12-24 | Add @Keep revealActiveBrowserLayerForMediaTap() so Coolwalk Media Panel Tap jumps straight from Cockpit/Split-Screen into the live playing TikTok/Douyin/IG/FB WebBrowser video without reloading
+// [PERMATA_VER] WBF-v5.40 | 2026-12-25 | Arm true document-start Car H.264 codec guard (PermataWebClient.attachDocumentStartCarCodecGuard) on browserWebView creation and crash-recovery rebuild so TikTok/IG/FB lock hardware H.264 before bootstrap JS probes codecs
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.39";
+	public static final String MODULE_VER = "WBF-v5.40";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -219,6 +219,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		browserWv.addJavascriptInterface(new UniversalMediaBridge(ctx, browserWv), "AndroidMediaBridge");
 
 		boolean isYoutube = (this instanceof YoutubeFragment);
+		if (!isYoutube) {
+			PermataWebClient.attachDocumentStartCarCodecGuard(browserWv);
+		}
 		PermataWebClient browserClient = new PermataWebClient();
 		PermataChromeClient browserChrome = new PermataChromeClient(browserWv, fullScreenView);
 		browserWv.init(addon, browserClient, browserChrome);
@@ -1217,6 +1220,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			} else {
 				activeBrowserWebViewRef = new WeakReference<>(freshWv);
 				freshWv.addJavascriptInterface(new UniversalMediaBridge(ctx, freshWv), "AndroidMediaBridge");
+				PermataWebClient.attachDocumentStartCarCodecGuard(freshWv);
 				freshWv.init(addon, new PermataWebClient(), new PermataChromeClient(freshWv, fsView));
 				if (retryUrl != null && retryUrl.startsWith("http")) {
 					freshWv.loadUrl(retryUrl);
