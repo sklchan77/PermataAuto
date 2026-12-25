@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.59 | 2026-12-25 | Fix TikTok Car frame drops: true document-start H.264 codec guard (MSE/canPlayType/MediaCapabilities/WebCodecs blocking AV1/HEVC/VP9/VP8 on TikTok/IG/FB), addSourceBuffer codec telemetry in clip_sync, zero-:has()/zero-substring TikTok Cinema CSS with one-shot DOM tagging, and active-card backdrop-filter/blur/box-shadow stripping
+// [PERMATA_VER] PWC-v6.60 | 2026-12-25 | Universal Web Media Car Smoothness & Codec Telemetry: document-start addSourceBuffer codec telemetry across ALL web media hosts (with hard H.264 guard on TikTok/IG/FB, AV1-only guard on Douyin, safe soft-steer H.264 preference on generic hosts), universal active-card backdrop-filter/blur/shadow stripping, and zero-:has()/zero-substring O(1) Cinema CSS across Douyin, TikTok, Instagram, Facebook, and generic hosts
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -32,7 +32,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.59";
+    public static final String MODULE_VER = "PWC-v6.60";
     private static final WeakHashMap<WebView, Boolean> DOC_START_CODEC_GUARD_ATTACHED = new WeakHashMap<>();
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
@@ -136,15 +136,18 @@ public class PermataWebClient extends WebViewClientCompat {
                     });
         }
         super.onPageStarted(view, url, favicon);
-        if (view.getClass() == PermataWebView.class && isShortFormMediaUrl(url)) {
+        if (view.getClass() == PermataWebView.class && url != null && url.startsWith("http")
+                && !StandbyBridge.isStandbyUrl(url) && !isYoutubeUri(Uri.parse(url))) {
             final String startUrl = url;
             injectEarlyCarCodecGuard(view, startUrl);
-            mainHandler.postDelayed(() -> {
-                if (view.isAttachedToWindow()) injectWebMediaSyncAndSmoothness(view, startUrl);
-            }, 300L);
-            mainHandler.postDelayed(() -> {
-                if (view.isAttachedToWindow()) injectWebMediaSyncAndSmoothness(view, startUrl);
-            }, 950L);
+            if (isShortFormMediaUrl(url)) {
+                mainHandler.postDelayed(() -> {
+                    if (view.isAttachedToWindow()) injectWebMediaSyncAndSmoothness(view, startUrl);
+                }, 300L);
+                mainHandler.postDelayed(() -> {
+                    if (view.isAttachedToWindow()) injectWebMediaSyncAndSmoothness(view, startUrl);
+                }, 950L);
+            }
         }
     }
 
@@ -153,16 +156,19 @@ public class PermataWebClient extends WebViewClientCompat {
             "try{" +
             "var b=window.AndroidMediaBridge;" +
             "if(!b||!b.isCarSession||!b.isCarSession())return;" +
-            "if(window.__permataCarCodecGuardV659)return;" +
+            "if(window.__permataCarCodecGuardV660)return;" +
             "var h=(location.hostname||'').toLowerCase();" +
-            "var isTT=/(^|\\.)tiktok\\.com$/.test(h);" +
-            "var isReels=/(^|\\.)(instagram\\.com|facebook\\.com|fb\\.watch|fb\\.com)$/.test(h);" +
-            "var isDY=/(^|\\.)(douyin\\.com|iesdouyin\\.com)$/.test(h);" +
-            "if(!isTT&&!isReels&&!isDY)return;" +
+            "if(!h||h==='permata.local'||/(^|\\.)youtube\\.com$/.test(h)||h==='youtu.be')return;" +
+            "window.__permataCarCodecGuardV660=true;" +
             "window.__permataCarCodecGuardV659=true;" +
             "window.__permataCarCodecGuardV653=true;" +
             "window.__permataBlockedCodecCount=window.__permataBlockedCodecCount||0;" +
-            "var blockRe=(isTT||isReels)?/(av01|codecs=[^;]*av1|hev1|hvc1|hevc|vp0?9|vp8)/i:/(av01|codecs=[^;]*av1)/i;" +
+            "window.__permataSoftSteerCodecCount=window.__permataSoftSteerCodecCount||0;" +
+            "var isTT=/(^|\\.)tiktok\\.com$/.test(h);" +
+            "var isReels=/(^|\\.)(instagram\\.com|facebook\\.com|fb\\.watch|fb\\.com)$/.test(h);" +
+            "var isDY=/(^|\\.)(douyin\\.com|iesdouyin\\.com)$/.test(h);" +
+            "var hardBlockRe=(isTT||isReels)?/(av01|codecs=[^;]*av1|hev1|hvc1|hevc|vp0?9|vp8)/i:(isDY?/(av01|codecs=[^;]*av1)/i:null);" +
+            "var softSteerRe=/(av01|codecs=[^;]*av1|hev1|hvc1|hevc|vp0?9|vp8)/i;" +
             "var parseCodec=function(mime){" +
             "  var s=String(mime||'').toLowerCase();" +
             "  if(s.indexOf('video/')!==0)return '';" +
@@ -177,10 +183,10 @@ public class PermataWebClient extends WebViewClientCompat {
             "};" +
             "var wrapMse=function(Ctor){" +
             "  if(!Ctor)return;" +
-            "  if(typeof Ctor.isTypeSupported==='function'){" +
+            "  if(hardBlockRe&&typeof Ctor.isTypeSupported==='function'){" +
             "    var orig=Ctor.isTypeSupported.bind(Ctor);" +
             "    Ctor.isTypeSupported=function(t){" +
-            "      try{if(t&&blockRe.test(String(t))){window.__permataBlockedCodecCount++;return false;}}catch(e){}" +
+            "      try{if(t&&hardBlockRe.test(String(t))){window.__permataBlockedCodecCount++;return false;}}catch(e){}" +
             "      return orig(t);" +
             "    };" +
             "  }" +
@@ -195,10 +201,10 @@ public class PermataWebClient extends WebViewClientCompat {
             "};" +
             "wrapMse(window.MediaSource);" +
             "wrapMse(window.ManagedMediaSource);" +
-            "if(window.HTMLMediaElement&&HTMLMediaElement.prototype&&typeof HTMLMediaElement.prototype.canPlayType==='function'){" +
+            "if(hardBlockRe&&window.HTMLMediaElement&&HTMLMediaElement.prototype&&typeof HTMLMediaElement.prototype.canPlayType==='function'){" +
             "  var origCpt=HTMLMediaElement.prototype.canPlayType;" +
             "  HTMLMediaElement.prototype.canPlayType=function(t){" +
-            "    try{if(t&&blockRe.test(String(t))){window.__permataBlockedCodecCount++;return '';}}catch(e){}" +
+            "    try{if(t&&hardBlockRe.test(String(t))){window.__permataBlockedCodecCount++;return '';}}catch(e){}" +
             "    return origCpt.call(this,t);" +
             "  };" +
             "}" +
@@ -206,22 +212,29 @@ public class PermataWebClient extends WebViewClientCompat {
             "  window.__permataDocStartMcHooked=true;" +
             "  var origDi=navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);" +
             "  navigator.mediaCapabilities.decodingInfo=function(cfg){" +
-            "    try{" +
-            "      var ct=cfg&&cfg.video?String(cfg.video.contentType||''):'';" +
-            "      if(ct&&blockRe.test(ct)){" +
-            "        window.__permataBlockedCodecCount++;" +
-            "        return Promise.resolve({supported:false,smooth:false,powerEfficient:false});" +
-            "      }" +
-            "    }catch(e){}" +
-            "    return origDi(cfg);" +
+            "    var ct='';" +
+            "    try{ct=cfg&&cfg.video?String(cfg.video.contentType||''):'';}catch(e){}" +
+            "    if(ct&&hardBlockRe&&hardBlockRe.test(ct)){" +
+            "      window.__permataBlockedCodecCount++;" +
+            "      return Promise.resolve({supported:false,smooth:false,powerEfficient:false});" +
+            "    }" +
+            "    var p=origDi(cfg);" +
+            "    if(ct&&!hardBlockRe&&softSteerRe.test(ct)&&p&&typeof p.then==='function'){" +
+            "      return p.then(function(info){" +
+            "        if(!info||!info.supported)return info;" +
+            "        window.__permataSoftSteerCodecCount++;" +
+            "        return {supported:true,smooth:false,powerEfficient:false,keySystemAccess:info.keySystemAccess,configuration:info.configuration};" +
+            "      });" +
+            "    }" +
+            "    return p;" +
             "  };" +
             "}" +
-            "if(window.VideoDecoder&&typeof window.VideoDecoder.isConfigSupported==='function'){" +
+            "if(hardBlockRe&&window.VideoDecoder&&typeof window.VideoDecoder.isConfigSupported==='function'){" +
             "  var origVd=window.VideoDecoder.isConfigSupported.bind(window.VideoDecoder);" +
             "  window.VideoDecoder.isConfigSupported=function(cfg){" +
             "    try{" +
             "      var c=cfg&&cfg.codec?String(cfg.codec):'';" +
-            "      if(c&&blockRe.test(c)){" +
+            "      if(c&&hardBlockRe.test(c)){" +
             "        window.__permataBlockedCodecCount++;" +
             "        return Promise.resolve({supported:false,config:cfg});" +
             "      }" +
@@ -332,13 +345,16 @@ public class PermataWebClient extends WebViewClientCompat {
               //   so ultra-high streams do not overload Android Auto projection.
               if (isCar && !window.__permataCap1080Hooked) {
                 window.__permataCap1080Hooked = true;
-                if (isAutoUnmuteHost && !window.__permataCarCodecGuardV659) {
+                if (!window.__permataCarCodecGuardV660) {
+                  window.__permataCarCodecGuardV660 = true;
                   window.__permataCarCodecGuardV659 = true;
                   window.__permataCarCodecGuardV653 = true;
+                  window.__permataBlockedCodecCount = window.__permataBlockedCodecCount || 0;
+                  window.__permataSoftSteerCodecCount = window.__permataSoftSteerCodecCount || 0;
                   try {
                     var blockCodecRe = (isTikTokHost || isInstagramHost || isFacebookHost)
                         ? /(av01|codecs=[^;]*av1|hev1|hvc1|hevc|vp0?9|vp8)/i
-                        : /(av01|codecs=[^;]*av1)/i;
+                        : (isDouyinHost ? /(av01|codecs=[^;]*av1)/i : null);
                     var parseCodecInline = function(mime) {
                       var s = String(mime || '').toLowerCase();
                       if (s.indexOf('video/') !== 0) return '';
@@ -352,10 +368,10 @@ public class PermataWebClient extends WebViewClientCompat {
                     };
                     var hookMseCtor = function(Ctor) {
                       if (!Ctor) return;
-                      if (typeof Ctor.isTypeSupported === 'function') {
+                      if (blockCodecRe && typeof Ctor.isTypeSupported === 'function') {
                         var origIts = Ctor.isTypeSupported.bind(Ctor);
                         Ctor.isTypeSupported = function(mime) {
-                          try { if (mime && blockCodecRe.test(String(mime))) return false; } catch(eM) {}
+                          try { if (mime && blockCodecRe.test(String(mime))) { window.__permataBlockedCodecCount++; return false; } } catch(eM) {}
                           return origIts(mime);
                         };
                       }
@@ -370,10 +386,10 @@ public class PermataWebClient extends WebViewClientCompat {
                     };
                     hookMseCtor(window.MediaSource);
                     hookMseCtor(window.ManagedMediaSource);
-                    if (window.HTMLMediaElement && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.canPlayType === 'function') {
+                    if (blockCodecRe && window.HTMLMediaElement && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.canPlayType === 'function') {
                       var origCanPlay = HTMLMediaElement.prototype.canPlayType;
                       HTMLMediaElement.prototype.canPlayType = function(mime) {
-                        try { if (mime && blockCodecRe.test(String(mime))) return ''; } catch(eCpt) {}
+                        try { if (mime && blockCodecRe.test(String(mime))) { window.__permataBlockedCodecCount++; return ''; } } catch(eCpt) {}
                         return origCanPlay.call(this, mime);
                       };
                     }
@@ -419,9 +435,16 @@ public class PermataWebClient extends WebViewClientCompat {
                           nextSmooth = false;
                           nextEff = false;
                         } else if (isNonAvcCodec) {
-                          // Never lie that software HEVC/ByteVC1/VP9 is hardware-accelerated on AA VirtualDisplay
-                          nextSmooth = !!(sup && info.smooth);
-                          nextEff = !!(sup && info.powerEfficient);
+                          if (isDouyinHost) {
+                            // Douyin 1080p HEVC runs at 0.07% drop rate: preserve native hardware flags
+                            nextSmooth = !!(sup && info.smooth);
+                            nextEff = !!(sup && info.powerEfficient);
+                          } else {
+                            // Generic media hosts: soft-steer ABR toward hardware H.264 without ever breaking single-codec streams
+                            if (sup) window.__permataSoftSteerCodecCount = (window.__permataSoftSteerCodecCount || 0) + 1;
+                            nextSmooth = false;
+                            nextEff = false;
+                          }
                         } else {
                           nextSmooth = sup;
                           nextEff = sup;
@@ -1620,7 +1643,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 try {
                   var vr = v.getBoundingClientRect();
                   if (vr.width < 120 || vr.height < 80) return;
-                  var maxLevels = isTikTokHost ? 5 : 3;
+                  var maxLevels = isAutoUnmuteHost ? 5 : 4;
                   var parent = v.parentElement;
                   for (var lvl = 0; lvl < maxLevels && parent && parent !== document.body && parent !== document.documentElement; lvl++, parent = parent.parentElement) {
                     stripBackdropFxNode(parent);
@@ -1663,20 +1686,31 @@ public class PermataWebClient extends WebViewClientCompat {
                       stripBackdropFxNode(sib);
                     }
                   }
+                  var activeScope = null;
                   if (isTikTokHost) {
-                    var ttCard = v.closest
+                    activeScope = v.closest
                         ? v.closest('article[data-e2e="recommend-list-item-container"], [data-e2e="recommend-list-item-container"], article[data-scroll-index], div[id^="column-item-video-container-"]')
                         : null;
-                    if (ttCard && !ttCard.__permataBackdropStripped) {
-                      ttCard.__permataBackdropStripped = true;
-                      stripBackdropFxNode(ttCard);
-                      var overlays = ttCard.querySelectorAll('div, section, button, aside, span, img, canvas');
-                      var oLim = Math.min(overlays.length, 64);
-                      for (var oi = 0; oi < oLim; oi++) {
-                        var ov = overlays[oi];
-                        if (!ov || ov === v || ov.contains(v)) continue;
-                        stripBackdropFxNode(ov);
-                      }
+                  } else if (isDouyinHost) {
+                    activeScope = getDouyinActiveContainer()
+                        || (v.closest ? v.closest('[data-e2e="feed-active-video"], .playerContainer') : null);
+                  } else if (isInstagramHost) {
+                    activeScope = v.closest ? v.closest('article, [role="presentation"]') : null;
+                  } else if (isFacebookHost) {
+                    activeScope = v.closest ? v.closest('[data-permata-fb-stage="1"], [role="dialog"], [role="main"]') : null;
+                  } else if (v.parentElement) {
+                    activeScope = v.parentElement.parentElement || v.parentElement;
+                  }
+                  if (activeScope && activeScope !== document.body && activeScope !== document.documentElement
+                      && !activeScope.__permataBackdropStripped) {
+                    activeScope.__permataBackdropStripped = true;
+                    stripBackdropFxNode(activeScope);
+                    var overlays = activeScope.querySelectorAll('div, section, button, aside, span, img, canvas');
+                    var oLim = Math.min(overlays.length, 64);
+                    for (var oi = 0; oi < oLim; oi++) {
+                      var ov = overlays[oi];
+                      if (!ov || ov === v || ov.contains(v)) continue;
+                      stripBackdropFxNode(ov);
                     }
                   }
                 } catch(eB) {}
@@ -2233,8 +2267,10 @@ public class PermataWebClient extends WebViewClientCompat {
                           }
                         } catch(eCd) {}
                         var blkN = 0;
+                        var steerN = 0;
                         try { blkN = Number(window.__permataBlockedCodecCount) || 0; } catch(eBk) {}
-                        var codecSeg = '_' + codecTag + (blkN > 0 ? ('b' + blkN) : '');
+                        try { steerN = Number(window.__permataSoftSteerCodecCount) || 0; } catch(eSt) {}
+                        var codecSeg = '_' + codecTag + (blkN > 0 ? ('b' + blkN) : '') + (steerN > 0 ? ('s' + steerN) : '');
                         logSync('clip_sync_lag' + Math.round(compLagMs) + '_j' + clipJitterSpikes
                             + '_' + getVideoResTag(v) + codecSeg + '_buf' + getBufferAheadMs(v), rawSkewMs, dropNow);
                         probeLastEmitMs = nowWall;
@@ -2549,7 +2585,11 @@ public class PermataWebClient extends WebViewClientCompat {
                     } else if (isTikTokHost) {
                       reclaimTikTokCinemaStage(target);
                       setTimeout(function() { if (cinemaFsArmed && !isPageHidden()) reclaimTikTokCinemaStage(target); }, 220);
-                    } else if (!isDouyinHost) {
+                    } else if (isDouyinHost) {
+                      reclaimDouyinCinemaStage(target);
+                      setTimeout(function() { if (cinemaFsArmed && !isPageHidden()) reclaimDouyinCinemaStage(target); }, 220);
+                    } else {
+                      hideDesktopSidebarsOnce();
                       untrapVideoAncestors(target);
                     }
                     if (!target.__permataCinemaCleaned) {
@@ -3971,8 +4011,60 @@ public class PermataWebClient extends WebViewClientCompat {
                 return changed;
               }
 
+              function reclaimDouyinCinemaStage(v) {
+                if (!cinemaFsArmed || !isDouyinHost || isPageHidden()) return 0;
+                var changed = 0;
+                try {
+                  var targetV = (v && v.isConnected) ? v : ((activeVideo && activeVideo.isConnected) ? activeVideo : null);
+                  var dySel =
+                    'xg-controls, .xgplayer-controls, .xg-right-bar, .xg-left-bar, .xg-top-bar, .xgplayer-bottom,' +
+                    '.video-info-container, .account-info, .danmaku-container,' +
+                    '[data-e2e="video-player-digg"], [data-e2e="feed-comment-icon"],' +
+                    '[data-e2e="video-player-collect"], [data-e2e="video-player-share"],' +
+                    '[data-e2e="video-desc"], [data-e2e="feed-video-nickname"],' +
+                    '[data-e2e="video-music"], [data-e2e="video-author-avatar"],' +
+                    '[data-e2e="video-side-bar"], [data-e2e="video-player-danmaku"],' +
+                    '.dy-account-close, .login-mask-enter-done';
+                  var els = document.querySelectorAll(dySel);
+                  var lim = Math.min(els.length, 240);
+                  for (var i = 0; i < lim; i++) {
+                    var el = els[i];
+                    if (!el || !el.isConnected || el.getAttribute('data-permata-fs-hide') === '1') continue;
+                    if (targetV && (el === targetV || el.contains(targetV))) continue;
+                    if (el.querySelector && el.querySelector('video')) continue;
+                    el.setAttribute('data-permata-fs-hide', '1');
+                    changed++;
+                  }
+                } catch(eDy) {}
+                return changed;
+              }
+
               function hideDesktopSidebarsOnce() {
-                if (!cinemaFsArmed || isDouyinHost || isFacebookHost || !(isTikTokHost || isInstagramHost)) return;
+                if (!cinemaFsArmed || isDouyinHost || isFacebookHost) return;
+                if (!(isTikTokHost || isInstagramHost)) {
+                  // Generic media hosts: one-shot tag comments/danmaku/banners/popups/promos/ads without live [class*=] CSS
+                  try {
+                    var genTarget = (activeVideo && activeVideo.isConnected) ? activeVideo : null;
+                    var genHideRe = /(comment|danmaku|barrage|share|like|avatar|reply|message|banner|popup|promo|recommend|google_ads|ad-banner|ad-container|sponsored)/i;
+                    var gNodes = document.querySelectorAll('div, section, aside, ul, li, ins, [id], [data-e2e]');
+                    var gLim = Math.min(gNodes.length, 220);
+                    var gVw = window.innerWidth || 1000;
+                    var gVh = window.innerHeight || 800;
+                    for (var gi = 0; gi < gLim; gi++) {
+                      var gn = gNodes[gi];
+                      if (!gn || !gn.isConnected || gn.getAttribute('data-permata-fs-hide') === '1') continue;
+                      if (genTarget && (gn === genTarget || gn.contains(genTarget))) continue;
+                      if (gn.querySelector && gn.querySelector('video')) continue;
+                      var gKey = String(gn.className || '') + ' ' + String(gn.id || '') + ' ' + (gn.getAttribute('data-e2e') || '');
+                      if (!genHideRe.test(gKey)) continue;
+                      var gr = gn.getBoundingClientRect();
+                      if (gr.width <= 0 || gr.height <= 0) continue;
+                      if (gr.width > gVw * 0.78 && gr.height > gVh * 0.78) continue;
+                      gn.setAttribute('data-permata-fs-hide', '1');
+                    }
+                  } catch(eGen) {}
+                  return;
+                }
                 try {
                   var vw = window.innerWidth || document.documentElement.clientWidth || 1000;
                   var vh = window.innerHeight || document.documentElement.clientHeight || 800;
@@ -4086,16 +4178,41 @@ public class PermataWebClient extends WebViewClientCompat {
 
                   var fbSkipSel = '[aria-label="Next Card" i], [aria-label="Previous Card" i], [aria-label*="Next reel" i], [aria-label*="Previous reel" i]';
 
-                  // 1a. Hide Facebook Reels left navigation sidebar (For you / Following / Profile / Explore)
+                  // 1a. Hide Facebook Reels banners/sidebars & tag aria-label overlays/seekbars/skip arrows one-shot (zero live :has() / [aria-label*=] CSS)
                   try {
-                    var fbNavs = document.querySelectorAll('aside, nav, [role="navigation"], [role="complementary"]');
+                    var fbNavs = document.querySelectorAll('aside, nav, [role="banner"], [role="navigation"], [role="complementary"]');
                     for (var fn = 0; fn < fbNavs.length; fn++) {
                       var nb = fbNavs[fn];
                       if (!nb || !nb.isConnected || nb.getAttribute('data-permata-fs-hide') === '1') continue;
                       if (nb.querySelector && (nb.querySelector('video') || nb.querySelector(fbSkipSel))) continue;
-                      var nr = nb.getBoundingClientRect();
-                      if (nr.width >= 48 && nr.width <= 420 && nr.height >= 80 && (nr.left <= 32 || nr.right >= vw - 32)) {
-                        nb.setAttribute('data-permata-fs-hide', '1');
+                      nb.setAttribute('data-permata-fs-hide', '1');
+                      fixed++;
+                    }
+                    var fbHideLblRe = /^(like|unlike|comment|share|mute|unmute)$|(send in messenger|messages|chat|more|volume)/i;
+                    var fbProgLblRe = /(seek|video time)/i;
+                    var fbDimLblRe = /^(next card|previous card)$|(next reel|previous reel)/i;
+                    var fbAriaEls = document.querySelectorAll('[aria-label]');
+                    var fbALim = Math.min(fbAriaEls.length, 260);
+                    for (var fa = 0; fa < fbALim; fa++) {
+                      var ae = fbAriaEls[fa];
+                      if (!ae || !ae.isConnected) continue;
+                      var al = (ae.getAttribute('aria-label') || '').trim();
+                      if (!al) continue;
+                      if (fbDimLblRe.test(al)) {
+                        if (ae.getAttribute('data-permata-fs-dim') !== '1') {
+                          ae.setAttribute('data-permata-fs-dim', '1');
+                          fixed++;
+                        }
+                      } else if (fbProgLblRe.test(al)) {
+                        if (ae.getAttribute('data-permata-fs-progress') !== '1') {
+                          ae.setAttribute('data-permata-fs-progress', '1');
+                          fixed++;
+                        }
+                      } else if (fbHideLblRe.test(al)) {
+                        if (ae.getAttribute('data-permata-fs-hide') === '1') continue;
+                        if (curV && (ae === curV || ae.contains(curV))) continue;
+                        if (ae.querySelector && (ae.querySelector('video') || ae.querySelector(fbSkipSel))) continue;
+                        ae.setAttribute('data-permata-fs-hide', '1');
                         fixed++;
                       }
                     }
@@ -4407,6 +4524,20 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (vw < 200 || vh < 200) return 0;
 
                   hideDesktopSidebarsOnce();
+                  try {
+                    var igHideLblRe = /(like|unlike|comment|share|save|remove|more|direct|messages)/i;
+                    var igAriaEls = document.querySelectorAll('[aria-label]');
+                    var igALim = Math.min(igAriaEls.length, 220);
+                    for (var ia = 0; ia < igALim; ia++) {
+                      var iae = igAriaEls[ia];
+                      if (!iae || !iae.isConnected || iae.getAttribute('data-permata-fs-hide') === '1') continue;
+                      var ial = (iae.getAttribute('aria-label') || '').trim();
+                      if (!ial || !igHideLblRe.test(ial)) continue;
+                      if (isProtectedSkipControl(iae)) continue;
+                      if (iae.querySelector && iae.querySelector('video')) continue;
+                      iae.setAttribute('data-permata-fs-hide', '1');
+                    }
+                  } catch(eIgA) {}
                   var curV = (activeVideo && activeVideo.isConnected) ? activeVideo : null;
                   if (!curV) {
                     var vids = document.getElementsByTagName('video');
@@ -4643,14 +4774,14 @@ public class PermataWebClient extends WebViewClientCompat {
                   }
                   window.__permataWipeHost = '';
                   var attrs = [
-                    'data-permata-cinema-clean', 'data-permata-fs-hide', 'data-permata-fs-expand', 'data-permata-fs-card',
+                    'data-permata-cinema-clean', 'data-permata-fs-hide', 'data-permata-fs-expand', 'data-permata-fs-card', 'data-permata-fs-dim', 'data-permata-fs-progress',
                     'data-permata-fb-top0', 'data-permata-fb-pt0', 'data-permata-fb-pb0', 'data-permata-fb-mt0',
                     'data-permata-fb-mb0', 'data-permata-fb-fullh', 'data-permata-fb-fullw', 'data-permata-fb-stage',
                     'data-permata-fb-vwrap', 'data-permata-fb-scroll', 'data-permata-fb-video', 'data-permata-fb-noradius',
                     'data-permata-ig-top0', 'data-permata-ig-fullh', 'data-permata-ig-fullw', 'data-permata-ig-stage',
                     'data-permata-ig-vwrap', 'data-permata-ig-scroll', 'data-permata-ig-video', 'data-permata-ig-noradius'
                   ];
-                  var marked = document.querySelectorAll('[data-permata-cinema-clean], [data-permata-fs-hide], [data-permata-fs-expand], [data-permata-fs-card], [data-permata-fb-fullw], [data-permata-fb-stage], [data-permata-fb-vwrap], [data-permata-fb-scroll], [data-permata-fb-video], [data-permata-fb-fullh], [data-permata-fb-top0], [data-permata-fb-pt0], [data-permata-fb-pb0], [data-permata-fb-mt0], [data-permata-fb-mb0], [data-permata-fb-noradius], [data-permata-ig-fullw], [data-permata-ig-stage], [data-permata-ig-vwrap], [data-permata-ig-scroll], [data-permata-ig-video], [data-permata-ig-fullh], [data-permata-ig-top0], [data-permata-ig-noradius]');
+                  var marked = document.querySelectorAll('[data-permata-cinema-clean], [data-permata-fs-hide], [data-permata-fs-expand], [data-permata-fs-card], [data-permata-fs-dim], [data-permata-fs-progress], [data-permata-fb-fullw], [data-permata-fb-stage], [data-permata-fb-vwrap], [data-permata-fb-scroll], [data-permata-fb-video], [data-permata-fb-fullh], [data-permata-fb-top0], [data-permata-fb-pt0], [data-permata-fb-pb0], [data-permata-fb-mt0], [data-permata-fb-mb0], [data-permata-fb-noradius], [data-permata-ig-fullw], [data-permata-ig-stage], [data-permata-ig-vwrap], [data-permata-ig-scroll], [data-permata-ig-video], [data-permata-ig-fullh], [data-permata-ig-top0], [data-permata-ig-noradius]');
                   for (var i = 0; i < marked.length; i++) {
                     for (var a = 0; a < attrs.length; a++) {
                       marked[i].removeAttribute(attrs[a]);
@@ -4690,7 +4821,9 @@ public class PermataWebClient extends WebViewClientCompat {
                     reclaimInstagramReelsStageAndCenter();
                   } else if (isTikTokHost) {
                     reclaimTikTokCinemaStage(curV);
-                  } else if (!isDouyinHost) {
+                  } else if (isDouyinHost) {
+                    reclaimDouyinCinemaStage(curV);
+                  } else {
                     hideDesktopSidebarsOnce();
                     if (curV) untrapVideoAncestors(curV, true);
                   }
@@ -4700,36 +4833,24 @@ public class PermataWebClient extends WebViewClientCompat {
                 cinemaFsArmed = true;
                 try {
                   if (!document.getElementById('permata-cinema-fs-css')) {
-                    // Base ultra-clean Cinema CSS applicable to ALL web media/video sites
+                    // Universal O(1) Zero-:has() / Zero-Substring Cinema CSS applicable to ALL web media/video sites:
+                    // dynamic overlays, banners, and obfuscated chrome are tagged once per clip via data-permata-fs-* attributes.
                     var css =
                       'html, body { background: #000000 !important; margin: 0 !important; padding: 0 !important; }' +
                       '[data-permata-fs-hide="1"], [data-permata-cinema-clean="1"] { display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }' +
                       '[data-permata-fs-expand="1"] { margin-left: 0 !important; padding-left: 0 !important; left: 0 !important; width: 100vw !important; max-width: 100vw !important; }' +
                       '[data-permata-fs-card="1"] { height: 100vh !important; max-height: 100vh !important; max-width: 100vw !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; border-radius: 0 !important; background: #000000 !important; }' +
                       '[data-permata-fs-card="1"] video { width: 100% !important; height: 100% !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: contain !important; background: #000000 !important; border-radius: 0 !important; }' +
-                      (isTikTokHost
-                        ? 'ins.adsbygoogle, [data-ad], [data-e2e="sponsored-label"] { display: none !important; opacity: 0 !important; pointer-events: none !important; }'
-                        : 'ins.adsbygoogle, [id*="google_ads"], [class*="ad-banner" i], [class*="ad-container" i], [data-ad], [data-e2e*="sponsored" i], [data-e2e*="ad-" i] { display: none !important; opacity: 0 !important; pointer-events: none !important; }');
+                      '[data-permata-fs-progress="1"] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }' +
+                      '[data-permata-fs-dim="1"] { opacity: 0.04 !important; }' +
+                      'ins.adsbygoogle, [data-ad], [data-e2e="sponsored-label"] { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
                     if (isDouyinHost) {
-                      // Safe leaf-only Cinema overlay wipe for Douyin (complements KEH #permata-douyin-fs).
-                      // NEVER hide .right-container / .bottom-container / broad [class*="..."] wrappers, and guard
-                      // every selector with :not(:has(video)) so Douyin's main video player can NEVER disappear.
+                      // Zero-:has() Douyin Cinema CSS: player chrome is safely tagged once per clip via reclaimDouyinCinemaStage()
+                      // (guaranteeing video ancestors are never hidden without Blink :has() style invalidation overhead).
                       css +=
-                        'xg-controls:not(:has(video)), .xgplayer-controls:not(:has(video)),' +
-                        '.xg-right-bar:not(:has(video)), .xg-left-bar:not(:has(video)), .xg-top-bar:not(:has(video)), .xgplayer-bottom:not(:has(video)),' +
-                        '.video-info-container:not(:has(video)), .account-info:not(:has(video)), .danmaku-container:not(:has(video)),' +
-                        '[data-e2e="video-player-digg"]:not(:has(video)), [data-e2e="feed-comment-icon"]:not(:has(video)),' +
-                        '[data-e2e="video-player-collect"]:not(:has(video)), [data-e2e="video-player-share"]:not(:has(video)),' +
-                        '[data-e2e="video-desc"]:not(:has(video)), [data-e2e="feed-video-nickname"]:not(:has(video)),' +
-                        '[data-e2e="video-music"]:not(:has(video)), [data-e2e="video-author-avatar"]:not(:has(video)),' +
-                        '[data-e2e="video-side-bar"]:not(:has(video)), [data-e2e="video-player-danmaku"]:not(:has(video)),' +
-                        '.dy-account-close:not(:has(video)), .login-mask-enter-done:not(:has(video)) {' +
-                        '  display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;' +
-                        '}' +
                         '.xgplayer-playswitch-next, .xgplayer-playswitch-prev, [data-e2e="video-switch-next-arrow"], [data-e2e="video-switch-prev-arrow"] { opacity: 0.02 !important; }';
                     } else if (isTikTokHost) {
-                      // Zero-:has() / zero-[class*="..."] O(1) TikTok Cinema CSS:
-                      // eliminates Blink full-tree style invalidations during virtualized React playback;
+                      // Zero-:has() / zero-substring O(1) TikTok Cinema CSS:
                       // obfuscated class chrome is tagged once per clip via data-permata-fs-hide in reclaimTikTokCinemaStage().
                       css +=
                         '#app-header, header, aside, nav, [role="navigation"], [role="banner"], [data-e2e="nav-side-bar"],' +
@@ -4753,13 +4874,10 @@ public class PermataWebClient extends WebViewClientCompat {
                         '[data-e2e="video-progress-bar"], [role="progressbar"] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }' +
                         'button[data-e2e="arrow-down"], button[data-e2e="arrow-up"] { opacity: 0.03 !important; }';
                     } else if (isInstagramHost) {
-                      // Full-Viewport Best-Fit Cinema CSS for Instagram Reels (matching Facebook Reels):
-                      // strips left rail, chrome, margins, padding & rounded corners and fits active video
-                      // cleanly to 100vw x 100vh with object-fit:contain (original aspect ratio, zero crop).
+                      // Zero-substring O(1) Full-Viewport Cinema CSS for Instagram Reels:
+                      // aria-label overlays are tagged once per clip via data-permata-fs-hide in reclaimInstagramReelsStageAndCenter().
                       css +=
-                        'header, nav, aside, [role="navigation"], [role="banner"], [role="complementary"],' +
-                        '[aria-label*="Like" i], [aria-label*="Unlike" i], [aria-label*="Comment" i], [aria-label*="Share" i],' +
-                        '[aria-label*="Save" i], [aria-label*="Remove" i], [aria-label*="More" i], [aria-label*="Direct" i], [aria-label*="Messages" i] {' +
+                        'header, nav, aside, [role="navigation"], [role="banner"], [role="complementary"] {' +
                         '  display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;' +
                         '}' +
                         'main, [role="main"] {' +
@@ -4775,17 +4893,10 @@ public class PermataWebClient extends WebViewClientCompat {
                         'video, [data-permata-ig-noradius="1"] { border-radius: 0 !important; -webkit-border-radius: 0 !important; }' +
                         '[role="progressbar"] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }';
                     } else if (isFacebookHost) {
-                      // Surgical Facebook Reels Cinema CSS: zero Comet's --header-height variable, hide
-                      // the top banner, comment sidebar, and action/caption chrome without touching
-                      // inner <video> aspect-ratio wrappers or Next/Previous Card skip controls.
+                      // Zero-:has() / zero-substring O(1) Surgical Facebook Reels Cinema CSS:
+                      // banners, sidebars, aria-label overlays, seekbars & skip controls are tagged once per clip in reclaimFacebookHeaderGap().
                       css +=
                         ':root, html, body { --header-height: 0px !important; --topbar-height: 0px !important; background: #000000 !important; }' +
-                        '[role="banner"]:not(:has(video)), [role="complementary"]:not(:has(video)), [role="navigation"]:not(:has(video)),' +
-                        '[aria-label="Like" i], [aria-label="Unlike" i], [aria-label="Comment" i], [aria-label="Share" i],' +
-                        '[aria-label*="Send in Messenger" i], [aria-label*="Messages" i], [aria-label*="Chat" i], [aria-label*="More" i],' +
-                        '[aria-label="Mute" i], [aria-label="Unmute" i], [aria-label*="Volume" i] {' +
-                        '  display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;' +
-                        '}' +
                         '[data-permata-fb-top0="1"] { top: 0 !important; bottom: 0 !important; inset-block-start: 0 !important; inset-block-end: 0 !important; }' +
                         '[data-permata-fb-pt0="1"] { padding-top: 0 !important; }' +
                         '[data-permata-fb-pb0="1"] { padding-bottom: 0 !important; }' +
@@ -4798,15 +4909,12 @@ public class PermataWebClient extends WebViewClientCompat {
                         '[data-permata-fb-vwrap="1"] { position: relative !important; display: flex !important; align-items: center !important; justify-content: center !important; overflow: hidden !important; }' +
                         'video[data-permata-fb-video="1"] { position: absolute !important; top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; max-width: 100vw !important; max-height: 100vh !important; aspect-ratio: auto !important; margin: 0 !important; padding: 0 !important; object-fit: contain !important; object-position: center center !important; background: #000000 !important; }' +
                         'video, [data-permata-fb-noradius="1"] { border-radius: 0 !important; -webkit-border-radius: 0 !important; }' +
-                        '[role="progressbar"], [aria-label*="Seek" i], [aria-label*="Video time" i] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }' +
-                        '[aria-label="Next Card" i], [aria-label="Previous Card" i], [aria-label*="Next reel" i], [aria-label*="Previous reel" i] { opacity: 0.04 !important; }';
+                        '[role="progressbar"] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }';
                     } else {
-                      // Generic web media/video Cinema CSS (Bilibili, Reddit, Moj, streaming sites, etc.)
+                      // Zero-substring O(1) Generic web media/video Cinema CSS (Bilibili, Reddit, Vimeo, streaming sites):
+                      // comments/danmaku/banners/popups are tagged once via hideDesktopSidebarsOnce() + cleanActiveCinemaCard().
                       css +=
-                        'header, footer, nav, aside, [role="banner"], [role="navigation"], [role="complementary"],' +
-                        '[class*="comment" i], [id*="comment" i], [class*="danmaku" i], [class*="barrage" i],' +
-                        '[class*="share" i], [class*="like" i], [class*="avatar" i], [class*="reply" i], [class*="message" i],' +
-                        '[class*="banner" i], [class*="popup" i], [class*="promo" i], [class*="recommend" i] {' +
+                        'header, footer, nav, aside, [role="banner"], [role="navigation"], [role="complementary"] {' +
                         '  display: none !important; opacity: 0 !important; pointer-events: none !important;' +
                         '}';
                     }
@@ -4870,8 +4978,13 @@ public class PermataWebClient extends WebViewClientCompat {
                     if (curV) {
                       try { curV.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch(se) {}
                     }
-                  } else if (!isDouyinHost) {
+                  } else if (isDouyinHost) {
+                    reclaimDouyinCinemaStage(curV);
+                    setTimeout(function() { reclaimDouyinCinemaStage(activeVideo || curV); }, 240);
+                    setTimeout(function() { reclaimDouyinCinemaStage(activeVideo || curV); }, 700);
+                  } else {
                     hideDesktopSidebarsOnce();
+                    setTimeout(hideDesktopSidebarsOnce, 300);
                     if (curV) {
                       untrapVideoAncestors(curV, true);
                       try { curV.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch(se) {}
