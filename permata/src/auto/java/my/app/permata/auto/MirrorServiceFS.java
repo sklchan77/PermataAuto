@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MSFS-v2.9 | 2026-12-25 | Fix Coolwalk 'For You' playing-card tap (MEDIA_SHOW_PLAYBACK_VIEW) leaving blank NavigationTemplate over Left-pane Maps: cleanly call deferred finishCarApp() once MainCarActivity reaches foreground (releasing Navigation slot back to Maps/Waze) and poll Tier-1 at 220ms before 450ms Tier-2 fallback to eliminate double-launch flicker
+// [PERMATA_VER] MSFS-v2.10 | 2026-12-25 | Fix MSFS-v2.9 bounce regression: never call finishCarApp() on CATEGORY_NAVIGATION MirrorServiceFS after MEDIA_SHOW_PLAYBACK_VIEW handoff (calling finishCarApp() causes AA CarAppHost to evict MainCarActivity and respawn MirrorServiceFS blank in the big Right pane); keep clean 220ms/450ms Tier-1 handoff pacing and log MediaPanelRouterService/minCarApiLevel manifest state on media tap
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -9,6 +9,9 @@ import static androidx.core.graphics.drawable.IconCompat.createWithResource;
 
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Looper;
@@ -45,7 +48,7 @@ import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	public static final String MODULE_VER = "MSFS-v2.9";
+	public static final String MODULE_VER = "MSFS-v2.10";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
@@ -119,6 +122,25 @@ public class MirrorServiceFS extends CarAppService {
 			}
 		}
 		return false;
+	}
+
+	private String describeRouterManifestState() {
+		boolean mprsRegistered = false;
+		int minCarApi = -1;
+		try {
+			PackageManager pm = getPackageManager();
+			String pkg = getPackageName();
+			try {
+				pm.getServiceInfo(new ComponentName(pkg, "my.app.permata.auto.MediaPanelRouterService"), 0);
+				mprsRegistered = true;
+			} catch (Throwable ignored) {}
+			ApplicationInfo ai = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA);
+			Bundle meta = (ai != null) ? ai.metaData : null;
+			if (meta != null && meta.containsKey("androidx.car.app.minCarApiLevel")) {
+				minCarApi = meta.getInt("androidx.car.app.minCarApiLevel", -1);
+			}
+		} catch (Throwable ignored) {}
+		return "mprsRegistered=" + mprsRegistered + ", minCarApi=" + minCarApi;
 	}
 
 	private static String describeIntent(@Nullable Intent intent) {
@@ -201,7 +223,7 @@ public class MirrorServiceFS extends CarAppService {
 				screen = new MirrorScreen(getCarContext(), displayType, intent, unsolicited, mediaTap);
 				if (mediaTap) {
 					Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Coolwalk Media Panel Tap intercepted in onCreateScreen -> Routing to Permata Auto | "
-							+ describeIntent(intent));
+							+ describeIntent(intent) + ", " + describeRouterManifestState());
 				} else if (unsolicited) {
 					Log.w("[MIRROR_FS][DECISION][" + MODULE_VER + "] Deferring auto-finish for unsolicited CarAppService launch until after initial getTemplate | "
 							+ describeIntent(intent));
@@ -561,16 +583,14 @@ public class MirrorServiceFS extends CarAppService {
 		}
 
 		private void finishAfterMediaPanelHandoff(int succeededTier) {
+			// NEVER call finishCarApp() here: MirrorServiceFS is CATEGORY_NAVIGATION, so calling finishCarApp()
+			// causes Android Auto CarAppHost to evict MainCarActivity and immediately respawn MirrorServiceFS
+			// blank in the primary (bigger) pane. Keeping MirrorServiceFS quietly parked preserves MainCarActivity
+			// in the primary pane with zero bounce.
 			Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Permata Auto MainCarActivity is now FOREGROUND (tier="
-					+ succeededTier + " succeeded) -> finishing MirrorServiceFS cleanly to restore Left-pane Maps/Waze");
+					+ succeededTier + " succeeded; holding nav standby without finishCarApp to prevent AA respawn bounce)");
 			mediaHandoffActive = false;
 			mediaHandoffScheduled = false;
-			awaitingExplicitTapToStart = false;
-			userConfirmedStart = false;
-			pendingAutoFinish = true;
-			pendingAutoFinishReason = "MEDIA_HANDOFF_COMPLETE";
-			scheduleDeferredFinishCarApp("MEDIA_HANDOFF_COMPLETE",
-					initialTemplateServed ? 180L : DEFERRED_FINISH_AFTER_TEMPLATE_MS, true);
 		}
 
 		private void executeMediaPanelHandoffStep(final int tier) {
