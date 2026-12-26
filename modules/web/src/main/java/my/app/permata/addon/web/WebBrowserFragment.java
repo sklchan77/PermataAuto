@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.41 | 2026-12-26 | Support cold-start direct reopen of restored Coolwalk Web media URL (skipping Cockpit flash) via openOrResumeExternalUrl()
+// [PERMATA_VER] WBF-v5.42 | 2026-12-26 | Fix cold-start restored Web URL blank screen: isolate deferred URL load token (browserUrlLoadGen) from onResume()'s browserResumeGen + self-heal blank WebView
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.41";
+	public static final String MODULE_VER = "WBF-v5.42";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -116,6 +116,8 @@ public class WebBrowserFragment extends MainActivityFragment
 	private boolean cockpitWebViewPaused;
 	private int cockpitStateGen;
 	private int browserResumeGen;
+	private int browserUrlLoadGen;
+	private volatile boolean pendingDeferredUrlLoad;
 	private long lastCockpitHealMs;
 	private boolean browserHasLoadedUrl;
 	private boolean webCinemaBarsHidden;
@@ -1023,6 +1025,8 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 		}
 
+		browserUrlLoadGen++;
+		pendingDeferredUrlLoad = false;
 		final int bgDemoteGen = ++browserResumeGen;
 		if (bWv != null && browserHasLoadedUrl && bWv.getVisibility() == View.INVISIBLE) {
 			scheduleBgBrowserIdleDemote(bWv, bgDemoteGen);
@@ -1122,19 +1126,27 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (urlToLoad != null && !urlToLoad.trim().isEmpty()) {
 			browserHasLoadedUrl = true;
 			activeBrowserUrl = urlToLoad;
-			final int loadGen = ++browserResumeGen;
+			final int loadGen = ++browserUrlLoadGen;
 			boolean needsLayoutSettle = bWv.isCar()
 					&& (wasCockpitFullScreen || bWv.getWidth() == 0 || bWv.getHeight() == 0);
 			if (needsLayoutSettle) {
+				pendingDeferredUrlLoad = true;
 				mainHandler.postDelayed(() -> {
 					PermataWebView cur = getBrowserWebView();
-					if (browserResumeGen == loadGen && !showingCockpit && !isHidden()
+					if (browserUrlLoadGen == loadGen && !showingCockpit && !isHidden()
 							&& cur != null && cur.isAttachedToWindow()) {
+						pendingDeferredUrlLoad = false;
+						Log.i("[" + MODULE_VER + "] WebBrowserFragment: Executing deferred cold URL load -> " + urlToLoad);
 						cur.loadUrl(urlToLoad);
+						notifyContentChanged();
+					} else if (browserUrlLoadGen == loadGen) {
+						pendingDeferredUrlLoad = false;
 					}
 				}, 180L);
 			} else {
+				pendingDeferredUrlLoad = false;
 				bWv.loadUrl(urlToLoad);
+				notifyContentChanged();
 			}
 		} else {
 			String liveUrl = bWv.getUrl();
@@ -1380,17 +1392,16 @@ public class WebBrowserFragment extends MainActivityFragment
 		// 2. Same-host WebBrowser shortcut -> resume live background WebView with zero reload
 		if (hasBackgroundWebPage()) {
 			PermataWebView bWv = getBrowserWebView();
-			String currentUrl = (bWv != null) ? bWv.getUrl() : activeBrowserUrl;
-			if ((currentUrl == null || currentUrl.isEmpty()) && activeBrowserUrl != null) {
-				currentUrl = activeBrowserUrl;
-			}
-			String currentFamily = normalizeHostFamily(currentUrl);
-			String targetFamily = normalizeHostFamily(trimmed);
-			if (!currentFamily.isEmpty() && currentFamily.equals(targetFamily)) {
-				Log.i("[" + MODULE_VER + "] WebBrowserFragment: Smart Resume WebBrowser | family="
-						+ targetFamily + ", liveUrl=" + currentUrl);
-				showBrowserLayer(null);
-				return;
+			String currentUrl = (bWv != null) ? bWv.getUrl() : null;
+			if (currentUrl != null && (currentUrl.startsWith("http://") || currentUrl.startsWith("https://"))) {
+				String currentFamily = normalizeHostFamily(currentUrl);
+				String targetFamily = normalizeHostFamily(trimmed);
+				if (!currentFamily.isEmpty() && currentFamily.equals(targetFamily)) {
+					Log.i("[" + MODULE_VER + "] WebBrowserFragment: Smart Resume WebBrowser | family="
+							+ targetFamily + ", liveUrl=" + currentUrl);
+					showBrowserLayer(null);
+					return;
+				}
 			}
 		}
 
@@ -1432,6 +1443,14 @@ public class WebBrowserFragment extends MainActivityFragment
 				if (wv.getVisibility() != View.VISIBLE) wv.setVisibility(View.VISIBLE);
 				wv.setWebRendererPriority(true);
 				frag.notifyBrowserMediaLayerHidden(wv, false);
+				String liveNow = wv.getUrl();
+				if (!frag.pendingDeferredUrlLoad
+						&& (liveNow == null || liveNow.trim().isEmpty() || "about:blank".equalsIgnoreCase(liveNow))
+						&& activeBrowserUrl != null && activeBrowserUrl.startsWith("http")) {
+					Log.i("[" + MODULE_VER + "] WebBrowserFragment: Reloading unloaded WebView on reveal -> " + activeBrowserUrl);
+					wv.loadUrl(activeBrowserUrl);
+					frag.notifyContentChanged();
+				}
 				wv.invalidate();
 			}
 			Log.i("[" + MODULE_VER + "] WebBrowserFragment: Media Panel Tap -> Revealed live WebBrowser layer | wasCockpit="
@@ -1465,11 +1484,13 @@ public class WebBrowserFragment extends MainActivityFragment
 			}
 			if (frag.browserHasLoadedUrl) {
 				String live = wv.getUrl();
-				String liveFam = normalizeHostFamily(live != null ? live : activeBrowserUrl);
-				String targetFam = normalizeHostFamily(trimmed);
-				if (!liveFam.isEmpty() && liveFam.equals(targetFam)) {
-					revealActiveBrowserLayerForMediaTap();
-					return;
+				if (live != null && (live.startsWith("http://") || live.startsWith("https://"))) {
+					String liveFam = normalizeHostFamily(live);
+					String targetFam = normalizeHostFamily(trimmed);
+					if (!liveFam.isEmpty() && liveFam.equals(targetFam)) {
+						revealActiveBrowserLayerForMediaTap();
+						return;
+					}
 				}
 			}
 			frag.showBrowserLayer(trimmed);
@@ -1704,6 +1725,8 @@ public class WebBrowserFragment extends MainActivityFragment
 		releasePendingGestureAudioFlush();
 		cockpitStateGen++;
 		browserResumeGen++;
+		browserUrlLoadGen++;
+		pendingDeferredUrlLoad = false;
 		cockpitWebViewPaused = false;
 		mainHandler.removeCallbacksAndMessages(null);
 
@@ -1907,6 +1930,15 @@ public class WebBrowserFragment extends MainActivityFragment
 						&& isResumed() && bWv.isAttachedToWindow()) {
 					if (browserHasLoadedUrl) {
 						PermataMediaService.prepareWebMediaAudio(bWv.getContext());
+					}
+					if (!pendingDeferredUrlLoad && browserHasLoadedUrl
+							&& activeBrowserUrl != null && activeBrowserUrl.startsWith("http")) {
+						String curLive = bWv.getUrl();
+						if (curLive == null || curLive.trim().isEmpty() || "about:blank".equalsIgnoreCase(curLive)) {
+							Log.i("[" + MODULE_VER + "] WebBrowserFragment: Self-healing blank WebView on resume -> " + activeBrowserUrl);
+							bWv.loadUrl(activeBrowserUrl);
+							notifyContentChanged();
+						}
 					}
 					bWv.invalidate();
 					bWv.postInvalidateOnAnimation();
