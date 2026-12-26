@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MPRS-v1.3 | 2026-12-26 | Register live PermataMediaService MediaSessionCompat.Token via CAL API 8 MediaPlaybackManager in Session ON_CREATE + preserve default Cockpit auto-start on cold idle Permata Player launch
+// [PERMATA_VER] MPRS-v1.4 | 2026-12-26 | Ensure Coolwalk standby startup card hydrated when MediaPanelRouterService binds PermataMediaService + preserve Cockpit default on idle Permata Auto icon launch
 
 import android.content.ComponentName;
 import android.content.Context;
@@ -43,7 +43,7 @@ import my.app.utils.log.Log;
  * cleanly to {@link CarService} ({@link MainCarActivity}) while keeping Google Maps / Waze untouched.
  */
 public class MediaPanelRouterService extends CarAppService {
-	public static final String MODULE_VER = "MPRS-v1.3";
+	public static final String MODULE_VER = "MPRS-v1.4";
 
 	@Override
 	public void onCreate() {
@@ -212,6 +212,7 @@ public class MediaPanelRouterService extends CarAppService {
 			if ("registered".equals(status)) {
 				lastRegisteredToken = token;
 			}
+			boundService.restoreStartupStandbyCardIfIdle("media_router_bound");
 			Log.i("[MEDIA_ROUTER][TOKEN][" + MODULE_VER + "] MediaPlaybackManager.registerMediaPlaybackToken -> "
 					+ status + " | trigger=" + trigger + ", hostApi=" + getHostApiSafe(carContext));
 		}
