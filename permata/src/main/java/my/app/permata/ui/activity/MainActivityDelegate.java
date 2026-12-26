@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.11 | 2026-12-24 | Re-assert fullscreen BodyLayout.Mode.VIDEO via post() after cold-start IPTV Media Panel deep-route so async BodyLayout.onFragmentChanged never flips VIDEO back to BOTH
+// [PERMATA_VER] MAD-v4.12 | 2026-12-26 | Preserve default Cockpit auto-start on cold/idle Permata Player (MEDIA_ROUTER_LAUNCH) instead of falling back to GO_TO_CURRENT (Favorites)
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -163,7 +163,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.11";
+    public static final String MODULE_VER = "MAD-v4.12";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -406,6 +406,10 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 
 		if (shouldAutoStartCockpitFullScreen() && AddonManager.get().hasAddon(R.id.web_browser_fragment)) {
+			if (!cockpitFullScreen) {
+				pendingCockpitAutoStart = true;
+				applyCockpitFullScreenImmediate(true, false);
+			}
 			Log.i(sessionTag() + "[DECISION] Cockpit Auto-Start Full-Screen (Car IHU) -> WEB_BROWSER_FRAGMENT");
 			showFragment(R.id.web_browser_fragment);
 			checkUpdates();
@@ -1569,6 +1573,10 @@ public class MainActivityDelegate extends ActivityDelegate
 					post(MainActivityDelegate::revealActiveBrowserLayerForMediaTapReflective);
 				}
 				return true;
+			}
+			if ("MEDIA_ROUTER_LAUNCH".equals(reason)) {
+				Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Idle Media Router Launch -> Yielding to Default Cockpit/Start | reason=" + reason);
+				return false;
 			}
 			if (hasCurrent()) {
 				Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Media Panel Deep-Route -> GO_TO_CURRENT | reason=" + reason);
