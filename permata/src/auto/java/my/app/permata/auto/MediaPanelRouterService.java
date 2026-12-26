@@ -1,9 +1,8 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MPRS-v1.2 | 2026-12-25 | Option 2 manifest-order swap + reflection-safe CAL API 8 MediaPlaybackManager.registerMediaPlaybackToken() binding to PermataMediaService + fast 220ms/450ms Tier-1 handoff pacing (preserving Left-pane Google Maps/Waze)
+// [PERMATA_VER] MPRS-v1.1 | 2026-12-24 | Non-navigation CATEGORY_MEDIA Split-Screen router for Coolwalk Media Left Panel taps (MEDIA_SHOW_PLAYBACK_VIEW / SHOW_MEDIA_PLAYBACK): opens Permata Auto directly in Right 2/3 pane while preserving Google Maps/Waze in Left 1/3 pane
 
 import android.content.ComponentName;
 import android.content.Intent;
-import android.support.v4.media.session.MediaSessionCompat;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -20,7 +19,6 @@ import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 
 import my.app.permata.PermataApplication;
-import my.app.permata.media.service.PermataMediaService;
 import my.app.utils.concurrent.HandlerExecutor;
 import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
@@ -33,7 +31,7 @@ import my.app.utils.log.Log;
  * ({@link MainCarActivity}) straight into the exact playing media.
  */
 public class MediaPanelRouterService extends CarAppService {
-	public static final String MODULE_VER = "MPRS-v1.2";
+	public static final String MODULE_VER = "MPRS-v1.1";
 
 	@Override
 	public void onCreate() {
@@ -60,11 +58,9 @@ public class MediaPanelRouterService extends CarAppService {
 			public Screen onCreateScreen(@NonNull Intent intent) {
 				int hostApi = -1;
 				try { hostApi = getCarContext().getCarAppApiLevel(); } catch (Throwable ignored) {}
-				String tokenStatus = tryRegisterMediaPlaybackToken(getCarContext());
 				Log.i("[MEDIA_ROUTER][HANDOFF][" + MODULE_VER + "] onCreateScreen | displayType=" + displayType
 						+ ", hostApi=" + hostApi
-						+ ", action=" + (intent != null ? intent.getAction() : "null")
-						+ ", " + tokenStatus);
+						+ ", action=" + (intent != null ? intent.getAction() : "null"));
 				screen = new RouterScreen(getCarContext(), intent);
 				return screen;
 			}
@@ -72,10 +68,8 @@ public class MediaPanelRouterService extends CarAppService {
 			@Override
 			public void onNewIntent(@NonNull Intent intent) {
 				super.onNewIntent(intent);
-				String tokenStatus = tryRegisterMediaPlaybackToken(getCarContext());
 				Log.i("[MEDIA_ROUTER][HANDOFF][" + MODULE_VER + "] onNewIntent | displayType=" + displayType
-						+ ", action=" + (intent != null ? intent.getAction() : "null")
-						+ ", " + tokenStatus);
+						+ ", action=" + (intent != null ? intent.getAction() : "null"));
 				if (screen != null) {
 					screen.onHostNewIntent(intent);
 				}
@@ -87,36 +81,6 @@ public class MediaPanelRouterService extends CarAppService {
 	@Override
 	public HostValidator createHostValidator() {
 		return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR;
-	}
-
-	/**
-	 * Reflection-safe CAL API 8 {@code MediaPlaybackManager.registerMediaPlaybackToken(token)}
-	 * linker so Android Auto binds this non-navigation {@code CATEGORY_MEDIA} service directly
-	 * to {@link PermataMediaService}'s live {@link MediaSessionCompat.Token} without requiring
-	 * a compile-time dependency on CAL 1.7+.
-	 */
-	@NonNull
-	private static String tryRegisterMediaPlaybackToken(@NonNull CarContext carContext) {
-		try {
-			MediaSessionCompat.Token token = PermataMediaService.getActiveSessionToken();
-			if (token == null) {
-				return "mediaToken=none";
-			}
-			Class<?> mgrCls = Class.forName("androidx.car.app.media.MediaPlaybackManager");
-			Object mgr = carContext.getCarService(mgrCls);
-			if (mgr == null) {
-				return "mediaToken=mgr_null";
-			}
-			java.lang.reflect.Method regMethod =
-					mgrCls.getMethod("registerMediaPlaybackToken", MediaSessionCompat.Token.class);
-			regMethod.invoke(mgr, token);
-			return "mediaToken=registered";
-		} catch (ClassNotFoundException e) {
-			return "mediaToken=no_cal8_mgr";
-		} catch (Throwable t) {
-			Throwable cause = (t.getCause() != null) ? t.getCause() : t;
-			return "mediaToken=err:" + cause.getClass().getSimpleName();
-		}
 	}
 
 	private static final class RouterScreen extends Screen {
@@ -200,9 +164,8 @@ public class MediaPanelRouterService extends CarAppService {
 		private void executeHandoffTier(final int tier) {
 			if (destroyed) return;
 			if (MainCarActivity.activeInstance != null) {
-				int succeededTier = (tier == 11) ? 1 : Math.max(0, tier - 1);
 				Log.i("[MEDIA_ROUTER][HANDOFF][" + MODULE_VER + "] Permata Auto MainCarActivity is FOREGROUND (tier="
-						+ succeededTier + " succeeded, Maps/Waze preserved)");
+						+ (tier - 1) + " succeeded, Maps/Waze preserved)");
 				handoffInFlight = false;
 				scheduleCleanFinish(180L);
 				return;
@@ -220,9 +183,7 @@ public class MediaPanelRouterService extends CarAppService {
 					Log.w("[MEDIA_ROUTER][HANDOFF][" + MODULE_VER + "] Tier-1 rejected | err="
 							+ t.getClass().getSimpleName() + ": " + t.getMessage());
 				}
-				pendingHandoffTask = handler.schedule(() -> executeHandoffTier(11), 220L);
-			} else if (tier == 11) {
-				pendingHandoffTask = handler.schedule(() -> executeHandoffTier(2), 230L);
+				pendingHandoffTask = handler.schedule(() -> executeHandoffTier(2), 450L);
 			} else if (tier == 2) {
 				try {
 					Intent bareIntent = new Intent();
