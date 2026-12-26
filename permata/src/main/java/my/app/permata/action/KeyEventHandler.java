@@ -1,5 +1,5 @@
 package my.app.permata.action;
-// [PERMATA_VER] KEH-v4.34 | 2026-12-24 | Add symmetrical 2000ms Deep Audio Pipeline Flush triggers (PREV->NEXT or NEXT->PREV within <=2000ms, foreground and background) with clean state reset to prevent false/double triggers
+// [PERMATA_VER] KEH-v4.35 | 2026-12-26 | Steering PREV/NEXT immediately returns exact-resumed standalone Web video back to normal main feed page (foreground & background)
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.KeyEvent.ACTION_DOWN;
@@ -48,7 +48,7 @@ import my.app.utils.ui.UiUtils;
 import my.app.utils.ui.fragment.ActivityFragment;
 
 public class KeyEventHandler {
-    public static final String MODULE_VER = "KEH-v4.34";
+    public static final String MODULE_VER = "KEH-v4.35";
 
     private static final int DBL_CLICK_INTERVAL = 500;
     private static final int LONG_CLICK_INTERVAL = 1000;
@@ -578,6 +578,9 @@ public class KeyEventHandler {
                                             }
                                         } catch (Exception ignored) {}
                                     }
+                                    if (tryReturnFromExactResumeToMainFeed(resolvedWebView, keyLabel)) {
+                                        return;
+                                    }
                                     View touchTargetView = isMediaHost ? resolvedWebView : findTopmostTouchTarget(finalTargetActivity, resolvedWebView);
                                     smartScrollWebView(resolvedWebView, touchTargetView, !isNext, "[Host: " + host + "] ", isMediaHost, isDouyin, isTikTok, triggerPrevNextFlush);
                                     if (triggerPrevNextFlush) {
@@ -616,6 +619,9 @@ public class KeyEventHandler {
                                                         || h.contains("fb.watch") || h.contains("bilibili");
                                             }
                                         } catch (Exception ignored) {}
+                                    }
+                                    if (tryReturnFromExactResumeToMainFeed(bgWebView, keyLabel + "_BG")) {
+                                        return;
                                     }
                                     Log.i(sTag + "[DECISION][" + MODULE_VER + "] Background WebBrowser Skip | key=" + keyLabel
                                             + ", host=" + bgHost + ", mediaHost=" + bgMediaHost);
@@ -922,6 +928,18 @@ public class KeyEventHandler {
     }
 
     @Nullable
+    private static boolean tryReturnFromExactResumeToMainFeed(WebView wv, String trigger) {
+        if (wv == null) return false;
+        try {
+            Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+            Object res = cls.getMethod("consumeExactResumeReturnToMainFeed", WebView.class, String.class)
+                    .invoke(null, wv, trigger);
+            return Boolean.TRUE.equals(res);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static WebView resolveBackgroundBrowserWebView() {
         try {
             Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
