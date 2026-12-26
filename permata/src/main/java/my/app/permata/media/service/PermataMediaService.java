@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.25 | 2026-12-26 | Block Android Auto startup auto-resume onPlay() for IPTV/Audio/Brand standby cards (12s AA connect shield) so startup stays completely silent until user taps
+// [PERMATA_VER] PMS-v6.26 | 2026-12-26 | Persist exact web video canonical URL, main feed URL, and live playback timestamp for seamless cold-start exact-video resume & return-to-feed
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -124,7 +124,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.25";
+    public static final String MODULE_VER = "PMS-v6.26";
 	public static final String ACTION_AA_AUDIO_FLUSH = "my.app.permata.action.AA_AUDIO_FLUSH";
 	public static final String ACTION_AA_CINEMA_TOGGLE = "my.app.permata.action.AA_CINEMA_TOGGLE";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
@@ -201,6 +201,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private final AtomicReference<WebMediaSnapshot> lastPublishedWebSnapRef = new AtomicReference<>(null);
 	private static volatile String lastWebHost = "";
 	private static volatile String lastWebFullUrl = "";
+	private static volatile String lastWebExactUrl = "";
+	private static volatile String lastWebFeedUrl = "";
+	private static volatile String lastWebExactPlatform = "";
+	private static volatile long lastWebPositionMs = 0L;
+	private static volatile long lastWebExactDurationMs = -1L;
+	private static volatile long lastWebExactPersistUptimeMs = 0L;
 	private static final String PREF_LAST_CARD = "permata_coolwalk_last_card";
 	private static final String KEY_CARD_TYPE = "source_type";
 	private static final String KEY_CARD_TITLE = "title";
@@ -208,6 +214,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private static final String KEY_CARD_PLATFORM = "platform";
 	private static final String KEY_CARD_MEDIA_ID = "media_id";
 	private static final String KEY_CARD_TARGET_URL = "target_url";
+	private static final String KEY_CARD_EXACT_URL = "exact_url";
+	private static final String KEY_CARD_FEED_URL = "feed_url";
+	private static final String KEY_CARD_POSITION = "position_ms";
 	private static final String KEY_CARD_DURATION = "duration_ms";
 	private static final String LAST_CARD_FILENAME = "coolwalk_last_card.jpg";
 	private static final long AA_STARTUP_AUTOPLAY_SHIELD_MS = 12_000L;
@@ -226,18 +235,25 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		@NonNull public final String platform;
 		@NonNull public final String mediaId;
 		@NonNull public final String targetUrl;
+		@NonNull public final String exactUrl;
+		@NonNull public final String feedUrl;
+		public final long positionMs;
 		public final long durationMs;
 
 		LastPlayedCardInfo(@NonNull String sourceType, @NonNull String title,
 						   @NonNull String subtitle, @NonNull String platform,
 						   @NonNull String mediaId, @NonNull String targetUrl,
-						   long durationMs) {
+						   @NonNull String exactUrl, @NonNull String feedUrl,
+						   long positionMs, long durationMs) {
 			this.sourceType = sourceType;
 			this.title = title;
 			this.subtitle = subtitle;
 			this.platform = platform;
 			this.mediaId = mediaId;
 			this.targetUrl = targetUrl;
+			this.exactUrl = exactUrl;
+			this.feedUrl = feedUrl;
+			this.positionMs = positionMs;
 			this.durationMs = durationMs;
 		}
 	}
@@ -1068,6 +1084,15 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					svc.lastPublishedWebSnapRef.set(null);
 					svc.lastWebTrackIdentity = null;
 				}
+			}
+			String prevFam = extractHostFamilySimple(lastWebHost);
+			String nextFam = extractHostFamilySimple(host);
+			if (!prevFam.isEmpty() && !nextFam.isEmpty() && !prevFam.equals(nextFam)) {
+				lastWebExactUrl = "";
+				lastWebFeedUrl = "";
+				lastWebExactPlatform = "";
+				lastWebPositionMs = 0L;
+				lastWebExactDurationMs = -1L;
 			}
 			lastWebHost = host;
 			if (url.startsWith("http://") || url.startsWith("https://")) {
@@ -3861,11 +3886,111 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					sp.getString(KEY_CARD_PLATFORM, ""),
 					sp.getString(KEY_CARD_MEDIA_ID, ""),
 					sp.getString(KEY_CARD_TARGET_URL, ""),
+					sp.getString(KEY_CARD_EXACT_URL, ""),
+					sp.getString(KEY_CARD_FEED_URL, ""),
+					sp.getLong(KEY_CARD_POSITION, 0L),
 					sp.getLong(KEY_CARD_DURATION, -1L)
 			);
 		} catch (Throwable ignored) {
 			return null;
 		}
+	}
+
+	@NonNull
+	private static String extractHostFamilySimple(@Nullable String urlOrHost) {
+		if (urlOrHost == null || urlOrHost.trim().isEmpty()) return "";
+		try {
+			String h = urlOrHost.contains("://") ? Uri.parse(urlOrHost).getHost() : urlOrHost;
+			if (h == null) return "";
+			h = h.toLowerCase(java.util.Locale.US);
+			if (h.startsWith("www.")) h = h.substring(4);
+			if (h.contains("tiktok")) return "tiktok";
+			if (h.contains("douyin") || h.contains("iesdouyin")) return "douyin";
+			if (h.contains("instagram")) return "instagram";
+			if (h.contains("facebook") || h.contains("fb.watch") || h.contains("fb.com")) return "facebook";
+			if (h.contains("bilibili")) return "bilibili";
+			return h;
+		} catch (Throwable ignored) {
+			return "";
+		}
+	}
+
+	public static void updateWebExactResumeState(@Nullable Context context,
+												 @Nullable String canonicalUrl,
+												 @Nullable String feedUrl,
+												 @Nullable String platform,
+												 long positionMs,
+												 long durationMs,
+												 boolean flushNow) {
+		if (canonicalUrl == null || !canonicalUrl.startsWith("http")) return;
+		String cleanExact = canonicalUrl.trim();
+		String cleanFeed = (feedUrl != null && feedUrl.startsWith("http")) ? feedUrl.trim() : cleanExact;
+		String cleanPlat = (platform != null) ? platform.trim() : "";
+		long cleanPos = Math.max(0L, positionMs);
+		long cleanDur = (durationMs > 0L) ? durationMs : -1L;
+
+		boolean urlChanged = !cleanExact.equals(lastWebExactUrl);
+		lastWebExactUrl = cleanExact;
+		lastWebFeedUrl = cleanFeed;
+		lastWebExactPlatform = cleanPlat;
+		lastWebPositionMs = cleanPos;
+		lastWebExactDurationMs = cleanDur;
+
+		if (context == null) return;
+		long now = SystemClock.uptimeMillis();
+		if (!flushNow && !urlChanged && (now - lastWebExactPersistUptimeMs) < 3500L) {
+			return;
+		}
+		lastWebExactPersistUptimeMs = now;
+		try {
+			SharedPreferences sp = context.getApplicationContext()
+					.getSharedPreferences(PREF_LAST_CARD, Context.MODE_PRIVATE);
+			if (!"WEB".equals(sp.getString(KEY_CARD_TYPE, ""))) {
+				return;
+			}
+			SharedPreferences.Editor ed = sp.edit()
+					.putString(KEY_CARD_EXACT_URL, cleanExact)
+					.putString(KEY_CARD_FEED_URL, cleanFeed)
+					.putLong(KEY_CARD_POSITION, cleanPos);
+			if (cleanDur > 0L) {
+				ed.putLong(KEY_CARD_DURATION, cleanDur);
+			}
+			ed.apply();
+			if (urlChanged) {
+				Log.i("[CAR][COOLWALK][" + MODULE_VER + "] Saved exact web resume | platform=" + cleanPlat
+						+ ", exact=" + cleanExact + ", feed=" + cleanFeed + ", posMs=" + cleanPos);
+			}
+		} catch (Throwable ignored) {}
+	}
+
+	public static void resetWebExactResumeToFeed(@Nullable Context context, @Nullable String feedUrl) {
+		if (feedUrl == null || !feedUrl.startsWith("http")) return;
+		String cleanFeed = feedUrl.trim();
+		lastWebExactUrl = cleanFeed;
+		lastWebFeedUrl = cleanFeed;
+		lastWebPositionMs = 0L;
+		lastWebExactDurationMs = -1L;
+		lastWebExactPersistUptimeMs = SystemClock.uptimeMillis();
+		if (context == null) return;
+		try {
+			SharedPreferences sp = context.getApplicationContext()
+					.getSharedPreferences(PREF_LAST_CARD, Context.MODE_PRIVATE);
+			if ("WEB".equals(sp.getString(KEY_CARD_TYPE, ""))) {
+				sp.edit()
+						.putString(KEY_CARD_EXACT_URL, cleanFeed)
+						.putString(KEY_CARD_FEED_URL, cleanFeed)
+						.putLong(KEY_CARD_POSITION, 0L)
+						.apply();
+			}
+		} catch (Throwable ignored) {}
+	}
+
+	public static void flushWebExactResumePosition(@Nullable Context context) {
+		if (context == null) return;
+		String exact = lastWebExactUrl;
+		if (exact == null || !exact.startsWith("http")) return;
+		updateWebExactResumeState(context, exact, lastWebFeedUrl, lastWebExactPlatform,
+				lastWebPositionMs, lastWebExactDurationMs, true);
 	}
 
 	public static void clearStartupStandbyFlag() {
@@ -3941,7 +4066,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						tmp.renameTo(dst);
 					}
 				}
-				appCtx.getSharedPreferences(PREF_LAST_CARD, Context.MODE_PRIVATE)
+				SharedPreferences.Editor ed = appCtx.getSharedPreferences(PREF_LAST_CARD, Context.MODE_PRIVATE)
 						.edit()
 						.putString(KEY_CARD_TYPE, sourceType)
 						.putString(KEY_CARD_TITLE, title)
@@ -3949,8 +4074,23 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						.putString(KEY_CARD_PLATFORM, platform)
 						.putString(KEY_CARD_MEDIA_ID, mediaId)
 						.putString(KEY_CARD_TARGET_URL, targetUrl)
-						.putLong(KEY_CARD_DURATION, durationMs)
-						.apply();
+						.putLong(KEY_CARD_DURATION, durationMs);
+				if ("WEB".equals(sourceType)) {
+					String targetFam = extractHostFamilySimple(targetUrl);
+					String exactFam = extractHostFamilySimple(lastWebExactUrl);
+					boolean sameFam = !exactFam.isEmpty() && (targetFam.isEmpty() || exactFam.equals(targetFam));
+					String exactToSave = (sameFam && lastWebExactUrl.startsWith("http")) ? lastWebExactUrl : targetUrl;
+					String feedToSave = (sameFam && lastWebFeedUrl.startsWith("http")) ? lastWebFeedUrl : targetUrl;
+					long posToSave = sameFam ? Math.max(0L, lastWebPositionMs) : 0L;
+					ed.putString(KEY_CARD_EXACT_URL, exactToSave)
+							.putString(KEY_CARD_FEED_URL, feedToSave)
+							.putLong(KEY_CARD_POSITION, posToSave);
+				} else {
+					ed.putString(KEY_CARD_EXACT_URL, "")
+							.putString(KEY_CARD_FEED_URL, "")
+							.putLong(KEY_CARD_POSITION, 0L);
+				}
+				ed.apply();
 			} catch (Throwable t) {
 				Log.w(t, "[" + MODULE_VER + "] Failed persisting Coolwalk last-played card");
 			} finally {
