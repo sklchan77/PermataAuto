@@ -1,5 +1,5 @@
 package my.app.permata.auto;
-// [PERMATA_VER] MSFS-v2.10 | 2026-12-25 | Fix MSFS-v2.9 bounce regression: never call finishCarApp() on CATEGORY_NAVIGATION MirrorServiceFS after MEDIA_SHOW_PLAYBACK_VIEW handoff (calling finishCarApp() causes AA CarAppHost to evict MainCarActivity and respawn MirrorServiceFS blank in the big Right pane); keep clean 220ms/450ms Tier-1 handoff pacing and log MediaPanelRouterService/minCarApiLevel manifest state on media tap
+// [PERMATA_VER] MSFS-v2.11 | 2026-12-26 | Restore pre-v2.7 (MSFS-v2.6) Coolwalk Maps-preserving behavior: remove MEDIA_SHOW_PLAYBACK_VIEW handoff interception so MirrorServiceFS treats MEDIA/PLAYBACK intents as UNSOLICITED_NAV_INTENT and cleanly auto-finishes via finishCarApp() without covering Left-pane Google Maps
 
 import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
@@ -7,11 +7,7 @@ import static android.view.MotionEvent.ACTION_MOVE;
 import static android.view.MotionEvent.ACTION_UP;
 import static androidx.core.graphics.drawable.IconCompat.createWithResource;
 
-import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
-import android.os.Bundle;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Looper;
@@ -48,7 +44,7 @@ import my.app.utils.function.Cancellable;
 import my.app.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	public static final String MODULE_VER = "MSFS-v2.10";
+	public static final String MODULE_VER = "MSFS-v2.11";
 	private static final long RESUME_REBIND_DELAY_MS = 150L;
 	private static final long SHUTDOWN_REARM_TOUCH_MS = 1500L;
 	private static final long MANUAL_SHUTDOWN_COOLDOWN_MS = 8000L;
@@ -90,18 +86,8 @@ public class MirrorServiceFS extends CarAppService {
 		return MainCarActivity.activeInstance != null || MirrorActivity.isForeground;
 	}
 
-	private static boolean isMediaPlaybackViewIntent(@Nullable Intent intent) {
-		if (intent == null) return false;
-		String action = intent.getAction();
-		if (action == null) return false;
-		String upper = action.toUpperCase(Locale.US);
-		return upper.contains("MEDIA_SHOW_PLAYBACK_VIEW")
-				|| (upper.contains("MEDIA") && upper.contains("PLAYBACK"));
-	}
-
 	private static boolean isUnsolicitedNavigationIntent(@Nullable Intent intent) {
 		if (intent == null) return false;
-		if (isMediaPlaybackViewIntent(intent)) return false;
 		String action = intent.getAction();
 		if (action != null) {
 			String upper = action.toUpperCase(Locale.US);
@@ -122,25 +108,6 @@ public class MirrorServiceFS extends CarAppService {
 			}
 		}
 		return false;
-	}
-
-	private String describeRouterManifestState() {
-		boolean mprsRegistered = false;
-		int minCarApi = -1;
-		try {
-			PackageManager pm = getPackageManager();
-			String pkg = getPackageName();
-			try {
-				pm.getServiceInfo(new ComponentName(pkg, "my.app.permata.auto.MediaPanelRouterService"), 0);
-				mprsRegistered = true;
-			} catch (Throwable ignored) {}
-			ApplicationInfo ai = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA);
-			Bundle meta = (ai != null) ? ai.metaData : null;
-			if (meta != null && meta.containsKey("androidx.car.app.minCarApiLevel")) {
-				minCarApi = meta.getInt("androidx.car.app.minCarApiLevel", -1);
-			}
-		} catch (Throwable ignored) {}
-		return "mprsRegistered=" + mprsRegistered + ", minCarApi=" + minCarApi;
 	}
 
 	private static String describeIntent(@Nullable Intent intent) {
@@ -218,13 +185,9 @@ public class MirrorServiceFS extends CarAppService {
 			public Screen onCreateScreen(@NonNull Intent intent) {
 				Log.i("[MIRROR_FS][LIFECYCLE][" + MODULE_VER + "] onCreateScreen | displayType=" + displayType
 						+ ", " + describeIntent(intent));
-				boolean mediaTap = (displayType == SessionInfo.DISPLAY_TYPE_MAIN && isMediaPlaybackViewIntent(intent));
-				boolean unsolicited = !mediaTap && (displayType != SessionInfo.DISPLAY_TYPE_MAIN || isUnsolicitedNavigationIntent(intent));
-				screen = new MirrorScreen(getCarContext(), displayType, intent, unsolicited, mediaTap);
-				if (mediaTap) {
-					Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Coolwalk Media Panel Tap intercepted in onCreateScreen -> Routing to Permata Auto | "
-							+ describeIntent(intent) + ", " + describeRouterManifestState());
-				} else if (unsolicited) {
+				boolean unsolicited = (displayType != SessionInfo.DISPLAY_TYPE_MAIN || isUnsolicitedNavigationIntent(intent));
+				screen = new MirrorScreen(getCarContext(), displayType, intent, unsolicited);
+				if (unsolicited) {
 					Log.w("[MIRROR_FS][DECISION][" + MODULE_VER + "] Deferring auto-finish for unsolicited CarAppService launch until after initial getTemplate | "
 							+ describeIntent(intent));
 				}
@@ -277,7 +240,6 @@ public class MirrorServiceFS extends CarAppService {
 		private Cancellable pendingResumeRebind;
 		private Cancellable pendingToolbarRefresh;
 		private Cancellable pendingFinishTask;
-		private Cancellable pendingMediaHandoffTask;
 		@Nullable private Rect lastVisibleArea;
 		@Nullable private Rect lastStableArea;
 		private long lastToolbarInvalidateUptime = 0L;
@@ -306,19 +268,14 @@ public class MirrorServiceFS extends CarAppService {
 		private volatile boolean autoFinishScheduled = false;
 		private volatile boolean initialTemplateServed = false;
 		private volatile boolean screenDestroyed = false;
-		private volatile boolean mediaHandoffActive = false;
-		private volatile boolean mediaHandoffScheduled = false;
 		@NonNull private volatile String pendingAutoFinishReason = "";
 
 		MirrorScreen(@NonNull CarContext ctx, int displayType, @Nullable Intent initialIntent,
-				boolean unsolicitedLaunch, boolean mediaPanelTapLaunch) {
+				boolean unsolicitedLaunch) {
 			super(ctx);
 			this.sessionDisplayType = displayType;
 			this.launchIntent = initialIntent;
-			if (mediaPanelTapLaunch) {
-				this.mediaHandoffActive = true;
-				MainCarActivity.requestRouteToActiveMedia("COOLWALK_MEDIA_PANEL_TAP");
-			} else if (unsolicitedLaunch) {
+			if (unsolicitedLaunch) {
 				this.pendingAutoFinish = true;
 				this.pendingAutoFinishReason = (displayType != SessionInfo.DISPLAY_TYPE_MAIN)
 						? "NON_MAIN_DISPLAY" : "UNSOLICITED_NAV_INTENT";
@@ -330,10 +287,6 @@ public class MirrorServiceFS extends CarAppService {
 				public void onResume(@NonNull LifecycleOwner owner) {
 					activeScreen = MirrorScreen.this;
 					isScreenResumed = true;
-					if (mediaHandoffActive) {
-						handleMediaPanelHandoff("onResume");
-						return;
-					}
 					if (pendingAutoFinish) {
 						handleBlockedStart("onResume", pendingAutoFinishReason.isEmpty() ? "UNSOLICITED_NAV_INTENT" : pendingAutoFinishReason);
 						return;
@@ -398,10 +351,7 @@ public class MirrorServiceFS extends CarAppService {
 					awaitingExplicitTapToStart = false;
 					pendingAutoFinish = false;
 					autoFinishScheduled = false;
-					mediaHandoffActive = false;
-					mediaHandoffScheduled = false;
 					cancelPendingFinish();
-					cancelPendingMediaHandoff();
 					lastVisibleArea = null;
 					lastStableArea = null;
 					cancelPendingInteractionsOnClose();
@@ -412,22 +362,9 @@ public class MirrorServiceFS extends CarAppService {
 
 		void onHostNewIntent(@Nullable Intent intent) {
 			this.launchIntent = intent;
-			if (sessionDisplayType == SessionInfo.DISPLAY_TYPE_MAIN && isMediaPlaybackViewIntent(intent)) {
-				MainCarActivity.requestRouteToActiveMedia("COOLWALK_MEDIA_PANEL_TAP");
-				mediaHandoffActive = true;
-				mediaHandoffScheduled = false;
-				pendingAutoFinish = false;
-				autoFinishScheduled = false;
-				awaitingExplicitTapToStart = false;
-				userConfirmedStart = false;
-				cancelPendingFinish();
-				handleMediaPanelHandoff("onNewIntent");
-				return;
-			}
-			mediaHandoffActive = false;
-			mediaHandoffScheduled = false;
-			cancelPendingMediaHandoff();
 			if (sessionDisplayType != SessionInfo.DISPLAY_TYPE_MAIN || isUnsolicitedNavigationIntent(intent)) {
+				cancelPendingFinish();
+				autoFinishScheduled = false;
 				handleBlockedStart("onNewIntent", "UNSOLICITED_NAV_INTENT");
 				return;
 			}
@@ -462,9 +399,6 @@ public class MirrorServiceFS extends CarAppService {
 			if (sessionDisplayType != SessionInfo.DISPLAY_TYPE_MAIN) {
 				return "NON_MAIN_DISPLAY";
 			}
-			if (mediaHandoffActive || isMediaPlaybackViewIntent(launchIntent)) {
-				return "MEDIA_HANDOFF_TO_PERMATA";
-			}
 			if (isUnsolicitedNavigationIntent(launchIntent)) {
 				return "UNSOLICITED_NAV_INTENT";
 			}
@@ -491,10 +425,6 @@ public class MirrorServiceFS extends CarAppService {
 		}
 
 		private void handleBlockedStart(@NonNull String caller, @NonNull String reason) {
-			if ("MEDIA_HANDOFF_TO_PERMATA".equals(reason)) {
-				handleMediaPanelHandoff(caller);
-				return;
-			}
 			cancelPendingResumeRebind();
 			cancelPendingToolbarRefresh();
 			Log.w("[MIRROR_FS][DECISION][" + MODULE_VER + "] " + caller + " BLOCKED | reason=" + reason);
@@ -548,100 +478,6 @@ public class MirrorServiceFS extends CarAppService {
 			}
 		}
 
-		private void cancelPendingMediaHandoff() {
-			if (pendingMediaHandoffTask != null) {
-				pendingMediaHandoffTask.cancel();
-				pendingMediaHandoffTask = null;
-			}
-		}
-
-		private void handleMediaPanelHandoff(@NonNull String caller) {
-			cancelPendingResumeRebind();
-			cancelPendingToolbarRefresh();
-			userConfirmedStart = false;
-			awaitingExplicitTapToStart = false;
-			mediaHandoffActive = true;
-			if (!MainCarActivity.hasPendingRouteToActiveMedia()) {
-				MainCarActivity.requestRouteToActiveMedia("COOLWALK_MEDIA_PANEL_TAP");
-			}
-			Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] " + caller + " -> Routing Coolwalk Media Panel Tap to Permata Auto (never mirroring)");
-			if (initialTemplateServed && !mediaHandoffScheduled) {
-				safeInvalidate("media_handoff_banner");
-				scheduleMediaPanelHandoff(60L);
-			}
-		}
-
-		private void scheduleMediaPanelHandoff(long delayMs) {
-			if (screenDestroyed || mediaHandoffScheduled) return;
-			mediaHandoffScheduled = true;
-			cancelPendingMediaHandoff();
-			pendingMediaHandoffTask = handler.schedule(() -> {
-				pendingMediaHandoffTask = null;
-				if (screenDestroyed || !mediaHandoffActive) return;
-				executeMediaPanelHandoffStep(1);
-			}, Math.max(60L, delayMs));
-		}
-
-		private void finishAfterMediaPanelHandoff(int succeededTier) {
-			// NEVER call finishCarApp() here: MirrorServiceFS is CATEGORY_NAVIGATION, so calling finishCarApp()
-			// causes Android Auto CarAppHost to evict MainCarActivity and immediately respawn MirrorServiceFS
-			// blank in the primary (bigger) pane. Keeping MirrorServiceFS quietly parked preserves MainCarActivity
-			// in the primary pane with zero bounce.
-			Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Permata Auto MainCarActivity is now FOREGROUND (tier="
-					+ succeededTier + " succeeded; holding nav standby without finishCarApp to prevent AA respawn bounce)");
-			mediaHandoffActive = false;
-			mediaHandoffScheduled = false;
-		}
-
-		private void executeMediaPanelHandoffStep(final int tier) {
-			if (screenDestroyed || !mediaHandoffActive) return;
-			if (MainCarActivity.activeInstance != null) {
-				int succeededTier = (tier == 11) ? 1 : Math.max(0, tier - 1);
-				finishAfterMediaPanelHandoff(succeededTier);
-				return;
-			}
-			String pkg = getCarContext().getPackageName();
-			if (tier == 1) {
-				try {
-					Intent carIntent = new Intent(Intent.ACTION_MAIN);
-					carIntent.addCategory("com.google.android.gms.car.category.CATEGORY_PROJECTION");
-					carIntent.setComponent(new ComponentName(pkg, CarService.class.getName()));
-					Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Tier-1 startCarApp(CarService + CATEGORY_PROJECTION)");
-					getCarContext().startCarApp(carIntent);
-				} catch (Throwable t) {
-					Log.w("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Tier-1 startCarApp rejected | err="
-							+ t.getClass().getSimpleName() + ": " + t.getMessage());
-				}
-				// Fast poll at 220ms to release Navigation slot immediately if Tier-1 already succeeded,
-				// while giving cold MainCarActivity.onCreate a full 450ms before attempting Tier-2.
-				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(11), 220L);
-			} else if (tier == 11) {
-				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(2), 230L);
-			} else if (tier == 2) {
-				try {
-					Intent bareIntent = new Intent();
-					bareIntent.setComponent(new ComponentName(pkg, CarService.class.getName()));
-					Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Tier-2 startCarApp(CarService explicit component)");
-					getCarContext().startCarApp(bareIntent);
-				} catch (Throwable t) {
-					Log.w("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Tier-2 startCarApp rejected | err="
-							+ t.getClass().getSimpleName() + ": " + t.getMessage());
-				}
-				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(3), 260L);
-			} else if (tier == 3) {
-				boolean invoked = MainCarActivity.tryBringLiveCarActivityToFront("COOLWALK_MEDIA_PANEL_TAP");
-				Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Tier-3 live CarActivity relaunch | invoked=" + invoked);
-				pendingMediaHandoffTask = handler.schedule(() -> executeMediaPanelHandoffStep(4), 300L);
-			} else {
-				mediaHandoffScheduled = false;
-				if (MainCarActivity.activeInstance != null) {
-					finishAfterMediaPanelHandoff(3);
-				} else {
-					Log.i("[MIRROR_FS][HANDOFF][" + MODULE_VER + "] Handoff settle complete | mainCarFg=false (holding safe non-mirror standby strip)");
-				}
-			}
-		}
-
 		private void scheduleDeferredFinishCarApp(@NonNull String reason, long delayMs, boolean recordAutoFinish) {
 			if (screenDestroyed || autoFinishScheduled) return;
 			autoFinishScheduled = true;
@@ -656,6 +492,7 @@ public class MirrorServiceFS extends CarAppService {
 				}
 				Log.i("[MIRROR_FS][LIFECYCLE][" + MODULE_VER + "] Executing deferred finishCarApp | reason=" + reason
 						+ ", initialTemplateServed=" + initialTemplateServed);
+				autoFinishScheduled = false;
 				try {
 					getCarContext().finishCarApp();
 				} catch (Throwable t) {
@@ -916,13 +753,6 @@ public class MirrorServiceFS extends CarAppService {
 
 		@Override
 		public void onClick(float x, float y) {
-			if (mediaHandoffActive) {
-				mediaHandoffActive = true;
-				mediaHandoffScheduled = false;
-				MainCarActivity.requestRouteToActiveMedia("COOLWALK_MEDIA_PANEL_TAP");
-				scheduleMediaPanelHandoff(40L);
-				return;
-			}
 			if (manualShutdownActive) {
 				if ((uptimeMillis() - manualShutdownUptime) >= SHUTDOWN_REARM_TOUCH_MS
 						&& !MirrorActivity.isForeground
@@ -973,7 +803,7 @@ public class MirrorServiceFS extends CarAppService {
 		@Override
 		public void onScroll(float distanceX, float distanceY) {
 			SurfaceContainer curSc = MirrorServiceFS.sc;
-			if (mediaHandoffActive || manualShutdownActive || awaitingExplicitTapToStart || !isScreenResumed || curSc == null) return;
+			if (manualShutdownActive || awaitingExplicitTapToStart || !isScreenResumed || curSc == null) return;
 
 			// Continuing an active drag must never resurrect a closed MirrorDisplay
 			var mDisp = (scrollUp == null) ? md() : MirrorDisplay.getActiveInstance();
@@ -1141,40 +971,6 @@ public class MirrorServiceFS extends CarAppService {
 		@Override
 		public Template onGetTemplate() {
 			initialTemplateServed = true;
-			if (mediaHandoffActive) {
-				if (!mediaHandoffScheduled) {
-					scheduleMediaPanelHandoff(60L);
-				}
-				var openPermataAction = new Action.Builder()
-						.setTitle("Open Permata")
-						.setOnClickListener(() -> {
-							mediaHandoffActive = true;
-							mediaHandoffScheduled = false;
-							MainCarActivity.requestRouteToActiveMedia("OPEN_PERMATA_BUTTON");
-							scheduleMediaPanelHandoff(40L);
-						})
-						.build();
-				var dismissAction = new Action.Builder().setIcon(
-								new CarIcon.Builder(createWithResource(getCarContext(), R.drawable.shutdown)).setTint(CarColor.DEFAULT).build())
-						.setOnClickListener(() -> {
-							mediaHandoffActive = false;
-							mediaHandoffScheduled = false;
-							cancelPendingMediaHandoff();
-							manualShutdownActive = true;
-							pausedAfterManualShutdown = false;
-							manualShutdownUptime = uptimeMillis();
-							pendingAutoFinish = true;
-							pendingAutoFinishReason = "MEDIA_HANDOFF_DISMISS";
-							scheduleDeferredFinishCarApp("MEDIA_HANDOFF_DISMISS", MANUAL_FINISH_SETTLE_MS, false);
-						})
-						.build();
-				return new NavigationTemplate.Builder()
-						.setActionStrip(new ActionStrip.Builder()
-								.addAction(openPermataAction)
-								.addAction(dismissAction)
-								.build())
-						.build();
-			}
 			if (pendingAutoFinish) {
 				if ("UNSOLICITED_NAV_INTENT".equals(pendingAutoFinishReason)
 						|| "RECENT_COOLWALK_MEDIA_KEY".equals(pendingAutoFinishReason)) {
