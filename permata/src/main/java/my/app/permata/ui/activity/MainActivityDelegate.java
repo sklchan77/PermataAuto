@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.14 | 2026-12-26 | Defer clearStartupStandbyFlag() until async IPTV/Audio item resolves so HIJACK_FOCUS never flashes Permata Web Media during cold standby tap
+// [PERMATA_VER] MAD-v4.15 | 2026-12-26 | Route restored Coolwalk Web standby tap to exact canonical video URL + saved timestamp with transparent return-to-main-feed armed
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -165,7 +165,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.14";
+    public static final String MODULE_VER = "MAD-v4.15";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -1498,11 +1498,23 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 	}
 
-	private static void openRestoredWebUrlReflective(@Nullable String url) {
+	private static void openRestoredWebExactReflective(@Nullable String exactUrl,
+													   @Nullable String feedUrl,
+													   @Nullable String platform,
+													   long seekMs,
+													   long durationMs,
+													   boolean standaloneReturnToFeed) {
 		try {
 			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
-			cls.getMethod("openOrResumeExternalUrl", String.class).invoke(null, url);
-		} catch (Throwable ignored) {
+			cls.getMethod("openOrResumeExactWebVideo",
+					String.class, String.class, String.class, long.class, long.class, boolean.class)
+					.invoke(null, exactUrl, feedUrl, platform, seekMs, durationMs, standaloneReturnToFeed);
+		} catch (Throwable t) {
+			try {
+				Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+				cls.getMethod("openOrResumeExternalUrl", String.class)
+						.invoke(null, (exactUrl != null && !exactUrl.isEmpty()) ? exactUrl : feedUrl);
+			} catch (Throwable ignored) {}
 		}
 	}
 
@@ -1618,13 +1630,22 @@ public class MainActivityDelegate extends ActivityDelegate
 			LastPlayedCardInfo saved = PermataMediaService.getLastPlayedCardInfo(appCtx);
 			if (saved != null) {
 				if ("WEB".equals(saved.sourceType) && AddonManager.get().hasAddon(R.id.web_browser_fragment)) {
-					String targetUrl = resolveFallbackWebUrl(saved);
-					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Restored Standby Tap -> WEB_BROWSER | url="
-							+ targetUrl + ", reason=" + reason);
+					String feedUrl = (saved.feedUrl.startsWith("http://") || saved.feedUrl.startsWith("https://"))
+							? saved.feedUrl : resolveFallbackWebUrl(saved);
+					String exactUrl = (saved.exactUrl.startsWith("http://") || saved.exactUrl.startsWith("https://"))
+							? saved.exactUrl : feedUrl;
+					boolean standaloneReturn = !exactUrl.isEmpty() && !feedUrl.isEmpty() && !exactUrl.equals(feedUrl);
+					long seekMs = (saved.positionMs >= 3000L
+							&& (saved.durationMs <= 0L || (saved.durationMs >= 12000L && saved.positionMs < saved.durationMs - 2000L)))
+							? saved.positionMs : 0L;
+					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Restored Standby Tap -> WEB_BROWSER_EXACT | exact="
+							+ exactUrl + ", feed=" + feedUrl + ", seekMs=" + seekMs
+							+ ", standalone=" + standaloneReturn + ", reason=" + reason);
 					PermataMediaService.prepareStandbyRouteForNonNative(appCtx, "WEB");
 					if (cockpitFullScreen) setCockpitFullScreen(false);
 					if (webCinemaFullScreen) setWebCinemaFullScreen(false);
-					openRestoredWebUrlReflective(targetUrl);
+					openRestoredWebExactReflective(exactUrl, feedUrl, saved.platform,
+							seekMs, saved.durationMs, standaloneReturn);
 					if (getActiveFragmentId() != R.id.web_browser_fragment) {
 						showFragment(R.id.web_browser_fragment);
 					}
