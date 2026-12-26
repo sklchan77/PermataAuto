@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.40 | 2026-12-25 | Arm true document-start Car H.264 codec guard (PermataWebClient.attachDocumentStartCarCodecGuard) on browserWebView creation and crash-recovery rebuild so TikTok/IG/FB lock hardware H.264 before bootstrap JS probes codecs
+// [PERMATA_VER] WBF-v5.41 | 2026-12-26 | Support cold-start direct reopen of restored Coolwalk Web media URL (skipping Cockpit flash) via openOrResumeExternalUrl()
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -82,7 +82,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.40";
+	public static final String MODULE_VER = "WBF-v5.41";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -95,6 +95,7 @@ public class WebBrowserFragment extends MainActivityFragment
 	private static volatile WeakReference<WebBrowserFragment> activeBrowserFragmentRef;
 	private static volatile WeakReference<PermataWebView> activeYoutubeWebViewRef;
 	private static volatile String activeBrowserUrl;
+	@Nullable private static volatile String pendingColdExternalUrl;
 	@Nullable private Runnable bgWakeSleepRunnable;
 
 	@Nullable
@@ -249,6 +250,12 @@ public class WebBrowserFragment extends MainActivityFragment
 			this.cockpitWebView = cWv;
 			this.cockpitBridge = bridge;
 			this.cockpitWebViewPaused = false;
+
+			String queuedExternal = pendingColdExternalUrl;
+			if (queuedExternal != null && !queuedExternal.trim().isEmpty()) {
+				pendingColdExternalUrl = null;
+				pendingUrl = queuedExternal;
+			}
 
 			boolean carAutoStartCockpit = false;
 			if (pendingUrl == null && cWv.isCar() && MainActivityPrefs.get().getCockpitAutoStartAaPref()) {
@@ -1434,6 +1441,44 @@ public class WebBrowserFragment extends MainActivityFragment
 			revealTask.run();
 		} else {
 			frag.mainHandler.post(revealTask);
+		}
+		return true;
+	}
+
+	@Keep
+	public static boolean openOrResumeExternalUrl(@Nullable String url) {
+		String trimmed = (url != null) ? url.trim() : "";
+		if (trimmed.isEmpty() || !trimmed.startsWith("http") || StandbyBridge.isStandbyUrl(trimmed)) {
+			return revealActiveBrowserLayerForMediaTap();
+		}
+		WeakReference<WebBrowserFragment> ref = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (ref != null) ? ref.get() : null;
+		if (frag == null || (frag instanceof YoutubeFragment)) {
+			pendingColdExternalUrl = trimmed;
+			return false;
+		}
+		Runnable task = () -> {
+			PermataWebView wv = frag.getBrowserWebView();
+			if (wv == null) {
+				frag.pendingUrl = trimmed;
+				return;
+			}
+			if (frag.browserHasLoadedUrl) {
+				String live = wv.getUrl();
+				String liveFam = normalizeHostFamily(live != null ? live : activeBrowserUrl);
+				String targetFam = normalizeHostFamily(trimmed);
+				if (!liveFam.isEmpty() && liveFam.equals(targetFam)) {
+					revealActiveBrowserLayerForMediaTap();
+					return;
+				}
+			}
+			frag.showBrowserLayer(trimmed);
+			Log.i("[" + MODULE_VER + "] WebBrowserFragment: Restored last Web URL -> " + trimmed);
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			task.run();
+		} else {
+			frag.mainHandler.post(task);
 		}
 		return true;
 	}
