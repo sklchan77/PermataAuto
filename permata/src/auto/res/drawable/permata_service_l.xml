@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="1.34"
+        android:scaleY="1.34">
+    <!-- Centered muted translucent steering wheel -->
+    <path
+        android:pathData="M27.8,54 A26.2,26.2 0 1 0 80.2,54 A26.2,26.2 0 1 0 27.8,54 Z M34.41,47.63 A20.6,20.6 0 0 1 73.59,47.63 C71.5,49.8 66.2,48.8 63.4,45.4 C58.5,39.2 49.5,39.2 44.6,45.4 C41.8,48.8 36.5,49.8 34.41,47.63 Z M34.3,60.02 A20.6,20.6 0 0 0 47.29,73.48 C48,68.4 46,63.8 42.4,60.4 C39.7,57.9 36.4,58.4 34.3,60.02 Z M73.7,60.02 A20.6,20.6 0 0 1 60.71,73.48 C60,68.4 62,63.8 65.6,60.4 C68.3,57.9 71.6,58.4 73.7,60.02 Z M39.8,54 A14.2,14.2 0 1 0 68.2,54 A14.2,14.2 0 1 0 39.8,54 Z"
+        android:fillColor="#7AE2E5EA"
+        android:fillType="evenOdd" />
+    <!-- Big centered muted rounded diamond base ring -->
+    <path
+        android:pathData="M56.26,38.87 L69.13,51.74 A3.2,3.2 0 0 1 69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13 L38.87,56.26 A3.2,3.2 0 0 1 38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 Z"
+        android:strokeColor="#80EAECEF"
+        android:strokeWidth="4.2"
+        android:strokeLineJoin="round" />
+    <!-- Subtle silver-white duotone diamond ribbons -->
+    <path
+        android:pathData="M38.87,51.74 L51.74,38.87 A3.2,3.2 0 0 1 56.26,38.87 M69.13,56.26 L56.26,69.13 A3.2,3.2 0 0 1 51.74,69.13"
+        android:strokeColor="#E0E3E8"
+        android:strokeWidth="4.35"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Centered muted rounded play triangle -->
+    <path
+        android:pathData="M50.82,50.1 C50.82,48.73 52.02,48.07 53.01,48.73 L59.49,53.07 C60.53,53.62 60.53,54.38 59.49,54.93 L53.01,59.27 C52.02,59.93 50.82,59.27 50.82,57.9 Z"
+        android:fillColor="#E0E3E8" />
+    </group>
+</vector>
