@@ -341,7 +341,7 @@ public class PermataWebClient extends WebViewClientCompat {
               function getSimpleHostFamily(urlStr) {
                 try {
                   var u = new URL(urlStr, location.origin);
-                  var h = (u.hostname || '').toLowerCase().replace(/^www\./, '');
+                  var h = (u.hostname || '').toLowerCase().replace(/^www\\./, '');
                   if (h.indexOf('tiktok') !== -1) return 'tiktok';
                   if (h.indexOf('douyin') !== -1 || h.indexOf('iesdouyin') !== -1) return 'douyin';
                   if (h.indexOf('instagram') !== -1) return 'instagram';
@@ -2714,7 +2714,7 @@ public class PermataWebClient extends WebViewClientCompat {
                           if (!obj || typeof obj !== 'object') continue;
                           var rawId = obj.awemeId || obj.aweme_id || obj.itemId || obj.item_id || obj.videoId || obj.id || '';
                           var idStr = String(rawId || '');
-                          if (/^\d{15,22}$/.test(idStr)) {
+                          if (/^\\d{15,22}$/.test(idStr)) {
                             var auth = '';
                             try {
                               if (obj.author && (obj.author.uniqueId || obj.author.unique_id)) {
@@ -2736,13 +2736,13 @@ public class PermataWebClient extends WebViewClientCompat {
               function computeMainFeedUrl() {
                 var href = location.href || '';
                 if (isTikTokHost) {
-                  if (/\/(video|photo)\/\d{15,22}/.test(href)) {
+                  if (/\\/(video|photo)\\/\\d{15,22}/.test(href)) {
                     return 'https://www.tiktok.com/foryou';
                   }
                   return href || 'https://www.tiktok.com/foryou';
                 }
                 if (isDouyinHost) {
-                  if (/\/video\/\d{15,22}/.test(href)) {
+                  if (/\\/video\\/\\d{15,22}/.test(href)) {
                     return 'https://www.douyin.com/?recommend=1';
                   }
                   try {
@@ -2767,23 +2767,23 @@ public class PermataWebClient extends WebViewClientCompat {
                 var href = location.href || '';
                 try {
                   if (isTikTokHost) {
-                    if (/\/@[^\/]+\/video\/\d{15,22}/.test(href)) return href;
+                    if (/\\/@[^\\/]+\\/video\\/\\d{15,22}/.test(href)) return href;
                     var vid = '';
                     var auth = (creatorHint || '').replace(/^@+/, '').trim();
                     if (scope) {
                       var aVid = scope.querySelector('a[href*="/video/"]');
                       if (aVid) {
                         var hV = aVid.getAttribute('href') || '';
-                        var mV = hV.match(/\/@([A-Za-z0-9._-]+)\/video\/(\d{15,22})/);
+                        var mV = hV.match(/\\/@([A-Za-z0-9._-]+)\\/video\\/(\\d{15,22})/);
                         if (mV) return 'https://www.tiktok.com/@' + mV[1] + '/video/' + mV[2];
-                        var mV2 = hV.match(/\/video\/(\d{15,22})/);
+                        var mV2 = hV.match(/\\/video\\/(\\d{15,22})/);
                         if (mV2) vid = mV2[1];
                       }
                       if (!vid) {
                         var xg = scope.querySelector('[id*="xgwrapper-"], [data-video-id], [data-item-id], [data-aweme-id]');
                         if (xg) {
                           var attrPool = (xg.id || '') + ' ' + (xg.getAttribute('data-video-id') || '') + ' ' + (xg.getAttribute('data-item-id') || '') + ' ' + (xg.getAttribute('data-aweme-id') || '');
-                          var mX = attrPool.match(/(\d{16,22})/);
+                          var mX = attrPool.match(/(\\d{16,22})/);
                           if (mX) vid = mX[1];
                         }
                       }
@@ -2801,20 +2801,20 @@ public class PermataWebClient extends WebViewClientCompat {
                     return href;
                   }
                   if (isDouyinHost) {
-                    var mDyHref = href.match(/(?:\/video\/|modal_id=)(\d{15,22})/);
+                    var mDyHref = href.match(/(?:\\/video\\/|modal_id=)(\\d{15,22})/);
                     if (mDyHref) return 'https://www.douyin.com/video/' + mDyHref[1];
                     var dyVid = '';
                     var curD = v;
                     for (var dd = 0; dd < 12 && curD && !dyVid; dd++, curD = curD.parentElement) {
                       var candD = (curD.getAttribute && (curD.getAttribute('data-e2e-vid') || curD.getAttribute('data-aweme-id') || curD.getAttribute('data-video-id') || curD.id)) || '';
-                      var mD = candD.match(/(\d{16,22})/);
+                      var mD = candD.match(/(\\d{16,22})/);
                       if (mD) dyVid = mD[1];
                     }
                     if (!dyVid && scope) {
                       var dyAttrEl = scope.querySelector('[data-e2e-vid], [data-aweme-id], a[href*="/video/"], a[href*="modal_id="]');
                       if (dyAttrEl) {
                         var poolD = (dyAttrEl.getAttribute('data-e2e-vid') || '') + ' ' + (dyAttrEl.getAttribute('data-aweme-id') || '') + ' ' + (dyAttrEl.getAttribute('href') || '');
-                        var mD2 = poolD.match(/(\d{16,22})/);
+                        var mD2 = poolD.match(/(\\d{16,22})/);
                         if (mD2) dyVid = mD2[1];
                       }
                     }
@@ -2826,12 +2826,12 @@ public class PermataWebClient extends WebViewClientCompat {
                     return href;
                   }
                   if (isInstagramHost) {
-                    if (/\/(?:reels?|p)\/[A-Za-z0-9_-]{6,24}/.test(href)) return href;
+                    if (/\\/(?:reels?|p)\\/[A-Za-z0-9_-]{6,24}/.test(href)) return href;
                     if (scope) {
                       var igA = scope.querySelector('a[href*="/reel/"], a[href*="/reels/"], a[href*="/p/"]');
                       if (igA) {
                         var igH = igA.getAttribute('href') || '';
-                        if (/\/(?:reels?|p)\/[A-Za-z0-9_-]{6,24}/.test(igH)) {
+                        if (/\\/(?:reels?|p)\\/[A-Za-z0-9_-]{6,24}/.test(igH)) {
                           return new URL(igH, location.origin).toString();
                         }
                       }
@@ -2839,7 +2839,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     return href;
                   }
                   if (isFacebookHost) {
-                    if (/(\/reel\/\d+|\/videos\/\d+|[?&]v=\d+)/.test(href)) return href;
+                    if (/(\\/reel\\/\\d+|\\/videos\\/\\d+|[?&]v=\\d+)/.test(href)) return href;
                     if (scope) {
                       var fbA = scope.querySelector('a[href*="/reel/"], a[href*="/videos/"], a[href*="watch/?v="]');
                       if (fbA) {
