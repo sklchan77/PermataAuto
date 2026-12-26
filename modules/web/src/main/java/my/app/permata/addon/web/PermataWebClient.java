@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.60 | 2026-12-25 | Universal Web Media Car Smoothness & Codec Telemetry: document-start addSourceBuffer codec telemetry across ALL web media hosts (with hard H.264 guard on TikTok/IG/FB, AV1-only guard on Douyin, safe soft-steer H.264 preference on generic hosts), universal active-card backdrop-filter/blur/shadow stripping, and zero-:has()/zero-substring O(1) Cinema CSS across Douyin, TikTok, Instagram, Facebook, and generic hosts
+// [PERMATA_VER] PWC-v6.61 | 2026-12-26 | Full exact-video canonical URL + timestamp capture, one-shot exact-resume auto-seek (with MSE retry), and transparent return-to-main-feed on clip finish/loop
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -32,7 +32,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.60";
+    public static final String MODULE_VER = "PWC-v6.61";
     private static final WeakHashMap<WebView, Boolean> DOC_START_CODEC_GUARD_ATTACHED = new WeakHashMap<>();
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
@@ -322,6 +322,60 @@ public class PermataWebClient extends WebViewClientCompat {
               }
 
               var bridge = window.AndroidMediaBridge || null;
+              var resumeBridge = window.PermataResumeBridge || null;
+              var exactResumeCfg = null;
+              var exactResumeSeekTargetSec = 0;
+              var exactResumeSeekDone = true;
+              var exactResumeSeekRetries = 0;
+              var exactResumeStandaloneReturn = false;
+              var exactResumeMainFeedUrl = '';
+              var exactResumePlatform = '';
+              var exactResumeReturnFired = false;
+              var exactResumeActiveEl = null;
+              var exactResumeMaxTimeSec = 0;
+              var exactResumeStartSec = 0;
+              var exactResumeArmedMs = 0;
+              var exactResumeLastPosPushMs = 0;
+              var exactResumeJustReturnedFeed = false;
+
+              function getSimpleHostFamily(urlStr) {
+                try {
+                  var u = new URL(urlStr, location.origin);
+                  var h = (u.hostname || '').toLowerCase().replace(/^www\./, '');
+                  if (h.indexOf('tiktok') !== -1) return 'tiktok';
+                  if (h.indexOf('douyin') !== -1 || h.indexOf('iesdouyin') !== -1) return 'douyin';
+                  if (h.indexOf('instagram') !== -1) return 'instagram';
+                  if (h.indexOf('facebook') !== -1 || h.indexOf('fb.watch') !== -1 || h.indexOf('fb.com') !== -1) return 'facebook';
+                  if (h.indexOf('bilibili') !== -1) return 'bilibili';
+                  return h;
+                } catch(e) { return ''; }
+              }
+
+              try {
+                if (resumeBridge && resumeBridge.consumeJustReturnedToFeed) {
+                  exactResumeJustReturnedFeed = !!resumeBridge.consumeJustReturnedToFeed();
+                }
+              } catch(eRf) {}
+
+              try {
+                if (resumeBridge && resumeBridge.getPendingResumeJson) {
+                  var rawResJson = resumeBridge.getPendingResumeJson();
+                  if (rawResJson && rawResJson.length > 2) {
+                    var parsedRes = JSON.parse(rawResJson);
+                    var curFamR = getSimpleHostFamily(location.href || '');
+                    var cfgFamR = getSimpleHostFamily((parsedRes && parsedRes.canonicalUrl) || '');
+                    if (parsedRes && (!cfgFamR || !curFamR || cfgFamR === curFamR)) {
+                      exactResumeCfg = parsedRes;
+                      exactResumeSeekTargetSec = (parsedRes.seekSec && parsedRes.seekSec >= 3.0) ? Number(parsedRes.seekSec) : 0;
+                      exactResumeSeekDone = (exactResumeSeekTargetSec < 3.0);
+                      exactResumeStandaloneReturn = !!parsedRes.standaloneReturnToFeed;
+                      exactResumeMainFeedUrl = parsedRes.mainFeedUrl || '';
+                      exactResumePlatform = parsedRes.platform || '';
+                      exactResumeArmedMs = Date.now();
+                    }
+                  }
+                }
+              } catch(eInitR) {}
               var isCar = false;
               var routeLatencyMs = 80;
               try {
@@ -2640,10 +2694,294 @@ public class PermataWebClient extends WebViewClientCompat {
                   forceUnmuteVideo(t);
                 }
               }
+
+              function extractVideoIdFromFiber(el) {
+                if (!el) return null;
+                try {
+                  var cur = el;
+                  for (var depth = 0; depth < 12 && cur; depth++, cur = cur.parentElement) {
+                    var keys = Object.keys(cur);
+                    for (var k = 0; k < keys.length; k++) {
+                      var kn = keys[k];
+                      if (kn.indexOf('__reactFiber$') !== 0 && kn.indexOf('__reactProps$') !== 0 && kn.indexOf('__reactInternalInstance$') !== 0) continue;
+                      var node = cur[kn];
+                      for (var hops = 0; hops < 10 && node; hops++, node = node.return) {
+                        var props = node.memoizedProps || node.pendingProps || node;
+                        if (!props || typeof props !== 'object') continue;
+                        var cands = [props, props.item, props.awemeInfo, props.aweme, props.videoData, props.data, props.itemInfo && props.itemInfo.itemStruct];
+                        for (var ci = 0; ci < cands.length; ci++) {
+                          var obj = cands[ci];
+                          if (!obj || typeof obj !== 'object') continue;
+                          var rawId = obj.awemeId || obj.aweme_id || obj.itemId || obj.item_id || obj.videoId || obj.id || '';
+                          var idStr = String(rawId || '');
+                          if (/^\d{15,22}$/.test(idStr)) {
+                            var auth = '';
+                            try {
+                              if (obj.author && (obj.author.uniqueId || obj.author.unique_id)) {
+                                auth = String(obj.author.uniqueId || obj.author.unique_id);
+                              } else if (typeof obj.author === 'string') {
+                                auth = obj.author;
+                              }
+                            } catch(eA) {}
+                            return { id: idStr, author: auth };
+                          }
+                        }
+                      }
+                    }
+                  }
+                } catch(eF) {}
+                return null;
+              }
+
+              function computeMainFeedUrl() {
+                var href = location.href || '';
+                if (isTikTokHost) {
+                  if (/\/(video|photo)\/\d{15,22}/.test(href)) {
+                    return 'https://www.tiktok.com/foryou';
+                  }
+                  return href || 'https://www.tiktok.com/foryou';
+                }
+                if (isDouyinHost) {
+                  if (/\/video\/\d{15,22}/.test(href)) {
+                    return 'https://www.douyin.com/?recommend=1';
+                  }
+                  try {
+                    var u = new URL(href);
+                    if (u.searchParams.has('modal_id')) {
+                      u.searchParams.delete('modal_id');
+                      return u.toString() || 'https://www.douyin.com/?recommend=1';
+                    }
+                  } catch(eU) {}
+                  return href || 'https://www.douyin.com/?recommend=1';
+                }
+                if (isInstagramHost) {
+                  return 'https://www.instagram.com/reels/';
+                }
+                if (isFacebookHost) {
+                  return 'https://www.facebook.com/watch/';
+                }
+                return href;
+              }
+
+              function extractCanonicalVideoUrl(v, scope, creatorHint) {
+                var href = location.href || '';
+                try {
+                  if (isTikTokHost) {
+                    if (/\/@[^\/]+\/video\/\d{15,22}/.test(href)) return href;
+                    var vid = '';
+                    var auth = (creatorHint || '').replace(/^@+/, '').trim();
+                    if (scope) {
+                      var aVid = scope.querySelector('a[href*="/video/"]');
+                      if (aVid) {
+                        var hV = aVid.getAttribute('href') || '';
+                        var mV = hV.match(/\/@([A-Za-z0-9._-]+)\/video\/(\d{15,22})/);
+                        if (mV) return 'https://www.tiktok.com/@' + mV[1] + '/video/' + mV[2];
+                        var mV2 = hV.match(/\/video\/(\d{15,22})/);
+                        if (mV2) vid = mV2[1];
+                      }
+                      if (!vid) {
+                        var xg = scope.querySelector('[id*="xgwrapper-"], [data-video-id], [data-item-id], [data-aweme-id]');
+                        if (xg) {
+                          var attrPool = (xg.id || '') + ' ' + (xg.getAttribute('data-video-id') || '') + ' ' + (xg.getAttribute('data-item-id') || '') + ' ' + (xg.getAttribute('data-aweme-id') || '');
+                          var mX = attrPool.match(/(\d{16,22})/);
+                          if (mX) vid = mX[1];
+                        }
+                      }
+                    }
+                    if (!vid && v) {
+                      var fb = extractVideoIdFromFiber(v) || (scope ? extractVideoIdFromFiber(scope) : null);
+                      if (fb && fb.id) {
+                        vid = fb.id;
+                        if (!auth && fb.author) auth = fb.author;
+                      }
+                    }
+                    if (vid) {
+                      return 'https://www.tiktok.com/@' + (auth ? auth : 'tiktok') + '/video/' + vid;
+                    }
+                    return href;
+                  }
+                  if (isDouyinHost) {
+                    var mDyHref = href.match(/(?:\/video\/|modal_id=)(\d{15,22})/);
+                    if (mDyHref) return 'https://www.douyin.com/video/' + mDyHref[1];
+                    var dyVid = '';
+                    var curD = v;
+                    for (var dd = 0; dd < 12 && curD && !dyVid; dd++, curD = curD.parentElement) {
+                      var candD = (curD.getAttribute && (curD.getAttribute('data-e2e-vid') || curD.getAttribute('data-aweme-id') || curD.getAttribute('data-video-id') || curD.id)) || '';
+                      var mD = candD.match(/(\d{16,22})/);
+                      if (mD) dyVid = mD[1];
+                    }
+                    if (!dyVid && scope) {
+                      var dyAttrEl = scope.querySelector('[data-e2e-vid], [data-aweme-id], a[href*="/video/"], a[href*="modal_id="]');
+                      if (dyAttrEl) {
+                        var poolD = (dyAttrEl.getAttribute('data-e2e-vid') || '') + ' ' + (dyAttrEl.getAttribute('data-aweme-id') || '') + ' ' + (dyAttrEl.getAttribute('href') || '');
+                        var mD2 = poolD.match(/(\d{16,22})/);
+                        if (mD2) dyVid = mD2[1];
+                      }
+                    }
+                    if (!dyVid && v) {
+                      var fbD = extractVideoIdFromFiber(v) || (scope ? extractVideoIdFromFiber(scope) : null);
+                      if (fbD && fbD.id) dyVid = fbD.id;
+                    }
+                    if (dyVid) return 'https://www.douyin.com/video/' + dyVid;
+                    return href;
+                  }
+                  if (isInstagramHost) {
+                    if (/\/(?:reels?|p)\/[A-Za-z0-9_-]{6,24}/.test(href)) return href;
+                    if (scope) {
+                      var igA = scope.querySelector('a[href*="/reel/"], a[href*="/reels/"], a[href*="/p/"]');
+                      if (igA) {
+                        var igH = igA.getAttribute('href') || '';
+                        if (/\/(?:reels?|p)\/[A-Za-z0-9_-]{6,24}/.test(igH)) {
+                          return new URL(igH, location.origin).toString();
+                        }
+                      }
+                    }
+                    return href;
+                  }
+                  if (isFacebookHost) {
+                    if (/(\/reel\/\d+|\/videos\/\d+|[?&]v=\d+)/.test(href)) return href;
+                    if (scope) {
+                      var fbA = scope.querySelector('a[href*="/reel/"], a[href*="/videos/"], a[href*="watch/?v="]');
+                      if (fbA) {
+                        var fbH = fbA.getAttribute('href') || '';
+                        if (fbH) return new URL(fbH, location.origin).toString();
+                      }
+                    }
+                    return href;
+                  }
+                } catch(eCan) {}
+                return href;
+              }
+
+              function reportExactVideoState(v, scope, platformHint, creatorHint, flushNow) {
+                if (!resumeBridge || !resumeBridge.onExactVideoState || !v || !v.isConnected) return;
+                // Do NOT overwrite saved position with 0 while cold exact-resume seek is still pending
+                if (!exactResumeSeekDone && (Date.now() - exactResumeArmedMs) < 6000) return;
+                if (exactResumeReturnFired) return;
+                try {
+                  var dur = (isFinite(v.duration) && v.duration > 1 && v.duration < 86400) ? Math.round(v.duration * 1000) : -1;
+                  var pos = Math.max(0, Math.round((v.currentTime || 0) * 1000));
+                  var sc = scope || resolveActiveVideoCardScope(v);
+                  var canon = extractCanonicalVideoUrl(v, sc, creatorHint || '');
+                  if (!canon || canon.indexOf('http') !== 0) return;
+                  var feed = computeMainFeedUrl();
+                  var plat = platformHint || getPlatformDisplayName();
+                  resumeBridge.onExactVideoState(canon, feed || canon, plat, pos, dur, !!flushNow);
+                } catch(eRep) {}
+              }
+
+              function tryApplyExactResumeSeek(v) {
+                if (exactResumeSeekDone || !v || !v.isConnected) return;
+                if (exactResumeSeekTargetSec < 3.0) { exactResumeSeekDone = true; return; }
+                if ((Date.now() - exactResumeArmedMs) > 15000) {
+                  exactResumeSeekDone = true;
+                  return;
+                }
+                if (v.readyState < 1 || !isFinite(v.duration) || v.duration < 10) return;
+                if (exactResumeSeekTargetSec >= (v.duration - 1.8)) {
+                  exactResumeSeekDone = true;
+                  return;
+                }
+                var curT = v.currentTime || 0;
+                if (Math.abs(curT - exactResumeSeekTargetSec) <= 1.5) {
+                  exactResumeSeekDone = true;
+                  exactResumeActiveEl = v;
+                  exactResumeStartSec = curT;
+                  exactResumeMaxTimeSec = curT;
+                  try { if (resumeBridge && resumeBridge.onExactSeekApplied) resumeBridge.onExactSeekApplied(Math.round(curT * 1000)); } catch(eS1) {}
+                  return;
+                }
+                try {
+                  v.currentTime = exactResumeSeekTargetSec;
+                  exactResumeActiveEl = v;
+                  exactResumeStartSec = exactResumeSeekTargetSec;
+                  exactResumeMaxTimeSec = exactResumeSeekTargetSec;
+                  exactResumeSeekRetries++;
+                  logSync('exact_resume_seek', Math.round(exactResumeSeekTargetSec * 1000), Math.round(v.duration * 1000));
+                  // Verify once after 400ms in case an MSE player resets currentTime back to 0 on first play()
+                  setTimeout(function() {
+                    try {
+                      if (!v || !v.isConnected) return;
+                      var tNow = v.currentTime || 0;
+                      if (tNow < (exactResumeSeekTargetSec - 2.0) && exactResumeSeekRetries < 3 && (Date.now() - exactResumeArmedMs) < 12000) {
+                        v.currentTime = exactResumeSeekTargetSec;
+                        exactResumeSeekRetries++;
+                      }
+                      exactResumeSeekDone = true;
+                      exactResumeStartSec = v.currentTime || exactResumeSeekTargetSec;
+                      exactResumeMaxTimeSec = Math.max(exactResumeMaxTimeSec, exactResumeStartSec);
+                      if (resumeBridge && resumeBridge.onExactSeekApplied) {
+                        resumeBridge.onExactSeekApplied(Math.round((v.currentTime || exactResumeSeekTargetSec) * 1000));
+                      }
+                    } catch(eSv) { exactResumeSeekDone = true; }
+                  }, 400);
+                } catch(eSk) {
+                  exactResumeSeekDone = true;
+                }
+              }
+
+              function triggerTransparentReturnToMainFeed(v, reason) {
+                if (!exactResumeStandaloneReturn || exactResumeReturnFired || !exactResumeMainFeedUrl) return;
+                exactResumeReturnFired = true;
+                exactResumeStandaloneReturn = false;
+                try {
+                  if (v && !v.paused) v.pause();
+                } catch(eP) {}
+                logSync('exact_resume_auto_return_' + reason, Math.round((v && v.currentTime ? v.currentTime : 0) * 1000), 0);
+                try {
+                  if (resumeBridge && resumeBridge.onResumedClipFinished) {
+                    resumeBridge.onResumedClipFinished(exactResumeMainFeedUrl, exactResumePlatform || getPlatformDisplayName(), reason);
+                  } else {
+                    location.href = exactResumeMainFeedUrl;
+                  }
+                } catch(eRet) {
+                  try { location.href = exactResumeMainFeedUrl; } catch(eL) {}
+                }
+              }
+
+              function checkExactResumeClipFinish(v, fromEndedEvent) {
+                if (!exactResumeStandaloneReturn || exactResumeReturnFired || !v || !v.isConnected) return;
+                if (!exactResumeActiveEl && !v.paused) {
+                  exactResumeActiveEl = v;
+                  exactResumeStartSec = v.currentTime || 0;
+                  exactResumeMaxTimeSec = exactResumeStartSec;
+                }
+                if (exactResumeActiveEl && v !== exactResumeActiveEl) return;
+                var dur = v.duration;
+                if (!isFinite(dur) || dur < 3.0) return;
+                var ct = v.currentTime || 0;
+                if (!exactResumeSeekDone && (Date.now() - exactResumeArmedMs) < 4000) return;
+                var playedSinceStart = Math.max(0, exactResumeMaxTimeSec - exactResumeStartSec);
+                if (fromEndedEvent) {
+                  if (playedSinceStart >= 0.8 || ct >= (dur - 1.5)) {
+                    triggerTransparentReturnToMainFeed(v, 'ended');
+                  }
+                  return;
+                }
+                // Detect loop wrap-around (TikTok / Douyin / IG / FB often loop <video> without firing 'ended')
+                if (exactResumeMaxTimeSec >= (dur - 1.8) && ct < 1.5 && (exactResumeMaxTimeSec - ct) >= 2.0) {
+                  triggerTransparentReturnToMainFeed(v, 'loop_wrap');
+                  return;
+                }
+                if (ct > exactResumeMaxTimeSec) {
+                  exactResumeMaxTimeSec = ct;
+                }
+                // Pre-loop catch at the final 250ms so looped audio never hiccups at 0:00
+                if (ct >= (dur - 0.25) && (exactResumeMaxTimeSec - exactResumeStartSec) >= 1.2) {
+                  triggerTransparentReturnToMainFeed(v, 'near_end');
+                }
+              }
+
               document.addEventListener('loadstart', preUnmuteVisible, true);
               document.addEventListener('loadedmetadata', function(e) {
                 preUnmuteVisible(e);
                 var t = e.target;
+                if (t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) {
+                  tryApplyExactResumeSeek(t);
+                  if (exactResumeJustReturnedFeed && isAutoUnmuteHost && t.paused && isPageHidden()) {
+                    try { forceUnmuteVideo(t); t.play().catch(function(){}); } catch(eBgP) {}
+                  }
+                }
                 if (t && t === activeVideo && !t.paused && !isPipelineFlushLocked()) {
                   scheduleWebMediaMetadataPush(t, 'loadedmetadata', false);
                 }
@@ -2655,7 +2993,16 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }, true);
               document.addEventListener('loadeddata', preUnmuteVisible, true);
-              document.addEventListener('canplay', preUnmuteVisible, true);
+              document.addEventListener('canplay', function(e) {
+                preUnmuteVisible(e);
+                var t = e.target;
+                if (t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) {
+                  tryApplyExactResumeSeek(t);
+                  if (exactResumeJustReturnedFeed && isAutoUnmuteHost && t.paused && isPageHidden()) {
+                    try { forceUnmuteVideo(t); t.play().catch(function(){}); } catch(eBgP2) {}
+                  }
+                }
+              }, true);
 
               document.addEventListener('volumechange', function(e) {
                 var t = e.target;
@@ -2684,6 +3031,10 @@ public class PermataWebClient extends WebViewClientCompat {
 
               document.addEventListener('playing', function(e) {
                 var t = e.target;
+                if (t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) {
+                  if (exactResumeJustReturnedFeed) exactResumeJustReturnedFeed = false;
+                  tryApplyExactResumeSeek(t);
+                }
                 if (t && t === activeVideo && probeWaitStartMs > 0) {
                   var wDur = Date.now() - probeWaitStartMs;
                   probeWaitStartMs = 0;
@@ -2734,8 +3085,17 @@ public class PermataWebClient extends WebViewClientCompat {
                 }
               }, true);
 
+              document.addEventListener('pagehide', function() {
+                if (activeVideo && activeVideo.isConnected) {
+                  reportExactVideoState(activeVideo, null, null, null, true);
+                }
+              }, true);
+
               document.addEventListener('pause', function(e) {
                 var target = e.target;
+                if (target && target === activeVideo && !exactResumeReturnFired) {
+                  reportExactVideoState(target, null, null, null, true);
+                }
                 if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
                 if (target !== activeVideo) return;
 
@@ -2837,7 +3197,11 @@ public class PermataWebClient extends WebViewClientCompat {
               }, true);
 
               document.addEventListener('ended', function(e) {
-                if (e.target === activeVideo) {
+                var t = e.target;
+                if (t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) {
+                  checkExactResumeClipFinish(t, true);
+                }
+                if (t === activeVideo) {
                   stopFrameClockMonitor(activeVideo);
                   stopQualityMonitor();
                   notifySmoothState(false);
@@ -2857,6 +3221,15 @@ public class PermataWebClient extends WebViewClientCompat {
                   return;
                 }
                 if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO') || t.paused) return;
+                tryApplyExactResumeSeek(t);
+                checkExactResumeClipFinish(t, false);
+                if (t === activeVideo) {
+                  var nowExPos = Date.now();
+                  if ((nowExPos - exactResumeLastPosPushMs) >= 3000) {
+                    exactResumeLastPosPushMs = nowExPos;
+                    reportExactVideoState(t, null, null, null, false);
+                  }
+                }
                 // Background auto-scroll catch-up: when Cockpit is foreground (isPageHidden()==true) and
                 // TikTok/Douyin chains into a new clip whose initial 'play' event was missed or coalesced,
                 // adopt the playing element immediately so MediaSession returns to PLAYING & metadata updates.
@@ -5585,6 +5958,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     info.positionMs
                   );
                 } catch(eB) {}
+                reportExactVideoState(target, null, info.platform || '', '', true);
                 return hasArt;
               }
 
@@ -5869,6 +6243,15 @@ public class PermataWebClient extends WebViewClientCompat {
               function onUrlChanged() {
                 var curHref = location.href || '';
                 if (curHref && curHref !== lastMetaHref) {
+                  if (exactResumeStandaloneReturn && !exactResumeReturnFired && exactResumeCfg
+                      && curHref !== exactResumeCfg.canonicalUrl && (Date.now() - exactResumeArmedMs) > 2500) {
+                    exactResumeStandaloneReturn = false;
+                    try {
+                      if (resumeBridge && resumeBridge.onExactResumeCleared) {
+                        resumeBridge.onExactResumeCleared('spa_url_changed');
+                      }
+                    } catch(eClr) {}
+                  }
                   lastMetaHref = curHref;
                   metaCapturedClipKey = '';
                   lastPushedMetaSig = '';

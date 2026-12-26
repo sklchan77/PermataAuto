@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.42 | 2026-12-26 | Fix cold-start restored Web URL blank screen: isolate deferred URL load token (browserUrlLoadGen) from onResume()'s browserResumeGen + self-heal blank WebView
+// [PERMATA_VER] WBF-v5.43 | 2026-12-26 | Full exact-video resume bridge (PermataResumeBridge) + transparent return-to-main-feed on clip finish or steering PREV/NEXT
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -21,6 +21,7 @@ import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -40,6 +41,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import org.json.JSONObject;
 import java.util.Map;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -82,7 +84,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.42";
+	public static final String MODULE_VER = "WBF-v5.43";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -96,6 +98,31 @@ public class WebBrowserFragment extends MainActivityFragment
 	private static volatile WeakReference<PermataWebView> activeYoutubeWebViewRef;
 	private static volatile String activeBrowserUrl;
 	@Nullable private static volatile String pendingColdExternalUrl;
+	@Nullable private static volatile ExactResumeSession activeExactResumeSession;
+	private static volatile long justReturnedToMainFeedUptimeMs = 0L;
+
+	private static final class ExactResumeSession {
+		@NonNull final String canonicalUrl;
+		@NonNull final String mainFeedUrl;
+		@NonNull final String platform;
+		final long seekMs;
+		final long durationMs;
+		final boolean standaloneReturnToFeed;
+		final long armedUptimeMs;
+		volatile boolean seekConsumed;
+
+		ExactResumeSession(@NonNull String canonicalUrl, @NonNull String mainFeedUrl,
+						   @NonNull String platform, long seekMs, long durationMs,
+						   boolean standaloneReturnToFeed) {
+			this.canonicalUrl = canonicalUrl;
+			this.mainFeedUrl = mainFeedUrl;
+			this.platform = platform;
+			this.seekMs = Math.max(0L, seekMs);
+			this.durationMs = durationMs;
+			this.standaloneReturnToFeed = standaloneReturnToFeed;
+			this.armedUptimeMs = SystemClock.uptimeMillis();
+		}
+	}
 	@Nullable private Runnable bgWakeSleepRunnable;
 
 	@Nullable
@@ -220,6 +247,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		ViewGroup fullScreenView = view.findViewById(R.id.browserFullScreenView);
 
 		browserWv.addJavascriptInterface(new UniversalMediaBridge(ctx, browserWv), "AndroidMediaBridge");
+		browserWv.addJavascriptInterface(new WebResumeBridge(ctx.getApplicationContext(), browserWv), "PermataResumeBridge");
 
 		boolean isYoutube = (this instanceof YoutubeFragment);
 		if (!isYoutube) {
@@ -1239,6 +1267,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			} else {
 				activeBrowserWebViewRef = new WeakReference<>(freshWv);
 				freshWv.addJavascriptInterface(new UniversalMediaBridge(ctx, freshWv), "AndroidMediaBridge");
+				freshWv.addJavascriptInterface(new WebResumeBridge(ctx.getApplicationContext(), freshWv), "PermataResumeBridge");
 				PermataWebClient.attachDocumentStartCarCodecGuard(freshWv);
 				freshWv.init(addon, new PermataWebClient(), new PermataChromeClient(freshWv, fsView));
 				if (retryUrl != null && retryUrl.startsWith("http")) {
@@ -1505,6 +1534,202 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	@Keep
+	public static boolean openOrResumeExactWebVideo(@Nullable String exactUrl,
+													@Nullable String feedUrl,
+													@Nullable String platform,
+													long seekMs,
+													long durationMs,
+													boolean standaloneReturnToFeed) {
+		String cleanExact = (exactUrl != null) ? exactUrl.trim() : "";
+		String cleanFeed = (feedUrl != null) ? feedUrl.trim() : "";
+		if (cleanExact.isEmpty() || !cleanExact.startsWith("http") || StandbyBridge.isStandbyUrl(cleanExact)) {
+			cleanExact = cleanFeed;
+		}
+		if (cleanFeed.isEmpty() || !cleanFeed.startsWith("http") || StandbyBridge.isStandbyUrl(cleanFeed)) {
+			cleanFeed = cleanExact;
+		}
+		if (cleanExact.isEmpty() || !cleanExact.startsWith("http")) {
+			return revealActiveBrowserLayerForMediaTap();
+		}
+		boolean isStandalone = standaloneReturnToFeed && !cleanFeed.isEmpty() && !cleanExact.equals(cleanFeed);
+		activeExactResumeSession = new ExactResumeSession(
+				cleanExact, cleanFeed, (platform != null) ? platform.trim() : "",
+				seekMs, durationMs, isStandalone);
+		Log.i("[" + MODULE_VER + "] WebBrowserFragment: Armed Exact-Video Resume | exact=" + cleanExact
+				+ ", feed=" + cleanFeed + ", seekMs=" + seekMs + ", standalone=" + isStandalone);
+
+		WeakReference<WebBrowserFragment> ref = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (ref != null) ? ref.get() : null;
+		if (frag == null || (frag instanceof YoutubeFragment)) {
+			pendingColdExternalUrl = cleanExact;
+			return false;
+		}
+		final String urlToOpen = cleanExact;
+		Runnable task = () -> {
+			PermataWebView wv = frag.getBrowserWebView();
+			if (wv == null) {
+				frag.pendingUrl = urlToOpen;
+				return;
+			}
+			frag.showBrowserLayer(urlToOpen);
+		};
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			task.run();
+		} else {
+			frag.mainHandler.post(task);
+		}
+		return true;
+	}
+
+	@Keep
+	public static boolean consumeExactResumeReturnToMainFeed(@Nullable WebView targetWv, @Nullable String trigger) {
+		ExactResumeSession sess = activeExactResumeSession;
+		if (sess == null || !sess.standaloneReturnToFeed) return false;
+		if (sess.mainFeedUrl.isEmpty() || !sess.mainFeedUrl.startsWith("http")) {
+			activeExactResumeSession = null;
+			return false;
+		}
+		PermataWebView activeWv = getActiveBrowserWebView();
+		if (targetWv != null && activeWv != null && targetWv != activeWv) {
+			return false;
+		}
+		WebView wvToNav = (targetWv != null) ? targetWv : activeWv;
+		if (wvToNav == null || !wvToNav.isAttachedToWindow()) {
+			activeExactResumeSession = null;
+			return false;
+		}
+		String liveUrl = wvToNav.getUrl();
+		String liveFam = normalizeHostFamily(liveUrl != null ? liveUrl : activeBrowserUrl);
+		String sessFam = normalizeHostFamily(sess.canonicalUrl);
+		if (!liveFam.isEmpty() && !sessFam.isEmpty() && !liveFam.equals(sessFam)) {
+			activeExactResumeSession = null;
+			return false;
+		}
+		// Already back on main feed -> clear session and let normal skip run
+		if (liveUrl != null && liveUrl.equals(sess.mainFeedUrl)) {
+			activeExactResumeSession = null;
+			return false;
+		}
+		activeExactResumeSession = null;
+		justReturnedToMainFeedUptimeMs = SystemClock.uptimeMillis();
+		final String feedUrl = sess.mainFeedUrl;
+		activeBrowserUrl = feedUrl;
+		PermataMediaService.resetWebExactResumeToFeed(wvToNav.getContext(), feedUrl);
+		Log.i("[" + MODULE_VER + "] WebBrowserFragment: Exact-Resume Steering " + trigger
+				+ " -> Returning to normal main page: " + feedUrl);
+		wvToNav.loadUrl(feedUrl);
+		WeakReference<WebBrowserFragment> fragRef = activeBrowserFragmentRef;
+		WebBrowserFragment frag = (fragRef != null) ? fragRef.get() : null;
+		if (frag != null) {
+			frag.notifyContentChanged();
+		}
+		return true;
+	}
+
+	@Keep
+	private static final class WebResumeBridge {
+		private final Context appCtx;
+		private final WeakReference<PermataWebView> wvRef;
+
+		WebResumeBridge(@NonNull Context appCtx, @NonNull PermataWebView wv) {
+			this.appCtx = appCtx;
+			this.wvRef = new WeakReference<>(wv);
+		}
+
+		@JavascriptInterface
+		public String getPendingResumeJson() {
+			ExactResumeSession sess = activeExactResumeSession;
+			if (sess == null) return "";
+			try {
+				JSONObject obj = new JSONObject();
+				obj.put("canonicalUrl", sess.canonicalUrl);
+				obj.put("mainFeedUrl", sess.mainFeedUrl);
+				obj.put("platform", sess.platform);
+				obj.put("seekSec", sess.seekConsumed ? 0.0 : (sess.seekMs / 1000.0));
+				obj.put("durationSec", (sess.durationMs > 0L) ? (sess.durationMs / 1000.0) : -1.0);
+				obj.put("standaloneReturnToFeed", sess.standaloneReturnToFeed);
+				return obj.toString();
+			} catch (Throwable ignored) {
+				return "";
+			}
+		}
+
+		@JavascriptInterface
+		public boolean consumeJustReturnedToFeed() {
+			long ts = justReturnedToMainFeedUptimeMs;
+			if (ts <= 0L) return false;
+			long dt = SystemClock.uptimeMillis() - ts;
+			if (dt >= 0L && dt <= 12_000L) {
+				justReturnedToMainFeedUptimeMs = 0L;
+				return true;
+			}
+			justReturnedToMainFeedUptimeMs = 0L;
+			return false;
+		}
+
+		@JavascriptInterface
+		public void onExactSeekApplied(long appliedPositionMs) {
+			ExactResumeSession sess = activeExactResumeSession;
+			if (sess != null) {
+				sess.seekConsumed = true;
+				Log.i("[" + MODULE_VER + "] WebBrowserFragment: Exact-Resume seek applied -> "
+						+ appliedPositionMs + "ms (standaloneReturn=" + sess.standaloneReturnToFeed + ")");
+			}
+		}
+
+		@JavascriptInterface
+		public void onExactVideoState(String canonicalUrl, String feedUrl, String platform,
+									  long positionMs, long durationMs, boolean flushNow) {
+			PermataMediaService.updateWebExactResumeState(
+					appCtx, canonicalUrl, feedUrl, platform, positionMs, durationMs, flushNow);
+		}
+
+		@JavascriptInterface
+		public void onExactResumeCleared(String reason) {
+			if (activeExactResumeSession != null) {
+				activeExactResumeSession = null;
+				Log.i("[" + MODULE_VER + "] WebBrowserFragment: Exact-Resume session cleared | reason=" + reason);
+			}
+		}
+
+		@JavascriptInterface
+		public void onResumedClipFinished(String mainFeedUrl, String platform, String reason) {
+			ExactResumeSession sess = activeExactResumeSession;
+			String targetFeed = (mainFeedUrl != null && mainFeedUrl.startsWith("http"))
+					? mainFeedUrl.trim()
+					: ((sess != null && sess.mainFeedUrl.startsWith("http")) ? sess.mainFeedUrl : "");
+			if (sess == null || !sess.standaloneReturnToFeed || targetFeed.isEmpty()) {
+				return;
+			}
+			activeExactResumeSession = null;
+			justReturnedToMainFeedUptimeMs = SystemClock.uptimeMillis();
+			PermataMediaService.resetWebExactResumeToFeed(appCtx, targetFeed);
+			final String feedToLoad = targetFeed;
+			final String platLabel = (platform != null) ? platform : "";
+			final String why = (reason != null) ? reason : "finished";
+			new Handler(Looper.getMainLooper()).post(() -> {
+				PermataWebView wv = wvRef.get();
+				if (wv == null || !wv.isAttachedToWindow()) {
+					wv = getActiveBrowserWebView();
+				}
+				if (wv == null || !wv.isAttachedToWindow()) return;
+				activeBrowserUrl = feedToLoad;
+				Log.i("[" + MODULE_VER + "] WebBrowserFragment: Exact-Resume clip finished (" + why
+						+ ", platform=" + platLabel + ") -> Auto-returning to normal main page: " + feedToLoad);
+				if (wv.isCar()) {
+					PermataMediaService.prepareWebMediaAudio(wv.getContext());
+				}
+				wv.loadUrl(feedToLoad);
+				WeakReference<WebBrowserFragment> fragRef = activeBrowserFragmentRef;
+				WebBrowserFragment frag = (fragRef != null) ? fragRef.get() : null;
+				if (frag != null) {
+					frag.notifyContentChanged();
+				}
+			});
+		}
+	}
+
+	@Keep
 	public static boolean hasLiveBrowserWebPage() {
 		return getActiveBrowserWebView() != null
 				&& activeBrowserUrl != null
@@ -1727,6 +1952,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		browserResumeGen++;
 		browserUrlLoadGen++;
 		pendingDeferredUrlLoad = false;
+		activeExactResumeSession = null;
+		try {
+			Context ctxNow = getContext();
+			if (ctxNow != null) PermataMediaService.flushWebExactResumePosition(ctxNow);
+		} catch (Throwable ignored) {}
 		cockpitWebViewPaused = false;
 		mainHandler.removeCallbacksAndMessages(null);
 
@@ -2133,6 +2363,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			} else if (this instanceof YoutubeFragment) {
 				bWv.loadUrl(url);
 			} else {
+				activeExactResumeSession = null;
 				showBrowserLayer(url);
 			}
 		} else {
