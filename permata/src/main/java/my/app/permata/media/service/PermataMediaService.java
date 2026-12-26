@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.23 | 2026-12-23 | Debounce TikTok auto-scroll false PAUSE (750ms) + live-frame PLAY auto-recovery, finalize active trip on NUCLEAR_TEARDOWN, and suppress stray post-unplug PAUSE keys
+// [PERMATA_VER] PMS-v6.24 | 2026-12-26 | Persist & restore last-played Coolwalk card (IPTV/YouTube/Web/Audio + artwork) on AA startup in zero-hijack standby PAUSED state + protect standby card from blank/onPrepare overwrites
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -21,6 +21,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -84,6 +85,8 @@ import androidx.media.session.MediaButtonReceiver;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
@@ -121,7 +124,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.23";
+    public static final String MODULE_VER = "PMS-v6.24";
 	public static final String ACTION_AA_AUDIO_FLUSH = "my.app.permata.action.AA_AUDIO_FLUSH";
 	public static final String ACTION_AA_CINEMA_TOGGLE = "my.app.permata.action.AA_CINEMA_TOGGLE";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
@@ -197,6 +200,45 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private static final AtomicReference<WebMediaSnapshot> latestWebMediaSnapshotRef = new AtomicReference<>(null);
 	private final AtomicReference<WebMediaSnapshot> lastPublishedWebSnapRef = new AtomicReference<>(null);
 	private static volatile String lastWebHost = "";
+	private static volatile String lastWebFullUrl = "";
+	private static final String PREF_LAST_CARD = "permata_coolwalk_last_card";
+	private static final String KEY_CARD_TYPE = "source_type";
+	private static final String KEY_CARD_TITLE = "title";
+	private static final String KEY_CARD_SUBTITLE = "subtitle";
+	private static final String KEY_CARD_PLATFORM = "platform";
+	private static final String KEY_CARD_MEDIA_ID = "media_id";
+	private static final String KEY_CARD_TARGET_URL = "target_url";
+	private static final String KEY_CARD_DURATION = "duration_ms";
+	private static final String LAST_CARD_FILENAME = "coolwalk_last_card.jpg";
+	private volatile boolean startupStandbyCardActive = false;
+	private volatile boolean startupStandbyCardApplied = false;
+	private volatile boolean restoringStandbyCard = false;
+	@Nullable private volatile String standbyRestoredSourceType = null;
+	@Nullable private volatile MediaMetadataCompat lastPublishedStandbyMeta = null;
+	@Nullable private volatile String lastPublishedStandbySig = null;
+
+	public static final class LastPlayedCardInfo {
+		@NonNull public final String sourceType;
+		@NonNull public final String title;
+		@NonNull public final String subtitle;
+		@NonNull public final String platform;
+		@NonNull public final String mediaId;
+		@NonNull public final String targetUrl;
+		public final long durationMs;
+
+		LastPlayedCardInfo(@NonNull String sourceType, @NonNull String title,
+						   @NonNull String subtitle, @NonNull String platform,
+						   @NonNull String mediaId, @NonNull String targetUrl,
+						   long durationMs) {
+			this.sourceType = sourceType;
+			this.title = title;
+			this.subtitle = subtitle;
+			this.platform = platform;
+			this.mediaId = mediaId;
+			this.targetUrl = targetUrl;
+			this.durationMs = durationMs;
+		}
+	}
 	private final AtomicLong webTrackSeq = new AtomicLong(0L);
 	@Nullable private volatile String lastWebTrackIdentity = null;
 	@Nullable private volatile String currentWebMediaId = null;
@@ -514,6 +556,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		session.setCallback(new AaBetaSessionCallbackWrapper(callback));
 		session.setActive(false);
 		registerCoolwalkMetadataObserver();
+		if (isCarOrBluetoothActive()) {
+			restoreStartupStandbyCardIfIdle("service_onCreate");
+		}
 
 		Intent mediaButtonIntent = new Intent(Intent.ACTION_MEDIA_BUTTON, null, ctx, MediaButtonReceiver.class);
 		session.setMediaButtonReceiver(PendingIntent.getBroadcast(ctx, 0, mediaButtonIntent, FLAG_IMMUTABLE));
@@ -588,8 +633,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	}
 
 	void onCarConnectionChanged(boolean connected) {
-		if (isTeardownActive) return;
 		if (connected) {
+			if (isTeardownActive && session != null && !sessionReleased) {
+				isTeardownActive = false;
+			}
+			if (isTeardownActive) return;
 			wasCarConnected = true;
 			hasEstablishedSession = true;
 			if (isHardwareDropCountdownActive) {
@@ -597,7 +645,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						+ " -> action=CANCEL_TEARDOWN_TIMERS");
 			}
 			clearTeardownTimers();
+			restoreStartupStandbyCardIfIdle("car_connected");
 		} else {
+			if (isTeardownActive) return;
 			boolean realDisconnect = wasCarConnected;
 			wasCarConnected = false;
 			audioFocusHeldByMirroredApp = false;
@@ -691,6 +741,12 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			serviceHoldsAudioFocus = false;
 			webAudioPipelinePrimed = false;
 			webMediaPaused = false;
+			startupStandbyCardActive = false;
+			startupStandbyCardApplied = false;
+			restoringStandbyCard = false;
+			standbyRestoredSourceType = null;
+			lastPublishedStandbyMeta = null;
+			lastPublishedStandbySig = null;
 			anchorGeneration.incrementAndGet();
 			lifecycleHandler.removeCallbacksAndMessages(null);
 			isHardwareDropCountdownActive = false;
@@ -1011,6 +1067,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				}
 			}
 			lastWebHost = host;
+			if (url.startsWith("http://") || url.startsWith("https://")) {
+				lastWebFullUrl = url;
+			}
 		} catch (Throwable ignored) {}
 	}
 
@@ -1209,6 +1268,10 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		lifecycleHandler.removeCallbacks(webPauseDebounceRunnable);
 		webPausePending = false;
 		webMediaPaused = false;
+		startupStandbyCardActive = false;
+		standbyRestoredSourceType = null;
+		lastPublishedStandbyMeta = null;
+		lastPublishedStandbySig = null;
 
 		if (isCarOrBluetoothActive()) {
 			lifecycleHandler.removeCallbacks(delayedWebAnchorRunnable);
@@ -1374,6 +1437,16 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			} catch (Exception ignored) {}
 		} else if (callback != null) {
 			callback.cancelPendingPrepare();
+		}
+
+		if (!mirroring && startupStandbyCardActive && !isActiveEnginePlayingForCar()
+				&& !webAudioPipelinePrimed && !hasLiveBrowserWebPage()) {
+			Log.i(sessionTag() + "[DECISION][" + MODULE_VER + "] Silent Anchor Skipped | reason=STANDBY_CARD_PRESERVED");
+			if (session != null && !sessionReleased) {
+				session.setActive(true);
+				updatePlaybackStateStandbyPaused();
+			}
+			return;
 		}
 
 		if (session != null) {
@@ -1796,6 +1869,16 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		@Override
 		public void onPlay() {
+			if (startupStandbyCardActive && !isActiveEnginePlayingForCar()
+					&& ("WEB".equals(standbyRestoredSourceType) || "YOUTUBE".equals(standbyRestoredSourceType))) {
+				Log.i("[CAR][DECISION][" + MODULE_VER + "] Standby Play ignored on non-native card (tap card to open "
+						+ standbyRestoredSourceType + ")");
+				return;
+			}
+			startupStandbyCardActive = false;
+			standbyRestoredSourceType = null;
+			lastPublishedStandbyMeta = null;
+			lastPublishedStandbySig = null;
 			delegate.onPlay();
 		}
 
@@ -1830,11 +1913,27 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		@Override
 		public void onSkipToNext() {
+			if (startupStandbyCardActive && !isActiveEnginePlayingForCar()
+					&& ("WEB".equals(standbyRestoredSourceType) || "YOUTUBE".equals(standbyRestoredSourceType))) {
+				Log.i("[CAR][DECISION][" + MODULE_VER + "] Standby SkipNext ignored on non-native card ("
+						+ standbyRestoredSourceType + ")");
+				return;
+			}
+			startupStandbyCardActive = false;
+			standbyRestoredSourceType = null;
 			delegate.onSkipToNext();
 		}
 
 		@Override
 		public void onSkipToPrevious() {
+			if (startupStandbyCardActive && !isActiveEnginePlayingForCar()
+					&& ("WEB".equals(standbyRestoredSourceType) || "YOUTUBE".equals(standbyRestoredSourceType))) {
+				Log.i("[CAR][DECISION][" + MODULE_VER + "] Standby SkipPrev ignored on non-native card ("
+						+ standbyRestoredSourceType + ")");
+				return;
+			}
+			startupStandbyCardActive = false;
+			standbyRestoredSourceType = null;
 			delegate.onSkipToPrevious();
 		}
 
@@ -2046,7 +2145,18 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						return;
 					}
 					lastPublishedWebSnapRef.set(snap);
+					startupStandbyCardActive = false;
+					standbyRestoredSourceType = null;
+					lastPublishedStandbyMeta = null;
+					lastPublishedStandbySig = null;
 					publishEnhancedMetadataOnMain(built, sig);
+					String webUrl = getActiveBrowserUrlReflective();
+					if (webUrl.isEmpty() && lastWebFullUrl != null && lastWebFullUrl.startsWith("http")) {
+						webUrl = lastWebFullUrl;
+					}
+					persistCoolwalkCardAsync("WEB", snap.title, snap.subtitle,
+							(snap.platform != null && !snap.platform.isEmpty()) ? snap.platform : "Web",
+							mediaIdForTrack, webUrl, snap.durationMs, card);
 					if (snap.durationMs > 0L && snap.positionMs >= 0L && !webMediaPaused) {
 						updatePlaybackState(STATE_PLAYING, snap.positionMs);
 					}
@@ -2312,6 +2422,15 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		if (mediaId != null && mediaId.startsWith(WEB_ANCHOR_MEDIA_ID)) return;
 		String title = meta.getString(MediaMetadataCompat.METADATA_KEY_TITLE);
 		if (ANCHOR_METADATA_TITLE.equals(title)) return;
+		if (startupStandbyCardActive && (callback == null || !callback.isPlaying())) {
+			String incomingSig = buildMetadataSignature(meta);
+			if (lastPublishedStandbyMeta != null && lastPublishedStandbySig != null
+					&& !lastPublishedStandbySig.equals(incomingSig)) {
+				publishEnhancedMetadataOnMain(lastPublishedStandbyMeta, lastPublishedStandbySig);
+				updatePlaybackStateStandbyPaused();
+			}
+			return;
+		}
 
 		String sig = buildMetadataSignature(meta);
 		boolean isYt = isActiveEngineYoutube();
@@ -2416,7 +2535,20 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 						? lastYoutubeBannerTitle : null;
 				MediaMetadataCompat rebuiltFast = rebuildMetadataWithCoolwalkBitmap(
 						rawMeta, cachedCard, "yt:" + resolvedYtVid, preserveTitle);
+				startupStandbyCardActive = false;
+				standbyRestoredSourceType = null;
+				lastPublishedStandbyMeta = null;
+				lastPublishedStandbySig = null;
 				publishEnhancedMetadataOnMain(rebuiltFast, buildMetadataSignature(rebuiltFast));
+				String fastTitle = firstNonEmpty(preserveTitle, metaTitleForYt, lastYoutubeBannerTitle, "YouTube");
+				String fastSub = firstNonEmpty(
+						rawMeta.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE),
+						rawMeta.getString(MediaMetadataCompat.METADATA_KEY_ARTIST), "YouTube");
+				long fastDur = rawMeta.containsKey(MediaMetadataCompat.METADATA_KEY_DURATION)
+						? rawMeta.getLong(MediaMetadataCompat.METADATA_KEY_DURATION) : -1L;
+				persistCoolwalkCardAsync("YOUTUBE", fastTitle, fastSub, "YouTube",
+						"yt:" + resolvedYtVid, "https://m.youtube.com/watch?v=" + resolvedYtVid,
+						fastDur, cachedCard);
 				return;
 			}
 		}
@@ -2525,7 +2657,24 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					if (PermataApplication.getMediaCrown() == PermataApplication.CROWN_WEB || isWebAnchorMetadataActive()) {
 						return;
 					}
+					startupStandbyCardActive = false;
+					standbyRestoredSourceType = null;
+					lastPublishedStandbyMeta = null;
+					lastPublishedStandbySig = null;
 					publishEnhancedMetadataOnMain(rebuilt, sig);
+					boolean isVideoItem = (callback != null && callback.getCurrentItem() != null
+							&& callback.getCurrentItem().isVideo());
+					String srcType = isYoutubeEngine ? "YOUTUBE" : (isVideoItem ? "IPTV" : "AUDIO");
+					String targetUrl = (isYoutubeEngine && resolvedYtVid != null)
+							? ("https://m.youtube.com/watch?v=" + resolvedYtVid)
+							: firstNonEmpty(rawMeta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_URI), "");
+					String mId = firstNonEmpty(overrideMediaId,
+							rawMeta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID), "");
+					long dur = rawMeta.containsKey(MediaMetadataCompat.METADATA_KEY_DURATION)
+							? rawMeta.getLong(MediaMetadataCompat.METADATA_KEY_DURATION) : -1L;
+					persistCoolwalkCardAsync(srcType, title, subtitle,
+							isYoutubeEngine ? "YouTube" : (isVideoItem ? "IPTV" : "Permata"),
+							mId, targetUrl, dur, vibrantCard);
 				});
 			} catch (Throwable t) {
 				Log.w(t, "[" + MODULE_VER + "] Coolwalk native card render failed");
@@ -3458,6 +3607,14 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	public BrowserRoot onGetRoot(@NonNull String clientPackageName, int clientUid, Bundle rootHints) {
 		isForYouBrowseSession = true;
 		Log.i("[FOR_YOU][BROWSE] onGetRoot | client=" + clientPackageName);
+		String lowerClient = clientPackageName.toLowerCase(java.util.Locale.US);
+		if (lowerClient.contains("gearhead") || lowerClient.contains("projection")) {
+			if (isTeardownActive && session != null && !sessionReleased) {
+				isTeardownActive = false;
+				clearTeardownTimers();
+			}
+			restoreStartupStandbyCardIfIdle("onGetRoot:" + clientPackageName);
+		}
 		Bundle extras = new Bundle();
 		extras.putBoolean(EXTRA_MEDIA_SEARCH_SUPPORTED, true);
 		extras.putBoolean(CONTENT_STYLE_SUPPORTED, true);
@@ -3678,6 +3835,255 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private PendingIntent pi(String action) {
 		Intent intent = new Intent(action).setPackage(getPackageName());
 		return PendingIntent.getBroadcast(this, 0, intent, FLAG_IMMUTABLE | FLAG_UPDATE_CURRENT);
+	}
+
+
+	// =========================================================================
+	// === [COOLWALK STARTUP STANDBY CARD PERSISTENCE & RESTORE (PMS-v6.24)] ===
+	// =========================================================================
+
+	@Nullable
+	public static LastPlayedCardInfo getLastPlayedCardInfo(@Nullable Context context) {
+		if (context == null) return null;
+		try {
+			SharedPreferences sp = context.getApplicationContext()
+					.getSharedPreferences(PREF_LAST_CARD, Context.MODE_PRIVATE);
+			String type = sp.getString(KEY_CARD_TYPE, "");
+			if (type == null || type.isEmpty()) return null;
+			return new LastPlayedCardInfo(
+					type,
+					sp.getString(KEY_CARD_TITLE, "Permata Auto"),
+					sp.getString(KEY_CARD_SUBTITLE, ""),
+					sp.getString(KEY_CARD_PLATFORM, ""),
+					sp.getString(KEY_CARD_MEDIA_ID, ""),
+					sp.getString(KEY_CARD_TARGET_URL, ""),
+					sp.getLong(KEY_CARD_DURATION, -1L)
+			);
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	public static void clearStartupStandbyFlag() {
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if (svc != null) {
+			svc.startupStandbyCardActive = false;
+			svc.standbyRestoredSourceType = null;
+			svc.lastPublishedStandbyMeta = null;
+			svc.lastPublishedStandbySig = null;
+		}
+	}
+
+	public static void prepareStandbyRouteForNonNative(@Nullable Context context, @NonNull String sourceType) {
+		if (context == null) return;
+		WeakReference<PermataMediaService> ref = activeServiceRef;
+		PermataMediaService svc = (ref != null) ? ref.get() : null;
+		if ("WEB".equals(sourceType)) {
+			PermataApplication.setMediaCrown(PermataApplication.CROWN_WEB);
+		} else {
+			PermataApplication.setMediaCrown(PermataApplication.CROWN_IPTV);
+		}
+		if (svc != null) {
+			svc.isTeardownActive = false;
+			svc.clearTeardownTimers();
+			svc.resumeAnchorOnFocusGain = false;
+			if (svc.callback != null) {
+				if (svc.callback.getEngine() != null) {
+					try { svc.callback.stopEngineForAnchorTransfer(); } catch (Throwable ignored) {}
+				} else {
+					try { svc.callback.cancelPendingPrepare(); } catch (Throwable ignored) {}
+				}
+			}
+			if (svc.silentAudioTrackRef.get() != null) svc.stopSilentAudioAnchorAsync();
+			if (svc.serviceHoldsAudioFocus) svc.releaseAudioFocus();
+			if ("WEB".equals(sourceType)) {
+				prepareWebMediaAudio(context);
+			}
+		}
+	}
+
+	private void persistCoolwalkCardAsync(@NonNull String sourceType,
+										  @NonNull String title,
+										  @NonNull String subtitle,
+										  @NonNull String platform,
+										  @NonNull String mediaId,
+										  @NonNull String targetUrl,
+										  long durationMs,
+										  @Nullable Bitmap renderedCard) {
+		if (isTeardownActive || title.trim().isEmpty()) return;
+		if (ANCHOR_METADATA_TITLE.equals(title) || "Permata Web Media".equals(title)) return;
+		ExecutorService exec = coolwalkArtExecutor;
+		if (exec == null || exec.isShutdown()) return;
+		final Bitmap cardCopy = (renderedCard != null && !renderedCard.isRecycled())
+				? renderedCard.copy(
+						renderedCard.getConfig() != null ? renderedCard.getConfig() : Bitmap.Config.RGB_565,
+						false)
+				: null;
+		exec.execute(() -> {
+			try {
+				Context appCtx = getApplicationContext();
+				if (cardCopy != null && !cardCopy.isRecycled()) {
+					File dst = new File(appCtx.getCacheDir(), LAST_CARD_FILENAME);
+					File tmp = new File(appCtx.getCacheDir(), LAST_CARD_FILENAME + ".tmp");
+					try (FileOutputStream fos = new FileOutputStream(tmp)) {
+						cardCopy.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+						fos.flush();
+					}
+					if (tmp.exists() && tmp.length() > 0L) {
+						//noinspection ResultOfMethodCallIgnored
+						dst.delete();
+						//noinspection ResultOfMethodCallIgnored
+						tmp.renameTo(dst);
+					}
+				}
+				appCtx.getSharedPreferences(PREF_LAST_CARD, Context.MODE_PRIVATE)
+						.edit()
+						.putString(KEY_CARD_TYPE, sourceType)
+						.putString(KEY_CARD_TITLE, title)
+						.putString(KEY_CARD_SUBTITLE, subtitle)
+						.putString(KEY_CARD_PLATFORM, platform)
+						.putString(KEY_CARD_MEDIA_ID, mediaId)
+						.putString(KEY_CARD_TARGET_URL, targetUrl)
+						.putLong(KEY_CARD_DURATION, durationMs)
+						.apply();
+			} catch (Throwable t) {
+				Log.w(t, "[" + MODULE_VER + "] Failed persisting Coolwalk last-played card");
+			} finally {
+				if (cardCopy != null && !cardCopy.isRecycled()) {
+					cardCopy.recycle();
+				}
+			}
+		});
+	}
+
+	@NonNull
+	private static String getActiveBrowserUrlReflective() {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			Object res = cls.getMethod("getActiveBrowserUrl").invoke(null);
+			return (res instanceof String s && s.startsWith("http")) ? s : "";
+		} catch (Throwable ignored) {
+			return "";
+		}
+	}
+
+	private static Bitmap renderPermataBrandStandbyCard() {
+		final int S = COOLWALK_CARD_PX;
+		Bitmap out = Bitmap.createBitmap(S, S, Bitmap.Config.RGB_565);
+		Canvas canvas = new Canvas(out);
+		Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+		bg.setShader(new LinearGradient(0, 0, S, S,
+				new int[] { 0xFF1E3A9A, 0xFF1365D6, 0xFF00A6F4 },
+				new float[] { 0.0f, 0.52f, 1.0f },
+				Shader.TileMode.CLAMP));
+		canvas.drawRect(0, 0, S, S, bg);
+		drawLuminousSoundWaves(canvas, S, 0xFF3B82F6, 0xFF00E5FF);
+		drawVibrantMusicEmblem(canvas, S, 0xFFFFFFFF, 0xFF7DD3FC);
+		return out;
+	}
+
+	public void restoreStartupStandbyCardIfIdle(@NonNull String trigger) {
+		if (session == null || sessionReleased) return;
+		if (isTeardownActive) {
+			isTeardownActive = false;
+			clearTeardownTimers();
+		}
+		if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying()) || isWebAnchorSessionPlaying()) {
+			return;
+		}
+		if (startupStandbyCardApplied && startupStandbyCardActive && lastPublishedStandbyMeta != null
+				&& lastPublishedStandbySig != null) {
+			publishEnhancedMetadataOnMain(lastPublishedStandbyMeta, lastPublishedStandbySig);
+			session.setActive(true);
+			updatePlaybackStateStandbyPaused();
+			return;
+		}
+		WeakReference<Bitmap> pubRef = lastPublishedEnhancedArtRef;
+		if (pubRef != null && pubRef.get() != null && session.isActive()
+				&& !startupStandbyCardActive && lastEnhancedMetaSignature != null) {
+			return;
+		}
+		if (restoringStandbyCard) return;
+		ExecutorService exec = coolwalkArtExecutor;
+		if (exec == null || exec.isShutdown()) return;
+		restoringStandbyCard = true;
+
+		exec.execute(() -> {
+			try {
+				Context appCtx = getApplicationContext();
+				LastPlayedCardInfo info = getLastPlayedCardInfo(appCtx);
+				Bitmap art = null;
+				File cardFile = new File(appCtx.getCacheDir(), LAST_CARD_FILENAME);
+				if (cardFile.exists() && cardFile.length() > 0L) {
+					BitmapFactory.Options opts = new BitmapFactory.Options();
+					opts.inPreferredConfig = Bitmap.Config.RGB_565;
+					art = BitmapFactory.decodeFile(cardFile.getAbsolutePath(), opts);
+				}
+				final String srcType = (info != null) ? info.sourceType : "BRAND";
+				final String title = (info != null && !info.title.isEmpty()) ? info.title : "Permata Auto";
+				final String sub = (info != null && !info.subtitle.isEmpty()) ? info.subtitle : "Ready to play";
+				final String plat = (info != null && !info.platform.isEmpty()) ? info.platform : "Permata";
+				final String mediaId = (info != null && !info.mediaId.isEmpty()) ? info.mediaId : "permata_standby_card";
+				final long dur = (info != null) ? info.durationMs : -1L;
+
+				if (art == null || art.isRecycled()) {
+					art = (info != null)
+							? renderCoolwalkCardBitmap(null, false, false, null, title, sub, plat)
+							: renderPermataBrandStandbyCard();
+				}
+
+				MediaMetadataCompat.Builder mb = new MediaMetadataCompat.Builder()
+						.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, mediaId)
+						.putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+						.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title)
+						.putString(MediaMetadataCompat.METADATA_KEY_ARTIST, sub)
+						.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, sub)
+						.putString(MediaMetadataCompat.METADATA_KEY_ALBUM, plat);
+				if (dur > 0L) {
+					mb.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, dur);
+				}
+				if (art != null) {
+					mb.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art);
+					mb.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, art);
+				}
+				final MediaMetadataCompat built = mb.build();
+				final String sig = buildMetadataSignature(built);
+
+				lifecycleHandler.post(() -> {
+					restoringStandbyCard = false;
+					if (session == null || sessionReleased || isTeardownActive) return;
+					if (isActiveEnginePlayingForCar() || (callback != null && callback.isPlaying()) || isWebAnchorSessionPlaying()) {
+						return;
+					}
+					startupStandbyCardActive = true;
+					startupStandbyCardApplied = true;
+					standbyRestoredSourceType = srcType;
+					lastPublishedStandbyMeta = built;
+					lastPublishedStandbySig = sig;
+					publishEnhancedMetadataOnMain(built, sig);
+					session.setActive(true);
+					updatePlaybackStateStandbyPaused();
+					Log.i("[CAR][COOLWALK][" + MODULE_VER + "] Restored standby startup card | trigger=" + trigger
+							+ ", type=" + srcType + ", title=" + title);
+				});
+			} catch (Throwable t) {
+				restoringStandbyCard = false;
+				Log.w(t, "[" + MODULE_VER + "] Failed restoring Coolwalk startup standby card");
+			}
+		});
+	}
+
+	private void updatePlaybackStateStandbyPaused() {
+		if (session == null || sessionReleased) return;
+		PlaybackStateCompat.Builder sb = new PlaybackStateCompat.Builder()
+				.setActions(PlaybackStateCompat.ACTION_PLAY |
+						PlaybackStateCompat.ACTION_PLAY_PAUSE |
+						PlaybackStateCompat.ACTION_SKIP_TO_NEXT |
+						PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS |
+						PlaybackStateCompat.ACTION_STOP)
+				.setState(STATE_PAUSED, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 0.0f);
+		session.setPlaybackState(sb.build());
 	}
 
 	public class ServiceBinder extends Binder {
