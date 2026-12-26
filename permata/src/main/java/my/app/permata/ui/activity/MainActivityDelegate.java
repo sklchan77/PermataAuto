@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.12 | 2026-12-26 | Preserve default Cockpit auto-start on cold/idle Permata Player (MEDIA_ROUTER_LAUNCH) instead of falling back to GO_TO_CURRENT (Favorites)
+// [PERMATA_VER] MAD-v4.13 | 2026-12-26 | Direct cold-start standby media panel tap routing (Web URL / YouTube / IPTV / Audio) without Cockpit flash + suppress background IPTV auto-prepare behind Cockpit
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -122,6 +122,8 @@ import my.app.permata.media.lib.SearchFolder;
 import my.app.permata.media.pref.PlaybackControlPrefs;
 import my.app.permata.media.service.MediaSessionCallback;
 import my.app.permata.media.service.MediaSessionCallbackAssistant;
+import my.app.permata.media.service.PermataMediaService;
+import my.app.permata.media.service.PermataMediaService.LastPlayedCardInfo;
 import my.app.permata.media.service.PermataServiceUiBinder;
 import my.app.permata.ui.fragment.AudioEffectsFragment;
 import my.app.permata.ui.fragment.FavoritesFragment;
@@ -163,7 +165,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.12";
+    public static final String MODULE_VER = "MAD-v4.13";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -191,6 +193,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	private boolean floatingButtonHiddenByCockpit;
 	private int savedCutoutMode = -1;
 	private boolean pendingCockpitAutoStart;
+	private boolean coldStandbyRouteInFlight;
 	private boolean videoMode;
 	private int brightness = 255;
 	private SpeechListener speechListener;
@@ -301,13 +304,22 @@ public class MainActivityDelegate extends ActivityDelegate
 		b.getMediaSessionCallback().getSession().setSessionActivity(
 				PendingIntent.getActivity(ctx, 0, new Intent(ctx, a.getClass()), FLAG_IMMUTABLE));
 		b.getMediaSessionCallback().addAssistant(this, isCarActivityNotMirror() ? 0 : 1);
-		if (b.getCurrentItem() == null) b.getMediaSessionCallback().onPrepare();
+		boolean isCarMediaTap = isCarActivityNotMirror() && hasPendingCarMediaRouteReflective();
+		LastPlayedCardInfo savedCard = isCarActivityNotMirror()
+				? PermataMediaService.getLastPlayedCardInfo(ctx) : null;
+		boolean tapTargetsNonNative = isCarMediaTap && savedCard != null
+				&& ("WEB".equals(savedCard.sourceType) || "YOUTUBE".equals(savedCard.sourceType));
 		boolean isNormalStart = (fragmentId == ID_NULL)
 				&& ((intent == null) || (intent.getAction() == null) || Intent.ACTION_MAIN.equals(intent.getAction()));
 		pendingCockpitAutoStart = isNormalStart
-				&& !hasPendingCarMediaRouteReflective()
+				&& !isCarMediaTap
 				&& shouldAutoStartCockpitFullScreen()
 				&& AddonManager.get().hasAddon(R.id.web_browser_fragment);
+		if (tapTargetsNonNative) {
+			PermataMediaService.prepareStandbyRouteForNonNative(ctx, savedCard.sourceType);
+		} else if (!pendingCockpitAutoStart && !isCarMediaTap && b.getCurrentItem() == null) {
+			b.getMediaSessionCallback().onPrepare();
+		}
 		init();
 
 		for (PermataAddon addon : AddonManager.get().getAddons()) {
@@ -394,7 +406,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	private void defaultIntent() {
-		if (getActiveFragment() != null) {
+		if (getActiveFragment() != null || coldStandbyRouteInFlight) {
 			checkUpdates();
 			return;
 		}
@@ -1486,6 +1498,28 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 	}
 
+	private static void openRestoredWebUrlReflective(@Nullable String url) {
+		try {
+			Class<?> cls = Class.forName("my.app.permata.addon.web.WebBrowserFragment");
+			cls.getMethod("openOrResumeExternalUrl", String.class).invoke(null, url);
+		} catch (Throwable ignored) {
+		}
+	}
+
+	@NonNull
+	private static String resolveFallbackWebUrl(@NonNull LastPlayedCardInfo saved) {
+		if (saved.targetUrl.startsWith("http://") || saved.targetUrl.startsWith("https://")) {
+			return saved.targetUrl;
+		}
+		String p = saved.platform.toLowerCase(Locale.US);
+		if (p.contains("tiktok")) return "https://www.tiktok.com/foryou";
+		if (p.contains("douyin")) return "https://www.douyin.com/?recommend=1";
+		if (p.contains("instagram")) return "https://www.instagram.com/reels/";
+		if (p.contains("facebook")) return "https://www.facebook.com/watch/";
+		if (p.contains("bilibili")) return "https://m.bilibili.com/";
+		return "";
+	}
+
 	/**
 	 * Deep-routes Permata Auto directly into whichever media source is actively playing on
 	 * Android Auto's Coolwalk Media Left Panel:
@@ -1578,6 +1612,87 @@ public class MainActivityDelegate extends ActivityDelegate
 				Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Idle Media Router Launch -> Yielding to Default Cockpit/Start | reason=" + reason);
 				return false;
 			}
+
+			// 3a. Cold-start direct tap on restored Coolwalk standby card (WEB / YOUTUBE / IPTV / AUDIO)
+			Context appCtx = getAppActivity().getContext();
+			LastPlayedCardInfo saved = PermataMediaService.getLastPlayedCardInfo(appCtx);
+			if (saved != null) {
+				if ("WEB".equals(saved.sourceType) && AddonManager.get().hasAddon(R.id.web_browser_fragment)) {
+					String targetUrl = resolveFallbackWebUrl(saved);
+					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Restored Standby Tap -> WEB_BROWSER | url="
+							+ targetUrl + ", reason=" + reason);
+					PermataMediaService.prepareStandbyRouteForNonNative(appCtx, "WEB");
+					if (cockpitFullScreen) setCockpitFullScreen(false);
+					if (webCinemaFullScreen) setWebCinemaFullScreen(false);
+					openRestoredWebUrlReflective(targetUrl);
+					if (getActiveFragmentId() != R.id.web_browser_fragment) {
+						showFragment(R.id.web_browser_fragment);
+					}
+					return true;
+				}
+				if ("YOUTUBE".equals(saved.sourceType) && AddonManager.get().hasAddon(R.id.youtube_fragment)) {
+					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Restored Standby Tap -> YOUTUBE | url="
+							+ saved.targetUrl + ", reason=" + reason);
+					PermataMediaService.prepareStandbyRouteForNonNative(appCtx, "YOUTUBE");
+					if (cockpitFullScreen) setCockpitFullScreen(false);
+					if (webCinemaFullScreen) setWebCinemaFullScreen(false);
+					ActivityFragment ytFrag = showFragment(R.id.youtube_fragment);
+					if (saved.targetUrl.startsWith("http") && ytFrag != null) {
+						final String ytUrl = saved.targetUrl;
+						final String ytVid = saved.mediaId.startsWith("yt:") ? saved.mediaId.substring(3) : "";
+						post(() -> {
+							try {
+								Object loaded = ytFrag.getClass().getMethod("getUrl").invoke(ytFrag);
+								String loadedStr = (loaded != null) ? loaded.toString() : "";
+								boolean sameVid = !ytVid.isEmpty() && loadedStr.contains(ytVid);
+								if (!sameVid && !ytUrl.equals(loadedStr)) {
+									ytFrag.getClass().getMethod("loadUrl", String.class).invoke(ytFrag, ytUrl);
+								}
+							} catch (Throwable ignored) {}
+						});
+					}
+					return true;
+				}
+				if (("IPTV".equals(saved.sourceType) || "AUDIO".equals(saved.sourceType)) && hasCurrent()) {
+					final boolean expectVideo = "IPTV".equals(saved.sourceType);
+					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Restored Standby Tap -> "
+							+ saved.sourceType + " | item=" + saved.title + ", reason=" + reason);
+					PermataMediaService.clearStartupStandbyFlag();
+					if (cockpitFullScreen) setCockpitFullScreen(false);
+					if (webCinemaFullScreen) setWebCinemaFullScreen(false);
+					coldStandbyRouteInFlight = true;
+					PlayableItem immediate = getMediaServiceBinder().getCurrentItem();
+					FutureSupplier<PlayableItem> itemFuture = (immediate != null && !immediate.isExternal())
+							? completed(immediate)
+							: getLib().getLastPlayedItem().main();
+					itemFuture.onCompletion((pi, err) -> {
+						coldStandbyRouteInFlight = false;
+						if (pi == null) {
+							if (getActiveFragment() == null) defaultIntent();
+							return;
+						}
+						goToItem(pi);
+						getMediaServiceBinder().playItem(pi);
+						if (expectVideo || pi.isVideo()) {
+							BodyLayout b = getBody();
+							if (b != null) {
+								b.setMode(BodyLayout.Mode.VIDEO);
+								setVideoMode(true, b.getVideoView());
+								final PlayableItem targetVideo = pi;
+								post(() -> {
+									BodyLayout bodyNow = getBody();
+									if (bodyNow != null && getCurrentPlayable() == targetVideo && !bodyNow.isVideoMode()) {
+										bodyNow.setMode(BodyLayout.Mode.VIDEO);
+										setVideoMode(true, bodyNow.getVideoView());
+									}
+								});
+							}
+						}
+					});
+					return true;
+				}
+			}
+
 			if (hasCurrent()) {
 				Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Media Panel Deep-Route -> GO_TO_CURRENT | reason=" + reason);
 				if (cockpitFullScreen) setCockpitFullScreen(false);
