@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] PWC-v6.61 | 2026-12-26 | Full exact-video canonical URL + timestamp capture, one-shot exact-resume auto-seek (with MSE retry), and transparent return-to-main-feed on clip finish/loop
+// [PERMATA_VER] PWC-v6.62 | 2026-12-27 | Fix TikTok resumed /video/ page: strip right Sponsored/Comments black sidebar for true edge-to-edge full-screen + preserve exact-resume across @handle URL rewrite
 
 import static my.app.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
@@ -32,7 +32,7 @@ import my.app.utils.function.BooleanConsumer;
 import my.app.utils.log.Log;
 
 public class PermataWebClient extends WebViewClientCompat {
-    public static final String MODULE_VER = "PWC-v6.61";
+    public static final String MODULE_VER = "PWC-v6.62";
     private static final WeakHashMap<WebView, Boolean> DOC_START_CODEC_GUARD_ATTACHED = new WeakHashMap<>();
     private static final long LOAD_SPINNER_TIMEOUT_MS = 15_000L;
     private static final long REFRESH_STALL_FALLBACK_MS = 2_500L;
@@ -349,6 +349,21 @@ public class PermataWebClient extends WebViewClientCompat {
                   if (h.indexOf('bilibili') !== -1) return 'bilibili';
                   return h;
                 } catch(e) { return ''; }
+              }
+
+              function extractNumericVideoId(urlStr) {
+                if (!urlStr) return '';
+                try {
+                  var m = String(urlStr).match(/(?:\\/video\\/|\\/photo\\/|modal_id=|\\/reel\\/|\\/videos\\/|[?&]v=)(\\d{10,22})/);
+                  return (m && m[1]) ? m[1] : '';
+                } catch(e) { return ''; }
+              }
+
+              function isTikTokDetailPage() {
+                if (!isTikTokHost) return false;
+                try {
+                  return /\\/(?:video|photo)\\/\\d{15,22}/.test(location.href || '');
+                } catch(e) { return false; }
               }
 
               try {
@@ -3034,6 +3049,10 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) {
                   if (exactResumeJustReturnedFeed) exactResumeJustReturnedFeed = false;
                   tryApplyExactResumeSeek(t);
+                  if (isTikTokDetailPage() && !isPageHidden()) {
+                    stripTikTokDetailRightPanel(t, cinemaFsArmed);
+                    setTimeout(function() { stripTikTokDetailRightPanel(t, cinemaFsArmed); }, 500);
+                  }
                 }
                 if (t && t === activeVideo && probeWaitStartMs > 0) {
                   var wDur = Date.now() - probeWaitStartMs;
@@ -4275,6 +4294,173 @@ public class PermataWebClient extends WebViewClientCompat {
                 } catch(e) {}
               }
 
+
+              function stripTikTokDetailRightPanel(v, forceCinemaExpand) {
+                if (!isTikTokDetailPage() || isPageHidden()) return 0;
+                var changed = 0;
+                try {
+                  var vw = window.innerWidth || document.documentElement.clientWidth || 1000;
+                  var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+                  var targetV = (v && v.isConnected) ? v : ((activeVideo && activeVideo.isConnected) ? activeVideo : document.querySelector('video'));
+                  var skipSel = '[aria-label*="Go to next video" i], [aria-label*="Go to previous video" i], [data-e2e="arrow-down"], [data-e2e="arrow-up"]';
+
+                  if (!document.getElementById('permata-tt-detail-clean-css')) {
+                    var dStyle = document.createElement('style');
+                    dStyle.id = 'permata-tt-detail-clean-css';
+                    dStyle.textContent =
+                      '[data-permata-tt-detail-hide="1"] { display: none !important; width: 0 !important; min-width: 0 !important; max-width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; overflow: hidden !important; flex: 0 0 0px !important; }' +
+                      '[data-permata-tt-detail-expand="1"] { flex: 1 1 100% !important; width: 100% !important; min-width: 0 !important; max-width: 100vw !important; margin-right: 0 !important; padding-right: 0 !important; right: 0 !important; grid-template-columns: 1fr !important; }' +
+                      '[data-permata-tt-detail-expand="1"] video { width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100vh !important; object-fit: contain !important; background: #000000 !important; }';
+                    (document.head || document.documentElement).appendChild(dStyle);
+                  }
+
+                  var hideAttr = forceCinemaExpand ? 'data-permata-fs-hide' : 'data-permata-tt-detail-hide';
+                  var expandAttr = forceCinemaExpand ? 'data-permata-fs-expand' : 'data-permata-tt-detail-expand';
+
+                  var markRightPanelHidden = function(panelEl, videoBranchEl) {
+                    if (!panelEl || !panelEl.isConnected) return;
+                    if (targetV && (panelEl === targetV || panelEl.contains(targetV))) return;
+                    if (panelEl.querySelector && (panelEl.querySelector('video') || panelEl.querySelector(skipSel))) return;
+                    if (panelEl.getAttribute(hideAttr) !== '1') {
+                      panelEl.setAttribute(hideAttr, '1');
+                      changed++;
+                    }
+                    if (panelEl.getAttribute('data-permata-tt-detail-hide') !== '1') {
+                      panelEl.setAttribute('data-permata-tt-detail-hide', '1');
+                      changed++;
+                    }
+                    if (videoBranchEl && videoBranchEl.isConnected) {
+                      if (videoBranchEl.getAttribute(expandAttr) !== '1') {
+                        videoBranchEl.setAttribute(expandAttr, '1');
+                        changed++;
+                      }
+                      if (videoBranchEl.getAttribute('data-permata-tt-detail-expand') !== '1') {
+                        videoBranchEl.setAttribute('data-permata-tt-detail-expand', '1');
+                        changed++;
+                      }
+                      var pEl = videoBranchEl.parentElement;
+                      if (pEl && pEl !== document.body && pEl !== document.documentElement) {
+                        if (pEl.getAttribute(expandAttr) !== '1') {
+                          pEl.setAttribute(expandAttr, '1');
+                          changed++;
+                        }
+                        if (pEl.getAttribute('data-permata-tt-detail-expand') !== '1') {
+                          pEl.setAttribute('data-permata-tt-detail-expand', '1');
+                          changed++;
+                        }
+                      }
+                    }
+                  };
+
+                  // Pass A: Walk UP from active <video> and remove any right-hand sibling column (Comments / You may like / Sponsored Ad)
+                  if (targetV && targetV.isConnected) {
+                    var vr = targetV.getBoundingClientRect();
+                    var cur = targetV.parentElement;
+                    for (var depth = 0; depth < 16 && cur && cur !== document.body && cur !== document.documentElement; depth++, cur = cur.parentElement) {
+                      var par = cur.parentElement;
+                      if (!par) break;
+                      var sibs = par.children;
+                      for (var si = 0; si < sibs.length; si++) {
+                        var sib = sibs[si];
+                        if (!sib || sib === cur || !sib.isConnected) continue;
+                        if (sib.querySelector && (sib.querySelector('video') || sib.querySelector(skipSel))) continue;
+                        var sr = sib.getBoundingClientRect();
+                        if (sr.width < 150 || sr.height < vh * 0.28) continue;
+                        var isRightColumn = (sr.left >= vw * 0.45) && (sr.right >= vw - 40) && (sr.width <= vw * 0.62);
+                        var isBesideVideoRight = (vr.width > 80 && sr.left >= vr.right - 40 && sr.width >= 160 && sr.width <= vw * 0.62);
+                        if (isRightColumn || isBesideVideoRight) {
+                          markRightPanelHidden(sib, cur);
+                        }
+                      }
+                      if (forceCinemaExpand) {
+                        var cr = cur.getBoundingClientRect();
+                        if (cr.width >= 120 && cr.height >= 120) {
+                          if (cur.getAttribute('data-permata-fs-expand') !== '1') {
+                            cur.setAttribute('data-permata-fs-expand', '1');
+                            changed++;
+                          }
+                          if (cur.getAttribute('data-permata-fs-card') !== '1') {
+                            cur.setAttribute('data-permata-fs-card', '1');
+                            changed++;
+                          }
+                        }
+                      }
+                    }
+                  }
+
+                  // Pass B: Semantic seed scan for right-side "Comments" / "You may like" / "Sponsored" panel
+                  var rightSeeds = document.querySelectorAll(
+                    '[data-e2e="comment-list"], [data-e2e="browse-comment-list"], [data-e2e="comment-input"], [data-e2e="search-comment-container"], [data-e2e="sponsored-label"], [role="tablist"], [class*="DivContentContainer"], [class*="DivCommentMain"], [class*="DivCommentSidebar"], [class*="DivRightContainer"]'
+                  );
+                  for (var ri = 0; ri < Math.min(rightSeeds.length, 40); ri++) {
+                    var seed = rightSeeds[ri];
+                    if (!seed || !seed.isConnected) continue;
+                    if (targetV && (seed === targetV || seed.contains(targetV))) continue;
+                    var sRect = seed.getBoundingClientRect();
+                    if (sRect.width <= 0 || sRect.height <= 0) continue;
+                    if (sRect.left < vw * 0.42) continue;
+                    var bestCol = seed;
+                    var walk = seed.parentElement;
+                    for (var up = 0; up < 12 && walk && walk !== document.body && walk !== document.documentElement; up++, walk = walk.parentElement) {
+                      if (targetV && walk.contains(targetV)) break;
+                      if (walk.querySelector && (walk.querySelector('video') || walk.querySelector(skipSel))) break;
+                      var wr = walk.getBoundingClientRect();
+                      if (wr.left >= vw * 0.40 && wr.width >= 150 && wr.width <= vw * 0.62 && wr.height >= vh * 0.30) {
+                        bestCol = walk;
+                      }
+                    }
+                    var vidSib = null;
+                    if (bestCol && bestCol.parentElement && targetV) {
+                      var pKids = bestCol.parentElement.children;
+                      for (var pk = 0; pk < pKids.length; pk++) {
+                        if (pKids[pk] !== bestCol && pKids[pk].contains && pKids[pk].contains(targetV)) {
+                          vidSib = pKids[pk];
+                          break;
+                        }
+                      }
+                    }
+                    markRightPanelHidden(bestCol, vidSib);
+                  }
+
+                  // Pass C: Text-tab fallback ("Comments" / "You may like") for fully obfuscated TikTok builds
+                  var tabCands = document.querySelectorAll('div, span, button, p');
+                  var tabLim = Math.min(tabCands.length, 260);
+                  for (var ti = 0; ti < tabLim; ti++) {
+                    var tc = tabCands[ti];
+                    if (!tc || !tc.isConnected || tc.childElementCount > 1) continue;
+                    var tTxt = (tc.textContent || '').trim();
+                    if (tTxt !== 'Comments' && tTxt !== 'You may like' && tTxt !== 'Sponsored' && tTxt !== '评论') continue;
+                    var tRect = tc.getBoundingClientRect();
+                    if (tRect.width <= 0 || tRect.height <= 0 || tRect.left < vw * 0.45) continue;
+                    var bestTCol = null;
+                    var tw = tc.parentElement;
+                    for (var tu = 0; tu < 14 && tw && tw !== document.body && tw !== document.documentElement; tu++, tw = tw.parentElement) {
+                      if (targetV && tw.contains(targetV)) break;
+                      if (tw.querySelector && (tw.querySelector('video') || tw.querySelector(skipSel))) break;
+                      var twr = tw.getBoundingClientRect();
+                      if (twr.left >= vw * 0.40 && twr.width >= 160 && twr.width <= vw * 0.62 && twr.height >= vh * 0.30) {
+                        bestTCol = tw;
+                      }
+                    }
+                    if (bestTCol) {
+                      var tVidSib = null;
+                      if (bestTCol.parentElement && targetV) {
+                        var tk = bestTCol.parentElement.children;
+                        for (var tkI = 0; tkI < tk.length; tkI++) {
+                          if (tk[tkI] !== bestTCol && tk[tkI].contains && tk[tkI].contains(targetV)) {
+                            tVidSib = tk[tkI];
+                            break;
+                          }
+                        }
+                      }
+                      markRightPanelHidden(bestTCol, tVidSib);
+                      break;
+                    }
+                  }
+                } catch(eTtd) {}
+                return changed;
+              }
+
               function reclaimTikTokCinemaStage(v) {
                 if (!cinemaFsArmed || !isTikTokHost || isPageHidden()) return 0;
                 var changed = 0;
@@ -4292,7 +4478,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     if (b.querySelector && (b.querySelector('video') || b.querySelector(skipSel))) continue;
                     var br = b.getBoundingClientRect();
                     if (br.width <= 0 || br.height <= 0) continue;
-                    var isLeftOrRightRail = (br.width >= 40 && br.width <= 400 && br.height >= vh * 0.40 && (br.left <= 28 || br.right >= vw - 28));
+                    var isLeftOrRightRail = (br.width >= 40 && br.width <= Math.max(400, vw * 0.56) && br.height >= vh * 0.40 && (br.left <= 28 || br.right >= vw - 28));
                     var isTopHeader = (br.top <= 24 && br.height <= 120 && br.width >= vw * 0.45);
                     if (isLeftOrRightRail || isTopHeader) {
                       b.setAttribute('data-permata-fs-hide', '1');
@@ -4375,6 +4561,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     }
                     untrapVideoAncestors(targetV, true);
                   }
+                  changed += stripTikTokDetailRightPanel(targetV, true);
                   if (changed > 0 && !isDispatchingTtResize) {
                     isDispatchingTtResize = true;
                     try { window.dispatchEvent(new Event('resize')); } catch(eR) {}
@@ -5211,8 +5398,8 @@ public class PermataWebClient extends WebViewClientCompat {
                     var css =
                       'html, body { background: #000000 !important; margin: 0 !important; padding: 0 !important; }' +
                       '[data-permata-fs-hide="1"], [data-permata-cinema-clean="1"] { display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }' +
-                      '[data-permata-fs-expand="1"] { margin-left: 0 !important; padding-left: 0 !important; left: 0 !important; width: 100vw !important; max-width: 100vw !important; }' +
-                      '[data-permata-fs-card="1"] { height: 100vh !important; max-height: 100vh !important; max-width: 100vw !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; border-radius: 0 !important; background: #000000 !important; }' +
+                      '[data-permata-fs-expand="1"] { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; left: 0 !important; right: 0 !important; width: 100vw !important; min-width: 100vw !important; max-width: 100vw !important; flex: 1 1 100% !important; flex-basis: 100% !important; grid-template-columns: 1fr !important; }' +
+                      '[data-permata-fs-card="1"] { width: 100% !important; height: 100vh !important; max-height: 100vh !important; max-width: 100vw !important; margin: 0 !important; padding: 0 !important; border-radius: 0 !important; background: #000000 !important; }' +
                       '[data-permata-fs-card="1"] video { width: 100% !important; height: 100% !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: contain !important; background: #000000 !important; border-radius: 0 !important; }' +
                       '[data-permata-fs-progress="1"] { opacity: 0 !important; pointer-events: none !important; animation-play-state: paused !important; }' +
                       '[data-permata-fs-dim="1"] { opacity: 0.04 !important; }' +
@@ -5857,6 +6044,7 @@ public class PermataWebClient extends WebViewClientCompat {
                 return {
                   title: title,
                   subtitle: subtitle,
+                  creator: cleanCreator || '',
                   platform: platform,
                   artworkUrl: artworkUrl,
                   durationMs: durMs,
@@ -5958,7 +6146,7 @@ public class PermataWebClient extends WebViewClientCompat {
                     info.positionMs
                   );
                 } catch(eB) {}
-                reportExactVideoState(target, null, info.platform || '', '', true);
+                reportExactVideoState(target, null, info.platform || '', info.creator || '', true);
                 return hasArt;
               }
 
@@ -6245,12 +6433,18 @@ public class PermataWebClient extends WebViewClientCompat {
                 if (curHref && curHref !== lastMetaHref) {
                   if (exactResumeStandaloneReturn && !exactResumeReturnFired && exactResumeCfg
                       && curHref !== exactResumeCfg.canonicalUrl && (Date.now() - exactResumeArmedMs) > 2500) {
-                    exactResumeStandaloneReturn = false;
-                    try {
-                      if (resumeBridge && resumeBridge.onExactResumeCleared) {
-                        resumeBridge.onExactResumeCleared('spa_url_changed');
-                      }
-                    } catch(eClr) {}
+                    var cfgVidId = extractNumericVideoId(exactResumeCfg.canonicalUrl);
+                    var curVidId = extractNumericVideoId(curHref);
+                    if (cfgVidId && curVidId && cfgVidId === curVidId) {
+                      exactResumeCfg.canonicalUrl = curHref;
+                    } else {
+                      exactResumeStandaloneReturn = false;
+                      try {
+                        if (resumeBridge && resumeBridge.onExactResumeCleared) {
+                          resumeBridge.onExactResumeCleared('spa_url_changed');
+                        }
+                      } catch(eClr) {}
+                    }
                   }
                   lastMetaHref = curHref;
                   metaCapturedClipKey = '';

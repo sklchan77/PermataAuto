@@ -1,5 +1,5 @@
 package my.app.permata.addon.web;
-// [PERMATA_VER] WBF-v5.43 | 2026-12-26 | Full exact-video resume bridge (PermataResumeBridge) + transparent return-to-main-feed on clip finish or steering PREV/NEXT
+// [PERMATA_VER] WBF-v5.44 | 2026-12-27 | Add TikTok standalone /video/ steering PREV/NEXT fail-safe return to /foryou + keep exact-resume alive across TikTok @handle URL resolution
 
 import static android.os.Build.*;
 import static my.app.permata.addon.web.PermataWebClient.isYoutubeUri;
@@ -84,7 +84,7 @@ import my.app.utils.ui.view.ToolBarView;
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener, CarSmartRenderEngine.MemoryPressureListener {
-	public static final String MODULE_VER = "WBF-v5.43";
+	public static final String MODULE_VER = "WBF-v5.44";
 	private static final int MENU_ID_STANDBY_HOME = View.generateViewId();
 	private static final int MENU_ID_RESUME_WEB = View.generateViewId();
 	private static final int MENU_ID_EXIT_CINEMA_FS = View.generateViewId();
@@ -1581,14 +1581,14 @@ public class WebBrowserFragment extends MainActivityFragment
 		return true;
 	}
 
+	private static boolean isStandaloneTikTokDetailUrl(@Nullable String url) {
+		if (url == null || url.isEmpty()) return false;
+		String lower = url.toLowerCase(Locale.US);
+		return lower.contains("tiktok.com/") && (lower.contains("/video/") || lower.contains("/photo/"));
+	}
+
 	@Keep
 	public static boolean consumeExactResumeReturnToMainFeed(@Nullable WebView targetWv, @Nullable String trigger) {
-		ExactResumeSession sess = activeExactResumeSession;
-		if (sess == null || !sess.standaloneReturnToFeed) return false;
-		if (sess.mainFeedUrl.isEmpty() || !sess.mainFeedUrl.startsWith("http")) {
-			activeExactResumeSession = null;
-			return false;
-		}
 		PermataWebView activeWv = getActiveBrowserWebView();
 		if (targetWv != null && activeWv != null && targetWv != activeWv) {
 			return false;
@@ -1599,20 +1599,31 @@ public class WebBrowserFragment extends MainActivityFragment
 			return false;
 		}
 		String liveUrl = wvToNav.getUrl();
-		String liveFam = normalizeHostFamily(liveUrl != null ? liveUrl : activeBrowserUrl);
-		String sessFam = normalizeHostFamily(sess.canonicalUrl);
-		if (!liveFam.isEmpty() && !sessFam.isEmpty() && !liveFam.equals(sessFam)) {
-			activeExactResumeSession = null;
-			return false;
+		String effectiveUrl = (liveUrl != null && !liveUrl.isEmpty()) ? liveUrl : activeBrowserUrl;
+		ExactResumeSession sess = activeExactResumeSession;
+		String feedUrl = "";
+		if (sess != null && sess.standaloneReturnToFeed
+				&& !sess.mainFeedUrl.isEmpty() && sess.mainFeedUrl.startsWith("http")) {
+			String liveFam = normalizeHostFamily(effectiveUrl);
+			String sessFam = normalizeHostFamily(sess.canonicalUrl);
+			if (!liveFam.isEmpty() && !sessFam.isEmpty() && !liveFam.equals(sessFam)) {
+				activeExactResumeSession = null;
+			} else if (liveUrl != null && liveUrl.equals(sess.mainFeedUrl)) {
+				activeExactResumeSession = null;
+			} else {
+				feedUrl = sess.mainFeedUrl;
+			}
 		}
-		// Already back on main feed -> clear session and let normal skip run
-		if (liveUrl != null && liveUrl.equals(sess.mainFeedUrl)) {
-			activeExactResumeSession = null;
+		// Fail-safe: TikTok standalone /@user/video/<id> pages cannot scroll to next clip;
+		// always return to /foryou on steering PREV/NEXT even if TikTok SPA rewrote the URL.
+		if (feedUrl.isEmpty() && isStandaloneTikTokDetailUrl(effectiveUrl)) {
+			feedUrl = "https://www.tiktok.com/foryou";
+		}
+		if (feedUrl.isEmpty()) {
 			return false;
 		}
 		activeExactResumeSession = null;
 		justReturnedToMainFeedUptimeMs = SystemClock.uptimeMillis();
-		final String feedUrl = sess.mainFeedUrl;
 		activeBrowserUrl = feedUrl;
 		PermataMediaService.resetWebExactResumeToFeed(wvToNav.getContext(), feedUrl);
 		Log.i("[" + MODULE_VER + "] WebBrowserFragment: Exact-Resume Steering " + trigger
