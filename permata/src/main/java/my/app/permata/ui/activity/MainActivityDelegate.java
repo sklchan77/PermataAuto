@@ -1,5 +1,5 @@
 package my.app.permata.ui.activity;
-// [PERMATA_VER] MAD-v4.13 | 2026-12-26 | Direct cold-start standby media panel tap routing (Web URL / YouTube / IPTV / Audio) without Cockpit flash + suppress background IPTV auto-prepare behind Cockpit
+// [PERMATA_VER] MAD-v4.14 | 2026-12-26 | Defer clearStartupStandbyFlag() until async IPTV/Audio item resolves so HIJACK_FOCUS never flashes Permata Web Media during cold standby tap
 
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -165,7 +165,7 @@ import my.app.utils.ui.view.ToolBarView;
  */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
-    public static final String MODULE_VER = "MAD-v4.13";
+    public static final String MODULE_VER = "MAD-v4.14";
 	private static volatile boolean carCrashHandlerInstalled;
 	private static volatile boolean cteMethodsResolved;
 	@Nullable private static java.lang.reflect.Method cteOnActiveMethod;
@@ -1657,7 +1657,6 @@ public class MainActivityDelegate extends ActivityDelegate
 					final boolean expectVideo = "IPTV".equals(saved.sourceType);
 					Log.i(sessionTag() + "[NAV][" + MODULE_VER + "] Restored Standby Tap -> "
 							+ saved.sourceType + " | item=" + saved.title + ", reason=" + reason);
-					PermataMediaService.clearStartupStandbyFlag();
 					if (cockpitFullScreen) setCockpitFullScreen(false);
 					if (webCinemaFullScreen) setWebCinemaFullScreen(false);
 					coldStandbyRouteInFlight = true;
@@ -1671,6 +1670,7 @@ public class MainActivityDelegate extends ActivityDelegate
 							if (getActiveFragment() == null) defaultIntent();
 							return;
 						}
+						PermataMediaService.clearStartupStandbyFlag();
 						goToItem(pi);
 						getMediaServiceBinder().playItem(pi);
 						if (expectVideo || pi.isVideo()) {
