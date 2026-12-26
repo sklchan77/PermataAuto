@@ -1,5 +1,5 @@
 package my.app.permata.media.service;
-// [PERMATA_VER] PMS-v6.24 | 2026-12-26 | Persist & restore last-played Coolwalk card (IPTV/YouTube/Web/Audio + artwork) on AA startup in zero-hijack standby PAUSED state + protect standby card from blank/onPrepare overwrites
+// [PERMATA_VER] PMS-v6.25 | 2026-12-26 | Block Android Auto startup auto-resume onPlay() for IPTV/Audio/Brand standby cards (12s AA connect shield) so startup stays completely silent until user taps
 
 import static android.Manifest.permission.POST_NOTIFICATIONS;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
@@ -124,7 +124,7 @@ import my.app.utils.log.Log;
 import my.app.utils.ui.UiUtils;
 
 public class PermataMediaService extends MediaBrowserServiceCompat {
-    public static final String MODULE_VER = "PMS-v6.24";
+    public static final String MODULE_VER = "PMS-v6.25";
 	public static final String ACTION_AA_AUDIO_FLUSH = "my.app.permata.action.AA_AUDIO_FLUSH";
 	public static final String ACTION_AA_CINEMA_TOGGLE = "my.app.permata.action.AA_CINEMA_TOGGLE";
 	public static final String ACTION_MEDIA_SERVICE = "my.app.permata.action.MediaService";
@@ -210,9 +210,11 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 	private static final String KEY_CARD_TARGET_URL = "target_url";
 	private static final String KEY_CARD_DURATION = "duration_ms";
 	private static final String LAST_CARD_FILENAME = "coolwalk_last_card.jpg";
+	private static final long AA_STARTUP_AUTOPLAY_SHIELD_MS = 12_000L;
 	private volatile boolean startupStandbyCardActive = false;
 	private volatile boolean startupStandbyCardApplied = false;
 	private volatile boolean restoringStandbyCard = false;
+	private volatile long startupStandbyArmedUptimeMs = 0L;
 	@Nullable private volatile String standbyRestoredSourceType = null;
 	@Nullable private volatile MediaMetadataCompat lastPublishedStandbyMeta = null;
 	@Nullable private volatile String lastPublishedStandbySig = null;
@@ -744,6 +746,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 			startupStandbyCardActive = false;
 			startupStandbyCardApplied = false;
 			restoringStandbyCard = false;
+			startupStandbyArmedUptimeMs = 0L;
 			standbyRestoredSourceType = null;
 			lastPublishedStandbyMeta = null;
 			lastPublishedStandbySig = null;
@@ -1832,15 +1835,25 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		@Override
 		public boolean onMediaButtonEvent(Intent mediaButtonEvent) {
-			if (mediaButtonEvent != null && shouldSuppressPostCarDestroyPause()) {
+			if (mediaButtonEvent != null) {
 				try {
 					KeyEvent ke = (Build.VERSION.SDK_INT >= 33)
 							? mediaButtonEvent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class)
 							: mediaButtonEvent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
-					if (ke != null && (ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PAUSE
-							|| ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
-						Log.i("[CAR][DECISION][" + MODULE_VER + "] Suppressed post-disconnect stray media key | keyCode=" + ke.getKeyCode());
-						return true;
+					if (ke != null) {
+						int kc = ke.getKeyCode();
+						if (shouldSuppressPostCarDestroyPause()
+								&& (kc == KeyEvent.KEYCODE_MEDIA_PAUSE || kc == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+							Log.i("[CAR][DECISION][" + MODULE_VER + "] Suppressed post-disconnect stray media key | keyCode=" + kc);
+							return true;
+						}
+						if ((kc == KeyEvent.KEYCODE_MEDIA_PLAY
+								|| kc == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+								|| kc == KeyEvent.KEYCODE_MEDIA_NEXT
+								|| kc == KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+								&& shouldIgnoreStandbyAutoPlay("MediaKey(" + kc + ")")) {
+							return true;
+						}
 					}
 				} catch (Throwable ignored) {}
 			}
@@ -1869,10 +1882,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		@Override
 		public void onPlay() {
-			if (startupStandbyCardActive && !isActiveEnginePlayingForCar()
-					&& ("WEB".equals(standbyRestoredSourceType) || "YOUTUBE".equals(standbyRestoredSourceType))) {
-				Log.i("[CAR][DECISION][" + MODULE_VER + "] Standby Play ignored on non-native card (tap card to open "
-						+ standbyRestoredSourceType + ")");
+			if (shouldIgnoreStandbyAutoPlay("Play")) {
 				return;
 			}
 			startupStandbyCardActive = false;
@@ -1913,10 +1923,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		@Override
 		public void onSkipToNext() {
-			if (startupStandbyCardActive && !isActiveEnginePlayingForCar()
-					&& ("WEB".equals(standbyRestoredSourceType) || "YOUTUBE".equals(standbyRestoredSourceType))) {
-				Log.i("[CAR][DECISION][" + MODULE_VER + "] Standby SkipNext ignored on non-native card ("
-						+ standbyRestoredSourceType + ")");
+			if (shouldIgnoreStandbyAutoPlay("SkipNext")) {
 				return;
 			}
 			startupStandbyCardActive = false;
@@ -1926,10 +1933,7 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 
 		@Override
 		public void onSkipToPrevious() {
-			if (startupStandbyCardActive && !isActiveEnginePlayingForCar()
-					&& ("WEB".equals(standbyRestoredSourceType) || "YOUTUBE".equals(standbyRestoredSourceType))) {
-				Log.i("[CAR][DECISION][" + MODULE_VER + "] Standby SkipPrev ignored on non-native card ("
-						+ standbyRestoredSourceType + ")");
+			if (shouldIgnoreStandbyAutoPlay("SkipPrev")) {
 				return;
 			}
 			startupStandbyCardActive = false;
@@ -4008,6 +4012,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 		ExecutorService exec = coolwalkArtExecutor;
 		if (exec == null || exec.isShutdown()) return;
 		restoringStandbyCard = true;
+		if (startupStandbyArmedUptimeMs == 0L) {
+			startupStandbyArmedUptimeMs = SystemClock.uptimeMillis();
+		}
 
 		exec.execute(() -> {
 			try {
@@ -4058,6 +4065,9 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 					}
 					startupStandbyCardActive = true;
 					startupStandbyCardApplied = true;
+					if (startupStandbyArmedUptimeMs == 0L) {
+						startupStandbyArmedUptimeMs = SystemClock.uptimeMillis();
+					}
 					standbyRestoredSourceType = srcType;
 					lastPublishedStandbyMeta = built;
 					lastPublishedStandbySig = sig;
@@ -4072,6 +4082,33 @@ public class PermataMediaService extends MediaBrowserServiceCompat {
 				Log.w(t, "[" + MODULE_VER + "] Failed restoring Coolwalk startup standby card");
 			}
 		});
+	}
+
+	private boolean shouldIgnoreStandbyAutoPlay(@NonNull String actionName) {
+		if ((!startupStandbyCardActive && !restoringStandbyCard) || isActiveEnginePlayingForCar()) {
+			return false;
+		}
+		if (restoringStandbyCard && !startupStandbyCardActive) {
+			Log.i("[CAR][DECISION][" + MODULE_VER + "] AA Startup Auto-Resume " + actionName
+					+ " blocked (standby card restoring) -> staying in quiet standby");
+			return true;
+		}
+		if ("WEB".equals(standbyRestoredSourceType)
+				|| "YOUTUBE".equals(standbyRestoredSourceType)
+				|| "BRAND".equals(standbyRestoredSourceType)) {
+			Log.i("[CAR][DECISION][" + MODULE_VER + "] Standby " + actionName
+					+ " ignored on non-native card (tap card to open " + standbyRestoredSourceType + ")");
+			return true;
+		}
+		long armedAt = startupStandbyArmedUptimeMs;
+		long elapsed = (armedAt > 0L) ? (SystemClock.uptimeMillis() - armedAt) : Long.MAX_VALUE;
+		if (MainCarActivity.liveInstance == null && elapsed >= 0L && elapsed < AA_STARTUP_AUTOPLAY_SHIELD_MS) {
+			Log.i("[CAR][DECISION][" + MODULE_VER + "] AA Startup Auto-Resume " + actionName
+					+ " blocked (" + elapsed + "ms < " + AA_STARTUP_AUTOPLAY_SHIELD_MS
+					+ "ms, type=" + standbyRestoredSourceType + ") -> staying in quiet standby");
+			return true;
+		}
+		return false;
 	}
 
 	private void updatePlaybackStateStandbyPaused() {
